@@ -449,6 +449,28 @@ class PayrollUtils:
                 if payroll_run.skip_loan_for_employee and employee in payroll_run.skip_loan_for_employees:
                     skip_loan = True
 
+                original_loan_references = {}
+                original_advance_references = {}
+                original_allowance_references = {}
+                original_deduction_references = {}
+                original_overtime_references = {}
+                original_bonus_references = {}
+                
+                existing_line_items = PayrollLineItem.objects.filter(payroll_record=payroll_record)
+                for item in existing_line_items:
+                    if item.loan:
+                        original_loan_references[item.description] = item.loan
+                    if item.advance:
+                        original_advance_references[item.description] = item.advance
+                    if item.allowance_type:
+                        original_allowance_references[item.description] = item.allowance_type
+                    if item.deduction_type:
+                        original_deduction_references[item.description] = item.deduction_type
+                    if item.overtime_record:
+                        original_overtime_references[item.description] = item.overtime_record
+                    if item.bonus_record:
+                        original_bonus_references[item.description] = item.bonus_record
+
                 # Delete existing line items and outstanding deductions for this record
                 PayrollLineItem.objects.filter(payroll_record=payroll_record).delete()
                 OutstandingDeductions.objects.filter(payroll_record=payroll_record).delete()
@@ -635,16 +657,24 @@ class PayrollUtils:
                 print(f"Net salary after tax: {net_salary}")
 
                 # Convert user deduction amounts to line items format for processing
-                def convert_dict_to_line_items(deduction_dict, line_item_type_prefix):
+                def convert_dict_to_line_items(deduction_dict, line_item_type_prefix, 
+                                                        ref_dict=None, ref_field_name=None):
+
                     line_items = []
                     for desc, amount in deduction_dict.items():
                         if Decimal(str(amount)) > 0:
-                            line_items.append({
+                            item_data = {
                                 'description': desc,
                                 'amount': Decimal(str(amount)),
                                 'line_item_type': f'{line_item_type_prefix}-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                                'created_at':timezone.now()
-                            })
+                                'created_at': timezone.now()
+                            }
+                            
+                            # Add foreign key reference if available
+                            if ref_dict and ref_field_name and desc in ref_dict:
+                                item_data[ref_field_name] = ref_dict[desc]
+                            
+                            line_items.append(item_data)
                     return line_items
                 
                 # Process attendance deductions
@@ -716,7 +746,7 @@ class PayrollUtils:
                 attendance_line_items = [i for i in attendance_line_items if i not in items_to_remove]
 
                 # Process advance deductions
-                advance_line_items = convert_dict_to_line_items(user_advance_deductions, 'MONTHLY-ADVANCE')
+                advance_line_items = convert_dict_to_line_items(user_advance_deductions,'MONTHLY-ADVANCE',original_advance_references,'advance')
                 items_to_remove = []
                 for item in advance_line_items:
                     if not carry_forward and net_salary > Decimal('0.00'):
@@ -743,7 +773,7 @@ class PayrollUtils:
                 advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
                 
                 # Process loan deductions
-                loan_line_items = convert_dict_to_line_items(user_loan_deductions, 'MONTHLY-LOAN')
+                loan_line_items = convert_dict_to_line_items(user_loan_deductions, 'MONTHLY-LOAN',original_loan_references,'loan')
                 items_to_remove = []
                 for item in loan_line_items:
                     if not carry_forward and net_salary > Decimal('0.00'):
@@ -770,7 +800,7 @@ class PayrollUtils:
                 loan_line_items = [i for i in loan_line_items if i not in items_to_remove]
                 
                 # Process regular deductions
-                deduction_line_items = convert_dict_to_line_items(user_regular_deductions, 'MONTHLY-DEDUCTION')
+                deduction_line_items = convert_dict_to_line_items(user_regular_deductions,'MONTHLY-DEDUCTION',original_deduction_references,'deduction_type')
                 items_to_remove = []
                 for item in deduction_line_items:
                     if not carry_forward and net_salary > Decimal('0.00'):
@@ -903,32 +933,47 @@ class PayrollUtils:
                 allowance_data = {'line_items': []}
                 for desc, amount in allowances_dict.items():
                     if Decimal(str(amount)) > 0:
-                        allowance_data['line_items'].append({
+                        item_data = {
                             'description': desc,
                             'amount': Decimal(str(amount)),
                             'line_item_type': f'MONTHLY-ALLOWANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                            'created_at':timezone.now()
-                        })
+                            'created_at': timezone.now()
+                        }
+                        # Preserve allowance type reference
+                        if desc in original_allowance_references:
+                            item_data['allowance_type'] = original_allowance_references[desc]
+                        
+                        allowance_data['line_items'].append(item_data)
 
                 overtime_data = {'line_items': [], 'overtime_hours': overtime_hours}
                 for desc, amount in overtime_dict.items():
                     if Decimal(str(amount)) > 0:
-                        overtime_data['line_items'].append({
+                        item_data = {
                             'description': desc,
                             'amount': Decimal(str(amount)),
                             'line_item_type': f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                            'created_at':timezone.now()
-                        })
+                            'created_at': timezone.now()
+                        }
+                        # Preserve overtime record reference
+                        if desc in original_overtime_references:
+                            item_data['overtime_record'] = original_overtime_references[desc]
+                        
+                        overtime_data['line_items'].append(item_data)
 
                 bonus_data = {'line_items': []}
                 for desc, amount in bonuses_dict.items():
                     if Decimal(str(amount)) > 0:
-                        bonus_data['line_items'].append({
+                        item_data = {
                             'description': desc,
                             'amount': Decimal(str(amount)),
                             'line_item_type': f'MONTHLY-BONUS-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                            'created_at':timezone.now()
-                        })
+                            'created_at': timezone.now()
+                        }
+                        # Preserve bonus record reference
+                        if desc in original_bonus_references:
+                            item_data['bonus_record'] = original_bonus_references[desc]
+                        
+                        bonus_data['line_items'].append(item_data)
 
 
                 if payroll_settings.tax_calculation_enabled:

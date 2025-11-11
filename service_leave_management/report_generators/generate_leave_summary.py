@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 from django.http import HttpResponse
 from django.core.exceptions import ValidationError
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import inch
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
@@ -116,16 +116,9 @@ class LeaveSummaryPDFGenerator:
     """PDF generator for leave summary with card layout"""
     
     # PDF Configuration
-    PAGE_SIZE = A4
+    PAGE_SIZE = landscape(A4)
     PAGE_WIDTH, PAGE_HEIGHT = PAGE_SIZE
-    MARGIN = 0.5 * inch
-    
-    # Card Configuration
-    CARDS_PER_ROW = 1
-    CARDS_PER_PAGE = 6  # Flexible: 4-7 cards depending on content and page space
-    CARD_WIDTH = 7.0 * inch  # Full width minus margins
-    CARD_HEIGHT = 1.8 * inch  # Flexible height based on content
-    CARD_SPACING = 0.3 * inch
+    MARGIN = 0.05 * inch
 
     # Company branding configuration
     LOGO_MAX_WIDTH = 80
@@ -137,6 +130,23 @@ class LeaveSummaryPDFGenerator:
         
     def _setup_custom_styles(self):
         """Setup custom styles for PDF"""
+
+        self.table_header_style = ParagraphStyle(
+            'TableHeader',
+            parent=self.styles['Normal'],
+            fontSize=10,
+            fontName='Helvetica-Bold',
+            alignment=TA_CENTER,
+            textColor=colors.white
+        )
+
+        self.table_cell_style = ParagraphStyle(
+            'TableCell',
+            parent=self.styles['Normal'],
+            fontSize=7,
+            fontName='Helvetica'
+        )
+        
         self.title_style = ParagraphStyle(
             'Title',
             parent=self.styles['Title'],
@@ -160,7 +170,7 @@ class LeaveSummaryPDFGenerator:
         self.company_header_style = ParagraphStyle(
             'CompanyHeader',
             parent=self.styles['Normal'],
-            fontSize=9,
+            fontSize=12,
             alignment=TA_CENTER,
             fontName='Helvetica-Bold',
             spaceAfter=5
@@ -324,55 +334,21 @@ class LeaveSummaryPDFGenerator:
         }
 
     def _get_last_leave_info(self, leave_request: LeaveRequest) -> str:
-        """
-        Get the last approved leave information for the employee.
-        
-        Args:
-            leave_request: Current leave request
-            
-        Returns:
-            Formatted string with last leave information
-        """
+        """Get last leave in compact format"""
         try:
-            # Get the most recent approved leave request for this employee (excluding current one)
             last_leave = LeaveRequest.objects.filter(
                 employee=leave_request.employee,
                 status='Approved'
             ).exclude(
-                id=leave_request.id  # Exclude current leave request
+                id=leave_request.id
             ).order_by('-leave_end_date').first()
-            if last_leave:
-                # Calculate number of days for the last leave
-                from datetime import timedelta
-                last_leave_days = (last_leave.leave_end_date - last_leave.leave_start_date).days + 1
-                
-                last_leave_text = (
-                    f"<b>Last Approved Leave:</b> "
-                    f"From: {last_leave.leave_start_date.strftime('%d/%m/%Y')} &nbsp; "
-                    f"To: {last_leave.leave_end_date.strftime('%d/%m/%Y')} &nbsp;"
-                    f"Total Days: {last_leave_days}"
-                )
-            else:
-                # No previous leave found
-                last_leave_text = (
-                    f"<b>Last Leave Date:</b> "
-                    f"From: Not Available &nbsp;&nbsp; "
-                    f"To: Not Available &nbsp;&nbsp; "
-                    f"Total Days: 0"
-                )
-                
-            return last_leave_text
             
-        except Exception as e:
-            print(e)
-            traceback.print_exc()
-            # Fallback in case of any error
-            return (
-                f"<b>Last Leave Date:</b> "
-                f"From: N/A &nbsp;&nbsp; "
-                f"To: N/A &nbsp;&nbsp; "
-                f"No. of days: N/A"
-            )
+            if last_leave:
+                last_leave_days = (last_leave.leave_end_date - last_leave.leave_start_date).days + 1
+                return f"{last_leave.leave_start_date.strftime('%d/%m/%y')}-{last_leave.leave_end_date.strftime('%d/%m/%y')} ({last_leave_days}d)"
+            return "N/A"
+        except:
+            return "N/A"
 
     def _get_signatory_approvals(self, leave_request: LeaveRequest) -> str:
         """Get signatory approval status with action taker details"""
@@ -426,106 +402,60 @@ class LeaveSummaryPDFGenerator:
             traceback.print_exc()
             return f"<b>Status:</b> {leave_request.status}"
 
-    def _create_employee_card(self, leave_request: LeaveRequest) -> Table:
-        """Create a single employee leave card with left-right layout"""
-        employee = leave_request.employee
-        employee_info = self._get_employee_info(employee)
-        
-        # Calculate leave days and period
-        leave_days = (leave_request.leave_end_date - leave_request.leave_start_date).days + 1
-        leave_period = f"{leave_request.leave_start_date.strftime('%d/%m/%y')} to {leave_request.leave_end_date.strftime('%d/%m/%y')} ({leave_days} days)"
-        created_at = leave_request.created_at
-        formatted_time = created_at.strftime("%B %d, %Y at %I:%M %p")
-        # Get last leave information
-        last_leave_info = self._get_last_leave_info(leave_request)
-        
-        # Get approvals
-        approvals = self._get_signatory_approvals(leave_request)
-        
-        # Limit reason text
-        reason = leave_request.leave_reason or "Not Available"
-        
-        # Left column content
-        left_content = [
-            Paragraph(f"<b>Requested At</b>", self.card_field_style),
-            Paragraph(f"<b>Leave Request Status</b>", self.card_field_style),  # NEW
-            Paragraph(f"<b>{employee_info['name']}</b>", self.card_name_style),
-            Paragraph(f"<b>ID</b>: {employee_info['employee_id']}", self.card_field_style),
-            Paragraph(f"<b>Dept</b>: {employee_info['department']}", self.card_field_style),
-            Paragraph(f"<b>Designation</b>: {employee_info['designation']}", self.card_field_style),
-            Paragraph(f"<b>Location</b>: {employee_info['location']}", self.card_field_style),
+    def _create_table_data(self, leave_requests: List[LeaveRequest]) -> List:
+        """Create table data with headers and rows"""
+        # Table headers - wrap in Paragraph
+        headers = [
+            Paragraph('S/N', self.table_header_style),
+            Paragraph('ID', self.table_header_style),
+            Paragraph('Name', self.table_header_style),
+            Paragraph('Dept', self.table_header_style),
+            Paragraph('Designation', self.table_header_style),
+            Paragraph('Location', self.table_header_style),
+            Paragraph('Requested At', self.table_header_style),
+            Paragraph('Requested Period', self.table_header_style),
+            Paragraph('Status', self.table_header_style),
+            Paragraph('Days', self.table_header_style),
+            Paragraph('Reason', self.table_header_style),
+            Paragraph('Previous Leave', self.table_header_style),
+            Paragraph('Approval', self.table_header_style)
         ]
         
-        # Right column content
-        right_content = [
-            Paragraph(f"{formatted_time}", self.card_right_style),
-            Paragraph(f"<b>{leave_request.status}</b>", self.card_right_style),  # NEW
-            Paragraph(f"<b>Leave Days:</b>{leave_period}", self.card_right_style),
-            Paragraph(f"<b>Reason:</b>{reason}", self.card_right_style),
-            Paragraph(f"{last_leave_info}", self.card_right_style),
-            Paragraph(f"<b>Approvals:</b><br/>{approvals}", self.card_right_style),
-        ]
+        data = [headers]
         
-        # Create card data
-        card_data = [
-            [left_content[0], right_content[0]],    # Requested At 
-            [left_content[1], right_content[1]],    # Leave Request Status (NEW)
-            [left_content[2], right_content[2]],    # Name and Leave Days
-            [left_content[3], right_content[3]],    # ID and Reason
-            [left_content[4], right_content[4]],    # Department and Last Leave Info
-            [left_content[5], right_content[5]],    # Designation and Approvals             
-            [left_content[6], ""],                  # Location (full row, no right col)
-        ]
-
-        
-        # Create card table
-        card_table = Table(
-            card_data,
-            colWidths=[2.5 * inch, 4.0 * inch]  # better balance, right side larger
-        )
-
-        
-        # Card styling
-        card_table.setStyle(TableStyle([
-            # Borders
-            ('GRID', (0, 0), (-1, -1), 1, colors.black),
-            ('BACKGROUND', (0, 0), (-1, -1), colors.white),
-            
-            # Alignment and padding
-            ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ('LEFTPADDING', (0, 0), (-1, -1), 4),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-
-            # 🔑 Span Location row (changed from row 5 to row 6)
-            ('SPAN', (0, 6), (1, 6)),
-        ]))
-        
-        return card_table
-
-    def _create_cards_page(self, leave_requests: List[LeaveRequest]) -> List:
-        """
-        Create flowables with individual cards that won't split across pages.
-        Cards per page will be flexible (4-7) based on content size and available space.
-        KeepTogether ensures no card is split between pages.
-        """
-        flowables = []
-        
+        flag=1
         for leave_request in leave_requests:
-            # Create individual card
-            card = self._create_employee_card(leave_request)
+            employee = leave_request.employee
+            employee_info = self._get_employee_info(employee)
             
-            # Wrap card with KeepTogether to prevent page splitting
-            card_with_spacing = KeepTogether([
-                card,
-                Spacer(1, self.CARD_SPACING)
-            ])
+            leave_days = (leave_request.leave_end_date - leave_request.leave_start_date).days + 1
+            leave_period = f"{leave_request.leave_start_date.strftime('%d/%m/%y')}-{leave_request.leave_end_date.strftime('%d/%m/%y')}"
+            formatted_time = leave_request.created_at.strftime("%d/%m/%y %I:%M%p")
+            last_leave_info = self._get_last_leave_info(leave_request)
+            approvals = self._get_signatory_approvals(leave_request)
+            reason = (leave_request.leave_reason or "N/A")
             
-            flowables.append(card_with_spacing)
+            # Wrap all data in Paragraph
+            row = [
+                Paragraph(str(flag),self.table_cell_style),
+                Paragraph(employee_info['employee_id'], self.table_cell_style),
+                Paragraph(employee_info['name'], self.table_cell_style),
+                Paragraph(employee_info['department'], self.table_cell_style),
+                Paragraph(employee_info['designation'], self.table_cell_style),
+                Paragraph(employee_info['location'], self.table_cell_style),
+                Paragraph(formatted_time, self.table_cell_style),
+                Paragraph(leave_period, self.table_cell_style),
+                Paragraph(leave_request.status, self.table_cell_style),
+                Paragraph(str(leave_days), self.table_cell_style),
+                Paragraph(reason, self.table_cell_style),
+                Paragraph(last_leave_info, self.table_cell_style),
+                Paragraph(approvals, self.table_cell_style)
+            ]
+            flag+=1
+            
+            data.append(row)
         
-        return flowables
+        return data
 
     def generate_leave_summary_pdf(self, leave_status,selected_date: date = None, 
                                   start_date: date = None, end_date: date = None, 
@@ -563,14 +493,14 @@ class LeaveSummaryPDFGenerator:
             # Build query and display text based on created_at (when request was submitted)
             if selected_date:
                 leave_requests = LeaveRequest.objects.filter(
-                    created_at__date=selected_date
+                    leave_start_date=selected_date
                 )
                 date_subtitle = f"Requests Submitted on: {selected_date.strftime('%d %B, %Y')}"
                 filename_date = selected_date.strftime('%Y-%m-%d')
             else:
                 leave_requests = LeaveRequest.objects.filter(
-                    created_at__date__gte=start_date,
-                    created_at__date__lte=end_date
+                    leave_start_date__gte=start_date,
+                    leave_end_date__lte=end_date
                 )
                 date_subtitle = f"Requests Submitted: {start_date.strftime('%d %B, %Y')} to {end_date.strftime('%d %B, %Y')}"
                 filename_date = f"{start_date.strftime('%Y-%m-%d')}_to_{end_date.strftime('%Y-%m-%d')}"
@@ -598,17 +528,54 @@ class LeaveSummaryPDFGenerator:
             
             # Build content
             flowables = []
-            
-            # Header
+    
             flowables.extend(self._create_header_section(company, date_subtitle))
-            
-            # Add all cards (ReportLab will handle page breaks automatically)
-            # Each card is wrapped in KeepTogether to prevent splitting
-            card_flowables = self._create_cards_page(list(leave_requests))
-            flowables.extend(card_flowables)
-            
+
+            table_data = self._create_table_data(list(leave_requests))
+
+            # Calculate available width
+            available_width = self.PAGE_WIDTH - (1 * self.MARGIN)
+
+            table = Table(table_data, colWidths=[
+                0.4*inch,   # S/N
+                0.5*inch,   # ID
+                1.0*inch,   # Name
+                0.75*inch,  # Dept
+                1.0*inch,   # Designation
+                0.75*inch,  # Location
+                0.85*inch,  # Requested At
+                0.9*inch,   # Requested Period
+                0.6*inch,   # Status
+                0.4*inch,   # Days
+                1.2*inch,   # Reason
+                0.85*inch,  # Previous Leave
+                1.0*inch    # Approval
+            ], repeatRows=1)
+
+            # Set table width to full available width
+            table._width = available_width
+
+            table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 8),
+                ('FONTSIZE', (0, 1), (-1, -1), 7),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 1), (-1, -1), 4),
+                ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey]),
+            ]))
+
+            flowables.append(table)
+
             # Build PDF
-            doc.build(flowables,canvasmaker=LeaveSummaryCanvas)
+            doc.build(flowables, canvasmaker=LeaveSummaryCanvas)
             
             # Prepare response
             buffer.seek(0)
