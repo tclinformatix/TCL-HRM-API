@@ -342,6 +342,9 @@ class BiotimeService:
                         error_count += 1
                         continue
 
+                    if EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,attendance_date):
+                        continue
+
                     if location and employee.employee_working_location != location:
                         continue
 
