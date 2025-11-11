@@ -1527,7 +1527,8 @@ class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
             return {
                 'employee_name':obj.employee.employee_full_name(),
                 'designation':obj.employee.employee_designation.title,
-                'company':obj.employee.employee_company.name
+                'company':obj.employee.employee_company.name,
+                'company_id':obj.employee.employee_company.pk
             }
     
     def to_internal_value(self, data):
