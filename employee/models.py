@@ -3,6 +3,8 @@ from django_resized import ResizedImageField
 from business_company.models import *
 from attendance.models import WorkShift
 import datetime
+from multiselectfield import MultiSelectField
+
 # Create your models here.
 def getEmployeePicturePath(instance, filename):
     return f'employee_photos/{instance.employee_id}/{filename}'
@@ -1007,3 +1009,40 @@ class InvestmentSignatoryApproval(models.Model):
     def __str__(self):
         approved_by = self.action_by.employee_full_name() if self.action_by else "N/A"
         return f"{self.investment.employee.employee_id} - {self.investment.investment_type} - {self.approval_status} -> Signatories: {self.signatory_layer.get_all_signatory_people()} on Layer {self.signatory_layer.signatory_layer}, Approved By: {approved_by}"
+    
+
+class EmployeeSpecificHoliday(models.Model):
+
+    DAY_CHOICES = [
+        ('monday', 'Monday'),
+        ('tuesday', 'Tuesday'),
+        ('wednesday', 'Wednesday'),
+        ('thursday', 'Thursday'),
+        ('friday', 'Friday'),
+        ('saturday', 'Saturday'),
+        ('sunday', 'Sunday'),
+    ]
+
+    employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    holiday_days = MultiSelectField(max_length=200, choices=DAY_CHOICES)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name='Employee Specific Holidays'
+
+    def __str__(self):
+        return f"Employee: {self.employee.employee_full_name()}({self.employee.employee_id}) has holidays on {self.holiday_days}"
+    
+    def clean(self):
+        super().clean()
+
+        if EmployeeSpecificHoliday.objects.filter(employee=self.employee).exclude(pk=self.pk).exists():
+            raise ValidationError(f"Employee Already has an assigned specific holidays.")
+    
+    
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+    

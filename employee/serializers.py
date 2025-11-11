@@ -10,7 +10,8 @@ from .models import (
     EmployeePoliceCaseInformation,
     EmployeeBankInformation,
     EmployeeWorkSchedule,EmployeeResignation,CompanyTermination,TerminationApproval,TerminationSignatoryLayer,EmployeeReportingHierarchy,
-    EmployeeAdditionalDocuments, InvestmentSignatoryLayer, InvestmentSignatoryApproval, EmployeeEmergencyContactInformation
+    EmployeeAdditionalDocuments, InvestmentSignatoryLayer, InvestmentSignatoryApproval, EmployeeEmergencyContactInformation,
+    EmployeeSpecificHoliday
 )
 from attendance.models import WorkShift
 from datetime import timezone
@@ -1509,3 +1510,59 @@ class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer)
             'employee_emergency_contact_address'
         ]
     
+class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
+    employee_details = serializers.SerializerMethodField()
+    
+    holiday_days = serializers.ListField(
+        child=serializers.ChoiceField(choices=EmployeeSpecificHoliday.DAY_CHOICES),
+        required=False
+    )
+    
+    class Meta:
+        model = EmployeeSpecificHoliday
+        fields = '__all__'
+
+    def get_employee_details(self,obj):
+        if obj.employee:
+            return {
+                'employee_name':obj.employee.employee_full_name(),
+                'designation':obj.employee.employee_designation.title,
+                'company':obj.employee.employee_company.name,
+                'company_id':obj.employee.employee_company.pk
+            }
+    
+    def to_internal_value(self, data):
+        """Don't let the ListField process the data yet"""
+        return super(serializers.ModelSerializer, self).to_internal_value(data)
+    
+    def create(self, validated_data):
+        """Convert list to comma-separated string before saving"""
+        if 'holiday_days' in validated_data and isinstance(validated_data['holiday_days'], list):
+            validated_data['holiday_days'] = ','.join(validated_data['holiday_days'])
+        return super().create(validated_data)
+    
+    def update(self, instance, validated_data):
+        """Convert list to comma-separated string before updating"""
+        if 'holiday_days' in validated_data and isinstance(validated_data['holiday_days'], list):
+            validated_data['holiday_days'] = ','.join(validated_data['holiday_days'])
+        return super().update(instance, validated_data)
+    
+    def to_representation(self, instance):
+        """Get representation without calling field's to_representation for holiday_days"""
+        ret = {}
+        
+        # Handle all fields
+        for field in self.fields.values():
+            if field.field_name == 'holiday_days':
+                # Handle holiday_days specially
+                value = getattr(instance, 'holiday_days', '')
+                if value:
+                    ret['holiday_days'] = value.split(',') if isinstance(value, str) else value
+                else:
+                    ret['holiday_days'] = []
+            else:
+                # Use default behavior for other fields
+                attribute = field.get_attribute(instance)
+                ret[field.field_name] = field.to_representation(attribute)
+        
+        return ret

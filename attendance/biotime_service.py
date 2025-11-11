@@ -19,9 +19,9 @@ import warnings
 warnings.filterwarnings('ignore', message='.*naive datetime.*')
 from collections import defaultdict
 from django.db.models import F
-from notification.utils.service import notification_service
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
+from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -317,6 +317,10 @@ class BiotimeService:
             all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active',employee_working_location = location)
         else:
             all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
+        
+        #exclide employees with specific holidays
+        all_company_employees = EmployeeSpecificHolidayUtil.remove_employee_with_specific_holiday(all_company_employees,attendance_date)
+        
         processed_employee_ids = set()
         # Process each employee's punches
         with transaction.atomic():
@@ -752,6 +756,16 @@ class BiotimeService:
             if not is_holiday:
                 remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
                 for employee in remaining_employees:
+                    
+                    attendance_exists = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=attendance_date
+                    ).first()
+
+                    if attendance_exists:
+                        if attendance_exists.status == 'on leave':
+                            continue
+                    
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
                         effective_from__lte=attendance_date,
@@ -777,10 +791,6 @@ class BiotimeService:
                         status = 'absent'
                         notes = 'Auto-marked absent - No punch records found'
 
-                    attendance_exists = AttendanceRecord.objects.filter(
-                        employee=employee,
-                        date=attendance_date
-                    ).first()
                     if not attendance_exists:
                         # Create absent record
                         AttendanceRecord.objects.create(
