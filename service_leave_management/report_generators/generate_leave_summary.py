@@ -538,15 +538,15 @@ class LeaveSummaryPDFGenerator:
             available_width = self.PAGE_WIDTH - (1 * self.MARGIN)
 
             table = Table(table_data, colWidths=[
-                0.3*inch,   # S/N
-                0.65*inch,  # Employee ID (increased)
-                1.35*inch,  # Name (adjusted)
+                0.4*inch,   # S/N (increased)
+                0.75*inch,  # Employee ID (increased)
+                1.05*inch,  # Name (reduced)
                 0.7*inch,   # Dept
                 1.0*inch,   # Designation
                 0.7*inch,   # Location
                 0.65*inch,  # From
                 0.65*inch,  # To
-                0.35*inch,  # Days
+                0.45*inch,  # Days (increased)
                 1.3*inch,   # Reason
                 0.9*inch,   # Previous Leave
                 1.1*inch,   # Approval
