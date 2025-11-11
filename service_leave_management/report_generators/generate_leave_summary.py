@@ -407,7 +407,7 @@ class LeaveSummaryPDFGenerator:
         # Table headers - wrap in Paragraph
         headers = [
             Paragraph('S/N', self.table_header_style),
-            Paragraph('Employee ID', self.table_header_style),
+            Paragraph('Employee&nbsp;ID', self.table_header_style),  # Use non-breaking space
             Paragraph('Name', self.table_header_style),
             Paragraph('Dept', self.table_header_style),
             Paragraph('Designation', self.table_header_style),
@@ -539,8 +539,8 @@ class LeaveSummaryPDFGenerator:
 
             table = Table(table_data, colWidths=[
                 0.3*inch,   # S/N
-                0.5*inch,   # ID
-                1.4*inch,   # Name (increased)
+                0.65*inch,  # Employee ID (increased)
+                1.35*inch,  # Name (adjusted)
                 0.7*inch,   # Dept
                 1.0*inch,   # Designation
                 0.7*inch,   # Location
