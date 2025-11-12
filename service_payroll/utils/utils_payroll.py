@@ -1153,7 +1153,6 @@ class PayrollUtils:
                 if not salary_structure:
                     return None
                 
-
                 # Get salary details
                 salary_type, base_salary = salary_structure.salary_type
                 
@@ -1455,6 +1454,7 @@ class PayrollUtils:
 
                     advance_line_items = [i for i in advance_line_items if i not in items_to_remove]
 
+                loan_line_items = []
                 # Process loan deductions (existing logic)
                 if include_loans and not skip_loan:
                     loan_line_items = loan_data['line_items']

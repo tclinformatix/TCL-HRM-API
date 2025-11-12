@@ -40,6 +40,7 @@ from reportlab.lib.units import inch
 from manage_permissions.manage_permission_decorators import require_permission
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 import calendar
+from .attendance_lock import AttendanceLock
 
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
@@ -491,6 +492,44 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    
+    @require_permission(['record-attendance'],['update'])
+    @action(detail=False, methods=['POST'], url_path='lock-attendance')
+    def lock_attendance(self,request):
+        try:
+
+            company_id = request.data.get('company_id')
+            year = int(request.data.get('year'))
+            month = int(request.data.get('month'))
+
+            if not company_id or not year or not month:
+                return Response({'error':'Company Id or year or month is required'},status=status.HTTP_400_BAD_REQUEST)
+            
+            company = Company.objects.get(pk=company_id)
+            updated_count = AttendanceLock.lock_specific_period(company,year,month,request.user)
+            return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':'Error locking attendance'},status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['record-attendance'],['update'])
+    @action(detail=False, methods=['POST'], url_path='unlock-attendance')
+    def unlock_attendance(self,request):
+        try:
+
+            company_id = request.data.get('company_id')
+            year = int(request.data.get('year'))
+            month = int(request.data.get('month'))
+
+            if not company_id or not year or not month:
+                return Response({'error':'Company Id or year or month is required'},status=status.HTTP_400_BAD_REQUEST)
+            
+            company = Company.objects.get(pk=company_id)
+            updated_count = AttendanceLock.unlock_period(company,year,month)
+            return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':'Error unlocking attendance'},status=status.HTTP_400_BAD_REQUEST)
+    
     
     @require_permission(['manual-attendance'],['create'])
     @action(detail=False, methods=['POST'], url_path='create-manual-attendance')
