@@ -19,7 +19,7 @@ logger = get_task_logger(__name__)
 def sent_email_test():
     email_service = AutomatedEmailService()
     email_status, email_message, log_id = email_service.send_email(
-        to_emails=['sahamimsak@gmail.com'],
+        to_emails=[''],
         subject="HRM CELERY PRODUCTION",
         text_content=f"This is a test email to check whether celery is working on production for HRM",
         purpose='auth'
@@ -141,13 +141,6 @@ def process_company_attendance(company_id: str, date: str = None):
             'processed': len(processed_locations) > 0
         }
         
-        # Send completion email
-        email_status, email_message, log_id = email_service.send_email(
-            to_emails=['sahamimsak@gmail.com'],
-            subject="HRM CELERY - FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE",
-            text_content=f"FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE for HRM, company id = {company_id}. Processed {len(processed_locations)} locations, {len(holiday_locations)} locations had holidays.",
-            purpose='auth'
-        )
         
         print("FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE\n\n")
         return final_result
@@ -382,12 +375,6 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
         
         logger.info(f"Found {late_count} late arrivals for {date}")
         print("FINISHED RUNNING CHECK LATE ARRIVALS\n\n")
-        email_status, email_message, log_id = email_service.send_email(
-                to_emails=['sahamimsak@gmail.com'],
-                subject="HRM CELERY - FINISHED RUNNING CHECK LATE ARRIVALS",
-                text_content=f"FINISHED RUNNING CHECK LATE ARRIVALS for HRM",
-                purpose='auth'
-            )
         
         return {
             'success': True,
@@ -600,12 +587,6 @@ def auto_lock_attendance(company_id: str = None):
             locked_count = AttendanceLock.check_and_lock_attendance()
             logger.info(f"Auto-lock completed for all companies. Locked attendance for {locked_count} companies.")
 
-        email_status, email_message, log_id = email_service.send_email(
-                to_emails=['sahamimsak@gmail.com'],
-                subject="HRM CELERY - FINISHED RUNNING AUTO LOCK ATTENDANCE",
-                text_content=f"FINISHED RUNNING AUTO LOCK ATTENDANCE for HRM",
-                purpose='auth'
-            )
         
         print("FINISHED RUNNING AUTO LOCK ATTENDANCE")
         return {
