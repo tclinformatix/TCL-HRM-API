@@ -1,6 +1,7 @@
 from employee.models import EmployeeBasicInformation
 from django.utils import timezone
 from datetime import timedelta
+from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 
 class ServiceLeaveManagementUtils:
 
@@ -150,23 +151,26 @@ class ServiceLeaveManagementUtils:
             return True
         
     @staticmethod
-    def update_attendance_record_on_approval(status,employee,leave_start_date,leave_end_date):
+    def update_attendance_record_on_approval(status,leave_policy,employee,leave_start_date,leave_end_date):
 
         from attendance.models import AttendanceRecord
         from business_company.models import Holiday
         current_date = leave_start_date
         while current_date <= leave_end_date:
             try:
-                if Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location):
-                    current_date += timedelta(days=1) 
-                    continue
-
                 attendance_record = AttendanceRecord.objects.get(employee=employee, date=current_date)
                 if hasattr(attendance_record, 'is_locked') and attendance_record.is_locked:
                     return {'error': f'Attendance for {current_date} is locked, cannot update.'}
                 
                 if status == 'Approved':
                     attendance_record.status = 'on leave'
+                    if leave_policy.include_holidays:
+                        attendance_record.status = 'on leave'
+                    else:
+                        if Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,current_date):
+                            attendance_record.status = 'holiday'
+                        else:
+                            attendance_record.status = 'on leave'
                     attendance_record.save()
                 elif status in ['Cancelled','Rejected']:
                     attendance_record.status = 'absent'
@@ -179,6 +183,13 @@ class ServiceLeaveManagementUtils:
                 )
                 if status == 'Approved':
                     attendance_record.status = 'on leave'
+                    if leave_policy.include_holidays:
+                        attendance_record.status = 'on leave'
+                    else:
+                        if Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,current_date):
+                            attendance_record.status = 'holiday'
+                        else:
+                            attendance_record.status = 'on leave'
                     attendance_record.save()
                 elif status in ['Cancelled','Rejected']:
                     attendance_record.status = 'absent'

@@ -14,17 +14,6 @@ from utils.services.email.automated_email_service import AutomatedEmailService
 from django.core.cache import cache
 
 logger = get_task_logger(__name__)
-
-# @shared_task
-# def sent_email_test():
-#     email_service = AutomatedEmailService()
-#     email_status, email_message, log_id = email_service.send_email(
-#         to_emails=[''],
-#         subject="HRM CELERY PRODUCTION",
-#         text_content=f"This is a test email to check whether celery is working on production for HRM",
-#         purpose='auth'
-#     )
-
     
 @shared_task
 def process_company_attendance(company_id: str, date: str = None):

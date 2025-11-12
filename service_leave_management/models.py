@@ -303,13 +303,13 @@ class LeaveRequest(models.Model):
     def _update_leave_balance_with_action(self, action='Approved'):
 
         if action == 'Approved':
-            update_or_create_attendance = ServiceLeaveManagementUtils.update_attendance_record_on_approval(action,self.employee,self.leave_start_date,
+            update_or_create_attendance = ServiceLeaveManagementUtils.update_attendance_record_on_approval(action,self.leave_policy,self.employee,self.leave_start_date,
                                                                                                                self.leave_end_date)
             if 'error' in update_or_create_attendance:
                 raise ValidationError(f"{update_or_create_attendance['error']}")
             self._update_leave_balance()
         elif action in ['Cancelled','Rejected']:
-            update_or_create_attendance = ServiceLeaveManagementUtils.update_attendance_record_on_approval(action,self.employee,self.leave_start_date,
+            update_or_create_attendance = ServiceLeaveManagementUtils.update_attendance_record_on_approval(action,self.leave_policy,self.employee,self.leave_start_date,
                                                                                                                self.leave_end_date)
             if 'error' in update_or_create_attendance:
                 raise ValidationError(f"{update_or_create_attendance['error']}")
