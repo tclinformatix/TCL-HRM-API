@@ -91,41 +91,42 @@ def process_company_attendance(company_id: str, date: str = None):
         
         for location in all_locations:
             # Check if this location has a holiday
-            if Holiday.is_date_off(company=company, location=location, check_date=check_date):
-                holiday_locations.append(location.name)
+            # if Holiday.is_date_off(company=company, location=location, check_date=check_date):
+            #     holiday_locations.append(location.name)
+            #     location_results.append({
+            #         'location_id': location.id,
+            #         'location_name': location.name,
+            #         'status': 'holiday',
+            #         'message': f'{date} is a holiday for location {location.name}',
+            #         'processed': False
+            #     })
+            #     logger.info(f"{date} is a holiday for location {location.name}")
+            # else:
+
+            # Process attendance for this location
+            try:
+                result = biotime_service.process_employee_attendance(all_records, date, company_id,attendance_settings.strict_attendance,location)
+                
                 location_results.append({
                     'location_id': location.id,
                     'location_name': location.name,
-                    'status': 'holiday',
-                    'message': f'{date} is a holiday for location {location.name}',
+                    'status': 'processed',
+                    'message': f'Attendance processed successfully for location {location.name}',
+                    'processed': True,
+                    'attendance_result': result
+                })
+                processed_locations.append(location.name)
+                logger.info(f"Completed attendance processing for location {location.name}")
+                
+            except Exception as e:
+                location_results.append({
+                    'location_id': location.id,
+                    'location_name': location.name,
+                    'status': 'error',
+                    'message': f'Error processing attendance for location {location.name}: {str(e)}',
                     'processed': False
                 })
-                logger.info(f"{date} is a holiday for location {location.name}")
-            else:
-                # Process attendance for this location
-                try:
-                    result = biotime_service.process_employee_attendance(all_records, date, company_id,attendance_settings.strict_attendance,location)
-                    
-                    location_results.append({
-                        'location_id': location.id,
-                        'location_name': location.name,
-                        'status': 'processed',
-                        'message': f'Attendance processed successfully for location {location.name}',
-                        'processed': True,
-                        'attendance_result': result
-                    })
-                    processed_locations.append(location.name)
-                    logger.info(f"Completed attendance processing for location {location.name}")
-                    
-                except Exception as e:
-                    location_results.append({
-                        'location_id': location.id,
-                        'location_name': location.name,
-                        'status': 'error',
-                        'message': f'Error processing attendance for location {location.name}: {str(e)}',
-                        'processed': False
-                    })
-                    logger.error(f"Error processing attendance for location {location.name}: {str(e)}")
+                logger.error(f"Error processing attendance for location {location.name}: {str(e)}")
         
         # Prepare final result
         final_result = {

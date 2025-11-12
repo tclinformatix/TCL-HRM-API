@@ -318,12 +318,10 @@ class BiotimeService:
         else:
             all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
         
-        #exclide employees with specific holidays
-        all_company_employees = EmployeeSpecificHolidayUtil.remove_employee_with_specific_holiday(all_company_employees,attendance_date)
-        
         processed_employee_ids = set()
         # Process each employee's punches
         with transaction.atomic():
+            #this loop checks for employee who punched in biotime
             for emp_code, punches in employee_punches.items():
                 employee = None
                 lock_acquired = False
@@ -340,9 +338,6 @@ class BiotimeService:
                             'error': 'Employee not found in database'
                         })
                         error_count += 1
-                        continue
-
-                    if EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,attendance_date):
                         continue
 
                     if location and employee.employee_working_location != location:
@@ -625,7 +620,7 @@ class BiotimeService:
                         status = self.determine_attendance_status_with_shift(
                             employee, attendance_date, check_in_time, shift_start_datetime, 
                             grace_time, is_holiday, work_schedule.workshift if work_schedule else None
-                        ) if check_in_time else ('holiday' if is_holiday else 'absent')
+                        ) if check_in_time else 'absent'
 
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=attendance_date, leave_end_date__gte=attendance_date, status='Approved').exists()
                         if on_leave:
@@ -676,7 +671,6 @@ class BiotimeService:
                             else:
                                 checkout_status = check_out_time.strftime('%I:%M:%S %p')
                             notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\n\nShift Starts - {shift_start_datetime.strftime('%Y-%m-%d %I:%M %p %Z')}, Shift Ends - {shift_end_datetime.strftime('%Y-%m-%d %I:%M %p %Z')}.\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
-                            print(notes)
 
                     #no punch record according to shift time. So just populating notes with all records found from biotime
                     if len(punches_datetime) == 0 and (is_night_shift or is_24_hour_shift):
@@ -789,10 +783,12 @@ class BiotimeService:
                         status = 'on leave'
                         notes = 'Employee on approved leave'
                     else:
-                        if Holiday.is_date_off(employee.employee_company,attendance_date,employee.employee_working_location):
-                            continue
                         status = 'absent'
                         notes = 'Auto-marked absent - No punch records found'
+                        if EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,attendance_date):
+                            status = 'holiday'
+                            notes = ''
+
 
                     if not attendance_exists:
                         # Create absent record
@@ -836,6 +832,39 @@ class BiotimeService:
                             'error': f'Cannot mark absent/on leave as Attendance Date: {attendance_date} is locked. Cannot change now'
                         })
                         error_count += 1
+            else:
+                attendance_record,created = AttendanceRecord.objects.get_or_create(
+                    employee=employee,
+                    date=attendance_date
+                )
+                if created:
+                    attendance_record.check_in_method = ''
+                    attendance_record.check_out_method = ''
+                    attendance_record.check_in_location = 'N/A'
+                    attendance_record.check_out_location = 'N/A'
+                    attendance_record.workhours = 0
+                    attendance_record.overtime_hours = 0
+                    attendance_record.late_minutes = 0
+                    attendance_record.is_locked = False
+                    attendance_record.notes = ''
+                    attendance_record.save()
+                elif attendance_record.is_locked:
+                    errors.append({
+                        'employee_id': employee.employee_id,
+                        'error': f'Cannot mark Attendance Date as holiday: {attendance_date} is locked. Cannot change now'
+                    })
+                    error_count += 1
+                else: #updating
+                    attendance_record.check_in_method = ''
+                    attendance_record.check_out_method = ''
+                    attendance_record.check_in_location = 'N/A'
+                    attendance_record.check_out_location = 'N/A'
+                    attendance_record.workhours = 0
+                    attendance_record.overtime_hours = 0
+                    attendance_record.late_minutes = 0
+                    attendance_record.is_locked = False
+                    attendance_record.notes = ''
+                    attendance_record.save()
                         
                     
         return {
@@ -848,9 +877,7 @@ class BiotimeService:
     def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday, workshift=None):
         """Determine attendance status based on work shift and check-in time."""
         try:
-            if is_holiday:
-                return 'holiday'
-            
+
             if not check_in_time:
                 return 'absent'
             check_in_normalized = check_in_time.replace(second=0, microsecond=0)
