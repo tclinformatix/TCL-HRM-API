@@ -42,6 +42,7 @@ from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBala
 from django.utils import timezone
 User=get_user_model()
 from manage_permissions.manage_permission_decorators import require_permission
+from employee.utils.employee_utils import EmployeeUtils
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -125,6 +126,17 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             return Response(serializer.data)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    
+    @require_permission(['add-employee'],['create'])
+    @action(detail=False, methods=['post'])
+    def create_employee_user_account(self,request):
+        try:
+            employee_utils = EmployeeUtils(request)
+            created,status_ = employee_utils.create_user_account()
+            return Response(created,status_)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
