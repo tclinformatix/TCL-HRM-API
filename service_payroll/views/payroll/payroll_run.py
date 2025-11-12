@@ -463,12 +463,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             employees_with_loans_remaining = EmployeeLoan.objects.filter(remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation')
             employee_with_loans = {}
-            for _ in employees_with_loans_remaining:
-                employee_with_loans[f'{_.employee.employee_id}'] = {
-                    'emloyee_id':_.employee.employee_id,
-                    'employee_name':_.employee.employee_full_name(),
-                    'employee_company':_.employee.employee_company.name,
-                    'employee_designation':_.employee.employee_designation.title
+            for i,v in enumerate(employees_with_loans_remaining):
+                employee_with_loans[i] = {
+                    'emloyee_id':v.employee.employee_id,
+                    'employee_full_name':v.employee.employee_full_name(),
+                    'employee_company_name':v.employee.employee_company.name,
+                    'employee_designation_name':v.employee.employee_designation.title,
+                    'employee_department_name':v.employee.employee_department.name,
+                    'employee_working_location_name':v.employee.employee_working_location.name
                 }
             return Response(employee_with_loans,status=status.HTTP_200_OK)
         
