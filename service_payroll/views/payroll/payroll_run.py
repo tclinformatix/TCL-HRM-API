@@ -623,7 +623,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     fiscal_end_year = payroll_settings.fiscal_end
                     if override_rebate_requirement and employee.employee_id in selected_employee_ids_for_rebate:
                         override_rebate = True
-                    if skip_loan_for_employee and employee.employee_id in skip_loans_for_employees:
+                    if skip_loan_for_employee and str(employee.employee_id) in skip_loans_for_employees:
                         skip_loan = True
                     try:
                         payroll_record= PayrollUtils._calculate_employee_payroll(
