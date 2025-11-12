@@ -30,7 +30,6 @@ def sent_email_test():
 def process_company_attendance(company_id: str, date: str = None):
 
     try:
-        email_service = AutomatedEmailService()
         print(f"RUNNING TASK PROCESS COMPANY ATTENDANCE - COMPANY ID:{company_id}\n\n")
         logger.info(f"Starting attendance processing for company {company_id}")
         
@@ -291,7 +290,6 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
     """
     try:
         print(f"RUNNING TASK CHECK LATE ARRIVALS - COMPANY ID:{company_id}\n\n")
-        email_service = AutomatedEmailService()
         logger.info(f"Checking late arrivals for company {company_id}, workshift {workshift_id}")
         
         if not date:
@@ -576,7 +574,6 @@ def auto_lock_attendance(company_id: str = None):
     """
     try:
         print("running task - AUTO LOCK ATTENDANCE")
-        email_service = AutomatedEmailService()
 
         if company_id:
             # Lock for specific company
