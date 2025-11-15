@@ -8,7 +8,7 @@ class EmployeeUtils:
     def __init__(self,request):
         self.request = request
     
-    def create_user_account(self,employee_id,company_id):
+    def create_user_account(self):
         try:
             employee_id = self.request.data.get('employee_id')
             company_id = self.request.data.get('company_id')
