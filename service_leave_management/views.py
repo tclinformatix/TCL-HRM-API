@@ -1639,7 +1639,6 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     policy.leave_type,
                     policy.leave_days_per_year,
                     'Yes' if policy.is_paid else 'No',
-                    'Yes' if policy.requires_approval else 'No',
                     'Yes' if policy.include_holidays else 'No'
                 ])
             
