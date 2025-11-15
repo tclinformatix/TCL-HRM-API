@@ -24,13 +24,7 @@ class EmployeeUtils:
 
             user = User.objects.filter(employee_profile_id=employee.employee_id).first()
             if user:
-                user.username = username
-                user.is_verified = True
-                user.is_active = True
-                user.is_blocked = False
-                user.set_password(password)
-                user.save()
-                message = f"Updated user for employee: {username}"
+                message = f"Already Exists"
             else:
                 user = User(username=username,employee_profile=employee,is_verified=True,is_active=True,is_blocked=False)
                 user.set_password(password)
