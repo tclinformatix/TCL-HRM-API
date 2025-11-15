@@ -2,7 +2,7 @@ from django.db import models
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from business_company.models import Company, CompanyDepartment, Holiday,CompanyLocation
-from employee.models import EmployeeBasicInformation
+from employee.models import EmployeeBasicInformation,EmployeeReportingHierarchy
 from django.db.models import Q
 from datetime import timedelta
 import os
@@ -12,6 +12,8 @@ from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 class CompanyLeavePolicy(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     is_department_lead_first_signatory = models.BooleanField(default=True, null=False, blank=False)
+    is_line_manager_first_signatory = models.BooleanField(default=False, null=False, blank=False)
+    include_department_lead_and_line_manager = models.BooleanField(default=True, null=False, blank=False,help_text="If False and dept head/line manager are in signatory layer, skip them in initial approval")
     leave_type = models.CharField(max_length=255, null=False, blank=False)
     leave_days_per_year = models.IntegerField(default=0)
     max_carry_forward_days = models.IntegerField(default=0, help_text="Maximum number of days that can be carried forward to the next year")
@@ -315,6 +317,26 @@ class LeaveRequest(models.Model):
                 raise ValidationError(f"{update_or_create_attendance['error']}")
             self._restore_leave_balance()
 
+    def get_line_managers(self):
+        if not self.employee:
+            return None
+        
+        line_manager_relations = EmployeeReportingHierarchy.objects.filter(
+            employee=self.employee,
+            is_active=True,
+            manager__isnull=False
+        ).select_related('manager').order_by('hierarchy_level')
+        
+        if not line_manager_relations.exists():
+            return None
+        
+        line_managers = [relation.manager for relation in line_manager_relations]
+        
+        # Filter out self
+        line_managers = [manager for manager in line_managers if manager != self.employee]
+        
+        return line_managers if line_managers else None
+    
     def get_department_head(self):
 
         if not self.employee.employee_department:
@@ -347,32 +369,60 @@ class LeaveRequest(models.Model):
         return department_heads
 
     def _create_approval_records(self):
+    
+        created_line_manager_ids = set()
+        created_dept_head_ids = set()
         
-        created_dept_head_ids = set()  
+        # Check if line managers/dept heads are in signatory layers
+        employee_location = self.employee.employee_working_location
+        layers = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy=self.leave_policy,
+            signatory_location=employee_location
+        ).prefetch_related('signatories')
+        
+        if not layers.exists():
+            layers = CompanyLeaveSignatoryLayer.objects.filter(
+                company_leave_policy=self.leave_policy,
+                signatory_location__isnull=True
+            ).prefetch_related('signatories')
+        
+        signatory_employee_ids = set()
+        for layer in layers:
+            signatory_employee_ids.update(layer.signatories.values_list('pk', flat=True))
+        
+        # 1. Create line manager approvals if enabled
+        if self.leave_policy.is_line_manager_first_signatory:
+            line_managers = self.get_line_managers()
+            if line_managers and not self.created_by_hr:
+                for line_manager in line_managers:
+                    # Skip if include flag is False and manager is in signatory layer
+                    if not self.leave_policy.include_department_lead_and_line_manager and line_manager.pk in signatory_employee_ids:
+                        continue
+                        
+                    LeaveRequestApproval.objects.create(
+                        leave_request=self,
+                        line_manager=line_manager,
+                        status='Pending'
+                    )
+                    created_line_manager_ids.add(line_manager.pk)
+        
+        # 2. Create department head approvals if enabled
         if self.leave_policy.is_department_lead_first_signatory:
             department_heads = self.get_department_head()
             if department_heads and self.employee not in department_heads and not self.created_by_hr:
                 for department_head in department_heads:
+                    # Skip if include flag is False and dept head is in signatory layer
+                    if not self.leave_policy.include_department_lead_and_line_manager and department_head.pk in signatory_employee_ids:
+                        continue
+                        
                     LeaveRequestApproval.objects.create(
                         leave_request=self,
                         department_lead=department_head,
                         status='Pending'
                     )
                     created_dept_head_ids.add(department_head.pk)
-
-        employee_location = self.employee.employee_working_location
-
-        layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.leave_policy,
-            signatory_location=employee_location
-        ).order_by('signatory_layer')
-
-        if not layers.exists():
-            layers = CompanyLeaveSignatoryLayer.objects.filter(
-                company_leave_policy=self.leave_policy,
-                signatory_location__isnull=True
-            ).order_by('signatory_layer')
-
+        
+        # 3. Create signatory layer approvals
         requester_is_signatory = False
         layer_number = None
         for layer in layers:
@@ -380,12 +430,11 @@ class LeaveRequest(models.Model):
                 requester_is_signatory = True
                 layer_number = layer.signatory_layer
                 break
-
+        
         if requester_is_signatory:
             for layer in layers:
                 if layer.signatory_layer > layer_number:
                     for signatory in layer.signatories.all():
-                        
                         LeaveRequestApproval.objects.create(
                             leave_request=self,
                             signatory_layer=layer,
@@ -395,13 +444,14 @@ class LeaveRequest(models.Model):
         else:
             for layer in layers:
                 for signatory in layer.signatories.all():
-                    
                     LeaveRequestApproval.objects.create(
                         leave_request=self,
                         signatory_layer=layer,
                         signatory_employee=signatory,
                         status='Pending'
                     )
+        
+        # Auto-approve if no approvals were created
         if not LeaveRequestApproval.objects.filter(leave_request=self).exists():
             self.status = 'Approved'
             self.save(update_fields=['status'])
@@ -457,10 +507,24 @@ class LeaveRequest(models.Model):
         }
        
     def get_current_approval_layer(self):
-
+    
         if self.status in ['Approved', 'Rejected', 'Cancelled']:
             return None
-
+        
+        # Check line manager approvals first
+        if self.leave_policy.is_line_manager_first_signatory:
+            pending_line_manager_approvals = self.approvals.filter(
+                line_manager__isnull=False,
+                status='Pending'
+            )
+            if pending_line_manager_approvals.exists():
+                return {
+                    'layer': -200,
+                    'type': 'Line Manager',
+                    'approvers': [approval.line_manager for approval in pending_line_manager_approvals]
+                }
+        
+        # Check department head approvals
         if self.leave_policy.is_department_lead_first_signatory:
             pending_dept_approvals = self.approvals.filter(
                 department_lead__isnull=False,
@@ -468,26 +532,25 @@ class LeaveRequest(models.Model):
             )
             if pending_dept_approvals.exists():
                 return {
-                    'layer':-100,
+                    'layer': -100,
                     'type': 'Department Head',
-                    'approvers': [
-                        approval.department_lead for approval in pending_dept_approvals
-                    ]
+                    'approvers': [approval.department_lead for approval in pending_dept_approvals]
                 }
-
+        
+        # Check signatory layers
         employee_location = self.employee.employee_working_location
-
+        
         layers = CompanyLeaveSignatoryLayer.objects.filter(
             company_leave_policy=self.leave_policy,
             signatory_location=employee_location
         ).order_by('signatory_layer')
-
+        
         if not layers.exists():
             layers = CompanyLeaveSignatoryLayer.objects.filter(
                 company_leave_policy=self.leave_policy,
                 signatory_location__isnull=True
             ).order_by('signatory_layer')
-
+        
         for layer in layers:
             pending_approvals = self.approvals.filter(
                 signatory_layer=layer,
@@ -497,10 +560,9 @@ class LeaveRequest(models.Model):
                 return {
                     'type': f"Signatory Layer {layer.signatory_layer}",
                     'layer': layer.signatory_layer,
-                    'approvers': [
-                        approval.signatory_employee for approval in pending_approvals
-                    ]
+                    'approvers': [approval.signatory_employee for approval in pending_approvals]
                 }
+        
         return None
 
     class Meta:
@@ -538,6 +600,7 @@ class LeaveRequestApproval(models.Model):
     signatory_layer = models.ForeignKey(CompanyLeaveSignatoryLayer, on_delete=models.CASCADE, null=True, blank=True, related_name='approvals')
     signatory_employee = models.ForeignKey('employee.EmployeeBasicInformation', on_delete=models.SET_NULL, null=True, blank=True, related_name='leave_approvals')
     department_lead = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True)
+    line_manager = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='line_manager_approvals')
     status = models.CharField(max_length=50, default='Pending', choices=APPROVAL_STATUS_CHOICES)
     comments = models.TextField(null=True, blank=True)
     
@@ -547,7 +610,9 @@ class LeaveRequestApproval(models.Model):
     action_taker = models.BooleanField(default=False)
     
     def __str__(self):
-        if self.department_lead:
+        if self.line_manager:
+            return f"{self.leave_request.employee.employee_id} - {self.leave_request.leave_policy.leave_type} - Line Manager - {self.status}"
+        elif self.department_lead:
             return f"{self.leave_request.employee.employee_id} - {self.leave_request.leave_policy.leave_type} - Department Head - {self.status}"
         elif self.signatory_layer:
             return f"{self.leave_request.employee.employee_id} - {self.leave_request.leave_policy.leave_type} - Layer {self.signatory_layer.signatory_layer} - {self.status}"
@@ -562,18 +627,46 @@ class LeaveRequestApproval(models.Model):
             old_approval = LeaveRequestApproval.objects.get(pk=self.pk)
             old_status = old_approval.status
         
-        # Check if this user can actually approve at this time
         if not is_new and old_status == 'Pending' and self.status in ['Approved', 'Rejected']:
             if not self._can_user_act_now():
-                # Prevent the save if it's not their turn (except for highest layer)
                 return
             self.action_taker = True
-            
+        
         super().save(*args, **kwargs)
-
+        
+        # Handle line manager approvals
+        if self.line_manager:
+            if (is_new or old_status != 'Approved') and self.status == 'Approved':
+                other_line_manager_approvals = LeaveRequestApproval.objects.filter(
+                    leave_request=self.leave_request,
+                    line_manager__isnull=False,
+                    status='Pending'
+                ).exclude(id=self.id)
+                
+                other_line_manager_approvals.update(
+                    status='Approved',
+                    action_taker=False,
+                    comments='Auto-approved due to line manager approval by another line manager'
+                )
+                
+            elif (is_new or old_status != 'Rejected') and self.status == 'Rejected':
+                other_line_manager_approvals = LeaveRequestApproval.objects.filter(
+                    leave_request=self.leave_request,
+                    line_manager__isnull=False
+                ).exclude(id=self.id)
+                
+                other_line_manager_approvals.update(
+                    status='Rejected',
+                    action_taker=False,
+                    comments='Auto-rejected due to line manager rejection by another line manager'
+                )
+                
+                self.leave_request.status = 'Rejected'
+                self.leave_request.save(update_fields=['status'])
+        
+        # Handle department head approvals (existing logic)
         if self.department_lead:
             if (is_new or old_status != 'Approved') and self.status == 'Approved':
-                # Auto-approve all other pending department head approvals for same request
                 other_dept_approvals = LeaveRequestApproval.objects.filter(
                     leave_request=self.leave_request,
                     department_lead__isnull=False,
@@ -587,7 +680,6 @@ class LeaveRequestApproval(models.Model):
                 )
                 
             elif (is_new or old_status != 'Rejected') and self.status == 'Rejected':
-                # Auto-reject all other department head approvals for same request
                 other_dept_approvals = LeaveRequestApproval.objects.filter(
                     leave_request=self.leave_request,
                     department_lead__isnull=False
@@ -599,19 +691,19 @@ class LeaveRequestApproval(models.Model):
                     comments='Auto-rejected due to department head rejection by another department head'
                 )
                 
-                # Reject the entire leave request
                 self.leave_request.status = 'Rejected'
                 self.leave_request.save(update_fields=['status'])
-
+        
+        # Handle signatory layer approvals (existing logic)
         if self.signatory_layer:
             current_layer_num = self.signatory_layer.signatory_layer
             employee_location = self.leave_request.employee.employee_working_location
-
+            
             all_layers = CompanyLeaveSignatoryLayer.objects.filter(
                 company_leave_policy=self.leave_request.leave_policy,
                 signatory_location=employee_location
             ).order_by('signatory_layer')
-
+            
             if not all_layers.exists():
                 all_layers = CompanyLeaveSignatoryLayer.objects.filter(
                     company_leave_policy=self.leave_request.leave_policy,
@@ -626,7 +718,7 @@ class LeaveRequestApproval(models.Model):
                     self._highest_layer_approve_override()
                 else:
                     self._handle_layer_approval()
-
+            
             if (is_new or old_status != 'Rejected') and self.status == 'Rejected':
                 if is_highest_layer:
                     self._highest_layer_reject_override()
@@ -719,6 +811,16 @@ class LeaveRequestApproval(models.Model):
                 if not (self.signatory_layer and self.signatory_layer.signatory_layer == highest_layer_num):
                     return False
         
+        # Line manager approval check
+        if self.line_manager:
+            existing_line_manager_decision = LeaveRequestApproval.objects.filter(
+                leave_request=self.leave_request,
+                line_manager__isnull=False,
+                status__in=['Approved', 'Rejected']
+            ).exclude(id=self.id if self.id else 0).exists()
+            return not existing_line_manager_decision
+        
+        # Department head approval check
         if self.department_lead:
             existing_dept_decision = LeaveRequestApproval.objects.filter(
                 leave_request=self.leave_request,
@@ -731,7 +833,7 @@ class LeaveRequestApproval(models.Model):
             return False
         
         employee_location = self.leave_request.employee.employee_working_location
-    
+        
         all_layers = CompanyLeaveSignatoryLayer.objects.filter(
             company_leave_policy=self.leave_request.leave_policy,
             signatory_location=employee_location
@@ -744,10 +846,27 @@ class LeaveRequestApproval(models.Model):
             ).order_by('signatory_layer')
         
         highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
-    
+        
         if self.signatory_layer.signatory_layer == highest_layer_num:
             return True
         
+        # Check line manager approval if enabled
+        if self.leave_request.leave_policy.is_line_manager_first_signatory:
+            line_manager_approvals = LeaveRequestApproval.objects.filter(
+                leave_request=self.leave_request,
+                line_manager__isnull=False
+            )
+            
+            if line_manager_approvals.exists():
+                line_manager_approved = line_manager_approvals.filter(status='Approved').exists()
+                line_manager_rejected = line_manager_approvals.filter(status='Rejected').exists()
+                
+                if line_manager_rejected:
+                    return False
+                elif not line_manager_approved:
+                    return False
+        
+        # Check department head approval if enabled
         if self.leave_request.leave_policy.is_department_lead_first_signatory:
             dept_head_approvals = LeaveRequestApproval.objects.filter(
                 leave_request=self.leave_request,

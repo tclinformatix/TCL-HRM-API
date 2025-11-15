@@ -722,13 +722,11 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         if not employee:
             return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
         
-        # Check if user is in any signatory layers
-        user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=employee)
-        
         # Get approvals where user is either signatory or department head
         queryset = self.get_queryset(request).filter(
             Q(signatory_employee=employee) |
-            Q(department_lead=employee)
+            Q(department_lead=employee) |
+            Q(line_manager=employee)
         )
         
         # If user is highest layer or superuser, show all approvals
@@ -779,7 +777,8 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get approvals where user is either signatory or department head
             approval = self.get_queryset(request).filter(pk=pk).filter(
                 Q(signatory_employee=employee) |
-                Q(department_lead=employee)
+                Q(department_lead=employee) |
+                Q(line_manager=employee)
             ).first()
             if not approval:
                 self.log_action(
@@ -817,7 +816,17 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             except EmployeeBasicInformation.DoesNotExist:
                 return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
             
-            if approval.department_lead:
+            if approval.line_manager:
+                if approval.line_manager != current_employee:
+                    return Response(
+                        {"error": "You are not authorized to approve this request"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                
+                approver_type = "Line Manager"
+                approver_name = approval.line_manager.employee_id
+                current_layer_info = "Line Manager"
+            elif approval.department_lead:
                 if approval.department_lead != current_employee:
                     return Response(
                         {"error": "You are not authorized to approve this request"},
@@ -899,28 +908,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     response_message = "Leave request fully approved successfully"
                     
                 else:
-                    # PARTIAL APPROVAL - More approvals needed
-                    
-                    # 1. Send progress notification to employee
-                    try:
-                        link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
-                        
-                        title = "Leave Request Approved - More Approvals Pending"
-                        description = f"Your leave request from {leave_dates} has been approved by {approver_name} ({approver_type}). Your request is progressing through the approval workflow and additional approvals are still required."
-                        
-                        notification = notification_service.create_notification(
-                            title=title,
-                            description=description,
-                            link=link,
-                            company=employee.employee_company
-                        )
-                        
-                        notification_service.send_to_user(notification, employee.employee_id)
-                        print(f"Progress notification sent to employee {employee.employee_id} for {approver_type}")
-                        
-                    except Exception as e:
-                        print(f"Error sending progress notification: {str(e)}")
-                    
                     # 2. Notify next approval layers
                     try:
                         pending_dept_approvals = pending_approvals.filter(department_lead__isnull=False)
@@ -1074,7 +1061,15 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
             
             # Check if user is authorized to reject this request
-            if approval.department_lead:
+            if approval.line_manager:
+                if approval.line_manager != current_employee:
+                    return Response(
+                        {"error": "You are not authorized to reject this request"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                rejector_type = "Line Manager"
+                rejector_name = approval.line_manager.employee_id
+            elif approval.department_lead:
                 if approval.department_lead != current_employee:
                     return Response(
                         {"error": "You are not authorized to reject this request"},
@@ -1187,7 +1182,10 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             is_authorized = False
             canceller_info = ""
             
-            if approval.department_lead and approval.department_lead == current_employee:
+            if approval.line_manager and approval.line_manager == current_employee:
+                is_authorized = True
+                canceller_info = f"Line Manager ({current_employee.employee_id})"
+            elif approval.department_lead and approval.department_lead == current_employee:
                 is_authorized = True
                 canceller_info = f"Department Head ({current_employee.employee_id})"
             elif approval.signatory_layer and approval.signatory_employee == current_employee:
@@ -1297,14 +1295,20 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 
             # Find pending approvals where this employee is either signatory or department head
             pending_approvals = LeaveRequestApproval.objects.filter(
-                Q(signatory_employee=employee) | Q(department_lead=employee),
+                Q(signatory_employee=employee) | Q(department_lead=employee) | Q(line_manager=employee),
                 status='Pending'
             )
                
             # Filter based on user role and turn
             valid_approvals = []
             for approval in pending_approvals:
-                if approval.department_lead:
+                if approval.line_manager:
+                    if approval.leave_request.leave_policy.is_line_manager_first_signatory:
+                        approval_data = LeaveRequestApprovalSerializer(approval, context={'request': request}).data
+                        approval_data['can_override'] = False
+                        approval_data['approver_type'] = 'Line Manager'
+                        valid_approvals.append(approval_data)
+                elif approval.department_lead:
                     # Department head approvals - can always act if policy requires it
                     if approval.leave_request.leave_policy.is_department_lead_first_signatory:
                         approval_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
