@@ -12,7 +12,6 @@ class EmployeeUtils:
         try:
             employee_id = self.request.data.get('employee_id')
             company_id = self.request.data.get('company_id')
-            reset_password = self.request.data.get('reset_password',False)
 
             if not employee_id or not company_id:
                 return {'error':'Company Id or Employee Id must be provided'},status.HTTP_400_BAD_REQUEST
@@ -25,16 +24,7 @@ class EmployeeUtils:
 
             user = User.objects.filter(employee_profile_id=employee.employee_id).first()
             if user:
-                if reset_password:
-                    user.username = username
-                    user.is_verified = True
-                    user.is_active = True
-                    user.is_blocked = False
-                    user.set_password(password)
-                    user.save()
-                    message = f"Updated user for employee: {username}"
-                else:
-                    message = f"Already Exists"
+                message = f"Already Exists"
             else:
                 user = User(username=username,employee_profile=employee,is_verified=True,is_active=True,is_blocked=False)
                 user.set_password(password)
