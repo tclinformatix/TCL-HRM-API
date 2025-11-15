@@ -13,7 +13,8 @@ class CompanyLeavePolicy(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     is_department_lead_first_signatory = models.BooleanField(default=True, null=False, blank=False)
     is_line_manager_first_signatory = models.BooleanField(default=False, null=False, blank=False)
-    include_department_lead_and_line_manager = models.BooleanField(default=True, null=False, blank=False,help_text="If False and dept head/line manager are in signatory layer, skip them in initial approval")
+    skip_line_manager_if_in_signatory = models.BooleanField(default=True, null=False, blank=False)
+    skip_department_lead_if_in_signatory = models.BooleanField(default=True, null=False, blank=False)
     leave_type = models.CharField(max_length=255, null=False, blank=False)
     leave_days_per_year = models.IntegerField(default=0)
     max_carry_forward_days = models.IntegerField(default=0, help_text="Maximum number of days that can be carried forward to the next year")
@@ -395,8 +396,8 @@ class LeaveRequest(models.Model):
             line_managers = self.get_line_managers()
             if line_managers and not self.created_by_hr:
                 for line_manager in line_managers:
-                    # Skip if include flag is False and manager is in signatory layer
-                    if not self.leave_policy.include_department_lead_and_line_manager and line_manager.pk in signatory_employee_ids:
+                    # Skip if include flag is True and manager is in signatory layer
+                    if self.leave_policy.skip_line_manager_if_in_signatory and line_manager.pk in signatory_employee_ids:
                         continue
                         
                     LeaveRequestApproval.objects.create(
@@ -411,8 +412,8 @@ class LeaveRequest(models.Model):
             department_heads = self.get_department_head()
             if department_heads and self.employee not in department_heads and not self.created_by_hr:
                 for department_head in department_heads:
-                    # Skip if include flag is False and dept head is in signatory layer
-                    if not self.leave_policy.include_department_lead_and_line_manager and department_head.pk in signatory_employee_ids:
+                    # Skip if include flag is True and dept head is in signatory layer
+                    if self.leave_policy.skip_department_lead_if_in_signatory and department_head.pk in signatory_employee_ids:
                         continue
                         
                     LeaveRequestApproval.objects.create(
