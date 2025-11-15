@@ -494,6 +494,23 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     
+    @require_permission(['record-attendance'],['view'])
+    @action(detail=False, methods=['POST'], url_path='check-lock-attendance')
+    def check_attendance_lock_status(self,request):
+        try:
+            company_id = request.data.get('company_id')
+            year = int(request.data.get('year'))
+            month = int(request.data.get('month'))
+
+            if not company_id or not year or not month:
+                return Response({'error':'Company Id or year or month is required'},status=status.HTTP_400_BAD_REQUEST)
+
+            company = Company.objects.get(pk=company_id)
+            is_locked = AttendanceLock.is_period_locked(company,year,month)
+            return Response({'is_locked':is_locked},status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':'Error checking attendance lock status'},status=status.HTTP_400_BAD_REQUEST)
+    
     @require_permission(['record-attendance'],['update'])
     @action(detail=False, methods=['POST'], url_path='lock-attendance')
     def lock_attendance(self,request):
