@@ -494,7 +494,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     
-    @require_permission(['record-attendance'],['view'])
+    @require_permission(['record-attendance'],['administer'])
     @action(detail=False, methods=['GET'], url_path='check-lock-attendance')
     def check_attendance_lock_status(self,request):
         try:
@@ -511,7 +511,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({'error':'Error checking attendance lock status'},status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance'],['update'])
+    @require_permission(['record-attendance'],['administer'])
     @action(detail=False, methods=['POST'], url_path='lock-attendance')
     def lock_attendance(self,request):
         try:
@@ -529,7 +529,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({'error':'Error locking attendance'},status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance'],['update'])
+    @require_permission(['record-attendance'],['administer'])
     @action(detail=False, methods=['POST'], url_path='unlock-attendance')
     def unlock_attendance(self,request):
         try:
