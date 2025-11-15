@@ -50,10 +50,7 @@ class BiotimeService:
         
         try:
             self.logger.info(f"Authenticating to BioTime API")
-            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                response = requests.post(auth_url, json=payload, headers=self.headers, timeout=30)
-            else:
-                response = requests.post(auth_url, json=payload, headers=self.headers, timeout=30,verify=os.environ.get('BIOTIME_CERTIFICATE'))
+            response = requests.post(auth_url, json=payload, headers=self.headers, timeout=30)
             response.raise_for_status()
             data = response.json()
             self.token = data.get("token")
