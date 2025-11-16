@@ -185,7 +185,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         return {
             'latest_approved_leave':LeaveRequestSerializer(latest_approve).data,
             'all_employee_leaves':LeaveRequestSerializer(employee_leaves,many=True).data,
-            'employee_leave_balance':EmployeeLeaveBalanceSerializer(employee_leave_balances).data
+            'employee_leave_balance':EmployeeLeaveBalanceSerializer(employee_leave_balances,many=True).data
         }
 
     def get_employee_name(self, obj):
