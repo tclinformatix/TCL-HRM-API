@@ -181,7 +181,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
         employee_leaves = LeaveRequest.objects.filter(employee=obj.employee,status='Approved').exclude(pk=obj.pk).order_by('-pk')
         latest_approve = LeaveRequest.objects.filter(employee=obj.employee,status='Approved').exclude(pk=obj.pk).order_by('-updated_at').first()
-        employee_leave_balances = EmployeeLeaveBalance.objects.filter(employee=obj.employee,year=timezone.now().year)
+        employee_leave_balances = EmployeeLeaveBalance.objects.filter(employee=obj.employee,year=timezone.now().year,leave_policy=obj.leave_policy)
         return {
             'latest_approved_leave':LeaveRequestSerializer(latest_approve).data,
             'all_employee_leaves':LeaveRequestSerializer(employee_leaves,many=True).data,
