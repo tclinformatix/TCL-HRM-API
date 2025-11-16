@@ -179,8 +179,8 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
     def get_leave_history(self,obj):
 
-        employee_leaves = LeaveRequest.objects.filter(employee=self.employee,status='Approved').exclude(pk=self.pk).order_by('-pk')
-        latest_approve = LeaveRequest.objects.filter(employee=self.employee,status='Approved').exclude(pk=self.pk).order_by('-updated_at').first()
+        employee_leaves = LeaveRequest.objects.filter(employee=obj.employee,status='Approved').exclude(pk=obj.pk).order_by('-pk')
+        latest_approve = LeaveRequest.objects.filter(employee=obj.employee,status='Approved').exclude(pk=obj.pk).order_by('-updated_at').first()
         return {
             'latest_approved_leave':LeaveRequestSerializer(latest_approve).data,
             'all_employee_leaves':LeaveRequestSerializer(employee_leaves,many=True).data
