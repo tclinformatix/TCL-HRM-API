@@ -296,9 +296,8 @@ class LeaveRequest(models.Model):
             if balance.total_used_days >= self.leave_days:
                 balance.total_used_days -= self.leave_days
                 balance.save()
-                print(f"Restored {self.leave_days} days to {self.employee.employee_id}'s {self.leave_policy.leave_type} balance")
             else:
-                print(f"Warning: Cannot restore {self.leave_days} days - would result in negative used days for {self.employee.employee_id}")
+                pass
         except EmployeeLeaveBalance.DoesNotExist:
             print(f"Warning: No leave balance record found for {self.employee.employee_id} - {self.leave_policy.leave_type}")
 
