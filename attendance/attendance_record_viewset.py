@@ -499,8 +499,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     def check_attendance_lock_status(self,request):
         try:
             company_id = request.query_params.get('company_id')
-            start_date = request.data.get('start_date')
-            end_date = request.data.get('end_date')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
 
             if not company_id or not start_date or not end_date:
                 return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
