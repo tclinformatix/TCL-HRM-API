@@ -9,6 +9,8 @@ from django.utils import timezone
 from datetime import datetime
 from collections import defaultdict
 
+from authentication.utils.service_auth import ServiceAuthentication
+
 from .models import (
     Feature, Action, Permission, Role, RolePermission, 
     UserRole, UserPermission, RoleExtentededPermission, UserExtentededPermission
@@ -1784,7 +1786,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
     ViewSet for checking user permissions.
     Provides comprehensive permission checking functionality with hierarchical support.
     """
-    
+    authentication_classes = [ServiceAuthentication]
     permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission')
@@ -1814,7 +1816,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                 user = HRMUser.objects.get(employee_profile_employee_id=user_id)
             except:
                 user = HRMUser.objects.get(username = user_id)
-
+            print(f"User: {user}")
             if user.is_superuser:
 
                 self.log_action('read', changes={
