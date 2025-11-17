@@ -499,14 +499,16 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     def check_attendance_lock_status(self,request):
         try:
             company_id = request.query_params.get('company_id')
-            year = int(request.query_params.get('year'))
-            month = int(request.query_params.get('month'))
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
 
-            if not company_id or not year or not month:
-                return Response({'error':'Company Id or year or month is required'},status=status.HTTP_400_BAD_REQUEST)
+            if not company_id or not start_date or not end_date:
+                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
 
             company = Company.objects.get(pk=company_id)
-            is_locked = AttendanceLock.is_period_locked(company,year,month)
+            start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+            end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+            is_locked = AttendanceLock.is_period_locked(company,start_date, end_date)
             return Response({'is_locked':is_locked},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error':'Error checking attendance lock status'},status=status.HTTP_400_BAD_REQUEST)
@@ -515,16 +517,18 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['POST'], url_path='lock-attendance')
     def lock_attendance(self,request):
         try:
-
             company_id = request.data.get('company_id')
-            year = int(request.data.get('year'))
-            month = int(request.data.get('month'))
+            start_date = request.data.get('start_date')
+            end_date = request.data.get('end_date')
 
-            if not company_id or not year or not month:
-                return Response({'error':'Company Id or year or month is required'},status=status.HTTP_400_BAD_REQUEST)
-            
+            if not company_id or not start_date or not end_date:
+                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
+
             company = Company.objects.get(pk=company_id)
-            updated_count = AttendanceLock.lock_specific_period(company,year,month,request.user)
+            start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+            end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+
+            updated_count = AttendanceLock.lock_specific_period(company, start_date, end_date, request.user)
             return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error':'Error locking attendance'},status=status.HTTP_400_BAD_REQUEST)
@@ -535,14 +539,20 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
 
             company_id = request.data.get('company_id')
-            year = int(request.data.get('year'))
-            month = int(request.data.get('month'))
+            start_date = request.data.get('start_date')
+            end_date = request.data.get('end_date')
 
-            if not company_id or not year or not month:
-                return Response({'error':'Company Id or year or month is required'},status=status.HTTP_400_BAD_REQUEST)
+            if not company_id or not start_date or not end_date:
+                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
             
             company = Company.objects.get(pk=company_id)
-            updated_count = AttendanceLock.unlock_period(company,year,month)
+            start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+            end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+            if start_date > end_date:
+                return Response({'error': 'start_date cannot be greater than end_date'},
+                                status=status.HTTP_400_BAD_REQUEST)
+
+            updated_count = AttendanceLock.unlock_period(company, start_date, end_date)
             return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error':'Error unlocking attendance'},status=status.HTTP_400_BAD_REQUEST)
