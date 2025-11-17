@@ -1473,7 +1473,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
     ViewSet for checking user permissions.
     Provides comprehensive permission checking functionality with hierarchical support.
     """
-    authentication_classes = [ServiceAuthentication]
+    # authentication_classes = [ServiceAuthentication]
     permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission',permission_classes=[AllowAny])
