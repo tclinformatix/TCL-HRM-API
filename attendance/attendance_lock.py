@@ -144,11 +144,10 @@ class AttendanceLock:
         return periods
     
     @staticmethod
-    def is_period_locked(company, year, month):
+    def is_period_locked(company, start_date, end_date):
         """Check if a specific period has any locked records"""
         return AttendanceRecord.objects.filter(
             employee__employee_company=company,
-            date__year=year,
-            date__month=month,
+            date__range=[start_date, end_date],
             is_locked=True
         ).exists()
