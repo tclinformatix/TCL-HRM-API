@@ -2,14 +2,14 @@ from audit.models import CRUDLog
 from rest_framework import viewsets, serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny,IsAuthenticated
 from django.db import transaction
 from django.utils import timezone
 import uuid
 from .serializers import EmployeeWorkScheduleSerializer
 from . models import EmployeeWorkSchedule,EmployeeBasicInformation
-from attendance.models import WorkShift
-from business_company.models import Company
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
     """
@@ -18,7 +18,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
     """
     queryset = EmployeeWorkSchedule.objects.all()
     serializer_class = EmployeeWorkScheduleSerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     def get_client_info(self, request):
         """Get client IP and user agent for logging."""
@@ -56,8 +56,8 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
             # Don't fail if logging fails - just print to console
             print(f"Error creating CRUD log: {str(e)}")
 
+    @require_permission(['employee-list','add-employee'],['create','update'])
     @action(detail=False, methods=['post'], url_path='(?P<employee_code>[^/.]+)/create')
-
     def create_employee_schedule(self, request, employee_code=None):
         """Create a new employee work schedule for a specific employee."""
         try:
@@ -78,20 +78,20 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
             # Check for overlapping schedules
-            effective_from = serializer.validated_data.get('effective_from')
-            effective_to = serializer.validated_data.get('effective_to')
+            # effective_from = serializer.validated_data.get('effective_from')
+            # effective_to = serializer.validated_data.get('effective_to')
             
-            overlapping_schedules = EmployeeWorkSchedule.objects.filter(
-                employee=employee_code,
-                effective_from__lte=effective_to,
-                effective_to__gte=effective_from
-            )
+            # overlapping_schedules = EmployeeWorkSchedule.objects.filter(
+            #     employee=employee_code,
+            #     effective_from__lte=effective_to,
+            #     effective_to__gte=effective_from
+            # )
             
-            if overlapping_schedules.exists():
-                return Response(
-                    {"detail": "This schedule overlaps with an existing schedule for this employee."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+            # if overlapping_schedules.exists():
+            #     return Response(
+            #         {"detail": "This schedule overlaps with an existing schedule for this employee."},
+            #         status=status.HTTP_400_BAD_REQUEST
+            #     )
             
             with transaction.atomic():
                 # Create the schedule
@@ -117,7 +117,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
                 return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    
+    @require_permission(['employee-list'],['update'])
     @action(detail=False, methods=['put'], url_path='(?P<employee_code>[^/.]+)/update')
     def update_employee_schedule(self, request, employee_code=None):
         """Update an existing employee work schedule using employee code."""
@@ -127,10 +127,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
             today = timezone.now().date()
             
             schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee_code,
-                effective_from__lte=today,
-                effective_to__gte=today,
-                is_current=True
+                employee=employee_code
             ).first()
             
             if not schedule:
@@ -179,6 +176,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['delete'], url_path='(?P<employee_code>[^/.]+)/delete')
     def delete_employee_schedule(self, request, employee_code=None):
         """Delete an employee work schedule using employee code."""
@@ -188,10 +186,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
             today = timezone.now().date()
             
             schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee_code,
-                effective_from__lte=today,
-                effective_to__gte=today,
-                is_current=True
+                employee=employee_code
             ).first()
             
             if not schedule:
@@ -228,6 +223,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['analytics','employee-list'],['view'])
     @action(detail=False, methods=['get'], url_path='(?P<employee_code>[^/.]+)/current')
     def get_current_schedule(self, request, employee_code=None):
         """Get the current work schedule for a specific employee."""
@@ -237,10 +233,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
             
             # Find the current schedule using employee code
             schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee_code,  # Use the employee field for the code
-                effective_from__lte=today,
-                effective_to__gte=today,
-                is_current=True
+                employee=employee_code
             ).first()
             
             if not schedule:
@@ -264,6 +257,7 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='all-employees-schedules')
     def get_all_employees_schedules(self, request):
         """Get all work schedules for all employees across all companies."""

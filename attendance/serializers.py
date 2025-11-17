@@ -1,12 +1,12 @@
 from rest_framework import serializers
 from business_company.serializers import *
 from . models import *
-from employee.models import EmployeeWorkSchedule
+from employee.models import EmployeeWorkSchedule,EmployeeBasicInformation
 from decimal import Decimal
-
+import re
 from rest_framework import serializers
 from .models import AttendanceSettings, Company
-import pytz
+import pytz,re
 from service_leave_management.models import LeaveRequest
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
@@ -38,6 +38,7 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
             'strict_attendance',
             'auto_lock_enabled',
             'lock_day_of_month',
+            'week_start_date',
             'created_at', 
             'updated_at'
         ]
@@ -72,6 +73,7 @@ class WorkShiftSerializer(serializers.ModelSerializer):
     """
     Serializer for the WorkShift model with validation.
     """
+    is_24_hour_shift = serializers.SerializerMethodField()
     class Meta:
         model = WorkShift
         fields = [
@@ -87,21 +89,17 @@ class WorkShiftSerializer(serializers.ModelSerializer):
             'grace_period_minutes',
             'is_night_shift',
             'repeat_late_schedule',
+            'is_24_hour_shift',
             'created_at',
             'updated_at'
         ]
+
+    def get_is_24_hour_shift(self, obj):
+        return obj.is_24_hour_shift
         
     def validate(self, data):
         validated_data = super().validate(data)
-
-        start_time = validated_data.get('start_time')
-        end_time = validated_data.get('end_time')
         break_minutes = validated_data.get('break_duration_minutes')
-        night_shift = validated_data.get('is_night_shift')
-        name = validated_data.get('name')
-
-        if start_time and end_time and start_time >= end_time and not night_shift:
-            raise serializers.ValidationError("End time must be after start time")
         if break_minutes is not None and break_minutes < 0:
             raise serializers.ValidationError("Break duration cannot be negative")
 
@@ -116,31 +114,6 @@ class WorkShiftSerializer(serializers.ModelSerializer):
         workshift.company.set(companies)
         workshift.department.set(departments)
         workshift.location.set(locations)
-
-        # # Now do your attendance settings validation here
-        # for company in companies:
-        #     try:
-        #         attendance_settings = company.attendance_settings
-        #     except AttendanceSettings.DoesNotExist:
-        #         raise serializers.ValidationError(f"AttendanceSettings not found for company: {company.name}")
-
-        #     # Time logic
-        #     from datetime import datetime, timedelta
-        #     start_dt = datetime.combine(datetime.today(), workshift.start_time)
-        #     end_dt = datetime.combine(datetime.today(), workshift.end_time)
-
-        #     if workshift.end_time <= workshift.start_time:
-        #         end_dt += timedelta(days=1)
-
-        #     duration = (end_dt - start_dt).total_seconds() / 3600
-        #     duration -= workshift.break_duration_minutes / 60
-
-        #     if round(duration, 2) != round(float(attendance_settings.standard_work_hours), 2):
-        #         raise serializers.ValidationError(
-        #             f"Shift duration for company '{company.name}' is {round(duration, 2)} hours, "
-        #             f"but standard working hours is {attendance_settings.standard_work_hours} hours."
-        #         )
-
         return workshift
     
 class AttendanceRecordSerializer(serializers.ModelSerializer):
@@ -150,6 +123,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField(read_only=True)
     leave_id = serializers.SerializerMethodField(read_only=True)
+    display_notes= serializers.SerializerMethodField()
+    designation = serializers.CharField(source='employee.employee_designation.title', read_only=True)
     
     class Meta:
         model = AttendanceRecord
@@ -170,12 +145,17 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'overtime_hours',
             'is_regularized',
             'notes',
+            'display_notes',
+            'manually_attendance_notes',
             'leave_id',
             'is_locked',
             'locked_at',
             'locked_by',
             'created_at',
-            'updated_at'
+            'updated_at',
+            'created_by',
+            'updated_by',
+            'designation'
         ]
         read_only_fields = ['created_at', 'updated_at']
     
@@ -283,7 +263,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             # Fallback to default
             total_hours = total_minutes / 60
             return 60 if total_hours > 6 else 0
-    
+
+
     def get_standard_work_hours(self, employee, date):
         """Get standard work hours for the employee's schedule based on the date."""
         try:
@@ -320,6 +301,60 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
         
         # Fallback to 8 hours
         return 8.0
+    
+    def get_display_notes(self, obj):
+        if not obj:
+            return ""
+        
+        notes_parts = []
+        
+        if obj.manually_attendance_notes:        
+            from employee.models import EmployeeBasicInformation
+            try:
+                created_by = obj.created_by.username
+                created_by = EmployeeBasicInformation.objects.get(employee_id=created_by)
+                created_by_id = created_by.employee_id
+                name = created_by.employee_full_name()
+            except:
+                name = 'Admin'
+                created_by_id = 'Super User'
+            
+            reason = obj.manually_attendance_notes
+    
+            notes_parts.append(f"Manually created by {name}({created_by_id}): {reason}")
+        
+        if obj.is_regularized:
+            try:
+                from employee.models import EmployeeBasicInformation
+                regularization = AttendanceRegularizationRequest.objects.filter(
+                    attendance_record=obj,
+                    status='approved'
+                ).first()
+                
+                if regularization:
+                    reviewer_name = "Admin"
+                    try:
+                        if regularization.reviewed_by and hasattr(regularization.reviewed_by, 'employee_profile'):
+                            employee = regularization.reviewed_by.employee_profile
+                            reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
+                        elif regularization.reviewed_by:
+                            employee = EmployeeBasicInformation.objects.filter(
+                                employee_id=regularization.reviewed_by.username
+                            ).first()
+                            if employee:
+                                reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
+                    except Exception as e:
+                        pass
+                    remarks = regularization.reviewer_comments or "Approved"
+                    notes_parts.append(f"Regularized by {reviewer_name}: {remarks}")
+            except Exception as e:
+                pass
+    
+        notes_parts.append("Punches:")
+        if obj.notes:
+            cleaned_notes = obj.notes.replace(" +06", "")
+            notes_parts.append(cleaned_notes)
+        return "\n\n".join(notes_parts)
 
 class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField(read_only=True)

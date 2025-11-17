@@ -626,9 +626,9 @@ NoticeReadStatusAdmin.actions = [mark_as_read_bulk]
 NoticeStatisticsAdmin.actions = [update_statistics_bulk]
 
 # Register admin site customizations
-admin.site.site_header = "Notice Management System"
-admin.site.site_title = "Notice Admin"
-admin.site.index_title = "Welcome to Notice Management"
+admin.site.site_header = "Human Resource Management System"
+admin.site.site_title = "Nexora Admin"
+admin.site.index_title = "Welcome to Nexora"
 
 
 
@@ -736,3 +736,8 @@ class DocumentGenerationAdmin(admin.ModelAdmin):
         updated = queryset.filter(status='generated').update(status='draft')
         self.message_user(request, f'{updated} documents marked as draft.')
     mark_as_draft.short_description = "Mark selected documents as draft"
+
+
+@admin.register(EmployeeDocumentTag)
+class EmployeeDocumentTagAdmin(admin.ModelAdmin):
+    list_display=("id","document_generation","generated_for")

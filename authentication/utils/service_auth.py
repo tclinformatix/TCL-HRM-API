@@ -390,8 +390,7 @@ class ServiceAuthentication(authentication.BaseAuthentication):
         
         # Verify service is allowed
         allowed_services = getattr(settings, 'ALLOWED_SERVICES', [])
-        print(f"Allowed services:{allowed_services}")
-        print(f"Service name: {service_name}")
+        
         if service_name not in allowed_services:
             logger.warning(f"Unauthorized service attempted access: {service_name}")
             raise exceptions.AuthenticationFailed(f"Service '{service_name}' is not authorized")
@@ -423,7 +422,6 @@ class ServiceAuthentication(authentication.BaseAuthentication):
         
         # Generate expected signature
         expected_signature = self._generate_signature(service_name, timestamp, body)
-        print(f"Expected Signature: {expected_signature}")
         # Compare signatures (constant time comparison to prevent timing attacks)
         if not hmac.compare_digest(provided_signature, expected_signature):
             logger.warning(f"Invalid signature from service: {service_name}")

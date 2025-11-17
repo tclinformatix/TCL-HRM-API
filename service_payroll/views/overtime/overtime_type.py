@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -21,6 +22,7 @@ class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return OvertimeType.objects.filter(company__in=companies)
 
+    @require_permission(['overtime-records','overtime-types'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all overtime types"""
@@ -57,6 +59,7 @@ class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_overtime_type(self, request, pk=None):
         """Fetch a single overtime type"""
@@ -76,6 +79,7 @@ class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['overtime-types'],['create'])
     @action(detail=False, methods=['post'])
     def create_overtime_type(self, request):
         """Create a new overtime type"""
@@ -97,6 +101,7 @@ class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['overtime-types'],['update'])
     @action(detail=True, methods=['put'])
     def update_overtime_type(self, request, pk=None):
         """Update an overtime type"""
@@ -129,6 +134,7 @@ class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['overtime-types'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_overtime_type(self, request, pk=None):
         """Delete an overtime type"""
@@ -161,6 +167,7 @@ class OvertimeTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['overtime-types'],['update'])
     @action(detail=True, methods=['patch'])
     def toggle_active(self, request, pk=None):
         """Toggle active status of overtime type"""

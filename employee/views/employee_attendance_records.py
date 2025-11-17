@@ -22,6 +22,8 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.units import inch
 import csv
+from attendance.models import AttendanceSettings
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
@@ -57,7 +59,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             print(f"Error in get_employee_from_user: {e}")
             return None
 
-    def get_date_range(self, period, reference_date=None):
+    def get_date_range(self, period, reference_date=None,start_weekday=5):
         """
         Get date range based on period type
         
@@ -78,7 +80,8 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         
         elif period == 'weekly':
             # Get the start of the week (Monday)
-            start_date = reference_date - timedelta(days=reference_date.weekday())
+            offset = (reference_date.weekday() - start_weekday) % 7
+            start_date = reference_date - timedelta(days=offset)
             end_date = start_date + timedelta(days=6)
             return start_date, end_date
         
@@ -149,6 +152,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             'regularized_days': regularized_count
         }
 
+    @require_permission(['my-attendance-report'],['view'])
     @action(detail=False, methods=['get'])
     def my_attendance(self, request):
         """
@@ -197,8 +201,9 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             )
         
         try:
+            company_attendance_settings = AttendanceSettings.objects.get(company=employee.employee_company)
             # Get date range
-            start_date, end_date = self.get_date_range(period, reference_date)
+            start_date, end_date = self.get_date_range(period, reference_date,company_attendance_settings.week_start_date)
             
             # Filter attendance records
             attendance_records = AttendanceRecord.objects.filter(
@@ -226,7 +231,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
                     'reference_date': reference_date or timezone.now().date()
                 },
                 'summary': summary,
-                'records': serializer.data
+                'records': serializer.data[::-1]
             }, status=status.HTTP_200_OK)
             
         except ValidationError as e:
@@ -234,6 +239,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'An error occurred: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['my-attendance-report'],['view'])
     @action(detail=False, methods=['get'])
     def attendance_report_download(self, request):
         """
@@ -275,7 +281,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         # Get query parameters
         period = request.query_params.get('period')
         reference_date = request.query_params.get('date')
-        file_type = request.query_params.get('format', '').lower()
+        file_type = request.query_params.get('file_format', '').lower()
         
         if not period:
             return Response(
@@ -290,8 +296,9 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             )
         
         try:
+            company_attendance_settings = AttendanceSettings.objects.get(company=employee.employee_company)
             # Get date range
-            start_date, end_date = self.get_date_range(period, reference_date)
+            start_date, end_date = self.get_date_range(period, reference_date,company_attendance_settings.week_start_date)
             
             # Filter attendance records
             attendance_records = AttendanceRecord.objects.filter(
@@ -303,7 +310,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             summary = self.get_attendance_summary(attendance_records)
             
             # Generate filename
-            filename = f"attendance_report_{employee.employee_id}_{period}_{start_date}_to_{end_date}"
+            filename = f"Attendance_Report_{employee.employee_id}_{period}_{start_date}_to_{end_date}"
             
             if file_type == 'excel':
                 return self._generate_excel_report(attendance_records, summary, employee, period, start_date, end_date, filename)

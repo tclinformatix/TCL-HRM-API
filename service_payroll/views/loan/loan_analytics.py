@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from service_payroll.utils.utils_loan import LoanAnalytics
-from system_manager.utils import PrivateUserData
+from manage_permissions.manage_permission_decorators import require_permission
 
 class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -17,6 +17,7 @@ class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
+    @require_permission(['loan-analytics'],['view'])
     @action(detail=False, methods=['get'])
     def portfolio_summary(self, request):
         """Get comprehensive loan portfolio summary"""
@@ -42,6 +43,7 @@ class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['loan-analytics'],['view'])
     @action(detail=False, methods=['get'])
     def disbursement_trend(self, request):
         """Get monthly loan disbursement trend"""
@@ -72,6 +74,7 @@ class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['loan-analytics'],['view'])
     @action(detail=False, methods=['get'])
     def repayment_performance(self, request):
         """Get repayment performance analytics"""
@@ -97,6 +100,7 @@ class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['loan-analytics'],['view'])
     @action(detail=False, methods=['get'])
     def loan_type_analysis(self, request):
         """Get performance analysis by loan type"""
@@ -122,6 +126,7 @@ class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['loan-analytics'],['view'])
     @action(detail=False, methods=['get'])
     def overdue_payments(self, request):
         """Get loans with overdue payments"""
@@ -151,6 +156,7 @@ class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
+    @require_permission(['loan-analytics'],['view'])
     @action(detail=False, methods=['get'])
     def monthly_collections(self, request):
         """Get monthly collection summary - database agnostic version"""
@@ -209,6 +215,7 @@ class LoanAnalyticsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['loan-analytics'],['view'])
     @action(detail=False, methods=['get'])
     def employee_loan_summary(self, request):
         

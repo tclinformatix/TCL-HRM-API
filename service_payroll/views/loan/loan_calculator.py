@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from service_payroll.utils.utils_loan import LoanEligibilityChecker, LoanCalculator
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -14,6 +15,7 @@ class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
+    @require_permission(['loan-calculator'],['calculate'])
     @action(detail=False, methods=['post'])
     def calculate_installment(self, request):
         """Calculate loan installment amount"""
@@ -65,6 +67,7 @@ class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['loan-calculator'],['calculate'])
     @action(detail=False, methods=['post'])
     def generate_amortization_schedule(self, request):
         """Generate complete amortization schedule"""
@@ -128,6 +131,7 @@ class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['loan-calculator'],['calculate'])
     @action(detail=True, methods=['post'])
     def calculate_early_settlement(self, request, pk=None):
         """Calculate early settlement amount for a loan"""
@@ -170,6 +174,7 @@ class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['loan-calculator','employee-loans'],['calculate','approve','reject'])
     @action(detail=False, methods=['post'])
     def check_eligibility(self, request):
         """Check loan eligibility for an employee"""

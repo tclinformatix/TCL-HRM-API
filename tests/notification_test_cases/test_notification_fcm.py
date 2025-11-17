@@ -6,7 +6,7 @@ from django.conf import settings
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'your_project.settings')
 django.setup()
 
-from notification.service import notification_service
+from notification.utils.service import notification_service
 
 def test_firebase_connection():
     """Test Firebase connection"""

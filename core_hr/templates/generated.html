@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Appointment Letter - Sadman Ankara</title>
+    <title>Appointment Letter - {{ employee_full_name }}</title>
     <style>
         body {
             font-family: 'Times New Roman', serif;
@@ -122,32 +122,36 @@
 </head>
 <body>
     <div class="header">
-        <div class="reference"><strong>Reference: TCL / INF-1-1 / 20250928/2</strong></div>
-        <div class="date"><strong>Date:</strong> </div>
+        <div class="reference"><strong>Reference: {{ document_number }}</strong></div>
+        <div class="date"><strong>Date:</strong> {{ generated_date|date:"d.m.Y" }}</div>
     </div>
 
     <div class="recipient">
-        <div class="recipient-name">SADMAN ANKARA</div>
-        
-        
+        <div class="recipient-name">{{ employee_full_name|upper }}</div>
+        {% if employee.address %}
+        <div>{{ employee.address }}</div>
+        {% endif %}
+        {% if employee.phone %}
+        <div>Phone: {{ employee.phone }}{% if employee.email %}, e-mail: {{ employee.email }}{% endif %}</div>
+        {% endif %}
     </div>
 
     <div class="subject">
-        <strong>Subject: Appointment as Software Engineer.</strong>
+        <strong>Subject: Appointment as {{ designation }}.</strong>
     </div>
 
-    <p>Dear Sadman,</p>
+    <p>Dear {{ employee_first_name }},</p>
 
     <p>In trail to your curriculum vitae and subsequent interview for the above position in our company, we are pleased to inform you that, the management of the company has decided to appoint you on the following terms & conditions.</p>
 
     <div class="section-header"><strong>Terms & Conditions:</strong></div>
 
     <ol class="terms-list">
-        <li><strong>Commencement of employment:</strong> Your employment will commence from <strong>01.10.2025.</strong></li>
+        <li><strong>Commencement of employment:</strong> Your employment will commence from <strong>{{ joining_date|date:"d.m.Y" }}.</strong></li>
         
-        <li><strong>Job Responsibilities:</strong> Will work directly under supervision of your designated supervisor.</li>
+        <li><strong>Job Responsibilities:</strong> Will work directly under supervision of {% if reports_to %}{{ reports_to }}{% else %}your designated supervisor{% endif %}.</li>
         
-        <li><strong>Place of posting:</strong> Primarily you will be posted at <strong>Head Office.</strong> any place of Bangladesh which the company has, or later require.</li>
+        <li><strong>Place of posting:</strong> Primarily you will be posted at <strong>{{ working_location|default:"Head Office" }}.</strong>{% if appointment_location and appointment_location != working_location %} May however be required to work at {{ appointment_location }} or{% endif %} any place of Bangladesh which the company has, or later require.</li>
         
         <li><strong>Probation period:</strong> During probation period <strong>of 6 (Six) months</strong> from the date of joining, your service may be terminated at any time without giving any prior notice. However, after the probation period, your service may be terminated with 2 (two) months of prior notice from either side.</li>
         
@@ -166,30 +170,35 @@
     <div class="job-details">
         <div class="job-detail-item">
             <span class="job-detail-label">Position:</span>
-            <span class="job-detail-value">Software Engineer</span>
+            <span class="job-detail-value">{{ designation }}</span>
         </div>
         <div class="job-detail-item">
             <span class="job-detail-label">Department:</span>
-            <span class="job-detail-value">Information and Technology (IT)</span>
+            <span class="job-detail-value">{{ department }}</span>
         </div>
-        
+        {% if reports_to %}
+        <div class="job-detail-item">
+            <span class="job-detail-label">Reports to:</span>
+            <span class="job-detail-value">{{ reports_to }}</span>
+        </div>
+        {% endif %}
         <div class="job-detail-item">
             <span class="job-detail-label">Start Date:</span>
-            <span class="job-detail-value">01/10/2025</span>
+            <span class="job-detail-value">{{ joining_date|date:"d/m/Y" }}</span>
         </div>
         <div class="job-detail-item">
             <span class="job-detail-label">Employment Type:</span>
             <span class="job-detail-value">Full time</span>
         </div>
-        
+        {% if custom_base_salary %}
         <div class="job-detail-item">
             <span class="job-detail-label">Salary:</span>
-            <span class="job-detail-value">BDT. 70000tk only per month</span>
+            <span class="job-detail-value">BDT. {{ custom_base_salary|floatformat:0 }}tk {% if custom_base_salary_words %}({{ custom_base_salary_words }}) {% endif %}only per month</span>
         </div>
-        
+        {% endif %}
         <div class="job-detail-item">
             <span class="job-detail-label">Location:</span>
-            <span class="job-detail-value">Head Office (primarily at Head Office)</span>
+            <span class="job-detail-value">{{ working_location|default:"Head Office" }}{% if appointment_location and appointment_location != working_location %}/{{ appointment_location }}{% endif %} (primarily at {{ working_location|default:"Head Office" }})</span>
         </div>
         <div class="job-detail-item">
             <span class="job-detail-label">Overtime:</span>
@@ -199,7 +208,12 @@
             <span class="job-detail-label">Eid Bonus:</span>
             <span class="job-detail-value">50% of salary (will not be eligible without completing the probation period)</span>
         </div>
-        
+        {% if mobile_allowance %}
+        <div class="job-detail-item">
+            <span class="job-detail-label">Mobile Bill:</span>
+            <span class="job-detail-value">Approximately {{ mobile_allowance }}tk per month</span>
+        </div>
+        {% endif %}
         <div class="job-detail-item">
             <span class="job-detail-label">Transportation:</span>
             <span class="job-detail-value">No transportation will be provided for regular office purpose. However, visits or travel for the purpose of company interest will be bearded by company</span>
@@ -209,15 +223,17 @@
     <p>Please sign and return a copy of this letter to indicate your acceptance of these terms and conditions. If you have any questions or concerns, please feel free to contact</p>
 
     <div class="contact-info">
-        HR Department.
+        {% if hr_contact_person %}{{ hr_contact_person }}{% else %}HR Department{% endif %}{% if hr_contact_email %} at {{ hr_contact_email }}{% endif %}{% if hr_contact_phone %} or {{ hr_contact_phone }}{% if hr_extension %} (extension-{{ hr_extension }}){% endif %}{% endif %}.
     </div>
 
-    <p>We look forward to welcoming you at Tanvir Constructions Limited and are excited about the contributions you will make to our team. Once again, congratulations on your appointment.</p>
+    <p>We look forward to welcoming you at {{ company_name }} and are excited about the contributions you will make to our team. Once again, congratulations on your appointment.</p>
 
     <div class="signature-section">
-        
+        {% if managing_director_name %}
+        <div class="signature-line">{{ managing_director_name }}</div>
+        {% endif %}
         <div class="signature-line">Managing Director</div>
-        <div class="signature-line">Tanvir Constructions Limited</div>
+        <div class="signature-line">{{ company_name }}</div>
     </div>
 
     <div class="acceptance-section">

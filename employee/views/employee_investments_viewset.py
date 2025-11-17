@@ -8,8 +8,9 @@ from employee.models import EmployeeBasicInformation, EmployeeInvestments, Inves
 from system_manager.utils import PrivateUserData
 from employee.serializers import EmployeeInvestmentsSerializer
 from django.db import transaction
-from notification.service import notification_service
-import os
+from notification.utils.service import notification_service
+from manage_permissions.manage_permission_decorators import require_permission
+
 
 class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
 
@@ -19,6 +20,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeInvestments.objects.filter(employee__employee_company__in=companies).order_by('-declaration_date')
     
+    @require_permission(['employee-investment'],['view'])
     @action(detail=False, methods=['get'])
     def get_my_investments(self, request):
         """Fetch investments for the current logged-in employee"""
@@ -57,6 +59,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-investment'],['admin'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         queryset = self.get_queryset(request)
@@ -81,6 +84,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_investment(self, request, pk=None):
         try:
@@ -100,7 +104,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-
+    @require_permission(['employee-investment'],['create'])
     @action(detail=False, methods=['post'])
     def create_employee_investment(self, request):
         try:
@@ -153,10 +157,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
                             
                         # Notify all people in lowest layer
                         if layer._get_lowest_layer() == layer:
-                            if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                                link = ''
-                            else:
-                                link = ''
+                            link = notification_service.generate_link(f'investment/investment-approval?id={investment_approval_layer.pk}')
                             
                             people_in_current_signatory_layer = layer.signatory_employee.all()
                             for people in people_in_current_signatory_layer:
@@ -183,33 +184,15 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-
+    @require_permission(['employee-investment'],['update'])
     @action(detail=True, methods=['put'])
     def update_employee_investment(self, request, pk=None):
         """Update employee investment"""
         try:
-            companies, locations = PrivateUserData._get_user_company_and_location(request)
             investment = get_object_or_404(EmployeeInvestments,pk=pk)
 
             if InvestmentSignatoryApproval.objects.filter(investment=investment,approval_status__in=['Approved','Rejected']).exists():
                 return Response({'error':'Cannot edit as already approved/rejected by signatory layers'},status=status.HTTP_400_BAD_REQUEST)
-            
-            # If employee_id is being changed, validate the new employee
-            employee_id = request.data.get('employee_id')
-            if employee_id and employee_id != investment.employee.employee_id:
-                try:
-                    new_employee = EmployeeBasicInformation.objects.get(
-                        employee_id=employee_id,
-                        employee_company__in=companies
-                    )
-                    request.data['employee'] = new_employee.id
-                except EmployeeBasicInformation.DoesNotExist:
-                    return Response(
-                        {'error': 'New employee not found or not authorized'}, 
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            else:
-                request.data['employee'] = investment.employee.employee_id
             
             serializer = EmployeeInvestmentsSerializer(investment,data=request.data,partial=True,context={'request': request})
             
@@ -230,6 +213,7 @@ class EmployeeInvestmentsViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['employee-investment'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_employee_investment(self, request, pk=None):
         """Delete employee investment"""

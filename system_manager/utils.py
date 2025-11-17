@@ -1,7 +1,13 @@
 from authentication.models import HRMUser
 from business_company.models import Company,CompanyLocation
-from manage_permissions.models import UserRole, RoleExtentededPermission, UserExtentededPermission
+from manage_permissions.models import (UserRole, RoleExtentededPermission,
+                                       UserExtentededPermission,RolePermission,UserPermission)
 from django.utils import timezone
+from functools import wraps
+from rest_framework.response import Response
+from rest_framework import status
+from django.utils import timezone
+from django.db.models import Q, Exists, OuterRef
 
 class PrivateUserData:
     def _get_client_ip(request):

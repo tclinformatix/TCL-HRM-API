@@ -58,6 +58,8 @@ class AttendanceSettings(models.Model):
         help_text="Day of the month when previous month's attendance gets locked (e.g., 5 means lock on 5th of each month)"
     )
     time_zone = models.CharField(max_length=100,null=True,blank=True,default="Asia/Dhaka")
+
+    week_start_date = models.IntegerField(default=5) #0=monday, 6=Sunday
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -91,6 +93,10 @@ class WorkShift(models.Model):
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def is_24_hour_shift(self):
+        return self.start_time == self.end_time
 
     def __str__(self):
         try:
@@ -155,6 +161,7 @@ class AttendanceRecord(models.Model):
     overtime_hours=models.DecimalField(max_digits=5, decimal_places=2,null=True,blank=True)  
     is_regularized=models.BooleanField(default=False)
     notes=models.TextField(blank=True,null=True)
+    manually_attendance_notes = models.TextField(blank=True,null=True)
     
     is_locked = models.BooleanField(default=False, help_text="Is this record in a locked period?")
     locked_at = models.DateTimeField(null=True,blank=True)
@@ -162,6 +169,20 @@ class AttendanceRecord(models.Model):
         User, 
         on_delete=models.DO_NOTHING, 
         related_name='attendance_locked_records', 
+        null=True, 
+        blank=True,
+    )
+    created_by = models.ForeignKey(
+        User, 
+        on_delete=models.DO_NOTHING, 
+        related_name='manual_attendance_created_by', 
+        null=True, 
+        blank=True,
+    )
+    updated_by = models.ForeignKey(
+        User, 
+        on_delete=models.DO_NOTHING, 
+        related_name='manual_attendance_updated_by', 
         null=True, 
         blank=True,
     )
@@ -217,6 +238,17 @@ class AttendanceRecord(models.Model):
                 expected_start_time, 
                 pytz.timezone(attendance_settings.time_zone)
             )
+
+            if workshift.is_24_hour_shift:
+                grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
+                
+                if self.check_in_time > grace_end_time:
+                    # Check if it's within 24 hours
+                    hours_diff = (self.check_in_time - expected_start_time).total_seconds() / 3600
+                    if 0 <= hours_diff <= 24:
+                        late_duration = self.check_in_time - grace_end_time
+                        return max(0, int(late_duration.total_seconds() / 60))
+                return 0
             
             # Add grace period
             grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)

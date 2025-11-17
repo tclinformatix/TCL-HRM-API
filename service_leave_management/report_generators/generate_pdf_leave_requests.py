@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
 
+from attendance.attendance_record_viewset import NumberedCanvas
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, letter
 from reportlab.lib.units import inch, cm, mm
@@ -16,7 +17,8 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT, TA_JUSTIFY
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, 
-    PageBreak, Frame, NextPageTemplate, PageTemplate, Image,Flowable
+    PageBreak, Frame, NextPageTemplate, PageTemplate, Image,Flowable,
+    KeepTogether
 )
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
@@ -24,7 +26,7 @@ from reportlab.lib.utils import ImageReader
 from ..models import (
     LeaveRequest, LeaveRequestApproval, CompanyLeaveSignatoryLayer
 )
-from ..utils import ServiceLeaveManagementUtils
+from ..utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 
 from employee.models import EmployeeBasicInformation,EmployeeContactInformation,Designation,CompanyDepartment
 from business_company.models import Company
@@ -69,7 +71,7 @@ class LeaveRequestCanvas(canvas.Canvas):
         footer_text2 = "Developed by TCL Informatix."
         
         # Set font and color
-        self.setFont("Helvetica", 6)
+        self.setFont("Helvetica", 8)
         self.setFillColor(colors.Color(0.4, 0.4, 0.4))
         
         # Calculate positions for centering
@@ -88,6 +90,17 @@ class LeaveRequestCanvas(canvas.Canvas):
         
         # Reset color
         self.setFillColor(colors.black)
+
+    @staticmethod
+    def get_nexora_logo(width=50,height=50):
+        nexora_logo_path = os.path.join(settings.STATIC_ROOT or settings.STATICFILES_DIRS[0], 'images', 'nexora.png')
+        if os.path.exists(nexora_logo_path):
+            nexora_logo = Image(nexora_logo_path, width=50, height=50)  
+            nexora_logo.hAlign = 'RIGHT'
+            return nexora_logo
+        else:
+            return ''
+
 class LeaveRequestPDFGenerator(AuditLogMixin):
     """
     Comprehensive PDF generator for leave request forms with dynamic data population,
@@ -97,7 +110,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
     PAGE_SIZE = A4
     PAGE_WIDTH, PAGE_HEIGHT = PAGE_SIZE
     MARGIN_LEFT = 0.2 * inch
-    MARGIN_RIGHT = 0 * inch
+    MARGIN_RIGHT = 0.2 * inch
     MARGIN_TOP = 0.2 * inch
     MARGIN_BOTTOM = 0.8 * inch
     
@@ -110,7 +123,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         'title': ParagraphStyle(
             'CustomTitle',
             parent=getSampleStyleSheet()['Title'],
-            fontSize=16,
+            fontSize=10,
             spaceAfter=8,
             alignment=TA_CENTER,
             fontName='Helvetica-Bold',
@@ -154,8 +167,8 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             fontSize=9,
             fontName='Helvetica',
             spaceAfter=1,
-            leftIndent=0,         # ✅ start from left
-            firstLineIndent=0     # ✅ align first line as well
+            leftIndent=0,       
+            firstLineIndent=0     
         ),
         'signature_section': ParagraphStyle(
             'SignatureSection',
@@ -210,43 +223,47 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             return None
 
     def _create_header_table(self, company: Company, logo_image: Optional[Image]) -> Table:
-        """
-        Create the header section with company logo and information.
-        """
-        tag_line=''
+
+        tag_line = ''
+        nexora_logo = LeaveRequestCanvas.get_nexora_logo()  # Get nexora logo
         if company.tag_line:
-            tag_line=company.tag_line
+            tag_line = company.tag_line
 
         if logo_image:
-            company_info = [
-                Paragraph(f"<b>{company.name.upper()}</b>", self.FORM_STYLES['company_header']),
-                Paragraph(f"{tag_line}", self.FORM_STYLES['sub_company_header'])
+            # Wrap company info in a nested table for better alignment
+            company_info_data = [
+                [Paragraph(f"<b>{company.name.upper()}</b>", self.FORM_STYLES['company_header'])]
             ]
-            
-            header_data = [[logo_image, '', company_info]]
-            header_table = Table(header_data, colWidths=[1.2*inch, None, None])
-            header_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),    # logo pinned left
-                ('ALIGN', (2, 0), (2, 0), 'CENTER'),  # company info centered
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (2, 0), 20),
-            ]))
-        else:
-            company_info = Paragraph(
-                f"<b>{company.name.upper()}</b><br/>First Class Government Contractor",
-                self.FORM_STYLES['company_header']
-            )
-            header_data = [[company_info]]
-            header_table = Table(header_data, colWidths=[6*inch])
-            header_table.setStyle(TableStyle([
+            company_info_table = Table(company_info_data)
+            company_info_table.setStyle(TableStyle([
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ]))
             
+            header_data = [[logo_image, company_info_table, nexora_logo]]  # Add nexora logo
+            header_table = Table(header_data, colWidths=[None, None, None])
+            header_table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),     # Right align third column (nexora logo)
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ]))
+        else:
+            company_info = Paragraph(
+                f"<b>{company.name.upper()}</b>",
+                self.FORM_STYLES['company_header']
+            )
+            header_data = [[company_info, nexora_logo]]  # Add nexora logo even without company logo
+            header_table = Table(header_data, colWidths=[None, None])
+            header_table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (0, 0), 'CENTER'),
+                ('ALIGN', (1, 0), (1, 0), 'RIGHT'),     # Right align nexora logo
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
+            
         return header_table
-    
-
 
     def _create_employee_info_section(self, leave_request: LeaveRequest) -> List:
         """
@@ -319,8 +336,8 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
 
 
         if replacement:
-            flowables.append(TwoColRow(f"<b>Replacement:</b> {replacement.employee_full_name() or ''}",
-                                    f"<b>Replacement Employee ID:</b> {replacement.employee_id or ''}", big_text))
+            flowables.append(TwoColRow(f"",
+                                    f"<b>Replacement:</b> {replacement.employee_full_name() or ''} ({replacement.employee_id or ''})", big_text))
 
         flowables.append(Spacer(1, 8))
 
@@ -348,11 +365,17 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
 
         # Leave Requested (inline row)
         leave_requested_text = (
-            f"<b>Leave Requested:</b><br/> "
+            f"<b>Leave Request Status: {leave_request.status}</b>&nbsp;&nbsp;<br/>"
+            f"<b>Leave Requested:</b> "
+            f"<font backColor='yellow'>"
             f"From: {leave_request.leave_start_date.strftime('%d/%m/%Y')} &nbsp;&nbsp; "
             f"To: {leave_request.leave_end_date.strftime('%d/%m/%Y')} &nbsp;&nbsp; "
             f"No. of days: {leave_request.leave_days}"
+            f"</font>"
         )
+
+
+
         flowables.extend([Paragraph(leave_requested_text, big_text), Spacer(1, 4)])
 
         # Last Leave Date section - NEW
@@ -452,10 +475,15 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         num_types = len(leave_types)
         
         # Create main headers row (leave types + Total Availed)
+        centered_style = ParagraphStyle(
+            'CenteredHeader',
+            parent=self.FORM_STYLES['field_label'],
+            alignment=TA_CENTER
+        )
         main_headers = []
         for leave_type in leave_types:
             main_headers.extend([leave_type, '', ''])  # Each type spans 3 columns
-        main_headers.append('Total Availed')  # Add final column
+        main_headers.append(Paragraph('Total<br/>Availed', centered_style))
 
         # Create sub-headers row (Total, Availed, Remaining for each type + EMPTY for total)
         sub_headers = []
@@ -487,10 +515,19 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             data_row
         ]
 
-        # Calculate column widths (3 columns per leave type + wider column for total)
-        col_width = 0.7 * inch  # Standard width for leave type columns
-        total_col_width = 1.0 * inch  # Wider column for Total Availed
-        col_widths = [col_width] * (num_types * 3) + [total_col_width]  # All standard widths + wider total column
+        available_width = self.PAGE_WIDTH - self.MARGIN_LEFT - self.MARGIN_RIGHT
+        base_col_width = 0.7 * inch
+        base_total_col_width = 1.0 * inch
+        table_width = (num_types * 3 * base_col_width) + base_total_col_width
+
+        if table_width > available_width:
+            # Scale down proportionally
+            scale_factor = available_width / table_width
+            col_widths = [base_col_width * scale_factor] * (num_types * 3) + [base_total_col_width * scale_factor]
+            font_size = 6  # smaller font if table is dense
+        else:
+            col_widths = [base_col_width] * (num_types * 3) + [base_total_col_width]
+            font_size = 8
 
         # Create the main table
         balance_table = Table(table_data, colWidths=col_widths)
@@ -499,7 +536,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         table_style = [
             # General formatting - reduced font sizes
             ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 0), (-1, -1), 8),  # Reduced from 9
+            ('FONTSIZE', (0, 0), (-1, -1), font_size),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
@@ -569,6 +606,9 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         else:
             date_str = datetime.today().strftime("%d-%m-%Y")
 
+
+        applicant_name = leave_request.employee.employee_full_name() or ''
+
         # Create a custom style that matches field_value exactly
         aligned_style = ParagraphStyle(
             'AlignedStyle',
@@ -580,20 +620,32 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             spaceAfter=1
         )
 
+        # Create a RIGHT-aligned style for signature
+        signature_style = ParagraphStyle(
+            'SignatureStyle',
+            parent=self.FORM_STYLES['field_value'],
+            fontSize=10,
+            fontName='Helvetica',
+            alignment=TA_CENTER,  # Right align the text
+            rightIndent=0,
+            firstLineIndent=0,
+            spaceAfter=1
+        )
+
         # Date and Signature on same line
         date_para = Paragraph(f"<b>Date:</b> {date_str}", aligned_style)
-        signature_para = Paragraph("____________________<br/>Applicant's Signature", aligned_style)
+        signature_para = Paragraph(f"{applicant_name}<br/>____________________<br/>Applicant's Signature", signature_style)
 
         # Table to align Date and Signature - compensate for document margin
         signature_table = Table(
             [[date_para, signature_para]],
-            colWidths=[None, 4.5 * inch]
+            colWidths=[None, None]
         )
 
         signature_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('ALIGN', (0, 0), (0, 0), 'LEFT'),   # Date aligned left
-            ('ALIGN', (1, 0), (1, 0), 'LEFT'),   # Signature aligned left in its column
+            ('ALIGN', (1, 0), (1, 0), 'RIGHT'),   # Signature aligned right
             ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
             ('TOPPADDING', (0, 0), (-1, -1), 10),
             ('LEFTPADDING', (0, 0), (-1, -1), 0), 
@@ -607,47 +659,65 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
     
     def _create_signatory_section(self, leave_request: LeaveRequest) -> List:
         """
-        Create signatory section with proper table structure for consistent alignment.
+        Create signatory section showing actual approvers from approval records.
         """
         flowables = []
         
-        # Use section_header style to match other titles like "Reason for Leave:"
         recommended_header = Paragraph("<b>Recommended By</b>", self.FORM_STYLES['section_header'])
         flowables.append(recommended_header)
         flowables.append(Spacer(1, 5))
         
-        # Get signatory layers
-        signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=leave_request.leave_policy
-        ).order_by('signatory_layer')
+        # Get all approval records (both department heads and signatories)
+        approvals = LeaveRequestApproval.objects.filter(
+            leave_request=leave_request,
+            action_taker=True
+        ).exclude(
+            status='Pending'
+        ).select_related(
+            'signatory_employee',
+            'signatory_employee__employee_designation',
+            'signatory_layer',
+            'signatory_layer__signatory_department',
+            'department_lead',
+            'department_lead__employee_designation',
+            'department_lead__employee_department'
+        ).order_by('signatory_layer__signatory_layer', 'signatory_employee__employee_id')
 
-        if not signatory_layers:
+        if not approvals:
             return flowables
 
-        # Collect all signatory data
+        # Collect all signatory data from actual approval records
         signatories = []
         max_comment_lines = 0
         
-        for layer in signatory_layers:
-            signatory_name = layer.signatory.employee_full_name() if layer.signatory else ""
-            designation = getattr(layer.signatory.employee_designation, 'title', '') if layer.signatory else ''
-            department = layer.signatory_department.name if layer.signatory_department else ''
+        for approval in approvals:
+            # Handle department head approvals
+            if approval.department_lead:
+                signatory_name = approval.department_lead.employee_full_name()
+                designation = approval.department_lead.employee_designation.title if approval.department_lead.employee_designation else ''
+                department = approval.department_lead.employee_department.name if approval.department_lead.employee_department else ''
+                layer = -100  # Special layer number for department heads
+            # Handle signatory layer approvals
+            elif approval.signatory_employee:
+                signatory_name = approval.signatory_employee.employee_full_name()
+                designation = approval.signatory_employee.employee_designation.title if approval.signatory_employee.employee_designation else ''
+                department = approval.signatory_layer.signatory_department.name if approval.signatory_layer.signatory_department else ''
+                layer = approval.signatory_layer.signatory_layer
+            else:
+                continue  # Skip invalid records
 
-            try:
-                approval = LeaveRequestApproval.objects.get(
-                    leave_request=leave_request,
-                    signatory=layer
-                )
-                status_text = approval.status
-                comments_text = approval.comments if approval.comments else ""
-                date_text = f"Date: {approval.created_at.strftime('%d/%m/%Y')}" if approval.created_at else ""
-            except LeaveRequestApproval.DoesNotExist:
-                status_text = "Status: Pending"
+            status_text = approval.status if approval.status != 'Pending' else ""
+            
+            # Only show comments if they exist and are not identical to the status
+            if approval.comments and approval.comments.strip() and approval.comments.strip().lower() != approval.status.strip().lower():
+                comments_text = approval.comments.strip()
+            else:
                 comments_text = ""
-                date_text = "Date: ___________"
 
-            # Count comment lines to determine max height needed
-            comment_lines = len(comments_text.split('\n')) if comments_text else 1
+            date_text = f"Date: {approval.updated_at.strftime('%d/%m/%Y')}" if approval.updated_at else ""
+
+            # Count comment lines
+            comment_lines = len(comments_text.split('\n')) if comments_text else 0
             max_comment_lines = max(max_comment_lines, comment_lines)
             
             signatories.append({
@@ -656,35 +726,42 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
                 'date': date_text,
                 'name': signatory_name,
                 'designation': designation,
-                'department': department
+                'department': department,
+                'layer': layer
             })
+
+        # Sort by layer (department heads first with -100, then signatory layers)
+        signatories.sort(key=lambda x: x['layer'])
 
         # Process signatories in groups of 3
         for i in range(0, len(signatories), 3):
             group = signatories[i:i+3]
-            # Don't add empty columns - use actual number of signatories
 
-            # Create table data with proper row structure
             table_data = []
             
             # Status row
             status_row = [Paragraph(sig['status'], self.FORM_STYLES['field_value']) for sig in group]
             table_data.append(status_row)
             
-            # Comments rows (create enough rows for longest comment)
-            for line_num in range(max_comment_lines):
-                comment_row = []
-                for sig in group:
-                    if sig['comments']:
-                        comment_lines = sig['comments'].split('\n')
-                        line_text = comment_lines[line_num] if line_num < len(comment_lines) else ""
-                    else:
-                        line_text = ""
-                    comment_row.append(Paragraph(line_text, self.FORM_STYLES['field_value']))
-                table_data.append(comment_row)
+            if any(sig['comments'] for sig in group):
+                for line_num in range(max_comment_lines):
+                    comment_row = []
+                    for sig in group:
+                        if sig['comments']:
+                            comment_lines = sig['comments'].split('\n')
+                            line_text = comment_lines[line_num] if line_num < len(comment_lines) else ""
+                        else:
+                            line_text = ""
+                        comment_row.append(Paragraph(line_text, self.FORM_STYLES['field_value']))
+                    table_data.append(comment_row)
             
             # Date row
-            date_row = [Paragraph(sig['date'], self.FORM_STYLES['field_value']) for sig in group]
+            date_style = ParagraphStyle(
+                'DateStyle',
+                parent=self.FORM_STYLES['field_value'],
+                alignment=TA_LEFT
+            )
+            date_row = [Paragraph(sig['date'], date_style) for sig in group]
             table_data.append(date_row)
             
             # Signature line row
@@ -703,120 +780,25 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             department_row = [Paragraph(sig['department'], self.FORM_STYLES['field_value']) for sig in group]
             table_data.append(department_row)
 
-            # Create the signatory table with dynamic column widths
+            # Create table with dynamic columns
             num_columns = len(group)
             signatory_table = Table(table_data, colWidths=[2.5*inch]*num_columns)
+            signatory_table.hAlign = 'LEFT'
             signatory_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                 ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
                 ('TOPPADDING', (0, 0), (-1, -1), 2),
-                ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('LEFTPADDING', (0, 0), (0, -1), 0), 
+                ('RIGHTPADDING', (0, 0), (-1, -1), 10), 
             ]))
             
-            flowables.append(signatory_table)
-            if i + 3 < len(signatories):  # Add space between groups
+            # Wrap in KeepTogether to prevent splitting across pages
+            flowables.append(KeepTogether([signatory_table]))
+            if i + 3 < len(signatories):
                 flowables.append(Spacer(1, 10))
 
         return flowables
-    
-    # def _create_hr_section(self, leave_request: LeaveRequest) -> List:
-    #     """
-    #     Create HR department section.
-        
-    #     Args:
-    #         leave_request: LeaveRequest instance
-            
-    #     Returns:
-    #         List of flowables for HR section
-    #     """
-    #     flowables = []
-        
-    #     hr_header = Paragraph("<b>To be filled by HR Dept</b>", self.FORM_STYLES['section_header'])
-    #     flowables.append(hr_header)
-        
-    #     # HR comments and approval section
-    #     hr_data = [
-    #         ['Comments:', 'Signature:', ''],
-    #         ['', '', ''],
-    #         ['', '___________________', '']
-    #     ]
-        
-    #     hr_table = Table(hr_data, colWidths=[1.5*inch, 2*inch, 2.5*inch], rowHeights=[20, 40, 20])
-    #     hr_table.setStyle(TableStyle([
-    #         ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-    #         ('FONTSIZE', (0, 0), (-1, -1), 10),
-    #         ('FONTNAME', (0, 0), (0, 0), 'Helvetica-Bold'),
-    #         ('FONTNAME', (1, 0), (1, 0), 'Helvetica-Bold'),
-    #         ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-    #         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-    #         ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-    #         ('SPAN', (0, 1), (0, 2)),  # Merge comment cells
-    #     ]))
-        
-    #     flowables.extend([hr_table, Spacer(1, 20)])
-        
-    #     # Managing Director final approval
-    #     md_header = Paragraph("<b>Managing Director</b>", self.FORM_STYLES['section_header'])
-    #     flowables.append(md_header)
-        
-    #     md_data = [
-    #         ['☐ Approved   ☐ Not approved', 'Signature'],
-    #         ['Date: _______________', '___________________']
-    #     ]
-        
-    #     md_table = Table(md_data, colWidths=[3*inch, 2.5*inch])
-    #     md_table.setStyle(TableStyle([
-    #         ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-    #         ('FONTSIZE', (0, 0), (-1, -1), 10),
-    #         ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-    #         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-    #         ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-    #         ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
-    #         ('TOPPADDING', (0, 0), (-1, -1), 8),
-    #     ]))
-        
-    #     flowables.append(md_table)
-    #     return flowables   
-    
-    # def _create_footer(self, company: Company) -> List:
-    #     """
-    #     Create footer with company information.
-        
-    #     Args:
-    #         company: Company instance
-            
-    #     Returns:
-    #         List of flowables for footer
-    #     """
-    #     flowables = []
-        
-    #     # Company contact information
-        
-    #     company_address=f"{company.address_line1},{company.address_line2}, {company.city}, {company.state_province} - {company.postal_code},{company.country}" if company.address_line1 else "Rahman's Regnum Centre, 191/8 Bir Uttam Mir Shawkat Sarak, Dhaka 1208"
-    #     current_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    #     footer_text = f"© This report was auto generated by the TCL HRM System at {current_time}."
-    #     footer_text2 = "Developed by TCL Informatix."
-    #     contact_info = (
-    #         # f"Corporate Office: {company_address}<br/>"
-    #         # f"Phone: {company.phone}<br/>"
-    #         # f"E-mail: {company.email}<br/>"
-    #         f"{footer_text}<br/>{footer_text2}"
-    #     )
-        
-    #     footer_para = Paragraph(contact_info, ParagraphStyle(
-    #         'Footer',
-    #         parent=self.styles['Normal'],
-    #         fontSize=7,
-    #         alignment=TA_CENTER,
-    #         spaceBefore=0,
-    #         spaceAfter=7,
-    #         leading=8 
-    #     ))
-        
-    #     flowables.extend([Spacer(1, 8), footer_para])
-    #     return flowables
     
     def generate_pdf(self, leave_request: LeaveRequest, output_path: Optional[str] = None) -> HttpResponse:
         """
@@ -836,7 +818,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         try:            
             company = leave_request.leave_policy.company
             logo_image = self._get_company_logo(company, width=self.LOGO_MAX_WIDTH, height=self.LOGO_MAX_HEIGHT)
-            
+
             # Create PDF buffer
             buffer = io.BytesIO()
             

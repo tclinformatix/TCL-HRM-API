@@ -12,10 +12,11 @@ from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
 import os
-from notification.service import notification_service
+from notification.utils.service import notification_service
 from manage_permissions.models import Permission
-from manage_permissions.utils import ManagePermission
+from manage_permissions.utils.util_manage_permission import ManagePermission
 from datetime import timedelta
+from manage_permissions.manage_permission_decorators import require_permission
 
 class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -37,6 +38,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except EmployeeBasicInformation.DoesNotExist:
             return EmployeeLoan.objects.none()
         
+    @require_permission(['my-loan-requests'],['view'])
     @action(detail=False, methods=['GET'])
     def loan_type_eligibility(self, request):
         
@@ -113,6 +115,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['my-loan-requests'],['view'])
     @action(detail=False, methods=['GET'])
     def my_loans(self, request):
         """Fetch loans for the current employee or all loans if admin"""
@@ -132,6 +135,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['my-loan-requests'],['view'])
     @action(detail=False, methods=['GET'])
     def pending_requests(self, request):
         """Fetch pending loan requests for the current employee or all pending if admin"""
@@ -151,6 +155,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['my-loan-requests'],['view'])
     @action(detail=False, methods=['GET'])
     def available_loan_types(self, request):
         """Get available loan types for the employee's company"""
@@ -176,6 +181,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['my-loan-requests'],['create'])
     @action(detail=False, methods=['POST'])
     def request_loan(self, request):
         """Create a new loan request"""
@@ -287,10 +293,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     permissions = Permission.objects.filter(feature__name='employee-loans',actions__name__in=['approve', 'reject'])
                     users = ManagePermission.get_users_with_permission(permissions)
 
-                    if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-                        link = 'http://localhost:3000/employees/employee-loans'
-                    else:
-                        link = 'https://hrm.tclinformatix.com/employees/employee-loans'
+                    link = notification_service.generate_link('employees/employee-loans')
 
                     title = f"Employee ({employee.employee_id}), requested for a loan"
                     description = f"Loan amount requested - {loan_amount}."
@@ -310,6 +313,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['my-loan-requests'],['update'])
     @action(detail=True, methods=['PUT'])
     def update_loan_request(self, request, pk=None):
         """Update a pending loan request"""
@@ -430,6 +434,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['my-loan-requests'],['delete'])
     @action(detail=True, methods=['DELETE'])
     def cancel_loan_request(self, request, pk=None):
         """Cancel/delete a pending loan request"""
@@ -496,6 +501,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'])
     def loan_summary(self, request):
         """Get loan summary for current employee or all employees if admin"""
@@ -531,6 +537,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission(['my-loan-requests'],['view'])
     @action(detail=False, methods=['GET'])
     def loan_details_table(self, request):
 

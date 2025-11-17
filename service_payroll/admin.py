@@ -567,7 +567,7 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 class PayrollLineItemInline(admin.TabularInline):
     model = PayrollLineItem
     extra = 0
-    fields = ['line_item_type', 'description', 'amount','explanation','formula']
+    fields = ['line_item_type', 'description', 'amount','explanation','formula','']
     readonly_fields = ['created_at', 'updated_at']
 
 
@@ -1782,10 +1782,13 @@ class EmployeeLoanAdmin(admin.ModelAdmin):
 
     def loan_progress(self, obj):
         """Detailed loan progress information"""
-        if obj.loan_amount > 0:
-            percentage = (obj.total_paid / obj.loan_amount) * 100
-            return f"{percentage:.1f}% ({obj.total_paid} / {obj.loan_amount})"
-        return "N/A"
+        try:
+            if obj.loan_amount > 0:
+                percentage = (obj.total_paid / obj.loan_amount) * 100
+                return f"{percentage:.1f}% ({obj.total_paid} / {obj.loan_amount})"
+            return "N/A"
+        except:
+            return "N/A"
 
     loan_progress.short_description = 'Loan Progress'
 
@@ -2026,11 +2029,11 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
             messages.error(request, f"Error saving loan repayment: {str(e)}")
             raise
 
-    def has_delete_permission(self, request, obj=None):
-        """Restrict deletion of repayments for completed loans"""
-        if obj and obj.loan and obj.loan.status == 'COMPLETED':
-            return False
-        return super().has_delete_permission(request, obj)
+    # def has_delete_permission(self, request, obj=None):
+    #     """Restrict deletion of repayments for completed loans"""
+    #     if obj and obj.loan and obj.loan.status == 'COMPLETED':
+    #         return False
+    #     return super().has_delete_permission(request, obj)
 
     def get_readonly_fields(self, request, obj=None):
         """Make certain fields readonly based on loan status"""
@@ -2066,7 +2069,8 @@ class PayrollSignatoryLayerAdmin(admin.ModelAdmin):
 
 @admin.register(PayrollSignatoryApprovalLayer)
 class PayrollSignatoryApprovalLayerAdmin(admin.ModelAdmin):
-    pass
+    
+    list_display = ('pk','payroll_run','signatory','status')
 
 @admin.register(OutstandingDeductions)
 class OutstandingDeductionsAdmin(admin.ModelAdmin):
@@ -2086,3 +2090,7 @@ class OutstandingDeductionsSystemGeneratedAdmin(admin.ModelAdmin):
 class TaxDetailsAdmin(admin.ModelAdmin):
     list_display = ('payroll_run','employee','tax_details')
     readonly_fields = ('created_at', 'updated_at')
+
+@admin.register(AdvanceRecovery)
+class AdvanceRecoveryAdmin(admin.ModelAdmin):
+    list_display = ('advance','pay_period','amount_recovered')

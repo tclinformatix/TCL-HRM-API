@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'manage_permissions',
     'service_recruitment_management',
     'core_hr',
+    'salary_appraisal',
     'sync_provider',
 ]
 
@@ -78,7 +79,7 @@ MIDDLEWARE = [
     # CRUD Logging Middleware for employee app
     'employee.audit_utils.AuditLogMiddleware',
     # Permissions Middleware
-    # 'manage_permissions.check_permissions_middleware.CreteAndCheckPermissionsMiddleware',
+    # 'manage_permissions.check_permissions_middleware.CreateAndCheckPermissionsMiddleware',
     
 ]
 

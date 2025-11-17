@@ -15,22 +15,21 @@ from django.core.cache import cache
 
 logger = get_task_logger(__name__)
 
-@shared_task
-def sent_email_test():
-    email_service = AutomatedEmailService()
-    email_status, email_message, log_id = email_service.send_email(
-        to_emails=['sahamimsak@gmail.com'],
-        subject="HRM CELERY PRODUCTION",
-        text_content=f"This is a test email to check whether celery is working on production for HRM",
-        purpose='auth'
-    )
+# @shared_task
+# def sent_email_test():
+#     email_service = AutomatedEmailService()
+#     email_status, email_message, log_id = email_service.send_email(
+#         to_emails=[''],
+#         subject="HRM CELERY PRODUCTION",
+#         text_content=f"This is a test email to check whether celery is working on production for HRM",
+#         purpose='auth'
+#     )
 
     
 @shared_task
 def process_company_attendance(company_id: str, date: str = None):
 
     try:
-        email_service = AutomatedEmailService()
         print(f"RUNNING TASK PROCESS COMPANY ATTENDANCE - COMPANY ID:{company_id}\n\n")
         logger.info(f"Starting attendance processing for company {company_id}")
         
@@ -141,13 +140,6 @@ def process_company_attendance(company_id: str, date: str = None):
             'processed': len(processed_locations) > 0
         }
         
-        # Send completion email
-        email_status, email_message, log_id = email_service.send_email(
-            to_emails=['sahamimsak@gmail.com'],
-            subject="HRM CELERY - FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE",
-            text_content=f"FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE for HRM, company id = {company_id}. Processed {len(processed_locations)} locations, {len(holiday_locations)} locations had holidays.",
-            purpose='auth'
-        )
         
         print("FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE\n\n")
         return final_result
@@ -298,7 +290,6 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
     """
     try:
         print(f"RUNNING TASK CHECK LATE ARRIVALS - COMPANY ID:{company_id}\n\n")
-        email_service = AutomatedEmailService()
         logger.info(f"Checking late arrivals for company {company_id}, workshift {workshift_id}")
         
         if not date:
@@ -365,9 +356,15 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
                     expected_time = timezone.make_naive(expected_time)
 
                 grace_time = expected_time + timedelta(minutes=workshift.grace_period_minutes)
+
+                if workshift.is_24_hour_shift:
+                    hours_diff = (record.check_in_time - expected_time).total_seconds() / 3600
+                    is_late = (record.check_in_time > grace_time) and (0 <= hours_diff <= 24)
+                else:
+                    is_late = record.check_in_time and record.check_in_time > grace_time
                 
                 # Update status if late
-                if record.check_in_time and record.check_in_time > grace_time:
+                if is_late:
                     record.status = 'late'
                     record.notes = f"{record.notes or ''}\nMarked late - arrived after grace period ({workshift.name})".strip()
                     record.save()
@@ -376,12 +373,6 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
         
         logger.info(f"Found {late_count} late arrivals for {date}")
         print("FINISHED RUNNING CHECK LATE ARRIVALS\n\n")
-        email_status, email_message, log_id = email_service.send_email(
-                to_emails=['sahamimsak@gmail.com'],
-                subject="HRM CELERY - FINISHED RUNNING CHECK LATE ARRIVALS",
-                text_content=f"FINISHED RUNNING CHECK LATE ARRIVALS for HRM",
-                purpose='auth'
-            )
         
         return {
             'success': True,
@@ -583,7 +574,6 @@ def auto_lock_attendance(company_id: str = None):
     """
     try:
         print("running task - AUTO LOCK ATTENDANCE")
-        email_service = AutomatedEmailService()
 
         if company_id:
             # Lock for specific company
@@ -594,12 +584,6 @@ def auto_lock_attendance(company_id: str = None):
             locked_count = AttendanceLock.check_and_lock_attendance()
             logger.info(f"Auto-lock completed for all companies. Locked attendance for {locked_count} companies.")
 
-        email_status, email_message, log_id = email_service.send_email(
-                to_emails=['sahamimsak@gmail.com'],
-                subject="HRM CELERY - FINISHED RUNNING AUTO LOCK ATTENDANCE",
-                text_content=f"FINISHED RUNNING AUTO LOCK ATTENDANCE for HRM",
-                purpose='auth'
-            )
         
         print("FINISHED RUNNING AUTO LOCK ATTENDANCE")
         return {

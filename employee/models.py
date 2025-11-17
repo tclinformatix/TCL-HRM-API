@@ -3,6 +3,8 @@ from django_resized import ResizedImageField
 from business_company.models import *
 from attendance.models import WorkShift
 import datetime
+from multiselectfield import MultiSelectField
+
 # Create your models here.
 def getEmployeePicturePath(instance, filename):
     return f'employee_photos/{instance.employee_id}/{filename}'
@@ -116,6 +118,17 @@ class EmployeeBasicInformation(models.Model):
         blank=True,
         verbose_name="Resignation/Termination Date"
     )
+    employee_resigned_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Resignation/Resigned Date"
+    )
+
+    employee_retired_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Resignation/Retired Date"
+    )
 
     class Meta:
         verbose_name = "Employee Basic Information"
@@ -183,7 +196,7 @@ class EmployeePersonalInformation(models.Model):
     employee_mothers_name = models.CharField(max_length=100, null=False, blank=False, verbose_name="Employee Mothers Name")
     employee_marital_status = models.CharField(max_length=20, choices=MARITAL_STATUS_CHOICE_LIST, default='Single', null=False, blank=False, verbose_name="Employee Marital Status")
     employee_spouse_name = models.CharField(max_length=100, null=True, blank=True, verbose_name="Employee Spouse Name")
-    employee_blood_group = models.CharField(max_length=5, choices=BLOOD_GROUP_CHOICE_LIST, default='A+', null=False, blank=False, verbose_name="Employee Blood Group")
+    employee_blood_group = models.CharField(max_length=5, choices=BLOOD_GROUP_CHOICE_LIST, null=True, blank=True, verbose_name="Employee Blood Group")
     employee_date_of_birth = models.DateField(null=False, blank=False, verbose_name="Employee Date of Birth")
     
     class Meta:
@@ -198,6 +211,8 @@ def getEmployeeDocumentPath(instance,filename):
 class EmployeeEducationalInformation(models.Model):
     
     EDUCATIONAL_QUALIFICATION_CHOICE_LIST = (
+        ('PSC','PSC'),
+        ('JSC','JSC'),
         ('SSC', 'SSC'),
         ('HSC', 'HSC'),
         ('Diploma', 'Diploma'),
@@ -209,6 +224,8 @@ class EmployeeEducationalInformation(models.Model):
     employee_id = models.OneToOneField(EmployeeBasicInformation, on_delete=models.CASCADE)
     employee_highest_achieved_degree = models.CharField(max_length=20, choices=EDUCATIONAL_QUALIFICATION_CHOICE_LIST, default='Bachelor', null=False, blank=False, verbose_name="Employee Highest Achieved Degree")
     employee_highest_achieving_institution_name = models.CharField(max_length=100, null=False, blank=False,verbose_name="Employee Highest Achieving Institution Name")
+    employee_jsc_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee JSC Certificate",null=True,blank=True)
+    employee_psc_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee PSC Certificate",null=True,blank=True)
     employee_ssc_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee SSC Certificate",null=True,blank=True)
     employee_hsc_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee HSC Certificate",null=True,blank=True)
     employee_diploma_certificate = models.FileField(upload_to=getEmployeeDocumentPath, verbose_name="Employee Diploma Certificate",null=True,blank=True)
@@ -992,3 +1009,40 @@ class InvestmentSignatoryApproval(models.Model):
     def __str__(self):
         approved_by = self.action_by.employee_full_name() if self.action_by else "N/A"
         return f"{self.investment.employee.employee_id} - {self.investment.investment_type} - {self.approval_status} -> Signatories: {self.signatory_layer.get_all_signatory_people()} on Layer {self.signatory_layer.signatory_layer}, Approved By: {approved_by}"
+    
+
+class EmployeeSpecificHoliday(models.Model):
+
+    DAY_CHOICES = [
+        ('monday', 'Monday'),
+        ('tuesday', 'Tuesday'),
+        ('wednesday', 'Wednesday'),
+        ('thursday', 'Thursday'),
+        ('friday', 'Friday'),
+        ('saturday', 'Saturday'),
+        ('sunday', 'Sunday'),
+    ]
+
+    employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
+    holiday_days = MultiSelectField(max_length=200, choices=DAY_CHOICES)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name='Employee Specific Holidays'
+
+    def __str__(self):
+        return f"Employee: {self.employee.employee_full_name()}({self.employee.employee_id}) has holidays on {self.holiday_days}"
+    
+    def clean(self):
+        super().clean()
+
+        if EmployeeSpecificHoliday.objects.filter(employee=self.employee).exclude(pk=self.pk).exists():
+            raise ValidationError(f"Employee Already has an assigned specific holidays.")
+    
+    
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+    

@@ -16,8 +16,7 @@ class EmployeeBasicInfoSerializer(serializers.ModelSerializer):
         ]
     
     def get_full_name(self, obj):
-        parts = [obj.employee_first_name, obj.employee_middle_name, obj.employee_last_name]
-        return ' '.join(filter(None, parts))
+        return obj.employee_full_name()
     
 class PayrollSettingsSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
@@ -864,6 +863,14 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     salary_type = serializers.CharField(read_only=True)
     base_salary = serializers.CharField(read_only=True)
     hourly_rate = serializers.CharField(read_only=True)
+    effective_from = serializers.DateField(
+        input_formats=['%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y']
+    )
+    effective_to = serializers.DateField(
+        required=False,
+        allow_null=True,
+        input_formats=['%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y']
+    )
     
     class Meta:
         model = EmployeeSalaryStructure
@@ -887,8 +894,10 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     def validate(self, data):
         """Validate the salary structure assignment"""
         # Validate effective dates
+
         effective_from = data.get('effective_from')
         effective_to = data.get('effective_to')
+
         
         if effective_to and effective_to < effective_from:
             raise serializers.ValidationError(
@@ -914,6 +923,16 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
             )
         
         return data
+    
+    def to_internal_value(self, data):
+        """
+        Convert empty string ('') date values to None before DRF parsing.
+        """
+        if data.get('effective_to') == '':
+            data['effective_to'] = None
+        if data.get('effective_from') == '':
+            data['effective_from'] = None
+        return super().to_internal_value(data)
     
     def validate_custom_base_salary(self, value):
         """Validate custom base salary if provided"""
@@ -1853,7 +1872,7 @@ class LoanTypeSerializer(serializers.ModelSerializer):
 class EmployeeLoanSerializer(serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
     
-    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
+    employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     loan_type_name = serializers.CharField(source='loan_type.loan_name', read_only=True)
     
     class Meta:
@@ -2561,6 +2580,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     approved_by_name = serializers.SerializerMethodField()
     location_names = serializers.SerializerMethodField(read_only=True)
     apply_rebate_for_employees = serializers.SerializerMethodField()
+    skip_loan_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2570,13 +2590,20 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
             'include_overtime','include_bonuses','include_loans','include_advances',
-            'override_rebate_requirement','apply_rebate_for_employees',
+            'override_rebate_requirement','apply_rebate_for_employees','skip_loan_for_employee','skip_loan_for_employees',
             'finalized_at', 'approved_by', 'approved_by_name', 'notes', 
             'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id'
         ]
+    
+    def get_skip_loan_for_employees(self,obj):
+        if obj and obj.skip_loan_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.skip_loan_for_employees.all()
+            ]
 
     def get_apply_rebate_for_employees(self,obj):
         if obj and obj.apply_rebate_for_employees:
@@ -2599,64 +2626,6 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         company = data.get('company')
         pay_period = data.get('pay_period')
         locations = data.get('location', [])
-
-        # Validate unique constraint
-        # if self.instance is None:  # Creating new record
-        #     existing_payroll_runs = PayrollRun.objects.filter(
-        #         company=company, 
-        #         pay_period=pay_period
-        #     ).prefetch_related('location')
-            
-        #     if existing_payroll_runs.exists():
-        #         # Get the location IDs from the new payroll run
-        #         new_location_ids = set(loc.id for loc in locations)
-                
-        #         # Check each existing payroll run for location overlap
-        #         for existing_run in existing_payroll_runs:
-        #             existing_location_ids = set(existing_run.location.values_list('id', flat=True))
-                    
-        #             # Check if there's any overlap in locations
-        #             if new_location_ids.intersection(existing_location_ids):
-        #                 overlapping_locations = []
-        #                 for loc in locations:
-        #                     if loc.id in existing_location_ids:
-        #                         overlapping_locations.append(loc.name)
-                        
-        #                 raise serializers.ValidationError({
-        #                     "location": [
-        #                         f"A payroll run already exists for this company and pay period "
-        #                         f"with overlapping locations: {', '.join(overlapping_locations)}. "
-        #                         f"Existing payroll run: '{existing_run.run_name}'"
-        #                     ]
-        #                 })
-        # else:  # Updating existing record
-        #     # When updating, exclude the current instance from the check
-        #     existing_payroll_runs = PayrollRun.objects.filter(
-        #         company=company, 
-        #         pay_period=pay_period
-        #     ).exclude(id=self.instance.id).prefetch_related('location')
-            
-        #     if existing_payroll_runs.exists():
-        #         new_location_ids = set(loc.id for loc in locations)
-                
-        #         # Check each existing payroll run for location overlap
-        #         for existing_run in existing_payroll_runs:
-        #             existing_location_ids = set(existing_run.location.values_list('id', flat=True))
-                    
-        #             # Check if there's any overlap in locations
-        #             if new_location_ids.intersection(existing_location_ids):
-        #                 overlapping_locations = []
-        #                 for loc in locations:
-        #                     if loc.id in existing_location_ids:
-        #                         overlapping_locations.append(loc.name)
-                        
-        #                 raise serializers.ValidationError({
-        #                     "location": [
-        #                         f"Another payroll run already exists for this company and pay period "
-        #                         f"with overlapping locations: {', '.join(overlapping_locations)}. "
-        #                         f"Existing payroll run: '{existing_run.run_name}'"
-        #                     ]
-        #                 })
 
         # Validate pay period status
         if pay_period and pay_period.status not in ['OPEN', 'PROCESSING']:
@@ -2820,14 +2789,15 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             return obj.gross_salary - total_attendance_deduction
         
     def get_total(self,obj):
-        from service_payroll.views.payroll.payroll_run import PayrollRunViewSet
-        return PayrollRunViewSet.generate_total(obj.advance_deductions) + PayrollRunViewSet.generate_total(obj.loan_deductions) + PayrollRunViewSet.generate_total(obj.tax_deductions) + PayrollRunViewSet.generate_total(obj.regular_deductions) + PayrollRunViewSet.generate_total(obj.outstanding_deductions)
+        #due to circular import issue, need to import here
+        from service_payroll.utils.utils_payroll import PayrollRunExportUtils
+        return PayrollRunExportUtils.generate_total(obj.advance_deductions) + PayrollRunExportUtils.generate_total(obj.loan_deductions) + PayrollRunExportUtils.generate_total(obj.tax_deductions) + PayrollRunExportUtils.generate_total(obj.regular_deductions) + PayrollRunExportUtils.generate_total(obj.outstanding_deductions)
     
     def get_leave(self,obj):
         from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
         leave = {}
         if obj:
-            all_leave_categories = CompanyLeavePolicy.objects.filter(company=obj.employee.employee_company)
+            all_leave_categories = CompanyLeavePolicy.objects.filter(company=obj.employee.employee_company,is_active=True)
             for _ in all_leave_categories:
                 if _.leave_type not in leave:
                     leave[_.leave_type] = 0
@@ -2973,6 +2943,7 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     location_names = serializers.SerializerMethodField(read_only=True)
     location_count = serializers.SerializerMethodField(read_only=True)
     apply_rebate_for_employees = serializers.SerializerMethodField()
+    skip_loan_for_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -2980,10 +2951,17 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
             'id', 'company', 'company_name', 'location', 'location_names', 
             'location_count', 'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 
             'status', 'status_display', 'total_employees', 'total_net_pay', 
-            'override_rebate_requirement','apply_rebate_for_employees',
+            'override_rebate_requirement','apply_rebate_for_employees','skip_loan_for_employee','skip_loan_for_employees',
             'include_overtime','include_bonuses','include_loans','include_advances',
             'created_at'
         ]
+    
+    def get_skip_loan_for_employees(self,obj):
+        if obj and obj.skip_loan_for_employees:
+            return [
+                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
+                for emp in obj.skip_loan_for_employees.all()
+            ]
 
     def get_apply_rebate_for_employees(self,obj):
         if obj and obj.apply_rebate_for_employees:

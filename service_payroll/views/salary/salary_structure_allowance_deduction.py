@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
+from manage_permissions.manage_permission_decorators import require_permission
 
 
 class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -18,6 +19,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
 
     # ==================== ALLOWANCE MANAGEMENT ====================
 
+    @require_permission(['salary-allowance-deduction'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_structure_allowances(self, request):
         """Fetch allowances for a specific salary structure"""
@@ -48,6 +50,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['salary-allowance-deduction'],['update'])
     @action(detail=False, methods=['post'])
     def add_allowance_to_structure(self, request):
         """Add an allowance to a salary structure"""
@@ -105,6 +108,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-allowance-deduction'],['delete'])
     @action(detail=False, methods=['delete'])
     def remove_allowance_from_structure(self, request):
         """Remove an allowance from a salary structure"""
@@ -155,6 +159,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
 
     # ==================== DEDUCTION MANAGEMENT ====================
 
+    @require_permission(['salary-allowance-deduction'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_structure_deductions(self, request):
         """Fetch deductions for a specific salary structure"""
@@ -185,6 +190,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['salary-allowance-deduction'],['update'])
     @action(detail=False, methods=['post'])
     def add_deduction_to_structure(self, request):
         """Add a deduction to a salary structure"""
@@ -242,6 +248,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-allowance-deduction'],['delete'])
     @action(detail=False, methods=['delete'])
     def remove_deduction_from_structure(self, request):
         """Remove a deduction from a salary structure"""
@@ -292,6 +299,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
 
     # ==================== BULK OPERATIONS ====================
 
+    @require_permission(['salary-allowance-deduction'],['update'])
     @action(detail=False, methods=['post'])
     def bulk_update_allowances(self, request):
         """Bulk update allowances for a salary structure"""
@@ -354,6 +362,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-allowance-deduction'],['update'])
     @action(detail=False, methods=['post'])
     def bulk_update_deductions(self, request):
         """Bulk update deductions for a salary structure"""
@@ -418,6 +427,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
 
     # ==================== UTILITY ENDPOINTS ====================
 
+    @require_permission(['salary-allowance-deduction'],['view'])
     @action(detail=False, methods=['get'])
     def get_available_allowances(self, request):
         """Get available allowance types for a company"""
@@ -450,6 +460,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['salary-allowance-deduction'],['view'])
     @action(detail=False, methods=['get'])
     def get_available_deductions(self, request):
         """Get available deduction types for a company"""
@@ -482,6 +493,7 @@ class SalaryStructureAllowanceDeductionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['salary-allowance-deduction'],['view'])
     @action(detail=False, methods=['get'])
     def get_structure_summary(self, request):
         """Get complete summary of a salary structure including allowances and deductions"""

@@ -18,6 +18,10 @@ from django.core.cache import cache
 import warnings
 warnings.filterwarnings('ignore', message='.*naive datetime.*')
 from collections import defaultdict
+from django.db.models import F
+from manage_permissions.models import Permission
+from manage_permissions.utils.util_manage_permission import ManagePermission
+from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -123,8 +127,7 @@ class BiotimeService:
                 time.sleep(wait_time)
         
         return [], False
-    
-    
+       
     def calculate_late_minutes(self, employee, check_in_time, attendance_date):
         """Calculate how many minutes late an employee is beyond workshift grace period."""
         if not check_in_time:
@@ -154,6 +157,18 @@ class BiotimeService:
             # Add grace period from workshift
             grace_end_time = expected_start_time + datetime.timedelta(minutes=workshift.grace_period_minutes)
             
+            if workshift.start_time == workshift.end_time:
+                # For 24-hour shifts, check if within grace period or within 24-hour window
+                hours_diff = (check_in_time - expected_start_time).total_seconds() / 3600
+                
+                if check_in_time > grace_end_time:
+                    # Check if it's within 24 hours
+                    if 0 <= hours_diff <= 24:
+                        late_duration = check_in_time - grace_end_time
+                        return max(0, int(late_duration.total_seconds() / 60))
+                return 0
+            
+            
             # If check-in is after grace period, calculate late minutes
             if check_in_time > grace_end_time:
                 late_duration = check_in_time - grace_end_time
@@ -181,14 +196,22 @@ class BiotimeService:
             is_night_shift=True
         ).exists()
         
+        has_24_hour_shifts = WorkShift.objects.filter(
+            company=self.company,
+            start_time=F('end_time')
+        ).exists()
+        
         start_time = f"{date_part} 00:00:00"
     
-        if has_night_shifts:
-            # For night shifts, extend to next day to capture complete shift data
+        if has_24_hour_shifts or has_night_shifts:
+            # For 24-hour or night shifts, extend to next day to capture complete shift data
             next_date = (datetime.datetime.strptime(date_part, '%Y-%m-%d') + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
-            # Extend to next day noon to capture night shift punches
-            end_time = f"{next_date} 12:00:00"
-            self.logger.info(f"Night shift detected - extending fetch range to {end_time}")
+            if has_24_hour_shifts:
+                end_time = f"{next_date} 23:59:59"
+                self.logger.info(f"24-hour shift detected - extending fetch range to {end_time}")
+            else:
+                end_time = f"{next_date} 12:00:00"
+                self.logger.info(f"Night shift detected - extending fetch range to {end_time}")
         else:
             end_time = f"{date_part} 23:59:59"
         
@@ -294,6 +317,10 @@ class BiotimeService:
             all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active',employee_working_location = location)
         else:
             all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
+        
+        #exclide employees with specific holidays
+        all_company_employees = EmployeeSpecificHolidayUtil.remove_employee_with_specific_holiday(all_company_employees,attendance_date)
+        
         processed_employee_ids = set()
         # Process each employee's punches
         with transaction.atomic():
@@ -313,6 +340,9 @@ class BiotimeService:
                             'error': 'Employee not found in database'
                         })
                         error_count += 1
+                        continue
+
+                    if EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,attendance_date):
                         continue
 
                     if location and employee.employee_working_location != location:
@@ -360,6 +390,7 @@ class BiotimeService:
                         shift_start_time = work_shift.start_time
                         shift_end_time = work_shift.end_time
                         is_night_shift = work_shift.is_night_shift
+                        is_24_hour_shift = (shift_start_time == shift_end_time)
                         grace_period_minutes = work_shift.grace_period_minutes
                         break_duration_minutes = work_shift.break_duration_minutes
                     else:
@@ -367,6 +398,7 @@ class BiotimeService:
                         shift_start_time = datetime.time(10, 0)
                         shift_end_time = datetime.time(18, 0)
                         is_night_shift = False
+                        is_24_hour_shift = False
                         grace_period_minutes = 15  # Default grace period
                         break_duration_minutes = 60  # Default break duration
 
@@ -374,16 +406,36 @@ class BiotimeService:
                     shift_start_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_start_time))
                     shift_end_datetime = timezone.make_aware(datetime.datetime.combine(attendance_date, shift_end_time))
                     
-                    # Handle night shifts that cross midnight
-                    if is_night_shift and shift_end_time <= shift_start_time:
+                    
+                    if is_24_hour_shift:
+                        shift_end_datetime = shift_start_datetime + datetime.timedelta(hours=24)
+                        self.logger.info(f"24-hour shift detected: {shift_start_datetime} to {shift_end_datetime}")
+                    elif is_night_shift and shift_end_time <= shift_start_time:
                         shift_end_datetime = shift_end_datetime + datetime.timedelta(days=1)
                     
                     # Calculate grace time
                     grace_time = shift_start_datetime + datetime.timedelta(minutes=grace_period_minutes)
 
-                    nightshift_punches = []
+                    filtered_punches = []
+                    
+                    if is_24_hour_shift:
+                        flexible_start = shift_start_datetime  # Oct 8, 9:00 AM
+                        flexible_end = shift_end_datetime      # Oct 9, 9:00 AM
+                        
+                        for punch in sorted_punches:
+                            punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
+                            if timezone.is_naive(punch_time):
+                                punch_time = timezone.make_aware(punch_time)
+                            
+                            # Accept punches from shift start to just before next shift start
+                            if flexible_start <= punch_time < flexible_end:
+                                filtered_punches.append(punch)
+                        
+                        nightshift_punches = filtered_punches
+                        self.logger.info(f"24-hour shift: Window {flexible_start} to {flexible_end}, captured {len(filtered_punches)} punches")
 
-                    if is_night_shift:
+                    elif is_night_shift:
+                        nightshift_punches = []
                         for punch in sorted_punches:
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                             if timezone.is_naive(punch_time):
@@ -392,7 +444,9 @@ class BiotimeService:
                             if shift_start_datetime <= punch_time <= shift_end_datetime:
                                 nightshift_punches.append(punch)
                             elif punch_time >= shift_start_datetime - datetime.timedelta(hours=2) and punch_time <= shift_end_datetime:
-                                nightshift_punches.append(punch)     
+                                nightshift_punches.append(punch)   
+                    else:
+                        nightshift_punches = []
                     
                     if strict_attendance:
                         # STRICT ATTENDANCE MODE - Handle multiple check-ins/outs with sessions
@@ -420,9 +474,6 @@ class BiotimeService:
                                     check_outs.append(punch_time)
                                 else:
                                     print(f"Skipping duplicate check-out at {punch_time.strftime('%H:%M:%S')} - too close to previous check-out")
-
-                        print(check_ins)
-                        print(check_outs)
                         
                         check_in_time = check_ins[0] if check_ins else None
                         if check_in_time:
@@ -441,13 +492,14 @@ class BiotimeService:
                             status = 'on leave'
 
                         check_out_time = None
+                        make_workhour_zero = False
                         if check_in_time:
                             # Determine the final checkout time
                             if len(check_outs) > 0:
                                 check_out_time = check_outs[-1]  # Use the last checkout
                             else:
                                 # No checkout punches found - handle missing checkout
-                                check_out_time = self.determine_missing_checkout_time(
+                                check_out_time,make_workhour_zero = self.determine_missing_checkout_time(
                                     attendance_date, current_date, current_time, 
                                     shift_end_datetime, check_in_time
                                 )
@@ -511,16 +563,17 @@ class BiotimeService:
                                 else:
                                     print(f"Invalid session: checkout time not greater than check-in time")
 
-                        print(f"Final total working minutes: {total_working_minutes}")
-                        print(f"Total sessions created: {len(work_sessions)}")
 
                         # Calculate working hours and overtime
                         working_hours, overtime_hours, break_minutes = self.calculate_work_hours_with_shift(
-                            employee,total_working_minutes, work_sessions, shift_start_datetime, 
+                            employee,check_out_time,total_working_minutes, work_sessions, shift_start_datetime, 
                             shift_end_datetime, break_duration_minutes, attendance_date, current_date,
                             is_holiday
                         )
 
+                        if make_workhour_zero:
+                            working_hours = 0
+                            overtime_hours = 0
                         # Build session details for notes
                         session_details = []
                         for session in work_sessions:
@@ -547,7 +600,7 @@ class BiotimeService:
                     else:
                         # NON-STRICT ATTENDANCE MODE - Simple first IN, last OUT logic
                         punches_datetime = []
-                        if is_night_shift:
+                        if is_night_shift or is_24_hour_shift:
                             for punch in nightshift_punches:
                                 punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                                 if timezone.is_naive(punch_time):
@@ -579,6 +632,7 @@ class BiotimeService:
                             status = 'on leave'
 
                         check_out_time = None
+                        make_workhour_zero = False
                         total_working_minutes = 0
                         working_hours = 0
                         overtime_hours = 0
@@ -589,7 +643,7 @@ class BiotimeService:
                             if (len(punches_datetime) > 1 and punches_datetime[0] != punches_datetime[-1] and (punches_datetime[-1] - punches_datetime[0]).total_seconds() >= 300): #must be 5min gap
                                 check_out_time = punches_datetime[-1]
                             else:
-                                check_out_time = self.determine_missing_checkout_time(
+                                check_out_time,make_workhour_zero = self.determine_missing_checkout_time(
                                     attendance_date, current_date, current_time, 
                                     shift_end_datetime, check_in_time
                                 )
@@ -605,10 +659,15 @@ class BiotimeService:
                             # Calculate working hours and overtime
                             if total_working_minutes > 0:
                                 working_hours, overtime_hours, _ = self.calculate_work_hours_with_shift(
-                                    employee,total_working_minutes, [], shift_start_datetime, 
+                                    employee,check_out_time,total_working_minutes, [], shift_start_datetime, 
                                     shift_end_datetime, break_duration_minutes, attendance_date, current_date,
                                     is_holiday
                                 )
+
+                                if make_workhour_zero:
+                                    working_hours = 0
+                                    overtime_hours = 0
+                                    
 
                             if attendance_date == current_date and check_out_time is None:
                                 checkout_status = 'Still working'
@@ -619,20 +678,8 @@ class BiotimeService:
                             notes = f"Auto-imported from BioTime. Total punches: {len(sorted_punches)} (IN: {check_in_time.strftime('%I:%M:%S %p')}, OUT: {checkout_status}).\n\nShift Starts - {shift_start_datetime.strftime('%Y-%m-%d %I:%M %p %Z')}, Shift Ends - {shift_end_datetime.strftime('%Y-%m-%d %I:%M %p %Z')}.\nALL punches: {[punch.strftime('%I:%M:%S %p') for punch in punches_datetime]}"
                             print(notes)
 
-                    # Handle half-day detection
-                    # if working_hours > 0:
-                    #     standard_work_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
-                    #     standard_work_hours = max(0, standard_work_duration - (break_duration_minutes / 60))
-                    #     half_day_threshold = standard_work_hours / 2
-                    #     tolerance = 0.5
-                        
-                    #     if abs(working_hours - half_day_threshold) <= tolerance:
-                    #         status = "half day"
-                    #         if is_holiday:
-                    #             status = "present"
-
                     #no punch record according to shift time. So just populating notes with all records found from biotime
-                    if len(punches_datetime) == 0 and is_night_shift:
+                    if len(punches_datetime) == 0 and (is_night_shift or is_24_hour_shift):
                         for punch in sorted_punches:
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
                             if timezone.is_naive(punch_time):
@@ -648,6 +695,9 @@ class BiotimeService:
                                     employee=employee,
                                     date=attendance_date
                                 )
+                                if attendance_record.status == 'on leave':
+                                    continue
+                                
                                 if attendance_record.status != 'exchanged leave':
                                     attendance_record.status = status
                                 else:
@@ -658,7 +708,7 @@ class BiotimeService:
                                 attendance_record.check_in_method = 'biometric'
                                 attendance_record.check_out_method = 'biometric' if check_out_time else ''
                                 attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown'
-                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown'
+                                attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown') if check_out_time and len(sorted_punches) > 0 else ''
                                 attendance_record.is_regularized = False
                                 attendance_record.workhours = working_hours
                                 attendance_record.overtime_hours = overtime_hours
@@ -676,7 +726,7 @@ class BiotimeService:
                                     check_in_method='biometric',
                                     check_out_method='biometric' if check_out_time else '',
                                     check_in_location=sorted_punches[0].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown',
-                                    check_out_location=sorted_punches[-1].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown',
+                                    check_out_location=sorted_punches[-1].get('area_alias','Unknown') if check_out_time and len(sorted_punches) > 0 else '',
                                     is_regularized=False,
                                     workhours=working_hours,
                                     overtime_hours=overtime_hours,
@@ -709,6 +759,16 @@ class BiotimeService:
             if not is_holiday:
                 remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
                 for employee in remaining_employees:
+                    
+                    attendance_exists = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=attendance_date
+                    ).first()
+
+                    if attendance_exists:
+                        if attendance_exists.status == 'on leave':
+                            continue
+                    
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
                         effective_from__lte=attendance_date,
@@ -734,10 +794,6 @@ class BiotimeService:
                         status = 'absent'
                         notes = 'Auto-marked absent - No punch records found'
 
-                    attendance_exists = AttendanceRecord.objects.filter(
-                        employee=employee,
-                        date=attendance_date
-                    ).exists()
                     if not attendance_exists:
                         # Create absent record
                         AttendanceRecord.objects.create(
@@ -757,10 +813,11 @@ class BiotimeService:
                             notes=notes
                         )
                         
-                    else:
+                    elif not attendance_exists.is_locked:
                         AttendanceRecord.objects.filter(
                             employee=employee,
-                            date=attendance_date
+                            date=attendance_date,
+                            is_locked=False
                         ).update(
                             status=status,
                             check_in_method='',
@@ -773,6 +830,12 @@ class BiotimeService:
                             is_regularized=False,
                             notes=notes
                         )
+                    else:
+                        errors.append({
+                            'employee_id': employee.employee_id,
+                            'error': f'Cannot mark absent/on leave as Attendance Date: {attendance_date} is locked. Cannot change now'
+                        })
+                        error_count += 1
                         
                     
         return {
@@ -790,9 +853,9 @@ class BiotimeService:
             
             if not check_in_time:
                 return 'absent'
-            
-            # Compare actual check-in with grace time
-            if check_in_time <= grace_time:
+            check_in_normalized = check_in_time.replace(second=0, microsecond=0)
+            grace_time_normalized = grace_time.replace(second=0, microsecond=0)
+            if check_in_normalized <= grace_time_normalized:
                 return 'present'
             else:
                 if workshift and workshift.flexible_hours:
@@ -811,22 +874,25 @@ class BiotimeService:
                 # Today's attendance - employee hasn't checked out yet
                 if current_time.time() < shift_end_datetime.time():
                     # Still within shift - return None for live calculation
-                    return None
+                    return None,False
                 else:
                     # Past shift end - assume they left at shift end
-                    return shift_end_datetime
+                    return shift_end_datetime,True
             else:
                 # Past date - assume they forgot to checkout, set to shift end
-                return shift_end_datetime
+                return shift_end_datetime,True
         except Exception as e:
             self.logger.error(f"Error determining missing checkout time: {str(e)}")
-            return shift_end_datetime
+            return shift_end_datetime,True
 
-    def calculate_work_hours_with_shift(self,employee,total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date,is_holiday = False):
+    def calculate_work_hours_with_shift(self,employee,check_out_time,total_working_minutes, work_sessions, shift_start_datetime, shift_end_datetime, break_duration_minutes, attendance_date, current_date,is_holiday = False):
         """Calculate working hours and overtime based on work shift."""
         try:
             # Calculate standard shift duration in hours
             standard_shift_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
+            if standard_shift_duration >= 23.5:
+                self.logger.info(f"24-hour shift recognized. Duration: {standard_shift_duration} hours")
+            
             standard_work_hours = max(0, standard_shift_duration - (break_duration_minutes / 60))
             
             #type of overtime
@@ -855,78 +921,19 @@ class BiotimeService:
                 overtime_hours = 0
                 if attendance_settings.overtime_enabled:
                     if attendance_date != current_date or any(session.get('out') for session in work_sessions if session.get('out') != timezone.now()):
-                        overtime_hours = max(0, working_hours - standard_work_hours)
-
+                        if check_out_time and check_out_time > shift_end_datetime:
+                            overtime_hours = (check_out_time - shift_end_datetime).total_seconds() / 3600
+                        else:
+                            overtime_hours = 0
                     if overtime_hours > 0:
-                        overtime_type,created = OvertimeType.objects.get_or_create(
-                            company = employee_company,
-                            overtime_name = "Non-Paid Overtime",
-                            overtime_code = "NP-OT"
-                        )
-                        try:
-                            with transaction.atomic():
-                                try:
-                                    overtime_record = OvertimeRecord.objects.select_for_update().get(
-                                        employee = employee,
-                                        overtime_type = overtime_type,
-                                        pay_period = pay_period,
-                                        overtime_date = attendance_date,
-                                    )
-                                    overtime_record.hours_worked = overtime_hours
-                                    overtime_record.hourly_rate = 0
-                                    overtime_record.save()
-                                    created=False
-                                except OvertimeRecord.DoesNotExist:
-                                    overtime_record = OvertimeRecord.objects.create(
-                                        employee = employee,
-                                        overtime_type = overtime_type,
-                                        pay_period = pay_period,
-                                        overtime_date = attendance_date,
-                                        hours_worked = overtime_hours,
-                                        hourly_rate = 0
-                                    )
-                                    created=True
-                        except IntegrityError:
-                            self.logger.error(f"Race condition could not be resolved")
-                            raise
+                        self.create_overtime_record(employee,overtime_hours,attendance_date,pay_period)
             else:
                 break_minutes = 0
                 working_hours = total_working_minutes / 60
                 overtime_hours = 0
                 if attendance_settings.overtime_enabled:
                     overtime_hours = total_working_minutes / 60
-                    overtime_type,created = OvertimeType.objects.get_or_create(
-                            company = employee_company,
-                            overtime_name = "Non-Paid Overtime",
-                            overtime_code = "NP-OT"
-                    )
-                    try:
-                        with transaction.atomic():
-                            try:
-                                overtime_record = OvertimeRecord.objects.select_for_update().get(
-                                    employee = employee,
-                                    overtime_type = overtime_type,
-                                    pay_period = pay_period,
-                                    overtime_date = attendance_date,
-                                )
-                                overtime_record.hours_worked = overtime_hours
-                                overtime_record.hourly_rate = 0
-                                overtime_record.save()
-                                created=False
-                            except OvertimeRecord.DoesNotExist:
-                                overtime_record = OvertimeRecord.objects.create(
-                                    employee = employee,
-                                    overtime_type = overtime_type,
-                                    pay_period = pay_period,
-                                    overtime_date = attendance_date,
-                                    hours_worked = overtime_hours,
-                                    hourly_rate = 0
-                                )
-                                created=True
-                    except IntegrityError:
-                        # You can log it here or raise to be caught by Celery for retry
-                        self.logger.error(f"Race condition could not be resolved")
-                        raise
+                    self.create_overtime_record(employee,overtime_hours,attendance_date,pay_period)
             
             return round(working_hours, 2), round(overtime_hours, 2), break_minutes
             
@@ -934,8 +941,7 @@ class BiotimeService:
             self.logger.error(f"Error calculating work hours: {str(e)}")
             working_hours = total_working_minutes / 60
             return round(working_hours, 2), 0, 0
-
-    
+ 
     def process_attendance_for_date(self, date: str, company_id: Optional[str] = None,location=None) -> Dict:
         """Main method to process attendance for a specific date."""
         try:
@@ -976,36 +982,67 @@ class BiotimeService:
                 'error': str(e)
             }
 
-        
+    def create_overtime_record(self, employee, overtime_hours,attendance_date,pay_period,overtime_name=None,overtime_code=None):
+
+        overtime_type,created = OvertimeType.objects.get_or_create(
+            company = employee.employee_company,
+            overtime_name = overtime_name if  overtime_name else "Non-Paid Overtime",
+            overtime_code = overtime_code if overtime_code else "NP-OT"
+        )
+        try:
+            permissions = Permission.objects.filter(
+                feature__name='overtime-records',
+                actions__name__in=['approve']
+            )
+            users = ManagePermission.get_users_with_permission(permissions)
+
+            with transaction.atomic():
+                try:
+                    overtime_record = OvertimeRecord.objects.select_for_update().get(
+                        employee = employee,
+                        overtime_type = overtime_type,
+                        pay_period = pay_period,
+                        overtime_date = attendance_date,
+                    )
+                    overtime_record.hours_worked = overtime_hours
+                    overtime_record.hourly_rate = 0
+                    overtime_record.approved_at = None
+                    overtime_record.approved_by = None
+                    overtime_record.save()
+                except OvertimeRecord.DoesNotExist:
+                    overtime_record = OvertimeRecord.objects.create(
+                        employee = employee,
+                        overtime_type = overtime_type,
+                        pay_period = pay_period,
+                        overtime_date = attendance_date,
+                        hours_worked = overtime_hours,
+                        hourly_rate = 0
+                    )
+                    
+        except IntegrityError:
+            self.logger.error(f"Race condition could not be resolved")
+            raise 
+     
     def _find_employee_by_numeric_id(self, emp_code: str):
         
-        # DEBUG: Always log what we're trying to find
-        print(f"🔍 LOOKUP: Searching for emp_code: '{emp_code}'")
-        
-        # STEP 1: Try direct lookup first (in case it's already a full employee ID)
         try:
             employee = EmployeeBasicInformation.objects.get(
                 employee_id=emp_code,
                 employee_company=self.company
             )
-            print(f"✅ DIRECT MATCH: emp_code '{emp_code}' -> {employee.employee_id}")
             return employee
         except EmployeeBasicInformation.DoesNotExist:
-            print(f"❌ NO DIRECT MATCH for '{emp_code}'")
+            pass
         
-        # STEP 2: Try with company prefix
         try:
             full_id = f"{self.company.employee_id_prefix}{emp_code}"
-            print(f"🔍 TRYING PREFIX: '{emp_code}' -> '{full_id}'")
             employee = EmployeeBasicInformation.objects.get(
                 employee_id=full_id,
                 employee_company=self.company
             )
-            print(f"✅ PREFIX MATCH: emp_code '{emp_code}' -> {employee.employee_id}")
             return employee
         except EmployeeBasicInformation.DoesNotExist:
-            print(f"❌ NO PREFIX MATCH for '{emp_code}' (tried '{full_id}')")
+            pass
         
-        print(f"❌ NO EMPLOYEE FOUND for emp_code: '{emp_code}'")
         return None
     

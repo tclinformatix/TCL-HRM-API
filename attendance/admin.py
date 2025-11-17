@@ -7,7 +7,7 @@ from .models import AttendanceSettings
 
 @admin.register(AttendanceSettings)
 class AttendanceSettingsAdmin(admin.ModelAdmin):
-    list_display = ['id', 'company', 'standard_work_hours', 'created_at']
+    list_display = ['id', 'company', 'standard_work_hours','week_start_date', 'created_at']
 @admin.register(WorkShift)
 class WorkShiftAdmin(admin.ModelAdmin):
     list_display = [
@@ -43,6 +43,9 @@ class AttendanceRecordAdmin(admin.ModelAdmin):
         'is_locked',
         ('employee__employee_working_location', admin.RelatedOnlyFieldListFilter),
     ]
+   search_fields=(
+         'employee__employee_id',
+    )
 
 @admin.register(AttendanceRegularizationRequest)
 class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
@@ -54,6 +57,9 @@ class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
         'reviewed_at',
         'created_at'
     ]
+   search_fields=(
+         'employee__employee_id',
+    )
 
 @admin.register(BioTime)
 class BioTimeAdmin(admin.ModelAdmin):

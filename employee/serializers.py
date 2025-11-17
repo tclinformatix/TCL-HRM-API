@@ -10,7 +10,8 @@ from .models import (
     EmployeePoliceCaseInformation,
     EmployeeBankInformation,
     EmployeeWorkSchedule,EmployeeResignation,CompanyTermination,TerminationApproval,TerminationSignatoryLayer,EmployeeReportingHierarchy,
-    EmployeeAdditionalDocuments, InvestmentSignatoryLayer, InvestmentSignatoryApproval, EmployeeEmergencyContactInformation
+    EmployeeAdditionalDocuments, InvestmentSignatoryLayer, InvestmentSignatoryApproval, EmployeeEmergencyContactInformation,
+    EmployeeSpecificHoliday
 )
 from attendance.models import WorkShift
 from datetime import timezone
@@ -28,6 +29,9 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     employee_department_name = serializers.SerializerMethodField()
     employee_designation_name = serializers.SerializerMethodField()
     employee_photo_url = serializers.SerializerMethodField() 
+    employee_contact_number = serializers.SerializerMethodField()
+    employee_email = serializers.SerializerMethodField()
+    employee_working_location_name = serializers.CharField(source='employee_working_location.name', read_only=True)
     
     class Meta:
         model = EmployeeBasicInformation
@@ -45,6 +49,20 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
 
         
         return super().update(instance, validated_data)
+    
+    def get_employee_contact_number(self,obj):
+        try:
+            employee_personal_information = EmployeeContactInformation.objects.get(employee_id=obj)
+            return employee_personal_information.employee_personal_contact_no if employee_personal_information else ''
+        except:
+            return None
+        
+    def get_employee_email(self,obj):
+        try:
+            employee_personal_information = EmployeeContactInformation.objects.get(employee_id=obj)
+            return employee_personal_information.employee_office_email if employee_personal_information else ''
+        except:
+            return None
         
     def get_employee_full_name(self, obj):
         return obj.employee_full_name()
@@ -85,6 +103,8 @@ class EmployeePersonalInformationSerializer(serializers.ModelSerializer):
 
 class EmployeeEducationalInformationSerializer(serializers.ModelSerializer):
     employee_id_details = serializers.SerializerMethodField()
+    employee_jsc_certificate_url = serializers.SerializerMethodField()
+    employee_psc_certificate_url = serializers.SerializerMethodField()
     employee_ssc_certificate_url = serializers.SerializerMethodField()
     employee_hsc_certificate_url = serializers.SerializerMethodField()
     employee_diploma_certificate_url = serializers.SerializerMethodField()
@@ -98,6 +118,8 @@ class EmployeeEducationalInformationSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         certificate_fields = [
+            'employee_jsc_certificate',
+            'employee_psc_certiticate',
             'employee_ssc_certificate',
             'employee_hsc_certificate',
             'employee_diploma_certificate',
@@ -124,6 +146,20 @@ class EmployeeEducationalInformationSerializer(serializers.ModelSerializer):
             'employee_id': obj.employee_id.employee_id,
             'employee_full_name': obj.employee_id.employee_full_name()
         }
+
+    def get_employee_jsc_certificate_url(self,obj):
+        request = self.context.get('request')
+        if obj.employee_jsc_certificate and request:
+            return request.build_absolute_uri(obj.employee_jsc_certificate.url)
+        else:
+            return None
+    
+    def get_employee_psc_certificate_url(self,obj):
+        request = self.context.get('request')
+        if obj.employee_psc_certificate and request:
+            return request.build_absolute_uri(obj.employee_psc_certificate.url)
+        else:
+            return None
     
     def get_employee_ssc_certificate_url(self,obj):
         request = self.context.get('request')
@@ -326,6 +362,7 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
     police_case_information = serializers.SerializerMethodField()
     bank_information = serializers.SerializerMethodField()
     employee_photo = serializers.SerializerMethodField()
+    employee_full_name = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeBasicInformation
@@ -397,6 +434,9 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
             return request.build_absolute_uri(obj.employee_photo.url)
         else:
             return None
+    
+    def get_employee_full_name(self,obj):
+        return obj.employee_full_name()
 
 
 
@@ -443,46 +483,71 @@ class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
         """Validate the employee work schedule data."""
-        # Validate effective date range
-        if 'effective_from' in data and 'effective_to' in data:
-            if data['effective_from'] > data['effective_to']:
-                raise serializers.ValidationError("Effective from date must be before effective to date")
-        
-        # Validate overlapping schedules for the same employee
-        employee = data.get('employee')
         effective_from = data.get('effective_from')
         effective_to = data.get('effective_to')
         
-        # Skip this validation if we don't have enough information
-        if employee and effective_from and effective_to:
+        # Validate effective date range (only if both dates are provided)
+        if effective_from and effective_to:
+            if effective_from > effective_to:
+                raise serializers.ValidationError(
+                    "Effective from date must be before effective to date"
+                )
+        
+        # Validate overlapping schedules for the same employee
+        employee = data.get('employee')
+        
+        if employee and effective_from:
             # Get instance for update case
             instance_id = self.instance.id if self.instance else None
             
-            # Check for overlapping schedules
+            # Build overlap query with proper None handling
+            from django.db.models import Q
+            
             overlapping_schedules = EmployeeWorkSchedule.objects.filter(
-                employee=employee,
-                effective_from__lte=effective_to,
-                effective_to__gte=effective_from
+                employee=employee
             )
             
             # Exclude current instance if we're updating
             if instance_id:
                 overlapping_schedules = overlapping_schedules.exclude(id=instance_id)
             
+            # Check for overlaps with proper None handling
+            if effective_to is not None:
+                # New schedule has an end date
+                overlap_filter = (
+                    Q(effective_to_isnull=True, effective_from_lte=effective_to) |  # Open-ended schedules that start before new end
+                    Q(effective_to_gte=effective_from, effective_from_lte=effective_to)  # Schedules that overlap the range
+                )
+            else:
+                # New schedule is open-ended (no end date)
+                overlap_filter = (
+                    Q(effective_to__isnull=True) |  # Other open-ended schedules
+                    Q(effective_to__gte=effective_from)  # Schedules ending after new start
+                )
+            
+            overlapping_schedules = overlapping_schedules.filter(overlap_filter)
+            
             if overlapping_schedules.exists():
                 raise serializers.ValidationError(
                     "This schedule overlaps with an existing schedule for this employee"
                 )
         
-        # Fix the timezone usage issue
+        # Set is_current based on effective dates
         from django.utils import timezone
         today = timezone.now().date()
         
-        if effective_from and effective_to:
-            data['is_current'] = effective_from <= today <= effective_to
+        if effective_from:
+            if effective_to:
+                # Both dates provided
+                data['is_current'] = effective_from <= today <= effective_to
+            else:
+                # No end date (open-ended schedule)
+                data['is_current'] = effective_from <= today
+        else:
+            data['is_current'] = False
         
         return data
-    
+
 class EmployeeAdditionalDocumentsSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee_id.employee_full_name', read_only=True)
     document_url = serializers.SerializerMethodField()
@@ -1445,3 +1510,59 @@ class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer)
             'employee_emergency_contact_address'
         ]
     
+class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
+    employee_details = serializers.SerializerMethodField()
+    
+    holiday_days = serializers.ListField(
+        child=serializers.ChoiceField(choices=EmployeeSpecificHoliday.DAY_CHOICES),
+        required=False
+    )
+    
+    class Meta:
+        model = EmployeeSpecificHoliday
+        fields = '__all__'
+
+    def get_employee_details(self,obj):
+        if obj.employee:
+            return {
+                'employee_name':obj.employee.employee_full_name(),
+                'designation':obj.employee.employee_designation.title,
+                'company':obj.employee.employee_company.name,
+                'company_id':obj.employee.employee_company.pk
+            }
+    
+    def to_internal_value(self, data):
+        """Don't let the ListField process the data yet"""
+        return super(serializers.ModelSerializer, self).to_internal_value(data)
+    
+    def create(self, validated_data):
+        """Convert list to comma-separated string before saving"""
+        if 'holiday_days' in validated_data and isinstance(validated_data['holiday_days'], list):
+            validated_data['holiday_days'] = ','.join(validated_data['holiday_days'])
+        return super().create(validated_data)
+    
+    def update(self, instance, validated_data):
+        """Convert list to comma-separated string before updating"""
+        if 'holiday_days' in validated_data and isinstance(validated_data['holiday_days'], list):
+            validated_data['holiday_days'] = ','.join(validated_data['holiday_days'])
+        return super().update(instance, validated_data)
+    
+    def to_representation(self, instance):
+        """Get representation without calling field's to_representation for holiday_days"""
+        ret = {}
+        
+        # Handle all fields
+        for field in self.fields.values():
+            if field.field_name == 'holiday_days':
+                # Handle holiday_days specially
+                value = getattr(instance, 'holiday_days', '')
+                if value:
+                    ret['holiday_days'] = value.split(',') if isinstance(value, str) else value
+                else:
+                    ret['holiday_days'] = []
+            else:
+                # Use default behavior for other fields
+                attribute = field.get_attribute(instance)
+                ret[field.field_name] = field.to_representation(attribute)
+        
+        return ret

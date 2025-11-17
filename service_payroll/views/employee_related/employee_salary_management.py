@@ -9,14 +9,15 @@ from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-
+from manage_permissions.manage_permission_decorators import require_permission
 
 class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     Advanced operations for employee salary management including salary calculations and reports.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
+    @require_permission(['employee-salary-management'],['view'])
     @action(detail=False, methods=['get'])
     def get_employee_salary_breakdown(self, request):
         """Get complete salary breakdown for an employee"""
@@ -119,6 +120,7 @@ class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['employee-salary-management','employee-salary-structures'],['view'])
     @action(detail=False, methods=['get'])
     def get_employees_without_salary_structure(self, request):
         """Get employees who don't have active salary structure assignments"""
@@ -162,6 +164,7 @@ class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['employee-salary-management','employee-salary-structures'],['create'])
     @action(detail=False, methods=['post'])
     def assign_salary_structure_to_employees(self, request):
         """Bulk assign salary structure to multiple employees"""

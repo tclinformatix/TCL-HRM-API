@@ -27,7 +27,7 @@ from business_company.utils_audit import AuditLogMixin
 from rest_framework.permissions import IsAuthenticated
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeDetailSerializer
-from notification.service import notification_service
+from notification.utils.service import notification_service
 User=get_user_model()
 
 class SignupView(views.APIView):

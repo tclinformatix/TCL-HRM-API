@@ -105,12 +105,16 @@ deduction_type_routes = [
 # Salary Structure routes
 from service_payroll.views.salary.salary_structure import SalaryStructureViewSet
 salary_structure_routes = [
+    path('fetch-employees/',SalaryStructureViewSet.as_view({'get':'fetch_all_employees'}),name='fetch-all-employee'),
     path('fetch-all/', SalaryStructureViewSet.as_view({'get': 'fetch_all'}), name='salary-structure-fetch-all'),
     path('<int:pk>/fetch-salary-structure/', SalaryStructureViewSet.as_view({'get': 'fetch_salary_structure'}), name='salary-structure-fetch'),
     path('create/', SalaryStructureViewSet.as_view({'post': 'create_salary_structure'}), name='salary-structure-create'),
     path('<int:pk>/update/', SalaryStructureViewSet.as_view({'put': 'update_salary_structure'}), name='salary-structure-update'),
     path('<int:pk>/delete/', SalaryStructureViewSet.as_view({'delete': 'delete_salary_structure'}), name='salary-structure-delete'),
     path('get-related-data/', SalaryStructureViewSet.as_view({'get': 'get_related_data'}), name='salary-structure-related-data'),
+    path('<int:pk>/get-employees/',SalaryStructureViewSet.as_view({'get':'get_salary_structure_employees'}),name='get_salary-structure-employees'),
+    path('bulk-assign-employees/',SalaryStructureViewSet.as_view({'post':'bulk_assign_employees_to_structure'}),name='bulk-assign-employees-to-structure'),
+    path('bulk-remove-employees/',SalaryStructureViewSet.as_view({'post':'bulk_remove_employees_from_structure'},name='bulk-remove-employees-from-structure'))
 ]
 
 # Salary Structure Allowance and Deduction Management URLs
@@ -314,10 +318,15 @@ employee_loan_routes = [
     path('<int:pk>/approve/', EmployeeLoanViewSet.as_view({'post': 'approve_loan'}), name='employee-loan-approve'),
     path('<int:pk>/reject/', EmployeeLoanViewSet.as_view({'post': 'reject_loan'}), name='employee-loan-reject'),
     path('<int:pk>/activate/', EmployeeLoanViewSet.as_view({'post': 'activate_loan'}), name='employee-loan-activate'),
+    path('create/', EmployeeLoanViewSet.as_view({'post': 'create_loan'}), name='create-loan'),
+    path('<int:pk>/update/', EmployeeLoanViewSet.as_view({'post': 'update_loan'}), name='update-loan'),
+    path('<int:pk>/delete/', EmployeeLoanViewSet.as_view({'delete': 'delete_loan'}), name='delete-loan'),
     path('bulk-approve/', EmployeeLoanViewSet.as_view({'post': 'bulk_approve'}), name='employee-loan-bulk-approve'),
     path('bulk-reject/', EmployeeLoanViewSet.as_view({'post': 'bulk_reject'}), name='employee-loan-bulk-reject'),
     path('review-dashboard/', EmployeeLoanViewSet.as_view({'get': 'review_dashboard'}), name='employee-loan-review-dashboard'),
     path('summary/', EmployeeLoanViewSet.as_view({'get': 'loan_summary'}), name='employee-loan-summary'),
+    path('download-template/', EmployeeLoanViewSet.as_view({'get': 'download_loan_template'}), name='download-loan-template'),
+    path('upload-bulk-loans/', EmployeeLoanViewSet.as_view({'post': 'upload_bulk_loans'}), name='upload-bulk-loans'),
 
     # Employee loan requests (My Loans)
     path('my-loans/', MyLoanViewSet.as_view({'get': 'my_loans'}), name='my-loans'),
@@ -394,6 +403,8 @@ salary_advance_routes = [
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
     path('salary-table/', SalaryAdvanceViewSet.as_view({'get': 'advance_salary_table'}), name='advance_salary-table'),
+    path('export-pdf/', SalaryAdvanceViewSet.as_view({'get': 'export_advances_pdf'}), name='export-advances-pdf'),
+    path('export-excel/',SalaryAdvanceViewSet.as_view({'get': 'export_advances_excel'}), name='export-advances-excel'),
 
     # Approval workflow operations
     path('<int:pk>/approve/', SalaryAdvanceViewSet.as_view({'post': 'approve_advance'}), name='salary-advance-approve'),
@@ -413,6 +424,8 @@ from service_payroll.views.payroll.payroll_run import PayrollRunViewSet
 payroll_run_routes = [
     # Basic CRUD operations
     path('fetch-all/', PayrollRunViewSet.as_view({'get': 'fetch_all'}), name='payroll-run-fetch-all'),
+    path('fetch-payroll-employees/',PayrollRunViewSet.as_view({'get':'fetch_payroll_employees'}),name='fetch-payroll-employees'),
+    path('fetch-employees-with-loans/',PayrollRunViewSet.as_view({'get':'fetch_employees_with_loan'}),name='fetch-employee-with-loans'),
     path('<int:pk>/fetch-payroll-run/', PayrollRunViewSet.as_view({'get': 'fetch_payroll_run'}),name='payroll-run-fetch'),
     path('create/', PayrollRunViewSet.as_view({'post': 'create_payroll_run'}), name='payroll-run-create'),
     path('verify/', PayrollRunViewSet.as_view({'post': 'verify_payroll_run'}), name='verify-payroll-run'),
@@ -437,6 +450,7 @@ payroll_run_routes = [
 
     # export payroll doc 
     path('export-payroll-doc/',PayrollRunViewSet.as_view({'get':'export_payroll_doc'}),name='export-payroll-doc'),
+    path('export-my-payroll-doc/',PayrollRunViewSet.as_view({'get':'export_my_payroll_doc'}),name='export-my-payroll-doc'),
     path('export-payroll-batch-doc/',PayrollRunViewSet.as_view({'get':'export_payroll_batch_doc'}),name='export-payroll-batch-doc'),
 ]
 
@@ -457,17 +471,13 @@ from service_payroll.views.payroll.payment_method import PaymentMethodViewSet
 payment_method_routes = [
     # Basic CRUD operations
     path('fetch-all/', PaymentMethodViewSet.as_view({'get': 'fetch_all'}), name='payment-method-fetch-all'),
-    path('<int:pk>/fetch-payment-method/', PaymentMethodViewSet.as_view({'get': 'fetch_payment_method'}),
-         name='payment-method-fetch'),
+    path('<int:pk>/fetch-payment-method/', PaymentMethodViewSet.as_view({'get': 'fetch_payment_method'}), name='payment-method-fetch'),
     path('create/', PaymentMethodViewSet.as_view({'post': 'create_payment_method'}), name='payment-method-create'),
-    path('<int:pk>/update/', PaymentMethodViewSet.as_view({'put': 'update_payment_method'}),
-         name='payment-method-update'),
-    path('<int:pk>/delete/', PaymentMethodViewSet.as_view({'delete': 'delete_payment_method'}),
-         name='payment-method-delete'),
+    path('<int:pk>/update/', PaymentMethodViewSet.as_view({'put': 'update_payment_method'}),name='payment-method-update'),
+    path('<int:pk>/delete/', PaymentMethodViewSet.as_view({'delete': 'delete_payment_method'}),name='payment-method-delete'),
 
     # Special operations
-    path('<int:pk>/set-primary/', PaymentMethodViewSet.as_view({'post': 'set_as_primary'}),
-         name='payment-method-set-primary'),
+    path('<int:pk>/set-primary/', PaymentMethodViewSet.as_view({'post': 'set_as_primary'}),name='payment-method-set-primary'),
 ]
 
 from service_payroll.views.payroll.payroll_signatory_layers import PayrollSignatoryLayerViewSet
@@ -529,22 +539,16 @@ urlpatterns = [
     path('calculator/', include(loan_calculator_routes)),
     path('reports/', include(loan_reporting_routes)),
     path('salary-advances/', include(salary_advance_routes)),
-
     # Payroll Run URLs
     path('payroll-runs/', include(payroll_run_routes)),
-
     # Payroll Record URLs
     path('payroll-records/', include(payroll_record_routes)),
-
     #payroll signatory layer
     path('payroll-signatory-layers/',include(payroll_signatory_layer)),
-
     #payroll Approval urls
     path('payroll-approval/',include(payroll_approval)),
-
     # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),
-
     #Tax Management
     path('tax/',include(tax_routes)),
     

@@ -12,6 +12,9 @@ from audit.models import CRUDLog
 from . models import Company
 from system_manager.utils import PrivateUserData
 from business_company.models import CompanyLocation
+from manage_permissions.manage_permission_decorators import require_permission
+from service_leave_management.audit_utils import AuditLogMixin
+from .utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 
 class HolidayViewset(viewsets.ModelViewSet):
     """
@@ -20,7 +23,7 @@ class HolidayViewset(viewsets.ModelViewSet):
     """
     queryset = Holiday.objects.all()
     serializer_class = HolidaySerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
     
     def get_client_info(self, request):
         """Get client ip and user agent for logging"""
@@ -64,6 +67,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             return Holiday.objects.filter(company__in=companies,location__in=locations)
         return Holiday.objects.none()
     
+    @require_permission(['holiday'],['view'])
     @action(detail=False,methods=['get'],url_path='get-holidays')
     def get_holidays(self, request):
         """
@@ -121,6 +125,7 @@ class HolidayViewset(viewsets.ModelViewSet):
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
     
+    @require_permission(['holiday'],['create'])
     @action(detail=False, methods=['post'], url_path='create-holidays')
     def create_holidays(self, request, *args, **kwargs):
         """
@@ -275,6 +280,7 @@ class HolidayViewset(viewsets.ModelViewSet):
         print(f"DEBUG: Returning response: {response_data}")  # Debug log
         return Response(response_data, status=status.HTTP_201_CREATED, headers=headers)
         
+    @require_permission(['holiday'],['update'])
     @action(detail=False, methods=['patch'], url_path='company/(?P<company_id>[^/.]+)/update-holiday/(?P<holiday_id>[^/.]+)')
     def update_holiday(self, request, company_id=None, holiday_id=None):
         """
@@ -454,6 +460,7 @@ class HolidayViewset(viewsets.ModelViewSet):
                 
         return Response(response_data)
         
+    @require_permission(['holiday'],['delete'])
     @action(detail=False, methods=['delete'], url_path='company/(?P<company_id>[^/.]+)/delete-holiday/(?P<holiday_id>[^/.]+)')
     def delete_holiday_by_company_id(self, request, company_id=None, holiday_id=None):
         """
@@ -496,7 +503,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             status=status.HTTP_200_OK
         )
 
-
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['delete'], url_path='company/(?P<company_id>[^/.]+)/delete-all-holidays')
     def delete_all_holidays(self, request, company_id=None):
         """
@@ -559,6 +566,8 @@ class HolidayViewset(viewsets.ModelViewSet):
             },
             status=status.HTTP_200_OK
     )      
+    
+    @require_permission(['analytics','employee-leave','hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/holidays')
     def get_company_holidays(self, request, company_id=None):
         """
@@ -687,6 +696,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             'holidays': serializer.data
         })
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/weekly-holidays')
     def get_company_weekly_holidays(self, request, company_id=None):
         """
@@ -741,6 +751,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             'holidays': serializer.data
         })
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/monthly-holidays')
     def get_company_monthly_holidays(self, request, company_id=None):
         """
@@ -800,6 +811,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             'holidays': serializer.data
         })
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['get'], url_path='company/(?P<company_id>[^/.]+)/yearly-holidays')
     def get_company_yearly_holidays(self, request, company_id=None):
         """
@@ -875,6 +887,7 @@ class HolidayViewset(viewsets.ModelViewSet):
             'holidays': serializer.data
         })
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'], url_path='check-date')
     def check_date(self, request):
         """
@@ -925,4 +938,65 @@ class HolidayViewset(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
     
+    
+class EmployeeSpecificHolidayViewset(AuditLogMixin,viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+
+    @action(detail=False,methods=['get'],url_path='fetch-utils')
+    def utils(self,request):
+
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            fetched_utils = employee_utils_func.fetch_utils()
+            return Response(fetched_utils,status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({'error':f'Error while fetching employee specific holidays utils. {e}'})
+        
+    @action(detail=False,methods=['get'],url_path='fetch-employee-specific-holidays')
+    def fetch_employee_specific_holidays(self,request):
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            fetched_data = employee_utils_func.fetch_all_employee_specific_holidays()
+            return Response(fetched_data,status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({'error':f'Error while fetching employee specific holidays. {e}'})
+    
+    @action(detail=False,methods=['post'],url_path='create-employee-specific-holidays')
+    def create_employee_specific_holiday(self,request):
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            created_data = employee_utils_func.create_employee_specific_holidays()
+            return Response(created_data,status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({'error':f'Error while creating employee specific holidays. {e}'})
+    
+    @action(detail=True,methods=['put'],url_path='update-employee-specific-holidays')
+    def update_employee_specific_holiday(self,request,pk=None):
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            updated_data = employee_utils_func.update_employee_specific_holidays(pk)
+            return Response(updated_data,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':f'Error while updating employee specific holidays. {e}'})
+    
+    @action(detail=True,methods=['delete'],url_path='delete-employee-specific-holidays')
+    def delete_employee_specific_holiday(self,request,pk=None):
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            deleted = employee_utils_func.delete_employee_specific_holidays(pk)
+            return Response(deleted,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':f'Error while deleting employee specific holidays. {e}'})
+    
+    @action(detail=False,methods=['post'],url_path='bulk-update')
+    def bulk_update(self,request):
+        try:
+            employee_utils_func = EmployeeSpecificHolidayUtil(request)
+            bulk_update = employee_utils_func.bulk_update_employee_specific_holidays()
+            return Response(bulk_update,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':f'Error while bulk updating employee specific holidays. {e}'})
     
