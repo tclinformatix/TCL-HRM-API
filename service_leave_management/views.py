@@ -911,112 +911,96 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     # 2. Notify next approval layers
                     try:
                         pending_dept_approvals = pending_approvals.filter(department_lead__isnull=False)
-                        pending_signatory_approvals = pending_approvals.filter(signatory_layer__isnull=False) 
+                        pending_line_mgr_approvals = pending_approvals.filter(line_manager__isnull=False)
+                        pending_signatory_approvals = pending_approvals.filter(signatory_layer__isnull=False)  
                         
                         if pending_approvals.exists():
-                            next_layer_number = None
+                            next_approvers_to_notify = []
                             
-                            # Find next layer to notify
-                            if approval.department_lead:
-                                # Department head approved, notify first signatory layer
-                                next_layer_approval = pending_signatory_approvals.order_by('signatory_layer__signatory_layer').first() 
-                                if next_layer_approval:
-                                    next_layer_number = next_layer_approval.signatory_layer.signatory_layer 
-                            else:
-                                # Signatory approved, find next layer
-                                current_layer_num = approval.signatory_layer.signatory_layer 
+                            # Determine next approval layer based on current approval type
+                            if approval.line_manager:
+                                # Line manager approved - check what's next
+                                if pending_dept_approvals.exists():
+                                    # Notify department heads next
+                                    for dept_approval in pending_dept_approvals:
+                                        next_approvers_to_notify.append({
+                                            'approval': dept_approval,
+                                            'type': 'Department Head',
+                                            'layer_number': None
+                                        })
+                                elif pending_signatory_approvals.exists():
+                                    # No dept head, go to first signatory layer
+                                    first_signatory = pending_signatory_approvals.order_by('signatory_layer__signatory_layer').first()
+                                    if first_signatory:
+                                        first_layer_num = first_signatory.signatory_layer.signatory_layer
+                                        first_layer_approvals = pending_signatory_approvals.filter(
+                                            signatory_layer__signatory_layer=first_layer_num
+                                        )
+                                        for sig_approval in first_layer_approvals:
+                                            next_approvers_to_notify.append({
+                                                'approval': sig_approval,
+                                                'type': f'Signatory Layer {first_layer_num}',
+                                                'layer_number': first_layer_num
+                                            })
+                            
+                            elif approval.department_lead:
+                                # Department head approved - notify first signatory layer
+                                if pending_signatory_approvals.exists():
+                                    first_signatory = pending_signatory_approvals.order_by('signatory_layer__signatory_layer').first()
+                                    if first_signatory:
+                                        first_layer_num = first_signatory.signatory_layer.signatory_layer
+                                        first_layer_approvals = pending_signatory_approvals.filter(
+                                            signatory_layer__signatory_layer=first_layer_num
+                                        )
+                                        for sig_approval in first_layer_approvals:
+                                            next_approvers_to_notify.append({
+                                                'approval': sig_approval,
+                                                'type': f'Signatory Layer {first_layer_num}',
+                                                'layer_number': first_layer_num
+                                            })
+                            
+                            elif approval.signatory_layer:
+                                # Signatory approved - find next signatory layer
+                                current_layer_num = approval.signatory_layer.signatory_layer
                                 next_layer_approvals = pending_signatory_approvals.filter(
-                                    signatory_layer__signatory_layer__gt=current_layer_num 
-                                ).order_by('signatory_layer__signatory_layer') 
+                                    signatory_layer__signatory_layer__gt=current_layer_num
+                                ).order_by('signatory_layer__signatory_layer')
                                 
                                 if next_layer_approvals.exists():
-                                    next_layer_number = next_layer_approvals.first().signatory_layer.signatory_layer 
+                                    next_layer_num = next_layer_approvals.first().signatory_layer.signatory_layer
+                                    next_layer_approvals_filtered = next_layer_approvals.filter(
+                                        signatory_layer__signatory_layer=next_layer_num
+                                    )
+                                    for sig_approval in next_layer_approvals_filtered:
+                                        next_approvers_to_notify.append({
+                                            'approval': sig_approval,
+                                            'type': f'Signatory Layer {next_layer_num}',
+                                            'layer_number': next_layer_num
+                                        })
                             
-                            if next_layer_number:
-                                # Get ALL signatories in next layer
-                                next_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                                    company_leave_policy=leave_request.leave_policy,
-                                    signatory_location=employee_location,
-                                    signatory_layer=next_layer_number
-                                ).prefetch_related('signatories')
-
-                                if not next_layer_signatories.exists():
-                                    next_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                                        company_leave_policy=leave_request.leave_policy,
-                                        signatory_location__isnull=True,
-                                        signatory_layer=next_layer_number
-                                    ).prefetch_related('signatories')
+                            # Send notifications to identified approvers
+                            title = "Leave Approval Required"
+                            for notif_data in next_approvers_to_notify:
+                                next_approval = notif_data['approval']
+                                layer_type = notif_data['type']
                                 
-                                # Check if this is highest layer
-                                all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                                    company_leave_policy=leave_request.leave_policy,
-                                    signatory_location=employee_location
-                                )
-                                if not all_layers.exists():
-                                    all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                                        company_leave_policy=leave_request.leave_policy,
-                                        signatory_location__isnull=True
-                                    )
-                                highest_layer_num = all_layers.aggregate(Max('signatory_layer'))['signatory_layer__max']
-                                is_final_layer = (next_layer_number == highest_layer_num)
+                                description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval."
                                 
-                                # Send notifications to ALL signatories in next layer
-                                next_layer_approvals = LeaveRequestApproval.objects.filter(
-                                    leave_request=leave_request,
-                                    signatory_layer__in=next_layer_signatories,
-                                    status='Pending'
+                                notification_link = notification_service.generate_link(f'leave-management/leave-approval?id={next_approval.pk}')
+                                
+                                notification = notification_service.create_notification(
+                                    title=title,
+                                    description=description,
+                                    link=notification_link,
+                                    company=leave_request.employee.employee_company
                                 )
-                                title = "Leave Approval Required"
-                                for next_approval in next_layer_approvals:
-                                    layer = next_approval.signatory_layer
-                                    description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval at layer {next_layer_number}."
-
-                                    notification_link = notification_service.generate_link(f'leave-management/leave-approval?id={next_approval.pk}')
-
-                                    notification = notification_service.create_notification(
-                                        title=title,
-                                        description=description,
-                                        link=notification_link,
-                                        company=leave_request.employee.employee_company
-                                    )
-                                    
-                                    if next_approval.signatory_employee:
-                                        notification_service.send_to_user(notification, next_approval.signatory_employee.employee_id)
-                                    elif layer.signatory_department:
-                                        department_employees = layer.signatory_department.employees.all()
-                                        for dept_employee in department_employees:
-                                            notification_service.send_to_user(notification, dept_employee.employee_id)
-                            
-                            # Notify highest layer about override capability if there are multiple pending layers
-                            if pending_signatory_approvals.count() > 1:
-                                try:
-                                    all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                                        company_leave_policy=leave_request.leave_policy,
-                                        signatory_location=employee_location
-                                    )
-                                    if not all_layers.exists():
-                                        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-                                            company_leave_policy=leave_request.leave_policy,
-                                            signatory_location__isnull=True
-                                        )
-                                    
-                                    highest_layer_num = all_layers.aggregate(Max('signatory_layer'))['signatory_layer__max']
-                                    highest_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                                        company_leave_policy=leave_request.leave_policy,
-                                        signatory_location=employee_location,
-                                        signatory_layer=highest_layer_num
-                                    ).prefetch_related('signatories')
-
-                                    if not highest_layer_signatories.exists():
-                                        highest_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                                            company_leave_policy=leave_request.leave_policy,
-                                            signatory_location__isnull=True,
-                                            signatory_layer=highest_layer_num
-                                        ).prefetch_related('signatories')
-                                    
-                                    
-                                except Exception as e:
-                                    print(f"Error sending override notification: {str(e)}")
+                                
+                                if next_approval.signatory_employee:
+                                    notification_service.send_to_user(notification, next_approval.signatory_employee.employee_id)
+                                elif next_approval.department_lead:
+                                    notification_service.send_to_user(notification, next_approval.department_lead.employee_id)
+                                elif next_approval.line_manager:
+                                    notification_service.send_to_user(notification, next_approval.line_manager.employee_id)
                             
                     except Exception as e:
                         print(f"Error notifying next approval layers: {str(e)}")

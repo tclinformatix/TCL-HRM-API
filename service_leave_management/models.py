@@ -810,6 +810,32 @@ class LeaveRequestApproval(models.Model):
                 highest_layer_num = all_layers.aggregate(models.Max('signatory_layer'))['signatory_layer__max']
                 if not (self.signatory_layer and self.signatory_layer.signatory_layer == highest_layer_num):
                     return False
+                
+        if self.department_lead:
+            # Check if line manager is also required
+            if self.leave_request.leave_policy.is_line_manager_first_signatory:
+                line_manager_approvals = LeaveRequestApproval.objects.filter(
+                    leave_request=self.leave_request,
+                    line_manager__isnull=False
+                )
+                
+                # If line manager approvals exist, they must be approved first
+                if line_manager_approvals.exists():
+                    line_manager_approved = line_manager_approvals.filter(status='Approved').exists()
+                    line_manager_rejected = line_manager_approvals.filter(status='Rejected').exists()
+                    
+                    if line_manager_rejected:
+                        return False
+                    elif not line_manager_approved:
+                        return False  # Wait for line manager
+            
+            # Check if another dept head already decided
+            existing_dept_decision = LeaveRequestApproval.objects.filter(
+                leave_request=self.leave_request,
+                department_lead__isnull=False,
+                status__in=['Approved', 'Rejected']
+            ).exclude(id=self.id if self.id else 0).exists()
+            return not existing_dept_decision
         
         # Line manager approval check
         if self.line_manager:
@@ -819,15 +845,6 @@ class LeaveRequestApproval(models.Model):
                 status__in=['Approved', 'Rejected']
             ).exclude(id=self.id if self.id else 0).exists()
             return not existing_line_manager_decision
-        
-        # Department head approval check
-        if self.department_lead:
-            existing_dept_decision = LeaveRequestApproval.objects.filter(
-                leave_request=self.leave_request,
-                department_lead__isnull=False,
-                status__in=['Approved', 'Rejected']
-            ).exclude(id=self.id if self.id else 0).exists()
-            return not existing_dept_decision
         
         if not self.signatory_layer:
             return False
