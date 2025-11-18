@@ -5391,7 +5391,7 @@ class PayrollRunExportUtils:
             elements.append(main_table)
             
             # Add signatory information
-            elements.append(Spacer(1, 20))
+            elements.append(Spacer(1, 5))
         try:
             company_obj = Company.objects.get(name=totals_data['company'])
             signatory_layers = PayrollSignatoryLayer.objects.filter(
@@ -5405,7 +5405,7 @@ class PayrollRunExportUtils:
                         'SignatoryTitle',
                         parent=styles['Heading2'],
                         fontSize=12,
-                        spaceAfter=20,
+                        spaceAfter=10,
                         alignment=TA_CENTER,
                         textColor=colors.black,
                         fontName='Helvetica-Bold'
@@ -5529,8 +5529,6 @@ class PayrollRunExportUtils:
                         underline = "_" * underline_length
                         
                         signature_block = f"""
-                        <br/>
-                        <br/>
                         <br/>
                         {underline}
                         <br/>
