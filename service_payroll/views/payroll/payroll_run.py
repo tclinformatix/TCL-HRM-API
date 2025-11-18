@@ -543,15 +543,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     Q(employee_joining_date__lte=payroll_run.pay_period.end_date) &
                     (
                         Q(employee_termination_date__isnull=True) |
-                        Q(employee_termination_date__gt=payroll_run.pay_period.end_date)
+                        Q(employee_termination_date__gt=payroll_run.pay_period.start_date,employee_termination_date__lt=payroll_run.pay_period.end_date)
                     ) &
                     (
                         Q(employee_resigned_date__isnull=True) |
-                        Q(employee_resigned_date__gt=payroll_run.pay_period.end_date)
+                        Q(employee_resigned_date__gt=payroll_run.pay_period.start_date,employee_resigned_date__lt=payroll_run.pay_period.end_date)
                     ) &
                     (
                         Q(employee_retired_date__isnull=True) |
-                        Q(employee_retired_date__gt=payroll_run.pay_period.end_date)
+                        Q(employee_retired_date__gt=payroll_run.pay_period.start_date,employee_retired_date__lt=payroll_run.pay_period.end_date)
                     )
                 )
                 
