@@ -1853,10 +1853,14 @@ class PayrollUtils:
 
         attendance_start_date = pay_period.start_date
 
+        days_before_joining = 0
         if employee.employee_joining_date and employee.employee_joining_date > attendance_start_date:
+            days_before_joining = (employee.employee_joining_date - attendance_start_date).days
             attendance_start_date = employee.employee_joining_date
         
+        days_after_termination = 0
         if employee.employee_termination_date and employee.employee_termination_date < end_date:
+            days_after_termination = (end_date - employee.employee_termination_date).days
             end_date = employee.employee_termination_date
         
 
@@ -1879,7 +1883,7 @@ class PayrollUtils:
             status__in=['present', 'late', 'half day']
         )
 
-        absent_days = len(absent_records) + number_of_days_to_be_marked_absent
+        absent_days = len(absent_records) + number_of_days_to_be_marked_absent + days_before_joining + days_after_termination
         on_leave_days = len(on_leave_records)
         worked_days = len(attendance_records)
 
