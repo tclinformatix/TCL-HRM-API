@@ -437,6 +437,7 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
 
             try:
                 current_start = datetime.datetime.strptime(start_date, '%Y-%m-%d').date()
+                current_start_day = current_start.day
             except ValueError:
                 return Response(
                     {"error": "Invalid start_date format. Use YYYY-MM-DD"},
@@ -460,9 +461,9 @@ class PayPeriodViewSet(AuditLogMixin, viewsets.ViewSet):
                         elif payroll_settings.payroll_frequency in ['MONTHLY', 'SEMI_MONTHLY']:
                             # Monthly period - go to end of current month
                             if current_start.month == 12:
-                                next_month_start = current_start.replace(year=current_start.year + 1, month=1, day=1)
+                                next_month_start = current_start.replace(year=current_start.year + 1, month=1, day=current_start_day-1)
                             else:
-                                next_month_start = current_start.replace(month=current_start.month + 1, day=1)
+                                next_month_start = current_start.replace(month=current_start.month + 1, day=current_start_day-1)
 
                             period_end = next_month_start - datetime.timedelta(days=1)
                             period_name = current_start.strftime('%B %Y')
