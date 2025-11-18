@@ -731,7 +731,8 @@ class SalaryAdvanceAdmin(admin.ModelAdmin):
     search_fields = [
         'employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name'
     ]
-    readonly_fields = ['installment_amount', 'remaining_balance', 'created_at', 'updated_at']
+    # readonly_fields = ['installment_amount', 'remaining_balance', 'created_at', 'updated_at']
+    readonly_fields = ['created_at', 'updated_at']
     date_hierarchy = 'advance_date'
     list_per_page = 50
 
