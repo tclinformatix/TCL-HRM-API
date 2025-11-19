@@ -1061,7 +1061,7 @@ class EmployeeWorkingLocationTransferRequest(models.Model):
     reason = models.TextField()
     transfer_date = models.DateField()
     status = models.CharField(max_length=50,default='Pending',choices=STATUS_CHOICES)
-    created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING)
+    initiated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1069,7 +1069,7 @@ class EmployeeWorkingLocationTransferRequest(models.Model):
         verbose_name = 'Employee Working Location Transfer Request'
 
     def __str__(self):
-        return f"Employee Working Transfer Request for: {self.employee.employee_full_name()}({self.employee.employee_id}). Location transfer from {self.current_location.name} to {self.transferred_location.name}. Transfer initiated by {self.created_by.employee_full_name()}({self.created_by.employee_id})"
+        return f"Employee Working Transfer Request for: {self.employee.employee_full_name()}({self.employee.employee_id}). Location transfer from {self.current_location.name} to {self.transferred_location.name}. Transfer initiated by {self.initiated_by.employee_full_name()}({self.initiated_by.employee_id})"
 
     def get_current_pending_approval_layer(self):
         return self.approval_layers.filter(
