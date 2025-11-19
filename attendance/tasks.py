@@ -35,7 +35,7 @@ def sync_biotime(company_id,start_date,end_date,location,sync_by):
         result.append(biotime_service.process_attendance_for_date(date_str, company_id,location))
         current_date += timedelta(days=1)
 
-    title = f"Biotime Sync Completed for {start_date_formatted} - {end_date_formatted}"
+    title = f"Biotime Sync Completed for {start_date_formatted.strftime('%d-%m-%Y')} to {end_date_formatted.strftime('%d-%m-%Y')}"
     link = notification_service.generate_link(f'attendance/record-attendance')
     notification = notification_service.create_notification(
         title=title,
@@ -44,7 +44,7 @@ def sync_biotime(company_id,start_date,end_date,location,sync_by):
         company=company
     )
     try:
-        notification_service.send_to_user(notification,sync_by)
+        notification_service.send_to_user(notification,str(sync_by))
     except:
         logger.info(f"Biotime synced by Admin")
 
