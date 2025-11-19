@@ -1312,7 +1312,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if not end_date_str:
                 return Response({"detail": "End Date is required."},status=status.HTTP_400_BAD_REQUEST)
             
-            sync_by = request.user.user_name
+            sync_by = request.user.username
             sync_biotime.delay(company_id,start_date_str,end_date_str,location,sync_by)
 
             message = f"Sync in Process. You will be notified when it is completed."
