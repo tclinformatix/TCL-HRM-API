@@ -1300,20 +1300,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             end_date_str = request.data.get('end_date')
             company_id = request.data.get('company_id',None)
             location_id = request.data.get('location_id',None)
-            location=None
-            locations = PrivateUserData._get_user_company_and_location(request)[1]
-            if location_id:
-                location = CompanyLocation.objects.filter(pk=location_id).first()
-                if location not in locations:
-                    return Response({'error':'You do not have permission to sync biotime for this location'},status=status.HTTP_400_BAD_REQUEST)
                 
             if not start_date_str:
                 return Response({"detail": "Start Date is required."},status=status.HTTP_400_BAD_REQUEST)
             if not end_date_str:
                 return Response({"detail": "End Date is required."},status=status.HTTP_400_BAD_REQUEST)
             
-            sync_by = request.user.username
-            sync_biotime.delay(company_id,start_date_str,end_date_str,location,sync_by)
+            sync_by = str(request.user.username)
+            sync_biotime.delay(company_id,start_date_str,end_date_str,location_id,sync_by)
 
             message = f"Sync in Process. You will be notified when it is completed."
             # Log the sync action
