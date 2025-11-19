@@ -706,7 +706,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_queryset(self,request,filter_status='Pending'):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations,
-                                                   leave_request__status = filter_status).order_by('-pk')
+                                                   status = filter_status).order_by('-pk')
     
     @require_permission(['leave-approval'],['view'])
     @action(detail=False, methods=['get'])
