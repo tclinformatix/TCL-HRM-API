@@ -36,7 +36,7 @@ def sync_biotime(company_id,start_date,end_date,location,sync_by):
         current_date += timedelta(days=1)
 
     title = f"Biotime Sync Completed for {start_date_formatted.strftime('%d-%m-%Y')} to {end_date_formatted.strftime('%d-%m-%Y')}"
-    link = notification_service.generate_link(f'attendance/record-attendance')
+    link = notification_service.generate_link(f'attendance/record-attendance?date={start_date_formatted.strftime('%d-%m-%Y')}')
     notification = notification_service.create_notification(
         title=title,
         link=link,
