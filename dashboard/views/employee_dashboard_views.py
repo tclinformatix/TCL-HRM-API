@@ -92,7 +92,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
             # Build direct managers data only
             employee_managers_data = [
-                build_employee_summary(item.manager, item.hierarchy_level) 
+                build_employee_summary(item.manager, item.hierarchy_level) if item.manager else None
                 for item in employee_direct_managers
             ]
 
