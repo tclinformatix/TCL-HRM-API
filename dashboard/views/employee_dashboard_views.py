@@ -39,7 +39,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id_details = personal_info.get('employee_id_details') or {}
             data['employee_full_name'] = employee_id_details.get('employee_full_name')
             if employee_id_details == {}:
-                data['employee_full_name'] = f"{employee_obj.employee_first_name} {employee_obj.employee_middle_name or ''} {employee_obj.employee_last_name}".strip()
+                data['employee_full_name'] = employee_obj.employee_full_name()
 
             company_id = empl_data.get('employee_company')
             data['employee_company'] = Company.objects.filter(pk=company_id).values_list('name', flat=True).first()
@@ -92,7 +92,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
             # Build direct managers data only
             employee_managers_data = [
-                build_employee_summary(item.manager, item.hierarchy_level) 
+                build_employee_summary(item.manager, item.hierarchy_level) if item.manager else None
                 for item in employee_direct_managers
             ]
 

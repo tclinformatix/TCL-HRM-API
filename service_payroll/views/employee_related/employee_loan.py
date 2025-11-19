@@ -27,11 +27,12 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self, request):
+    def get_queryset(self, request,filter_status='PENDING'):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeLoan.objects.filter(
             employee__employee_company__in=companies,
-            employee__employee_working_location__in=locations
+            employee__employee_working_location__in=locations,
+            status=filter_status
         ).select_related('employee', 'loan_type', 'approved_by')
 
     @require_permission(['loan-calculator','loan-repayments',
@@ -39,15 +40,14 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employee loans in reviewer's scope"""
-        queryset = self.get_queryset(request)
         
         # Optional filters
-        status_filter = request.query_params.get('status')
+        status_filter = request.query_params.get('status','PENDING')
         employee_id = request.query_params.get('employee_id')
         loan_type_id = request.query_params.get('loan_type_id')
+
+        queryset = self.get_queryset(request,status_filter)
         
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)
         if loan_type_id:
@@ -70,7 +70,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def pending_for_review(self, request):
         """Fetch all pending loan requests for review"""
-        queryset = self.get_queryset(request).filter(status='PENDING').order_by('created_at')
+        queryset = self.get_queryset(request,filter_status='PENDING').order_by('created_at')
         serializer = EmployeeLoanSerializer(queryset, many=True)
 
         # Log the read action
@@ -132,7 +132,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         """Approve a pending loan request"""
         try:
             loan = get_object_or_404(
-                self.get_queryset(request).filter(status='PENDING'), 
+                self.get_queryset(request,filter_status='PENDING'), 
                 pk=pk
             )
 
@@ -268,7 +268,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         """Reject a pending loan request"""
         try:
             loan = get_object_or_404(
-                self.get_queryset(request).filter(status='PENDING'), 
+                self.get_queryset(request,filter_status='PENDING'), 
                 pk=pk
             )
 

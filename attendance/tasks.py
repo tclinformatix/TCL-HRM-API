@@ -10,20 +10,74 @@ from .biotime_service import BiotimeService
 from business_company.models import Company,CompanyLocation
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from .attendance_lock import AttendanceLock
-from utils.services.email.automated_email_service import AutomatedEmailService
-from django.core.cache import cache
+from notification.utils.service import notification_service
+from system_manager.utils import PrivateUserData
 
 logger = get_task_logger(__name__)
 
-# @shared_task
-# def sent_email_test():
-#     email_service = AutomatedEmailService()
-#     email_status, email_message, log_id = email_service.send_email(
-#         to_emails=[''],
-#         subject="HRM CELERY PRODUCTION",
-#         text_content=f"This is a test email to check whether celery is working on production for HRM",
-#         purpose='auth'
-#     )
+@shared_task
+def sync_biotime(company_id, start_date, end_date, location_id, sync_by):
+
+    try:
+        company_id = int(company_id)
+        location_id = int(location_id) if location_id else None
+
+        company = Company.objects.get(pk=company_id)
+        biotime_service = BiotimeService(company_id)
+
+        # Parse Dates
+        start_date_formatted = datetime.strptime(start_date, "%Y-%m-%d").date()
+        end_date_formatted = datetime.strptime(end_date, "%Y-%m-%d").date()
+
+        # User allowed locations
+        user_companies, user_locations = PrivateUserData._get_user_company_and_location_by_username(sync_by)
+        allowed_location_ids = [loc.id for loc in user_locations]
+
+        # Check location permission
+        location = None
+        if location_id:
+            if location_id not in allowed_location_ids:
+                title = f"Error in Biotime Sync for {start_date_formatted:%d-%m-%Y} to {end_date_formatted:%d-%m-%Y}"
+                link = notification_service.generate_link(
+                    f"attendance/record-attendance?date={start_date_formatted:%d-%m-%Y}"
+                )
+                notification = notification_service.create_notification(
+                    title=title,
+                    link=link,
+                    description=f"You do not have permission to sync for this location.",
+                    company=company
+                )
+                notification_service.send_to_user(notification, sync_by)
+                return
+
+            location = CompanyLocation.objects.get(pk=location_id)
+
+        # Process Dates
+        current_date = start_date_formatted
+        while current_date <= end_date_formatted:
+            result = biotime_service.process_attendance_for_date(
+                current_date.strftime("%Y-%m-%d"),
+                company_id,
+                location
+            )
+            current_date += timedelta(days=1)
+
+        # Success Notification
+        title = f"Biotime Sync Completed for {start_date_formatted:%d-%m-%Y} to {end_date_formatted:%d-%m-%Y}"
+        link = notification_service.generate_link(
+            f"attendance/record-attendance?date={start_date_formatted:%d-%m-%Y}"
+        )
+        notification = notification_service.create_notification(
+            title=title,
+            link=link,
+            description=f"Sync from Biotime has been successfully completed.",
+            company=company
+        )
+        notification_service.send_to_user(notification, sync_by)
+
+    except Exception as e:
+        logger.error(f"[Biotime Sync Error] {str(e)}", exc_info=True)
+
 
     
 @shared_task
