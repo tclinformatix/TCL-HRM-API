@@ -10,20 +10,44 @@ from .biotime_service import BiotimeService
 from business_company.models import Company,CompanyLocation
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from .attendance_lock import AttendanceLock
-from utils.services.email.automated_email_service import AutomatedEmailService
-from django.core.cache import cache
+from notification.utils.service import notification_service
 
 logger = get_task_logger(__name__)
 
-# @shared_task
-# def sent_email_test():
-#     email_service = AutomatedEmailService()
-#     email_status, email_message, log_id = email_service.send_email(
-#         to_emails=[''],
-#         subject="HRM CELERY PRODUCTION",
-#         text_content=f"This is a test email to check whether celery is working on production for HRM",
-#         purpose='auth'
-#     )
+@shared_task
+def sync_biotime(company_id,start_date,end_date,location,sync_by):
+
+    company = Company.objects.get(pk=company_id)
+    biotime_service = BiotimeService(company_id)
+    result = []
+    start_date_formatted = datetime.strptime(start_date,"%Y-%m-%d") if start_date else None
+    end_date_formatted = datetime.strptime(end_date,"%Y-%m-%d") if start_date else None
+
+    if isinstance(start_date_formatted, datetime):
+        start_date_formatted = start_date_formatted.date()
+
+    if isinstance(end_date_formatted, datetime):
+        end_date_formatted = end_date_formatted.date()
+
+    current_date = start_date_formatted
+    while current_date <=end_date_formatted:
+        date_str = current_date.strftime("%Y-%m-%d")
+        result.append(biotime_service.process_attendance_for_date(date_str, company_id,location))
+        current_date += timedelta(days=1)
+
+    title = f"Biotime Sync Completed for {start_date_formatted} - {end_date_formatted}"
+    link = notification_service.generate_link(f'attendance/record-attendance')
+    notification = notification_service.create_notification(
+        title=title,
+        link=link,
+        description=f"Sync from Biotime has been successfully completed.",
+        company=company
+    )
+    try:
+        notification_service.send_to_user(notification,sync_by)
+    except:
+        logger.info(f"Biotime synced by Admin")
+
 
     
 @shared_task

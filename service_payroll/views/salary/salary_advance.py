@@ -29,9 +29,10 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self,request):
+    def get_queryset(self,request,filter_status=['Pending','Approved','Paid']):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return SalaryAdvance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
+        return SalaryAdvance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations,
+                                            status__in=filter_status).select_related(
             'employee', 'recovery_start_period', 'approved_by'
         ).all()
 
@@ -39,16 +40,14 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all salary advances with optional filtering"""
-        queryset = self.get_queryset(request)
 
         # Apply filters
-        status_filter = request.query_params.get('status')
+        status_filter = request.query_params.get('status',['Pending'])
         employee_id = request.query_params.get('employee_id')
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
 
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
+        queryset = self.get_queryset(request,status_filter)
 
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)
