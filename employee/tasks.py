@@ -1,9 +1,52 @@
 from celery import shared_task
-from .models import EmployeeBasicInformation, EmployeeResignation, CompanyTermination
+from .models import (EmployeeBasicInformation, EmployeeResignation, CompanyTermination, EmployeeWorkingLocationTransferSignatoryLayer, 
+                     EmployeeWorkingLocationTransferSignatoryApprovalLayer,
+                     EmployeeWorkingLocationTransferRequest)
+from business_company.models import CompanyLocation
 from django_celery_beat.models import PeriodicTask
 import logging
+from notification.utils.service import notification_service
 
 logger = logging.getLogger(__name__)
+
+@shared_task
+def update_employee_working_location(transfer_request_id,employee_id,final_working_location_id):
+    try:
+        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+        new_working_location = CompanyLocation.objects.filter(pk=final_working_location_id)
+        transfer_request = EmployeeWorkingLocationTransferRequest.objects.get(pk=transfer_request_id)
+        employee.employee_working_location = new_working_location
+        employee.save()
+        transfer_request.transfer_applied = True
+        transfer_request.save()
+
+        #notify employee
+        link = notification_service.generate_link(f'?id={transfer_request.pk}')
+        notification = notification_service.create_notification(title=f"You have been Transferred",description=f"Your Working Location has been transferred to {new_working_location.name}. Welcome to {new_working_location.name}",
+                                                            link=link,company=employee.employee_company)
+        notification_service.send_to_user(notification,employee.employee_id)
+
+        #notify all signatories
+        all_action_taker = EmployeeWorkingLocationTransferSignatoryApprovalLayer.get_all_action_taken_employees(transfer_request)
+        notification = notification_service.create_notification(title=f"Employee Transferred",description=f"Employee, {employee.employee_full_name()}({employee.employee_id}) has been transferred to {new_working_location.name}.",
+                                                            link=link,company=employee.employee_company)
+        for _ in all_action_taker:
+            notification_service.send_to_user(notification,_.employee_id)
+
+        #notify one who initiated the request
+        initiator = transfer_request.initiated_by
+        notification_service.send_to_user(notification,initiator.employee_id)
+
+
+    except EmployeeBasicInformation.DoesNotExist:
+        logger.error(f'No Employee Found with this employee_id:{employee_id}')
+        return {'error':f'No Employee Found with this employee_id:{employee_id}'}
+    except CompanyLocation.DoesNotExist:
+        logger.error(f'No Location found wiht this id:{final_working_location_id}')
+        return {'error':f'No Location found wiht this id:{final_working_location_id}'}
+    except Exception as e:
+        logger.error(f'Error:{e}')
+        return {'error':f'Error: {e}'}
 
 @shared_task
 def update_employee_termination_status(employee_id, termination_type, termination_id):

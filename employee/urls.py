@@ -24,6 +24,9 @@ from .views.employee_newcomer_termination_count import EmployeeNewComerTerminati
 from .views.investment_signatory_layer import InvestmentSignatoryLayerViewSet
 from .views.investment_signatory_approvals import InvestmentSignatoryApprovalViewSet
 from .views.employee_investments_viewset import EmployeeInvestmentsViewSet
+from .views.employee_working_location_transfer_signatory_layer_viewset import EmployeeWorkingLocationTransferSignatoryLayerViewset
+from .views.employee_working_location_transfer_viewset import EmployeeWorkingLocationTransferRequestViewset
+from .views.employee_working_location_transfer_signatory_approval_layer_viewset import EmployeeWorkingLocationTransferApprovalViewset
 # Create the URL patterns for each viewset
 
 # Employee Basic Information routes
@@ -254,6 +257,40 @@ employee_emergency_contact = [
     path('<int:pk>/delete/', EmployeeEmergencyContactInformationViewSet.as_view({'delete': 'delete_emergency_contact'}), name='delete-emergency-contact')
 ]
 
+
+employee_working_location_transfer_signatory_layer_routes = [
+
+    path('fetch-all-signatory-layer/', EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'get': 'get_all_signatory_layers'}), name='get-all-signatory-layers'),
+    path('<int:pk>/fetch-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'get':'get_individual_signatory_layer'}),name='get-individual-signatory-layer'),
+    path('create-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'post':'create_employee_working_location_transfer_signatory_layer'}),name='create-employee-working-location-transfer-signatory-layer'),
+    path('<int:pk>/update-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'patch':'update_employee_working_location_transfer_signatory_layer'}),name='update-employee-working-location-transfer-signatory-layer'),
+    path('<int:pk>/delete-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'delete':'delete_employee_working_location_transfer_signatory_layer'}),name='delete-employee-working-location-transfer-signatory-layer')
+
+]
+
+
+employee_working_location_transfer_signatory_approval_layer_routes = [
+
+    path('fetch-signatory-request/', EmployeeWorkingLocationTransferApprovalViewset.as_view({'get': 'fetch_signatory_requests'}), name='fetch-signatory-requests'),
+    path('can-override/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
+    path('<int:pk>/can-approve-or-reject/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'get':'can_approve_or_reject'}),name='can-approve-or-reject'),
+    path('<int:pk>/approve/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'post':'approve'}),name='approve'),
+    path('<int:pk>/reject/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'post':'reject'}),name='reject'),
+    path('<int:pk>/override/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'post':'override'}),name='override'),
+
+]
+
+employee_working_location_transfer_requests_rooutes = [
+
+    path('fetch-request/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get': 'fetch_initiator_request'}), name='fetch-initiator-request'),
+    path('fetch-location-request/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get': 'fetch_location_transfer_history'}), name='fetch-location-transfer-history'),
+    path('create/',EmployeeWorkingLocationTransferRequestViewset.as_view({'post': 'create_transfer_request'}), name='create-transfer-request'),
+    path('<int:pk>/update/',EmployeeWorkingLocationTransferRequestViewset.as_view({'put': 'update_transfer_request'}), name='update-transfer-request'),
+    path('<int:pk>/delete/',EmployeeWorkingLocationTransferRequestViewset.as_view({'delete': 'delete_transfer_request'}), name='delete-transfer-request'),
+
+]
+
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('external-scripts/', include(external_scripts_routes)),
@@ -280,6 +317,13 @@ urlpatterns = [
     path('employee-newcomer/',include(employee_newcomer_routes)),
     path('investments/',include(investments)),
     path('employee-investments/',include(employee_investments)),
-    path('employee-emergency-contacts/', include(employee_emergency_contact))
+    path('employee-emergency-contacts/', include(employee_emergency_contact)),
+
+
+    #employee working location transfer
+    path('employee-working-location-transfer-signatory-layer/',include(employee_working_location_transfer_signatory_layer_routes)),
+    path('employee-working-location-transfer-signatory-approval-layer/',include(employee_working_location_transfer_signatory_approval_layer_routes)),
+    path('employee-working-location-transfer-request-layer/',include(employee_working_location_transfer_requests_rooutes))
+
     
 ]

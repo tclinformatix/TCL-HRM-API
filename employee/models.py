@@ -1056,12 +1056,14 @@ class EmployeeWorkingLocationTransferRequest(models.Model):
     ]
 
     employee  = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
-    current_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING)
-    transferred_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING)
+    current_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING,related_name='employee_current_working_location')
+    transferred_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING,related_name='employee_transferred_working_location')
     reason = models.TextField()
     transfer_date = models.DateField()
     status = models.CharField(max_length=50,default='Pending',choices=STATUS_CHOICES)
-    initiated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING)
+    initiated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,related_name='employee_working_location_transfer_request_initiated_by')
+    
+    transfer_applied = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1327,3 +1329,14 @@ class EmployeeWorkingLocationTransferSignatoryApprovalLayer(models.Model):
             return previous_approval_layer.status == 'Approved'
         except EmployeeWorkingLocationTransferSignatoryApprovalLayer.DoesNotExist:
             return True
+        
+    @staticmethod
+    def get_all_action_taken_employees(transfer_request):
+
+        return EmployeeBasicInformation.objects.filter(
+            employeeworkinglocationtransfersignatoryapprovallayer__transfer_request=transfer_request
+        ).exclude(
+            employeeworkinglocationtransfersignatoryapprovallayer__action_by=None
+        ).distinct().order_by(
+            'employeeworkinglocationtransfersignatoryapprovallayer__signatory__signatory_layer'
+        )
