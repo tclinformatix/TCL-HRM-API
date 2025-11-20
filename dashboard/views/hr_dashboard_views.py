@@ -762,7 +762,7 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
 
             leave_request_dic = []
             #leave request pending if any
-            leave_requests = LeaveRequestApproval.objects.select_related('signatory','leave_request','leave_request__leave_policy','leave_request__employee').filter(signatory__signatory=current_employee,status='Pending').order_by('-leave_request__pk')
+            leave_requests = LeaveRequestApproval.objects.select_related('signatory_layer','signatory_employee','department_lead','leave_request','leave_request__leave_policy','leave_request__employee').filter(signatory__signatory=current_employee,status='Pending').order_by('-leave_request__pk')
             for _ in leave_requests:
                 if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
                     url = f'{DEVELOPMENT_BASE_LINK}leave-management/leave-approval'
