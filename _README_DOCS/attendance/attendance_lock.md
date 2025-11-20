@@ -1,156 +1,104 @@
 # Attendance Lock Service Documentation
 
 ## Overview
-The `AttendanceLock` class manages locking and unlocking of attendance data.
-
-When attendance is **locked**, it becomes **read-only** and cannot be edited until it is unlocked.  
-The system supports:
-- Automatic monthly locking
-- Manual locking for any date range
-- Unlocking selected periods
-- Checking lock status
-- Viewing a summary of locked months
+Service class for managing attendance record locking to prevent modifications of historical data.
 
 ---
 
-## Table of Contents
-- Class Overview
-- Auto-Lock Configuration
-- Core Methods
-- Automatic Locking Logic
-- Manual Locking & Unlocking
-- Record & Period Lock Checks
-- Locked Period Summary
-- Usage Examples
+## Class: `AttendanceLock`
+
+Static utility class for attendance lock/unlock operations using existing `AttendanceRecord` fields.
 
 ---
 
-## Class Overview
-**Class:** `AttendanceLock`  
-**File:** `attendance/services/attendance_lock.py`  
-
-Used to:
-- Auto-lock attendance based on company rules  
-- Manually lock/unlock attendance  
-- Check if dates are locked  
-- Provide summary of locked periods  
-
----
-
-## Auto-Lock Configuration
-
-Based on fields from `AttendanceSettings`:
-
-### `auto_lock_enabled`
-- If **True** → auto-lock works  
-- If **False** → system will never auto-lock  
-
-### `lock_day_of_month`
-Defines the date each month when AUTO LOCK runs.
-
-Example:
-- If today is **5th**
-- And a company has `lock_day_of_month = 5`
-- Then the system locks the **previous month’s** attendance  
-  (e.g., running on 5 March → locks February)
-
-### Auto-lock targets:
-- Only companies with auto-lock enabled
-- Only when today matches their lock day
-
----
-
-## Core Methods
+## Methods
 
 ### 1. `check_and_lock_attendance(company_id=None)`
-Runs the **auto-locking** process.
 
-#### What it does:
-- Gets all companies with auto-lock enabled  
-- Checks if today is their lock day  
-- Locks previous month's attendance  
-- Creates lock records in `AttendanceLockRecord`  
-- Avoids double-locking (checks if already locked)  
+**Description**: Automatically locks previous month's attendance based on company settings
 
-#### Parameters:
-- `company_id` (optional): lock only one company
+**Parameters**:
+- `company_id` (optional): Specific company ID to check, otherwise checks all companies
 
-#### Returns:
-- Number of companies whose attendance was locked
+**Logic**:
+1. Gets current date
+2. Finds companies with `auto_lock_enabled=True` and matching `lock_day_of_month`
+3. Calculates previous month (handles year rollover)
+4. Locks all unlocked records for previous month
+5. Updates `is_locked=True` and `locked_at=now()`
+
+**Returns**: `int` - Count of companies that had records locked
+
+**Used By**: Scheduled tasks/cron jobs for automatic monthly locking
 
 ---
 
 ### 2. `lock_specific_period(company, start_date, end_date, locked_by=None)`
-Manual lock for any date range.
 
-#### What it does:
-- Finds attendance within the date range  
-- Sets `is_locked = True`  
-- Creates or updates lock records  
-- Marks who locked the data (`locked_by`)
+**Description**: Manually locks attendance for a custom date range
 
-#### Returns:
-- Number of attendance records locked
+**Parameters**:
+- `company`: Company object
+- `start_date`: Start date of period (date object)
+- `end_date`: End date of period (date object)
+- `locked_by` (optional): User who performed the lock
+
+**Updates**:
+- `is_locked=True`
+- `locked_at=now()`
+- `locked_by=user`
+
+**Returns**: `int` - Number of records locked
+
+**Used By**: Manual lock API endpoints
 
 ---
 
 ### 3. `unlock_period(company, start_date, end_date)`
-Manual unlock for any date range.
 
-#### What it does:
-- Finds attendance within date range  
-- Sets `is_locked = False`  
-- Removes lock records from `AttendanceLockRecord`
+**Description**: Unlocks attendance for a custom date range
 
-#### Returns:
-- Number of records unlocked
+**Parameters**:
+- `company`: Company object
+- `start_date`: Start date of period (date object)
+- `end_date`: End date of period (date object)
+
+**Updates**:
+- `is_locked=False`
+- `locked_at=None`
+- `locked_by=None`
+
+**Returns**: `int` - Number of records unlocked
+
+**Used By**: Manual unlock API endpoints
 
 ---
 
 ### 4. `is_record_locked(attendance_record)`
-Checks if a **single attendance record** is locked.
 
-#### Returns:
-- `True` → record is locked  
-- `False` → record is editable  
+**Description**: Checks if a single attendance record is locked
 
----
+**Parameters**:
+- `attendance_record`: AttendanceRecord object
 
-### 5. `is_period_locked(company, start_date, end_date)`
-Checks whether **any date** in the given period is locked.
+**Returns**: `bool` - Lock status
 
-#### What it does:
-- Searches `AttendanceLockRecord`  
-- If ANY locked day exists → whole period considered locked
-
-#### Returns:
-- `True` or `False`
+**Used By**: Pre-save validation, edit operations
 
 ---
 
-## Locked Period Summary
+### 5. `get_locked_periods_summary(company)`
 
-### 6. `get_locked_periods_summary(company)`
-Returns grouped lock information by **year and month**.
+**Description**: Retrieves summary of all locked periods for a company
 
-Each entry contains:
-- Year (e.g., 2025)
-- Month (1–12)
-- Formatted period name (e.g., "Mar 2025")
-- Total locked attendance count
-- Locked at timestamp (most recent lock time)
+**Parameters**:
+- `company`: Company object
 
-Example output item:
-- Year: 2025  
-- Month: 3  
-- Period Display: Mar 2025  
-- Record Count: 410  
-- Locked At: 2025-04-05T10:00:00Z  
+**Query Logic**:
+1. Groups locked records by year/month
+2. Counts records per period
+3. Gets first lock timestamp per period
+4. Orders by most recent first
 
----
-
-## Usage Examples
-
-### Auto-lock all companies
+**Returns**: `list` of dictionaries containing:
 ```python
-AttendanceLock.check_and_lock_attendance()
