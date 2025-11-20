@@ -599,7 +599,11 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     def loan_summary(self, request):
         """Get loan summary statistics for reviewer scope"""
         try:
-            queryset = self.get_queryset(request)
+            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            queryset = EmployeeLoan.objects.filter(
+                    employee__employee_company__in=companies,
+                    employee__employee_working_location__in=locations
+                ).select_related('employee', 'loan_type', 'approved_by')
             
             summary_data = {
                 'total_loans': queryset.count(),
