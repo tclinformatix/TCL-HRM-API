@@ -342,9 +342,6 @@ class BiotimeService:
                         error_count += 1
                         continue
 
-                    if EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,attendance_date):
-                        continue
-
                     if location and employee.employee_working_location != location:
                         continue
 
@@ -848,7 +845,7 @@ class BiotimeService:
     def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday, workshift=None):
         """Determine attendance status based on work shift and check-in time."""
         try:
-            if is_holiday:
+            if is_holiday or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,date):
                 return 'holiday'
             
             if not check_in_time:

@@ -772,10 +772,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
             
             # Get approvals where user is either signatory or department head
-            approval = self.get_queryset(request).filter(pk=pk).filter(
-                Q(signatory_employee=employee) |
-                Q(department_lead=employee)
-            ).first()
+            approval = LeaveRequestApproval.objects.filter(pk=pk).first()
             if not approval:
                 self.log_action(
                     request=request,
@@ -1630,7 +1627,6 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     policy.leave_type,
                     policy.leave_days_per_year,
                     'Yes' if policy.is_paid else 'No',
-                    'Yes' if policy.requires_approval else 'No',
                     'Yes' if policy.include_holidays else 'No'
                 ])
             
