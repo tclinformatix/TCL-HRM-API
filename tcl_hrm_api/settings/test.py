@@ -91,4 +91,4 @@ CACHES = {
 
 
 # ERP Webhook URL
-ERP_WEBHOOK_URL=f'{os.environ.get('DEV_ERP_WEBHOOK_URL')}'
+ERP_WEBHOOK_URL=os.environ.get('DEV_ERP_WEBHOOK_URL')

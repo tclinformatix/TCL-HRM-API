@@ -128,6 +128,7 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
             "id": leave_request.id,
             "employee_id": leave_request.employee.employee_id,
             "employee_name": leave_request.employee.employee_full_name(),
+            "employee_designation":leave_request.employee.employee_designation.title,
             "leave_type": leave_request.leave_policy.leave_type,
             "start_date": leave_request.leave_start_date,
             "end_date": leave_request.leave_end_date,
@@ -162,18 +163,32 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
 
 class LeaveRequestDetailSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
+    employee_id = serializers.CharField(source='employee.employee_id',read_only=True)
+    employee_designation = serializers.CharField(source='employee.employee_designation.title',read_only=True)
     leave_type = serializers.SerializerMethodField()
     approvals = serializers.SerializerMethodField()
     company_name = serializers.SerializerMethodField()
     department_name = serializers.SerializerMethodField()
     documents = LeaveRequestDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
     created_by = serializers.SerializerMethodField()
+    leave_history = serializers.SerializerMethodField()
     
     class Meta:
         model = LeaveRequest
         fields = '__all__'
         read_only_fields = ('created_at', 'updated_at', 'leave_days')
-    
+
+    def get_leave_history(self,obj):
+
+        employee_leaves = LeaveRequest.objects.filter(employee=obj.employee,status='Approved').exclude(pk=obj.pk).order_by('-pk')
+        latest_approve = LeaveRequest.objects.filter(employee=obj.employee,status='Approved').exclude(pk=obj.pk).order_by('-updated_at').first()
+        employee_leave_balances = EmployeeLeaveBalance.objects.filter(employee=obj.employee,year=timezone.now().year,leave_policy=obj.leave_policy)
+        return {
+            'latest_approved_leave':LeaveRequestSerializer(latest_approve).data,
+            'all_employee_leaves':LeaveRequestSerializer(employee_leaves,many=True).data,
+            'employee_leave_balance':EmployeeLeaveBalanceSerializer(employee_leave_balances,many=True).data
+        }
+
     def get_employee_name(self, obj):
         return obj.employee.employee_full_name()
     

@@ -353,9 +353,10 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self,request):
+    def get_queryset(self,request,filter_status='Pending'):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).order_by('-pk')
+        return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations,
+                                           status=filter_status).order_by('-pk')
     
     @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
@@ -379,20 +380,19 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all leave requests"""
-        queryset = self.get_queryset(request)
         
         # Support various filters
         company_id = request.query_params.get('company_id', None)
         employee_id = request.query_params.get('employee_id', None)
-        status_filter = request.query_params.get('status', None)
+        status_filter = request.query_params.get('status', 'Pending')
         policy_id = request.query_params.get('policy_id', None)
+        
+        queryset = self.get_queryset(request,filter_status=status_filter)
         
         if company_id:
             queryset = queryset.filter(employee__employee_company_id=company_id)
         if employee_id:
             queryset = queryset.filter(employee_id=employee_id)
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
         if policy_id:
             queryset = queryset.filter(leave_policy_id=policy_id)
             
@@ -703,10 +703,10 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self,request):
+    def get_queryset(self,request,filter_status='Pending'):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations,
-                                                   leave_request__status__in = ['Pending','Approved','Rejected']).order_by('-pk')
+                                                   status = filter_status).order_by('-pk')
     
     @require_permission(['leave-approval'],['view'])
     @action(detail=False, methods=['get'])
@@ -722,8 +722,10 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
         if not employee:
             return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
         
+        status_filter = request.query_params.get('status', 'Pending')
+
         # Get approvals where user is either signatory or department head
-        queryset = self.get_queryset(request).filter(
+        queryset = self.get_queryset(request,filter_status=status_filter).filter(
             Q(signatory_employee=employee) |
             Q(department_lead=employee) |
             Q(line_manager=employee)
@@ -744,10 +746,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 Q(signatory_employee_id=employee_id) |  # FIXED
                 Q(department_lead_id=employee_id)
             )
-            
-        status_filter = request.query_params.get('status', None)
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
             
         serializer = LeaveRequestApprovalSerializer(queryset, many=True,context={'request': request})
     

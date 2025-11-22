@@ -32,6 +32,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.utils.decorators import method_decorator
+from rest_framework import authentication, exceptions
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
 
@@ -344,3 +345,120 @@ class TokenValidationView(APIView, ServiceAuthMixin):
                 'valid': False,
                 'error': 'Token validation service error'
             }, status=500)
+
+class ServiceAuthentication(authentication.BaseAuthentication):
+    """
+    Authentication backend for service-to-service communication
+    
+    This validates HMAC-signed requests from other services (like ERP).
+    It checks the X-Service-Name, X-Service-Signature, and X-Timestamp headers.
+    
+    Usage in HRM views:
+        class PermissionCheckViewSet(viewsets.ViewSet):
+            authentication_classes = [ServiceAuthentication]
+            permission_classes = [AllowAny]  # Service auth is enough
+    """
+    
+    def authenticate(self, request):
+        """
+        Authenticate service request using HMAC signature
+        
+        Args:
+            request: DRF Request object
+            
+        Returns:
+            (None, None): Service authenticated (no user object needed)
+            None: Not a service request (let other auth try)
+            
+        Raises:
+            AuthenticationFailed: If service authentication fails
+        """
+        
+        # Check if this is a service request
+        service_name = request.META.get('HTTP_X_SERVICE_NAME')
+        if not service_name:
+            # Not a service request, let other auth methods try
+            return None
+        
+        # Get signature and timestamp
+        provided_signature = request.META.get('HTTP_X_SERVICE_SIGNATURE')
+        timestamp = request.META.get('HTTP_X_TIMESTAMP')
+        
+        if not provided_signature or not timestamp:
+            logger.warning(f"Service request missing signature or timestamp from {service_name}")
+            raise exceptions.AuthenticationFailed("Missing service authentication headers")
+        
+        # Verify service is allowed
+        allowed_services = getattr(settings, 'ALLOWED_SERVICES', [])
+        
+        if service_name not in allowed_services:
+            logger.warning(f"Unauthorized service attempted access: {service_name}")
+            raise exceptions.AuthenticationFailed(f"Service '{service_name}' is not authorized")
+        
+        # Verify timestamp is recent (prevent replay attacks)
+        try:
+            request_time = float(timestamp)
+            current_time = time.time()
+            time_diff = abs(current_time - request_time)
+            
+            # Allow 5 minute window
+            max_time_diff = getattr(settings, 'SERVICE_AUTH_TIMESTAMP_WINDOW', 300)
+            if time_diff > max_time_diff:
+                logger.warning(f"Service request timestamp too old: {time_diff}s from {service_name}")
+                raise exceptions.AuthenticationFailed("Request timestamp expired")
+        except (ValueError, TypeError):
+            logger.warning(f"Invalid timestamp format from {service_name}: {timestamp}")
+            raise exceptions.AuthenticationFailed("Invalid timestamp format")
+        
+        # Get request body
+        try:
+            if hasattr(request, 'body'):
+                body = request.body.decode('utf-8')
+            else:
+                body = ''
+        except Exception as e:
+            logger.error(f"Failed to read request body: {e}")
+            raise exceptions.AuthenticationFailed("Failed to read request body")
+        
+        # Generate expected signature
+        expected_signature = self._generate_signature(service_name, timestamp, body)
+        # Compare signatures (constant time comparison to prevent timing attacks)
+        if not hmac.compare_digest(provided_signature, expected_signature):
+            logger.warning(f"Invalid signature from service: {service_name}")
+            raise exceptions.AuthenticationFailed("Invalid service signature")
+        
+        # Authentication successful
+        logger.info(f"Service authenticated: {service_name}")
+        
+        # Return None for user (service requests don't need a user object)
+        # DRF will set request.user to AnonymousUser
+        return (None, None)
+    
+    def _generate_signature(self, service_name: str, timestamp: str, body: str) -> str:
+        """
+        Generate expected HMAC signature
+        
+        Args:
+            service_name: Name of the service
+            timestamp: Request timestamp
+            body: Request body
+            
+        Returns:
+            Hexadecimal HMAC-SHA256 signature
+        """
+        service_secret = settings.SERVICE_AUTH_SECRET
+        message = f"{service_name}:{timestamp}:{body}"
+        
+        signature = hmac.new(
+            service_secret.encode('utf-8'),
+            message.encode('utf-8'),
+            hashlib.sha256
+        ).hexdigest()
+        
+        return signature
+    
+    def authenticate_header(self, request):
+        """
+        Return WWW-Authenticate header for 401 responses
+        """
+        return 'Service realm="api"'

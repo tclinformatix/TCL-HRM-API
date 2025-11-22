@@ -130,7 +130,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
     
-    @require_permission(['add-employee'],['create'])
+    @require_permission(['add-employee'],['administer'])
     @action(detail=False, methods=['post'])
     def create_employee_user_account(self,request):
         try:

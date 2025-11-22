@@ -69,51 +69,31 @@ class AttendanceLock:
         return locked_count
     
     @staticmethod
-    def lock_specific_period(company, year, month, locked_by=None):
+    def lock_specific_period(company, start_date, end_date, locked_by=None):
         """Manually lock a specific period"""
         updated_count = AttendanceRecord.objects.filter(
             employee__employee_company=company,
-            date__year=year,
-            date__month=month,
-            is_locked=False  # Only update unlocked records
+            date__range=[start_date, end_date],
+            is_locked=False
         ).update(
             is_locked=True,
             locked_at=timezone.now(),
             locked_by=locked_by
         )
-        
-        month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-        period_name = f"{month_names[month-1]} {year}"
-        
-        if updated_count > 0:
-            print(f"Manually locked {period_name} for {company.name} ({updated_count} records)")
-        else:
-            print(f"No unlocked records found for {period_name} in {company.name}")
-        
         return updated_count
     
     @staticmethod
-    def unlock_period(company, year, month):
-        """Unlock a specific period"""
+    def unlock_period(company, start_date, end_date):
+        """Unlock attendance for any custom date range"""
         updated_count = AttendanceRecord.objects.filter(
             employee__employee_company=company,
-            date__year=year,
-            date__month=month,
-            is_locked=True  # Only update locked records
+            date__range=[start_date, end_date],
+            is_locked=True
         ).update(
             is_locked=False,
             locked_at=None,
             locked_by=None
         )
-        
-        month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-        period_name = f"{month_names[month-1]} {year}"
-        
-        if updated_count > 0:
-            print(f"Unlocked {period_name} for {company.name} ({updated_count} records)")
-        else:
-            print(f"No locked records found for {period_name} in {company.name}")
-        
         return updated_count
     
     @staticmethod
@@ -164,11 +144,10 @@ class AttendanceLock:
         return periods
     
     @staticmethod
-    def is_period_locked(company, year, month):
+    def is_period_locked(company, start_date, end_date):
         """Check if a specific period has any locked records"""
         return AttendanceRecord.objects.filter(
             employee__employee_company=company,
-            date__year=year,
-            date__month=month,
+            date__range=[start_date, end_date],
             is_locked=True
         ).exists()
