@@ -1853,10 +1853,14 @@ class PayrollUtils:
 
         attendance_start_date = pay_period.start_date
 
+        days_before_joining = 0
         if employee.employee_joining_date and employee.employee_joining_date > attendance_start_date:
+            days_before_joining = (employee.employee_joining_date - attendance_start_date).days
             attendance_start_date = employee.employee_joining_date
         
+        days_after_termination = 0
         if employee.employee_termination_date and employee.employee_termination_date < end_date:
+            days_after_termination = (end_date - employee.employee_termination_date).days
             end_date = employee.employee_termination_date
         
 
@@ -1879,7 +1883,7 @@ class PayrollUtils:
             status__in=['present', 'late', 'half day']
         )
 
-        absent_days = len(absent_records) + number_of_days_to_be_marked_absent
+        absent_days = len(absent_records) + number_of_days_to_be_marked_absent + days_before_joining + days_after_termination
         on_leave_days = len(on_leave_records)
         worked_days = len(attendance_records)
 
@@ -2455,7 +2459,7 @@ class PayrollUtils:
         # Get active loans for the employee
         active_loans = EmployeeLoan.objects.filter(
             employee=employee,
-            status='APPROVED',  
+            status__in=['APPROVED','ACTIVE'],
             remaining_balance__gt=0,
             repayment_start_date__lte=end_date
         ).select_related('loan_type')
@@ -5387,7 +5391,7 @@ class PayrollRunExportUtils:
             elements.append(main_table)
             
             # Add signatory information
-            elements.append(Spacer(1, 20))
+            elements.append(Spacer(1, 5))
         try:
             company_obj = Company.objects.get(name=totals_data['company'])
             signatory_layers = PayrollSignatoryLayer.objects.filter(
@@ -5401,7 +5405,7 @@ class PayrollRunExportUtils:
                         'SignatoryTitle',
                         parent=styles['Heading2'],
                         fontSize=12,
-                        spaceAfter=20,
+                        spaceAfter=10,
                         alignment=TA_CENTER,
                         textColor=colors.black,
                         fontName='Helvetica-Bold'
@@ -5525,8 +5529,6 @@ class PayrollRunExportUtils:
                         underline = "_" * underline_length
                         
                         signature_block = f"""
-                        <br/>
-                        <br/>
                         <br/>
                         {underline}
                         <br/>

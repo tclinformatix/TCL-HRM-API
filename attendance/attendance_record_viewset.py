@@ -20,7 +20,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
-import io,os
+import os
 from notification.utils.service import notification_service
 from datetime import timedelta
 from system_manager.utils import PrivateUserData
@@ -38,9 +38,9 @@ from django.conf import settings
 import io
 from reportlab.lib.units import inch
 from manage_permissions.manage_permission_decorators import require_permission
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
 import calendar
 from .attendance_lock import AttendanceLock
+from attendance.tasks import sync_biotime
 
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
@@ -494,43 +494,69 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     
-    @require_permission(['record-attendance'],['update'])
+    @require_permission(['record-attendance'],['administer'])
+    @action(detail=False, methods=['GET'], url_path='check-lock-attendance')
+    def check_attendance_lock_status(self,request):
+        try:
+            company_id = request.query_params.get('company_id')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+
+            if not company_id or not start_date or not end_date:
+                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
+
+            company = Company.objects.get(pk=company_id)
+            start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+            end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+            is_locked = AttendanceLock.is_period_locked(company,start_date, end_date)
+            return Response({'is_locked':is_locked},status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':'Error checking attendance lock status'},status=status.HTTP_400_BAD_REQUEST)
+    
+    @require_permission(['record-attendance'],['administer'])
     @action(detail=False, methods=['POST'], url_path='lock-attendance')
     def lock_attendance(self,request):
         try:
-
             company_id = request.data.get('company_id')
-            year = int(request.data.get('year'))
-            month = int(request.data.get('month'))
+            start_date = request.data.get('start_date')
+            end_date = request.data.get('end_date')
 
-            if not company_id or not year or not month:
-                return Response({'error':'Company Id or year or month is required'},status=status.HTTP_400_BAD_REQUEST)
-            
+            if not company_id or not start_date or not end_date:
+                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
+
             company = Company.objects.get(pk=company_id)
-            updated_count = AttendanceLock.lock_specific_period(company,year,month,request.user)
+            start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+            end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+
+            updated_count = AttendanceLock.lock_specific_period(company, start_date, end_date, request.user)
             return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error':'Error locking attendance'},status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance'],['update'])
+    @require_permission(['record-attendance'],['administer'])
     @action(detail=False, methods=['POST'], url_path='unlock-attendance')
     def unlock_attendance(self,request):
         try:
 
             company_id = request.data.get('company_id')
-            year = int(request.data.get('year'))
-            month = int(request.data.get('month'))
+            start_date = request.data.get('start_date')
+            end_date = request.data.get('end_date')
 
-            if not company_id or not year or not month:
-                return Response({'error':'Company Id or year or month is required'},status=status.HTTP_400_BAD_REQUEST)
+            if not company_id or not start_date or not end_date:
+                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
             
             company = Company.objects.get(pk=company_id)
-            updated_count = AttendanceLock.unlock_period(company,year,month)
+            start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+            end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+            if start_date > end_date:
+                return Response({'error': 'start_date cannot be greater than end_date'},
+                                status=status.HTTP_400_BAD_REQUEST)
+
+            updated_count = AttendanceLock.unlock_period(company, start_date, end_date)
             return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error':'Error unlocking attendance'},status=status.HTTP_400_BAD_REQUEST)
-    
-    
+     
     @require_permission(['manual-attendance'],['create'])
     @action(detail=False, methods=['POST'], url_path='create-manual-attendance')
     def create_manual_attendance(self, request):
@@ -1270,33 +1296,20 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     def sync_from_biotime(self, request):
         """Manually trigger sync from BioTime for a specific date."""
         try:
-            date_str = request.data.get('date')
+            start_date_str = request.data.get('start_date')
+            end_date_str = request.data.get('end_date')
             company_id = request.data.get('company_id',None)
             location_id = request.data.get('location_id',None)
-            location=None
+                
+            if not start_date_str:
+                return Response({"detail": "Start Date is required."},status=status.HTTP_400_BAD_REQUEST)
+            if not end_date_str:
+                return Response({"detail": "End Date is required."},status=status.HTTP_400_BAD_REQUEST)
+            
+            sync_by = str(request.user.username)
+            sync_biotime.delay(company_id,start_date_str,end_date_str,location_id,sync_by)
 
-            companies, locations = PrivateUserData._get_user_company_and_location(request)
-
-            if location_id:
-                location = CompanyLocation.objects.filter(pk=location_id).first()
-                if location in locations:
-                    pass
-                else:
-                    return Response({'error':'You do not have permission to sync biotime for this location'},status=status.HTTP_400_BAD_REQUEST)
-
-            
-            if not date_str:
-                return Response(
-                    {"detail": "Date parameter is required."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Initialize BioTime service
-            biotime_service = BiotimeService(company_id)
-            
-            # Fetch and process attendance
-            result = biotime_service.process_attendance_for_date(date_str, company_id,location)
-            
+            message = f"Sync in Process. You will be notified when it is completed."
             # Log the sync action
             self.create_log(
                 request=request,
@@ -1304,13 +1317,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 model_name='AttendanceRecord',
                 changes={
                     'source': 'biotime',
-                    'date': date_str,
+                    'start_date': start_date_str,
+                    'end_date':end_date_str,
+                    'sync_by':sync_by,
                     'company_id': company_id,
-                    'result': result
                 }
             )
-            
-            return Response(result)
+            return Response({'success':message},status=status.HTTP_200_OK)
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)

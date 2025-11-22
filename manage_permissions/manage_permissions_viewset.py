@@ -1,11 +1,15 @@
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
 from django.db.models import Q,Exists,OuterRef
 from django.utils import timezone
 from datetime import datetime
+from collections import defaultdict
+
+from authentication.utils.service_auth import ServiceAuthentication
+
 from .models import (
     Feature, Action, Permission, Role, RolePermission, 
     UserRole, UserPermission, RoleExtentededPermission, UserExtentededPermission
@@ -1469,10 +1473,10 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
     ViewSet for checking user permissions.
     Provides comprehensive permission checking functionality with hierarchical support.
     """
-    
+    # authentication_classes = [ServiceAuthentication]
     permission_classes = [IsAuthenticated]
     
-    @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission')
+    @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission',permission_classes=[AllowAny])
     def check_user_permission(self, request):
         """
         Checks if a user has a specific permission with hierarchical support.
@@ -1488,6 +1492,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         action_name = request.data.get('action_name')
         company_id = request.data.get('company_id')
         
+        
         if not all([user_id, feature_name, action_name]):
             return Response({
                 'error': 'user_id, feature_name, and action_name are required'
@@ -1499,7 +1504,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                 user = HRMUser.objects.get(employee_profile_employee_id=user_id)
             except:
                 user = HRMUser.objects.get(username = user_id)
-
+            print(f"User: {user}")
             if user.is_superuser:
 
                 self.log_action('read', changes={
