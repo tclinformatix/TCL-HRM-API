@@ -260,6 +260,7 @@ employee_emergency_contact = [
 
 employee_working_location_transfer_signatory_layer_routes = [
 
+    path('fetch-utils/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'get': 'fetch_utils'}), name='fetch-utils'),
     path('fetch-all-signatory-layer/', EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'get': 'get_all_signatory_layers'}), name='get-all-signatory-layers'),
     path('<int:pk>/fetch-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'get':'get_individual_signatory_layer'}),name='get-individual-signatory-layer'),
     path('create-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'post':'create_employee_working_location_transfer_signatory_layer'}),name='create-employee-working-location-transfer-signatory-layer'),

@@ -6,11 +6,39 @@ from rest_framework.decorators import action
 from django.db import transaction
 from ..utils.employee_working_location_transfer_signatory_layer_utils import EmployeeWorkingLocationTransferSignatoryLayerUtils
 from rest_framework.response import Response
-
+from system_manager.utils import PrivateUserData
+from business_company.models import Company
+from employee.models import EmployeeBasicInformation
+from business_company.serializers import CompanySerializer
+from employee.serializers import EmployeeBasicInformationSerializer
 
 class EmployeeWorkingLocationTransferSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
 
     permission_classes = [IsAuthenticated]
+
+
+    @require_permission(['employee-working-location-transfer'],['view'])
+    @action(detail=False, methods=['get'])
+    def fetch_utils(self,request):
+        try:
+            #company and employees
+            companies = PrivateUserData._get_user_company_and_location(request)[0]
+            companies_pk = [i.pk for i in companies]
+            company = Company.objects.filter(pk__in=companies_pk)
+            employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
+
+            data = {
+                'companies':CompanySerializer(company).data,
+                'employees': EmployeeBasicInformationSerializer(employee).data
+            }
+
+            return Response(data,status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching utils for signatory: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
     @require_permission(['employee-working-location-transfer'],['create'])
     @action(detail=False, methods=['post'])

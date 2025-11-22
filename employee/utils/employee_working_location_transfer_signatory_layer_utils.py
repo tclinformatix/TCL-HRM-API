@@ -81,7 +81,7 @@ class EmployeeWorkingLocationTransferSignatoryLayerUtils:
     def get_all_signatory(self):
         try:
             companies,locations = self.get_user_allowed_data(self.request)
-            employee_working_location_transfer_signatories = EmployeeWorkingLocationTransferSignatoryLayer.objects.all(company__in=companies).order_by('-id')
+            employee_working_location_transfer_signatories = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(company__in=companies).order_by('-id')
             serializer = EmployeeWorkingLocationTransferSignatoryLayerSerializer(employee_working_location_transfer_signatories, many=True)
             return serializer.data
 
