@@ -22,14 +22,15 @@ class EmployeeWorkingLocationTransferSignatoryLayerViewset(AuditLogMixin,viewset
     def fetch_utils(self,request):
         try:
             #company and employees
+            
             companies = PrivateUserData._get_user_company_and_location(request)[0]
             companies_pk = [i.pk for i in companies]
             company = Company.objects.filter(pk__in=companies_pk)
             employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
 
             data = {
-                'companies':CompanySerializer(company).data,
-                'employees': EmployeeBasicInformationSerializer(employee).data
+                'companies':CompanySerializer(company,many=True).data,
+                'employees': EmployeeBasicInformationSerializer(employee,many=True).data
             }
 
             return Response(data,status=status.HTTP_200_OK)
