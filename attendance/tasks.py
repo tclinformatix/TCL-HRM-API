@@ -50,7 +50,7 @@ def sync_biotime(company_id, start_date, end_date, location_id, sync_by):
                 notification_service.send_to_user(notification, sync_by)
                 return
 
-            location = CompanyLocation.objects.get(pk=location_id)
+            location = CompanyLocation.objects.filter(pk=location_id)
         else:
             location = CompanyLocation.objects.filter(pk__in=allowed_location_ids)
 
