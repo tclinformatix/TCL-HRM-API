@@ -880,7 +880,7 @@ class BiotimeService:
     def determine_attendance_status_with_shift(self, employee, date, check_in_time, shift_start_datetime, grace_time, is_holiday, workshift=None):
         """Determine attendance status based on work shift and check-in time."""
         try:
-            if is_holiday:
+            if is_holiday or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,date):
                 return 'holiday'
             
             if not check_in_time:
