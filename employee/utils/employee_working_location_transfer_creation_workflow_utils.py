@@ -143,6 +143,14 @@ class EmployeeWorkingLocationTransferUtils:
         except Exception as e:
             return Response({'error':f'Error fetching requests of signatories: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
+    def fetch_a_signatory_approval(self,pk):
+        try:
+            signatory_requests = EmployeeWorkingLocationTransferSignatoryApprovalLayer.objects.filter(pk=pk)
+            serializer = EmployeeWorkingLocationTransferSignatoryApprovalLayerSerializer(signatory_requests,many=True)
+            return serializer.data
+        except Exception as e:
+            return Response({'error':f'Error fetching requests of signatories: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
     def can_approve_or_reject(self,trasnfer_request_id):
         try:
             try:

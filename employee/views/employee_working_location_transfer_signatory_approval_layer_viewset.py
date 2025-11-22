@@ -34,6 +34,27 @@ class EmployeeWorkingLocationTransferApprovalViewset(AuditLogMixin,viewsets.View
         except Exception as e:
             return Response({'error': f'Error fetching employee working location transfer signatory approval list: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
+    @require_permission(['employee-working-location-transfer-approval'],['view'])
+    @action(detail=True,methods=['get'])
+    def fetch_request(self,request,pk=None):
+        try:
+            employee_working_location_transfer_utils = EmployeeWorkingLocationTransferUtils(request)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeWorkingLocationTransferApprovalLayer',
+                record_id=str(pk),
+            )
+            fetch = employee_working_location_transfer_utils.fetch_a_signatory_approval(pk)
+        
+            if isinstance(fetch, Response):
+                return fetch
+            
+            return Response(fetch, status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({'error': f'Error fetching employee working location transfer signatory approval list: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+    
     @require_permission(['employee-working-location-transfer-approval'],['override'])
     @action(detail=False,methods=['get'])
     def fetch_can_override(self,request):

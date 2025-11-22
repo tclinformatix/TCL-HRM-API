@@ -273,6 +273,7 @@ employee_working_location_transfer_signatory_layer_routes = [
 employee_working_location_transfer_signatory_approval_layer_routes = [
 
     path('fetch-signatory-request/', EmployeeWorkingLocationTransferApprovalViewset.as_view({'get': 'fetch_signatory_requests'}), name='fetch-signatory-requests'),
+    path('<int:pk>/fetch-request/', EmployeeWorkingLocationTransferApprovalViewset.as_view({'get': 'fetch_request'}), name='fetch-request'),
     path('can-override/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
     path('<int:pk>/can-approve-or-reject/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'get':'can_approve_or_reject'}),name='can-approve-or-reject'),
     path('<int:pk>/approve/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'post':'approve'}),name='approve'),
