@@ -144,19 +144,6 @@ def process_company_attendance(company_id: str, date: str = None):
         all_records = biotime_service.fetch_all_records(date)
         
         for location in all_locations:
-            # Check if this location has a holiday
-            # if Holiday.is_date_off(company=company, location=location, check_date=check_date):
-            #     holiday_locations.append(location.name)
-            #     location_results.append({
-            #         'location_id': location.id,
-            #         'location_name': location.name,
-            #         'status': 'holiday',
-            #         'message': f'{date} is a holiday for location {location.name}',
-            #         'processed': False
-            #     })
-            #     logger.info(f"{date} is a holiday for location {location.name}")
-            # else:
-
             # Process attendance for this location
             try:
                 result = biotime_service.process_employee_attendance(all_records, date, company_id,attendance_settings.strict_attendance,location)
