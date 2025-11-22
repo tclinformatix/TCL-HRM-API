@@ -4,7 +4,7 @@ from datetime import timedelta
 from collections import defaultdict
 from django.db.models import Q
 from django.utils import timezone
-
+from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 
 class EmployeeDashboard:
 
@@ -47,7 +47,7 @@ class EmployeeDashboard:
                 # Check if it's a working weekday
                 if current_date.weekday() in working_weekdays:
                     # Check if it's not a holiday
-                    is_holiday = Holiday.is_date_off(company=employee.employee_company,check_date=current_date,location=employee.employee_working_location)
+                    is_holiday = EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,current_date) or Holiday.is_date_off(company=employee.employee_company,check_date=current_date,location=employee.employee_working_location)
                     
                     if not is_holiday:
                         working_days_count += 1

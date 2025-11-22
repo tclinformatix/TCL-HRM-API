@@ -385,7 +385,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 attendance_records = AttendanceRecord.objects.filter(
                     employee=employee,
                     date__gte=current_month_start,
-                    date__lte=current_month_end
+                    date__lte=today
                 )
                 
                 # Count different attendance statuses
@@ -394,7 +394,6 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 absent_days = attendance_records.filter(status='absent').count()
                 half_days = attendance_records.filter(status='half day').count()
                 leave_days = attendance_records.filter(status='on leave').count()
-                
                 employee_dashboard = EmployeeDashboard()
                 # Get company's working days to calculate total working days in month
                 total_working_days = employee_dashboard._calculate_working_days_in_month(
