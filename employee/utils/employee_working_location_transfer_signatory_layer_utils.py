@@ -6,6 +6,10 @@ from rest_framework import status
 from ..serializers import EmployeeWorkingLocationTransferSignatoryLayerSerializer
 from django.utils import timezone
 from system_manager.utils import PrivateUserData
+from business_company.models import Company
+from employee.models import EmployeeBasicInformation
+from business_company.serializers import CompanySerializer
+from employee.serializers import EmployeeBasicInformationSerializer
 
 class EmployeeWorkingLocationTransferSignatoryLayerUtils:
 
@@ -14,6 +18,21 @@ class EmployeeWorkingLocationTransferSignatoryLayerUtils:
 
     def get_user_allowed_data(self,request):
         return PrivateUserData._get_user_company_and_location(request)
+    
+    def fetch_utils(self):
+        try:
+            companies = PrivateUserData._get_user_company_and_location(self.request)[0]
+            companies_pk = [i.pk for i in companies]
+            company = Company.objects.filter(pk__in=companies_pk)
+            employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
+
+            data = {
+                'companies':CompanySerializer(company,many=True).data,
+                'employees': EmployeeBasicInformationSerializer(employee,many=True).data
+            }
+            return data
+        except Exception as e:
+            return {'error':f'Error fetching utils: {e}'}
     
     def create_employee_working_location_transfer_signatory(self):
         try:

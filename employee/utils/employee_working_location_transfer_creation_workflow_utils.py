@@ -3,7 +3,8 @@ from employee.models import (EmployeeBasicInformation,EmployeeWorkingLocationTra
                             EmployeeWorkingLocationTransferSignatoryLayer)
 from rest_framework.response import Response
 from rest_framework import status
-from ..serializers import (EmployeeWorkingLocationTransferRequestSerializer,EmployeeWorkingLocationTransferSignatoryApprovalLayerSerializer)
+from ..serializers import (EmployeeWorkingLocationTransferRequestSerializer,EmployeeWorkingLocationTransferSignatoryApprovalLayerSerializer,
+                           EmployeeBasicInformationSerializer)
 from django.utils import timezone
 from notification.utils.service import notification_service
 from django_celery_beat.models import PeriodicTask, ClockedSchedule
@@ -11,8 +12,9 @@ import json
 from django.utils import timezone
 from system_manager.utils import PrivateUserData
 from datetime import datetime, time
-from business_company.models import CompanyLocation
+from business_company.models import CompanyLocation,Company
 from employee.tasks import update_employee_working_location
+from business_company.serializers import CompanySerializer,CompanyLocationSerializer
 
 class EmployeeWorkingLocationTransferUtils:
 
@@ -21,6 +23,27 @@ class EmployeeWorkingLocationTransferUtils:
 
     def get_user_allowed_data(self,request):
         return PrivateUserData._get_user_company_and_location(request)
+    
+    def fetch_utils(self):
+        try:
+            #employee,company, locations
+            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
+            companies_pk = [i.pk for i in companies]
+            location_pk = [i.pk for i in locations]
+
+            company = Company.objects.filter(pk__in=companies_pk)
+            employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
+            locations = CompanyLocation.objects.filter(pk__in=location_pk)
+
+            data = {
+                'companies':CompanySerializer(company,many=True).data,
+                'locations':CompanyLocationSerializer(locations,many=True).data,
+                'employees':EmployeeBasicInformationSerializer(employee,many=True).data
+            }
+            return data
+
+        except Exception as e:
+            return {'error':'Error fetching utils'}
 
 
     def fetch_initiator_requests(self):

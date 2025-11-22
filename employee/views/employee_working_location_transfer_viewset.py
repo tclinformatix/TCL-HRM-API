@@ -13,6 +13,18 @@ class EmployeeWorkingLocationTransferRequestViewset(AuditLogMixin,viewsets.ViewS
 
     @require_permission(['employee-working-location-transfer-requests'],['view'])
     @action(detail=False,methods=['get'])
+    def fetch_utils(self,request):
+        try:
+
+            employee_working_location_transfer_utils = EmployeeWorkingLocationTransferUtils(request)
+            data = employee_working_location_transfer_utils.fetch_utils()
+            return Response(data,status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({'error':f'Error fetching utils: {e}'},status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['employee-working-location-transfer-requests'],['view'])
+    @action(detail=False,methods=['get'])
     def fetch_initiator_request(self,request):
         try:
             employee_working_location_transfer_utils = EmployeeWorkingLocationTransferUtils(request)
