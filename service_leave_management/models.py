@@ -16,7 +16,6 @@ class CompanyLeavePolicy(models.Model):
     leave_days_per_year = models.IntegerField(default=0)
     max_carry_forward_days = models.IntegerField(default=0, help_text="Maximum number of days that can be carried forward to the next year")
     is_paid = models.BooleanField(default=True, null=False, blank=False)
-    requires_approval = models.BooleanField(default=True, null=False, blank=False)
     terms_and_conditions = models.TextField(null=True, blank=True, help_text="Terms and conditions for the leave policy")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
