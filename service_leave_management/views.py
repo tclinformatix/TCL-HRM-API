@@ -772,8 +772,12 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             if not employee:
                 return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
             
-            # Get approvals where user is either signatory or department head
-            approval = self.get_queryset(request).filter(pk=pk).filter(
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            query_set = LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,
+                                                leave_request__employee__employee_working_location__in=locations
+                                                ).order_by('-pk')
+            
+            approval = query_set.filter(pk=pk).filter(
                 Q(signatory_employee=employee) |
                 Q(department_lead=employee) |
                 Q(line_manager=employee)
