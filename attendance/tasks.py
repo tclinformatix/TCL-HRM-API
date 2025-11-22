@@ -51,15 +51,22 @@ def sync_biotime(company_id, start_date, end_date, location_id, sync_by):
                 return
 
             location = CompanyLocation.objects.get(pk=location_id)
+        else:
+            location = CompanyLocation.objects.filter(pk__in=allowed_location_ids)
+
+        try:
+            attendance_settings = AttendanceSettings.objects.get(company=company)
+        except AttendanceSettings.DoesNotExist:
+            logger.error(f"No attendance settings found for company {company.name}")
+            return {'success': False, 'error': f'No attendance settings for company {company.name}'}
 
         # Process Dates
         current_date = start_date_formatted
         while current_date <= end_date_formatted:
-            result = biotime_service.process_attendance_for_date(
-                current_date.strftime("%Y-%m-%d"),
-                company_id,
-                location
-            )
+            formatted_date = current_date.strftime("%Y-%m-%d")
+            all_records = biotime_service.fetch_all_records(formatted_date)
+            for loc in location:
+                biotime_service.process_employee_attendance(all_records, formatted_date, company_id,attendance_settings.strict_attendance,loc)
             current_date += timedelta(days=1)
 
         # Success Notification

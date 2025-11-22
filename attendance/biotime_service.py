@@ -285,6 +285,7 @@ class BiotimeService:
         """Process BioTime records and create/update AttendanceRecord entries with work shift logic."""
         processed_count = 0
         error_count = 0
+        attendance_record_serilizer = None
         errors = []
         
         # Parse attendance date
@@ -847,6 +848,7 @@ class BiotimeService:
                     attendance_record.late_minutes = 0
                     attendance_record.is_locked = False
                     attendance_record.notes = ''
+                    attendance_record.status = 'holiday'
                     attendance_record.save()
                 elif attendance_record.is_locked:
                     errors.append({
@@ -864,6 +866,7 @@ class BiotimeService:
                     attendance_record.late_minutes = 0
                     attendance_record.is_locked = False
                     attendance_record.notes = ''
+                    attendance_record.status = 'holiday'
                     attendance_record.save()
                         
                     
