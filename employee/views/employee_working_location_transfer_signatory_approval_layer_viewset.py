@@ -87,7 +87,7 @@ class EmployeeWorkingLocationTransferApprovalViewset(AuditLogMixin,viewsets.View
             if can_approve_or_reject:
                 return Response({'success':'true'},status=status.HTTP_200_OK)
             else:
-                return Response({'success':'false'},status=status.HTTP_200_OK)
+                return Response({'success':'false'},status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'Error processing can approve or can reject: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
