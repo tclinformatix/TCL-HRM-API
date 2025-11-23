@@ -238,11 +238,17 @@ class EmployeeWorkingLocationTransferUtils:
             highest_layer_approval.save()
             if status_ == 'Approved':
                 self.all_layer_approved(transfer_request)
-            elif status_ == 'Rejected':
+            else:
                 if transfer_request.status == 'Approved' and transfer_request.transfer_applied:
                     employee = transfer_request.employee
                     employee.employee_working_location = transfer_request.current_location
                     employee.save()
+                    self.delete_celery_task(transfer_request)
+                    link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
+                    notification = notification_service.create_notification(title=f"Trasnfer Request Rejected",description=f"Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
+                                                                        link=link,company=transfer_request.employee.employee_company)
+                    notification_service.send_to_user(notification,transfer_request.initiated_by.employee.employee_id)
+                else:
                     self.delete_celery_task(transfer_request)
                     link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
                     notification = notification_service.create_notification(title=f"Trasnfer Request Rejected",description=f"Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
