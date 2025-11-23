@@ -137,7 +137,7 @@ class EmployeeWorkingLocationTransferUtils:
             self.delete_celery_task(instance)
             return EmployeeWorkingLocationTransferRequestSerializer(instance).data
         except Exception as e:
-            return Response({'error':f'Error cancelling encashment request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
+            return {'error':f'Error cancelling encashment request: {str(e)}'}
         
     def fetch_signatory_approvals(self):
         try:
