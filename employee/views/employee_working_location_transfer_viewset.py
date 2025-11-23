@@ -136,7 +136,7 @@ class EmployeeWorkingLocationTransferRequestViewset(AuditLogMixin,viewsets.ViewS
                     return Response(deleted_data, status=status.HTTP_400_BAD_REQUEST)
                 self.log_action(
                     request=request,
-                    action='CANCEL',
+                    action='DELETE',
                     model_name='EncashmentRequest',
                     record_id=str(deleted_data['id']),  
                 )
