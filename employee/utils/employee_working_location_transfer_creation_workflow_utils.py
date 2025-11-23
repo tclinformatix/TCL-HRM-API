@@ -137,7 +137,7 @@ class EmployeeWorkingLocationTransferUtils:
             self.delete_celery_task(instance)
             return EmployeeWorkingLocationTransferRequestSerializer(instance).data
         except Exception as e:
-            return {'error':f'Error cancelling encashment request: {str(e)}'}
+            return {'error':f'Error deleting transfer request: {str(e)}'}
         
     def fetch_signatory_approvals(self):
         try:
