@@ -286,7 +286,7 @@ employee_working_location_transfer_requests_rooutes = [
 
     path('fetch-utils/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get': 'fetch_utils'}), name='fetch-utils'),
     path('fetch-request/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get': 'fetch_initiator_request'}), name='fetch-initiator-request'),
-    path('<int:pk>.fetch-a-request/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get':'fetch_request'}), name='fetch-a-request'),
+    path('<int:pk>/fetch-a-request/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get':'fetch_request'}), name='fetch-a-request'),
     path('fetch-location-request/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get': 'fetch_location_transfer_history'}), name='fetch-location-transfer-history'),
     path('create/',EmployeeWorkingLocationTransferRequestViewset.as_view({'post': 'create_transfer_request'}), name='create-transfer-request'),
     path('<int:pk>/update/',EmployeeWorkingLocationTransferRequestViewset.as_view({'put': 'update_transfer_request'}), name='update-transfer-request'),
