@@ -133,8 +133,8 @@ class EmployeeWorkingLocationTransferUtils:
             instance = EmployeeWorkingLocationTransferRequest.objects.get(pk=tranfer_request_pk)
             if instance.status != 'Pending':
                 return {'error':'Cannot cancel, as not in pending status'}
-            instance.delete()
             self.delete_celery_task(instance)
+            instance.delete()
             return EmployeeWorkingLocationTransferRequestSerializer(instance).data
         except Exception as e:
             return {'error':f'Error deleting transfer request: {str(e)}'}
