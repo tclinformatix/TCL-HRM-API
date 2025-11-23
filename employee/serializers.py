@@ -1570,11 +1570,22 @@ class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
     
 class EmployeeWorkingLocationTransferRequestSerializer(serializers.ModelSerializer):
     approvals = serializers.SerializerMethodField()
-    employee_name = serializers.CharField(source='employee.employee_full_name',read_only=True)
+    employee_details = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeWorkingLocationTransferRequest
         fields = '__all__'
+
+    def get_employee_details(self,obj):
+        if obj.employee:
+            employee = obj.employee
+            return {
+                'employee_id':employee.employee_id,
+                'employee_full_name':employee.employee_full_name(),
+                'company_name':employee.employee_company.name,
+                'designation':employee.employee_designation.title,
+                'department':employee.employee_department.name
+            }
 
     def to_internal_value(self, data):
         request = self.context.get('request')
