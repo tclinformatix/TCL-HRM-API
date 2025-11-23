@@ -386,8 +386,11 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         employee_id = request.query_params.get('employee_id', None)
         status_filter = request.query_params.get('status', 'Pending')
         policy_id = request.query_params.get('policy_id', None)
+        location_id = request.quert_params.get('location_id',None)
         
         queryset = self.get_queryset(request,filter_status=status_filter)
+        if location_id:
+            queryset = queryset.filter(employee__employee_working_location__id=location_id)
         
         if company_id:
             queryset = queryset.filter(employee__employee_company_id=company_id)
@@ -723,6 +726,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
         
         status_filter = request.query_params.get('status', 'Pending')
+        location_filter = request.quert_params.get('location_id',None)
 
         # Get approvals where user is either signatory or department head
         queryset = self.get_queryset(request,filter_status=status_filter).filter(
@@ -730,7 +734,9 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             Q(department_lead=employee) |
             Q(line_manager=employee)
         )
-        
+        if location_filter:
+            queryset = queryset.filter(leave_request__employee__employee_working_location__id=location_filter)
+
         # If user is highest layer or superuser, show all approvals
         if user.is_superuser:
             queryset = self.get_queryset(request)
