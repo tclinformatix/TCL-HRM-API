@@ -137,7 +137,10 @@ class EmployeeWorkingLocationTransferUtils:
             except:
                 return Response({'error':'No employee matching query'},status=status.HTTP_400_BAD_REQUEST)
             
-            signatory_requests = EmployeeWorkingLocationTransferSignatoryApprovalLayer.objects.filter(signatory__signatory__in=[employee]).order_by('-pk')
+            companies,locations = self.get_user_allowed_data(self.request)
+            signatory_requests = EmployeeWorkingLocationTransferSignatoryApprovalLayer.objects.filter(transfer_request__current_location__in=locations,
+                                                                                                      transfer_request__employee__employee_company__in=companies,
+                                                                                                      signatory__signatory__in=[employee]).order_by('-pk')
             serializer = EmployeeWorkingLocationTransferSignatoryApprovalLayerSerializer(signatory_requests,many=True)
             return serializer.data
         except Exception as e:
