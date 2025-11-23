@@ -730,7 +730,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             Q(department_lead=employee) |
             Q(line_manager=employee)
         )
-        
+
         # If user is highest layer or superuser, show all approvals
         if user.is_superuser:
             queryset = self.get_queryset(request)
