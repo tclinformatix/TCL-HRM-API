@@ -21,7 +21,7 @@ def update_employee_working_location(transfer_request_id,employee_id,final_worki
         transfer_request.save()
 
         #notify employee
-        link = notification_service.generate_link(f'?id={transfer_request.pk}')
+        link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
         notification = notification_service.create_notification(title=f"You have been Transferred",description=f"Your Working Location has been transferred to {new_working_location.name}. Welcome to {new_working_location.name}",
                                                             link=link,company=employee.employee_company)
         notification_service.send_to_user(notification,employee.employee_id)

@@ -85,6 +85,15 @@ class EmployeeWorkingLocationTransferUtils:
 
         except Exception as e:
             return {'error':f'Error fetching requests employee working location transfer history: {str(e)}'}
+        
+    def fetch_request(self,pk):
+
+        try:
+            request = EmployeeWorkingLocationTransferRequest.objects.get(pk=pk)
+            serializer = EmployeeWorkingLocationTransferRequestSerializer(request)
+            return serializer.data
+        except Exception as e:
+            return {'error':f'Error fetching request of id - {pk}: {str(e)}'}
 
     def create_transfer_request(self):
 
@@ -235,7 +244,7 @@ class EmployeeWorkingLocationTransferUtils:
                     employee.employee_working_location = transfer_request.current_location
                     employee.save()
                     self.delete_celery_task(transfer_request)
-                    link = notification_service.generate_link(f'') #give link
+                    link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
                     notification = notification_service.create_notification(title=f"Trasnfer Request Rejected",description=f"Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
                                                                         link=link,company=transfer_request.employee.employee_company)
                     notification_service.send_to_user(notification,transfer_request.initiated_by.employee.employee_id)
@@ -304,7 +313,7 @@ class EmployeeWorkingLocationTransferUtils:
             transfer_reject.transfer_request.save()
 
             #notify user
-            link = notification_service.generate_link(f'') #give url
+            link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_reject.pk}') 
 
             notification = notification_service.create_notification(title=f"Trasnfer Request Rejected",description=f"Transfer Request for employee, {transfer_reject.transfer_request.employee.employee_full_name()}({transfer_reject.transfer_request.employee.employee_id}) has been rejected.",
                                                                 link=link,company=transfer_reject.transfer_request.employee.employee_company)
@@ -327,7 +336,7 @@ class EmployeeWorkingLocationTransferUtils:
         current_approval_layer = EmployeeWorkingLocationTransferSignatoryApprovalLayer.get_current_approval_layer_people(transfer_request)
         current_layer = EmployeeWorkingLocationTransferSignatoryApprovalLayer.get_current_approval_layer(transfer_request)
         
-        link = notification_service.generate_link(f'?id={current_layer.pk}')
+        link = notification_service.generate_link(f'employees/employee-working-location-transfer-approval?id={current_layer.pk}')
         
         for person in current_approval_layer:
             title = f"Approval Required for Transfer Request"
