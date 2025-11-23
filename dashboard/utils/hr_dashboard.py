@@ -784,8 +784,7 @@ class HrDashboard:
                 'id': leave_request.leave_policy.id,
                 'leave_type': leave_request.leave_policy.leave_type,
                 'days_per_year': leave_request.leave_policy.leave_days_per_year,
-                'is_paid': leave_request.leave_policy.is_paid,
-                'requires_approval': leave_request.leave_policy.requires_approval
+                'is_paid': leave_request.leave_policy.is_paid
             },
             'leave_start_date': leave_request.leave_start_date.strftime('%Y-%m-%d'),
             'leave_end_date': leave_request.leave_end_date.strftime('%Y-%m-%d'),

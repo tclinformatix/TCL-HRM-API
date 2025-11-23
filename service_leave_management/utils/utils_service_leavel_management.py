@@ -120,7 +120,6 @@ class ServiceLeaveManagementUtils:
                 'leave_days_per_year': policy.leave_days_per_year,
                 'max_carry_forward_days': policy.max_carry_forward_days,
                 'is_paid': policy.is_paid,
-                'requires_approval': policy.requires_approval,
                 'terms_and_conditions': policy.terms_and_conditions,
             }
         return leave_policy_dict

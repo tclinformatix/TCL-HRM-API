@@ -205,9 +205,10 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
             return obj.employee.employee_department.name
         return None
     
-    def get_created_by(self,obj):
+    def get_created_by(self, obj):
         if obj.created_by:
             return f"{obj.created_by.employee_full_name()}({obj.created_by.employee_id})"
+        return None
 
     def get_approvals(self, obj):
         """Get detailed approval information with all signatories in each layer"""
@@ -216,6 +217,75 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         
         approval_layers = []
         employee_location = obj.employee.employee_working_location
+        
+        # Process Line Manager Layer (if required by policy)
+        if obj.leave_policy.is_line_manager_first_signatory:
+            line_manager_approvals = all_approvals.filter(line_manager__isnull=False)
+            
+            if line_manager_approvals.exists():
+                line_manager_signatories = []
+                who_approved = None
+                who_rejected = None
+                layer_status = 'Pending'
+                
+                # Get all line managers
+                all_line_managers = obj.get_line_managers()
+                
+                if all_line_managers:
+                    for line_manager in all_line_managers:
+                        # Find matching approval record
+                        approval_record = line_manager_approvals.filter(line_manager=line_manager).first()
+                        
+                        if approval_record:
+                            signatory_data = {
+                                'approval_id': approval_record.id,
+                                'employee_id': line_manager.employee_id,
+                                'employee_name': line_manager.employee_full_name(),
+                                'designation': line_manager.employee_designation.title if line_manager.employee_designation else None,
+                                'status': approval_record.status,
+                                'comments': approval_record.comments,
+                                'action_date': approval_record.updated_at if approval_record.action_taker else None,
+                                'is_auto_approved': 'Auto-approved' in (approval_record.comments or ''),
+                                'is_auto_rejected': 'Auto-rejected' in (approval_record.comments or '')
+                            }
+                            
+                            # Track who manually acted
+                            if approval_record.status == 'Approved':
+                                layer_status = 'Approved'
+                                if not signatory_data['is_auto_approved']:
+                                    who_approved = signatory_data
+                            elif approval_record.status == 'Rejected':
+                                layer_status = 'Rejected'
+                                if not signatory_data['is_auto_rejected']:
+                                    who_rejected = signatory_data
+                        else:
+                            # Line manager exists but no approval record
+                            signatory_data = {
+                                'approval_id': None,
+                                'employee_id': line_manager.employee_id,
+                                'employee_name': line_manager.employee_full_name(),
+                                'designation': line_manager.employee_designation.title if line_manager.employee_designation else None,
+                                'status': 'Pending',
+                                'comments': None,
+                                'action_date': None,
+                                'is_auto_approved': False,
+                                'is_auto_rejected': False
+                            }
+                        
+                        line_manager_signatories.append(signatory_data)
+                
+                approval_layers.append({
+                    'layer_type': 'Line Manager',
+                    'layer_number': -200,
+                    'layer_name': 'Line Manager Approval',
+                    'all_signatories': line_manager_signatories,
+                    'total_signatories': len(line_manager_signatories),
+                    'layer_status': layer_status,
+                    'who_approved': who_approved,
+                    'who_rejected': who_rejected,
+                    'department': obj.employee.employee_department.name if obj.employee.employee_department else None,
+                    'location': employee_location.name if employee_location else None
+                })
         
         # Process Department Head Layer (if required by policy)
         if obj.leave_policy.is_department_lead_first_signatory:
@@ -258,7 +328,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                                 if not signatory_data['is_auto_rejected']:
                                     who_rejected = signatory_data
                         else:
-                            # Department head exists but no approval record (shouldn't happen normally)
+                            # Department head exists but no approval record
                             signatory_data = {
                                 'approval_id': None,
                                 'employee_id': dept_head.employee_id,
@@ -340,7 +410,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                         if not signatory_data['is_auto_rejected']:
                             who_rejected = signatory_data
                 else:
-                    # Signatory exists in layer but no approval record yet (shouldn't happen if requester is not in this layer)
+                    # Signatory exists in layer but no approval record yet
                     signatory_data = {
                         'approval_id': None,
                         'employee_id': signatory_employee.employee_id,
