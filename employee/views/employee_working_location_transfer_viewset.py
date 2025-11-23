@@ -11,7 +11,7 @@ class EmployeeWorkingLocationTransferRequestViewset(AuditLogMixin,viewsets.ViewS
 
     permission_classes = [IsAuthenticated]
 
-    @require_permission(['employee-working-location-transfer-requests'],['view'])
+    @require_permission(['employee-working-location-transfer'],['view'])
     @action(detail=False,methods=['get'])
     def fetch_utils(self,request):
         try:
@@ -23,7 +23,7 @@ class EmployeeWorkingLocationTransferRequestViewset(AuditLogMixin,viewsets.ViewS
         except Exception as e:
             return Response({'error':f'Error fetching utils: {e}'},status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['employee-working-location-transfer-requests'],['view'])
+    @require_permission(['employee-working-location-transfer'],['view'])
     @action(detail=False,methods=['get'])
     def fetch_initiator_request(self,request):
         try:
@@ -39,7 +39,7 @@ class EmployeeWorkingLocationTransferRequestViewset(AuditLogMixin,viewsets.ViewS
         except Exception as e:
             return Response({'error':f'Error in fetching employee working location transfer requests made by initiator: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['employee-working-location-transfer-requests'],['view'])
+    @require_permission(['employee-working-location-transfer'],['view'])
     @action(detail=False,methods=['get'])
     def fetch_location_transfer_history(self,request):
         try:
@@ -57,7 +57,7 @@ class EmployeeWorkingLocationTransferRequestViewset(AuditLogMixin,viewsets.ViewS
         except Exception as e:
             return Response({'error':f'Error in fetching employee working location transfer requests for the location: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['employee-working-location-transfer-requests'],['view'])
+    @require_permission(['employee-working-location-transfer'],['view'])
     @action(detail=True,methods=['get'])
     def fetch_request(self,request,pk=None):
         try:
@@ -75,7 +75,7 @@ class EmployeeWorkingLocationTransferRequestViewset(AuditLogMixin,viewsets.ViewS
         except Exception as e:
             return Response({'error':f'Error in fetching request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['employee-working-location-transfer-requests'],['create'])
+    @require_permission(['employee-working-location-transfer'],['create'])
     @action(detail=False, methods=['post'])
     def create_transfer_request(self, request):
         try:
@@ -100,7 +100,7 @@ class EmployeeWorkingLocationTransferRequestViewset(AuditLogMixin,viewsets.ViewS
                 status=status.HTTP_400_BAD_REQUEST
             )
     
-    @require_permission(['employee-working-location-transfer-requests'],['update'])
+    @require_permission(['employee-working-location-transfer'],['update'])
     @action(detail=True, methods=['put'])
     def update_transfer_request(self, request,pk=None):
         try:
@@ -125,13 +125,14 @@ class EmployeeWorkingLocationTransferRequestViewset(AuditLogMixin,viewsets.ViewS
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-    @require_permission(['employee-working-location-transfer-requests'],['delete'])
+    @require_permission(['employee-working-location-transfer'],['delete'])
     @action(detail=True,methods=['put'])
     def delete_transfer_request(self,request,pk=None):
         try:
             employee_working_location_transfer_utils = EmployeeWorkingLocationTransferUtils(request)
             with transaction.atomic():
                 deleted_data = employee_working_location_transfer_utils.delete_transfer_request(pk)
+                print(deleted_data)
                 if 'error' in deleted_data or 'id' not in deleted_data:
                     return Response(deleted_data, status=status.HTTP_400_BAD_REQUEST)
                 self.log_action(

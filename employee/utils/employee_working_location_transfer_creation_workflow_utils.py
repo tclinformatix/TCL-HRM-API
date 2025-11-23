@@ -29,11 +29,10 @@ class EmployeeWorkingLocationTransferUtils:
             #employee,company, locations
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             companies_pk = [i.pk for i in companies]
-            location_pk = [i.pk for i in locations]
 
             company = Company.objects.filter(pk__in=companies_pk)
             employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
-            locations = CompanyLocation.objects.filter(pk__in=location_pk)
+            locations = CompanyLocation.objects.filter(company__in=companies)
 
             data = {
                 'companies':CompanySerializer(company,many=True).data,
@@ -135,7 +134,7 @@ class EmployeeWorkingLocationTransferUtils:
                 return {'error':'Cannot cancel, as not in pending status'}
             self.delete_celery_task(instance)
             instance.delete()
-            return {'success':'deleted'}
+            return {'id':f'id:{tranfer_request_pk} deleted'}
         except Exception as e:
             return {'error':f'Error deleting transfer request: {str(e)}'}
         
@@ -402,6 +401,7 @@ class EmployeeWorkingLocationTransferUtils:
 
         task_name = f"PK:{transfer_request.pk}-{transfer_request.employee.employee_full_name()}: Transfer Request"
         task = PeriodicTask.objects.filter(name=task_name).first()
-        task.delete()
+        if task:
+            task.delete()
 
     
