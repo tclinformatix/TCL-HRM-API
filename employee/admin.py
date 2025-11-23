@@ -581,3 +581,78 @@ class InvestmentSignatoryApprovalAdmin(admin.ModelAdmin):
             'fields': ('approval_status', 'action_by', 'approval_date', 'comments')
         }),
     )
+    
+@admin.register(EmployeeWorkingLocationTransferRequest)
+class EmployeeWorkingLocationTransferRequestAdmin(admin.ModelAdmin):
+    list_display = (
+        'id',
+        'employee',
+        'current_location',
+        'transferred_location',
+        'transfer_date',
+        'status',
+        'initiated_by',
+        'transfer_applied',
+    )
+
+    list_filter = (
+        'status',
+        'current_location',
+        'transferred_location',
+        'transfer_applied',
+    )
+
+    search_fields = (
+        'employee__employee_id',
+        'employee__first_name',
+        'employee__last_name',
+    )
+
+@admin.register(EmployeeWorkingLocationTransferSignatoryLayer)
+class EmployeeWorkingLocationTransferSignatoryLayerAdmin(admin.ModelAdmin):
+    list_display = (
+        'id',
+        'company',
+        'signatory_layer',
+        'display_signatories'
+    )
+
+    search_fields = (
+        'company__name',
+        'signatory__first_name',
+        'signatory__last_name',
+        'signatory__employee_id',
+    )
+
+    list_filter = ('company',)
+
+    filter_horizontal = ('signatory',)
+
+    def display_signatories(self, obj):
+        return ", ".join([str(e) for e in obj.signatory.all()])
+
+    display_signatories.short_description = "Signatories"
+
+
+@admin.register(EmployeeWorkingLocationTransferSignatoryApprovalLayer)
+class EmployeeWorkingLocationTransferSignatoryApprovalLayerAdmin(admin.ModelAdmin):
+    list_display = (
+        'id',
+        'transfer_request',
+        'signatory',
+        'status',
+        'action_by',
+    )
+
+    list_filter = (
+        'status',
+        'signatory__company',
+        'signatory__signatory_layer'
+    )
+
+    search_fields = (
+        'transfer_request__employee__employee_id',
+        'transfer_request__employee__first_name',
+        'transfer_request__employee__last_name',
+    )
+
