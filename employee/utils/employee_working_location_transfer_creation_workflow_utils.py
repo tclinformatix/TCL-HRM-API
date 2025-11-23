@@ -248,12 +248,16 @@ class EmployeeWorkingLocationTransferUtils:
                     notification = notification_service.create_notification(title=f"Trasnfer Request Rejected",description=f"Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
                                                                         link=link,company=transfer_request.employee.employee_company)
                     notification_service.send_to_user(notification,transfer_request.initiated_by.employee.employee_id)
+                    transfer_request.status = 'Rejected'
+                    transfer_request.save()
                 else:
                     self.delete_celery_task(transfer_request)
                     link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
                     notification = notification_service.create_notification(title=f"Trasnfer Request Rejected",description=f"Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
                                                                         link=link,company=transfer_request.employee.employee_company)
                     notification_service.send_to_user(notification,transfer_request.initiated_by.employee.employee_id)
+                    transfer_request.status = 'Rejected'
+                    transfer_request.save()
             return True
         except Exception as e:
             return Response({'error':f'Error overriding request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)

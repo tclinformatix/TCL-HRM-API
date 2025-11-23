@@ -1777,7 +1777,9 @@ class EmployeeWorkingLocationTransferSignatoryApprovalLayerSerializer(serializer
             "employee_id": obj.transfer_request.employee.employee_id,
             "employee_full_name":obj.transfer_request.employee.employee_full_name(),
             "current_working_location":obj.transfer_request.current_location.name,
-            "tranferred_location":obj.transfer_request.transferred_location.name
+            "tranferred_location":obj.transfer_request.transferred_location.name,
+            "transfer_date":obj.transfer_request.transfer_date,
+            "reason":obj.transfer_request.reason
         }
     
     def get_signatory_details(self, obj):
