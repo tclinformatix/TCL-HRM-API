@@ -356,12 +356,17 @@ class LeaveSummaryPDFGenerator:
             # Get all approvals for this leave request
             approvals = LeaveRequestApproval.objects.filter(
                 leave_request=leave_request,
-                action_taker=True  # Only get action takers
+                action_taker=True 
             ).exclude(
-                status='Pending'  # Exclude pending approvals
-            ).select_related('signatory_layer', 'signatory_employee', 'department_lead').order_by('signatory_layer__signatory_layer')
+                status='Pending'  
+            ).select_related(
+                'signatory_layer', 
+                'signatory_employee', 
+                'department_lead',
+                'line_manager'  
+            ).order_by('signatory_layer__signatory_layer')
 
-            # NEW: If no approval records found, show leave request status
+            # If no approval records found, show leave request status
             if not approvals.exists():
                 return f"<b>Status:</b> {leave_request.status}"
 
@@ -370,7 +375,9 @@ class LeaveSummaryPDFGenerator:
             # Group approvals by layer
             layer_groups = {}
             for approval in approvals:
-                if approval.department_lead:
+                if approval.line_manager:  
+                    layer_key = 'Line Manager'
+                elif approval.department_lead:
                     layer_key = 'Department Head'
                 elif approval.signatory_layer:
                     layer_key = f"Layer {approval.signatory_layer.signatory_layer}"
@@ -386,7 +393,9 @@ class LeaveSummaryPDFGenerator:
                 # Since we're already filtering by action_taker=True, just take the first one
                 action_taker = layer_approvals[0]
                 
-                if action_taker.department_lead:
+                if action_taker.line_manager: 
+                    approver_name = action_taker.line_manager.employee_full_name()
+                elif action_taker.department_lead:
                     approver_name = action_taker.department_lead.employee_full_name()
                 elif action_taker.signatory_employee:
                     approver_name = action_taker.signatory_employee.employee_full_name()
