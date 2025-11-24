@@ -33,6 +33,7 @@ from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 import os
 from manage_permissions.manage_permission_decorators import require_permission
 from service_payroll.utils.utils_payroll import PayrollRunExportUtils
+from django.db.models.functions import Coalesce
 
 
 
@@ -261,24 +262,51 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            all_company_employees = EmployeeBasicInformation.objects.filter(
-                employee_company=company, 
-                employee_working_location__in=locations,
-                employee_status='Active'
-            ).select_related('employee_department', 'employee_designation','employee_working_location')  
+            all_company_employees = (
+                EmployeeBasicInformation.objects
+                .annotate(
+                    effective_location=Coalesce('employee_salary_location', 'employee_working_location')
+                )
+                .filter(
+                    employee_company=company,
+                    effective_location__in=locations,
+                    employee_status='Active'
+                )
+                .select_related(
+                    'employee_department',
+                    'employee_designation',
+                    'employee_working_location',
+                    'employee_salary_location'
+                )
+            ) 
             
             # Include employees with active
             today = timezone.now().date()
-            company_employees_with_salary_structure = EmployeeBasicInformation.objects.filter(
-                employee_company=company,
-                employee_working_location__in=locations,
-                employee_status='Active',
-                salary_assignments__isnull=False,
-                salary_assignments__is_active=True,
-                salary_assignments__effective_from__lte=today,
-            ).filter(
-                Q(salary_assignments__effective_to__gte=today) | Q(salary_assignments__effective_to__isnull=True)
-            ).distinct()
+            company_employees_with_salary_structure = (
+                EmployeeBasicInformation.objects
+                .annotate(
+                    effective_location=Coalesce('employee_salary_location', 'employee_working_location')
+                )
+                .filter(
+                    employee_company=company,
+                    effective_location__in=locations,
+                    employee_status='Active',
+                    salary_assignments__isnull=False,
+                    salary_assignments__is_active=True,
+                    salary_assignments__effective_from__lte=today,
+                )
+                .filter(
+                    Q(salary_assignments__effective_to__gte=today) |
+                    Q(salary_assignments__effective_to__isnull=True)
+                )
+                .select_related(
+                    'employee_department',
+                    'employee_designation',
+                    'employee_working_location',
+                    'employee_salary_location'
+                )
+                .distinct()
+            )
             
             company_employees_without_salary_structure = all_company_employees.exclude(
                 employee_id__in=company_employees_with_salary_structure.values_list('employee_id', flat=True)
@@ -539,7 +567,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_filter = (
                     Q(employee_status__in=['Active','Resigned','On Leave','Retired','Terminated']) &
                     Q(employee_company=payroll_run.company) &
-                    Q(employee_working_location__in=payroll_locations) &
                     Q(employee_joining_date__lte=payroll_run.pay_period.end_date) &
                     (
                         Q(employee_termination_date__isnull=True) |
@@ -558,14 +585,25 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 if employee_ids:
                     employee_filter &= Q(employee_id__in=employee_ids)
 
-                employees = EmployeeBasicInformation.objects.filter(employee_filter).select_related(
-                    'employee_company'
-                ).prefetch_related(
-                    'salary_assignments',
-                    'allowances__allowance_type',
-                    'deductions__deduction_type',
-                    'loans',
-                    'salary_advances'
+                employees = (
+                    EmployeeBasicInformation.objects
+                    .annotate(
+                        effective_location=Coalesce('employee_salary_location', 'employee_working_location')
+                    )
+                    .filter(
+                        employee_filter,
+                        effective_location__in=payroll_locations
+                    )
+                    .select_related(
+                        'employee_company'
+                    )
+                    .prefetch_related(
+                        'salary_assignments',
+                        'allowances__allowance_type',
+                        'deductions__deduction_type',
+                        'loans',
+                        'salary_advances'
+                    )
                 )
 
                 # Reset loans
@@ -1036,7 +1074,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 status=status.HTTP_403_FORBIDDEN
                             )
                     
-                    query &= Q(employee__employee_working_location__in=locations)
+                    query &= Q(
+                        employee__in=EmployeeBasicInformation.objects.annotate(
+                            effective_location=Coalesce(
+                                'employee_salary_location',
+                                'employee_working_location'
+                            )
+                        ).filter(
+                            effective_location__in=locations
+                        )
+                    )
                 except (ValueError, CompanyLocation.DoesNotExist):
                     return Response(
                         {"error": "Invalid location IDs"},
@@ -1557,7 +1604,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                                 status=status.HTTP_403_FORBIDDEN
                             )
                     
-                    query &= Q(employee__employee_working_location__in=locations)
+                    query &= Q(
+                        employee__in=EmployeeBasicInformation.objects.annotate(
+                            effective_location=Coalesce(
+                                'employee_salary_location',
+                                'employee_working_location'
+                            )
+                        ).filter(
+                            effective_location__in=locations
+                        )
+                    )
                 except (ValueError, CompanyLocation.DoesNotExist):
                     return Response(
                         {"error": "Invalid location IDs"},
