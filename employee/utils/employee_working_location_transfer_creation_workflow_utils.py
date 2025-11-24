@@ -244,7 +244,7 @@ class EmployeeWorkingLocationTransferUtils:
                     employee.save()
                     self.delete_celery_task(transfer_request)
                     link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
-                    notification = notification_service.create_notification(title=f"Trasnfer Request Rejected",description=f"Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
+                    notification = notification_service.create_notification(title=f"Working Location Trasnfer Request Rejected",description=f"Working Location Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
                                                                         link=link,company=transfer_request.employee.employee_company)
                     notification_service.send_to_user(notification,transfer_request.initiated_by.employee.employee_id)
                     transfer_request.status = 'Rejected'
@@ -252,7 +252,7 @@ class EmployeeWorkingLocationTransferUtils:
                 else:
                     self.delete_celery_task(transfer_request)
                     link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
-                    notification = notification_service.create_notification(title=f"Trasnfer Request Rejected",description=f"Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
+                    notification = notification_service.create_notification(title=f"Working Location Trasnfer Request Rejected",description=f"Working Location Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
                                                                         link=link,company=transfer_request.employee.employee_company)
                     notification_service.send_to_user(notification,transfer_request.initiated_by.employee.employee_id)
                     transfer_request.status = 'Rejected'
@@ -324,7 +324,7 @@ class EmployeeWorkingLocationTransferUtils:
             #notify user
             link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_reject.pk}') 
 
-            notification = notification_service.create_notification(title=f"Trasnfer Request Rejected",description=f"Transfer Request for employee, {transfer_reject.transfer_request.employee.employee_full_name()}({transfer_reject.transfer_request.employee.employee_id}) has been rejected.",
+            notification = notification_service.create_notification(title=f"Working Location Trasnfer Request Rejected",description=f"Working Location Transfer Request for employee, {transfer_reject.transfer_request.employee.employee_full_name()}({transfer_reject.transfer_request.employee.employee_id}) has been rejected.",
                                                                 link=link,company=transfer_reject.transfer_request.employee.employee_company)
             notification_service.send_to_user(notification,transfer_reject.transfer_request.initiated_by.employee.employee_id)
             return True
@@ -348,11 +348,11 @@ class EmployeeWorkingLocationTransferUtils:
         link = notification_service.generate_link(f'employees/employee-working-location-transfer-approval?id={current_layer.pk}')
         
         for person in current_approval_layer:
-            title = f"Approval Required for Transfer Request"
+            title = f"Approval Required for Working Location Transfer Request"
             notification = notification_service.create_notification(
                 title=title,
                 link=link,
-                description=f"Emplpyee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}), has a transfer request from {transfer_request.current_location.name} to {transfer_request.transferred_location.name} by {transfer_request.initiated_by.employee_full_name()}({transfer_request.initiated_by.employee_id})",
+                description=f"Employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}), has a working location transfer request from {transfer_request.current_location.name} to {transfer_request.transferred_location.name} by {transfer_request.initiated_by.employee_full_name()}({transfer_request.initiated_by.employee_id})",
                 company=transfer_request.employee.employee_company
             )
             notification_service.send_to_user(notification, person.employee_id)
@@ -362,7 +362,7 @@ class EmployeeWorkingLocationTransferUtils:
         today = timezone.localdate()
         transfer_date = transfer_request.transfer_date
 
-        if transfer_date == today:
+        if transfer_date <= today:
             update_employee_working_location.delay(
                 str(transfer_request.pk),
                 str(transfer_request.employee.employee_id),

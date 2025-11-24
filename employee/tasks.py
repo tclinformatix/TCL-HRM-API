@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 def update_employee_working_location(transfer_request_id,employee_id,final_working_location_id):
     try:
         employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-        new_working_location = CompanyLocation.objects.filter(pk=final_working_location_id)
+        new_working_location = CompanyLocation.objects.get(pk=final_working_location_id)
         transfer_request = EmployeeWorkingLocationTransferRequest.objects.get(pk=transfer_request_id)
         employee.employee_working_location = new_working_location
         employee.save()
@@ -22,13 +22,13 @@ def update_employee_working_location(transfer_request_id,employee_id,final_worki
 
         #notify employee
         link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
-        notification = notification_service.create_notification(title=f"You have been Transferred",description=f"Your Working Location has been transferred to {new_working_location.name}. Welcome to {new_working_location.name}",
+        notification = notification_service.create_notification(title=f"Your Working Location has been Transferred",description=f"Your Working Location has been transferred to {new_working_location.name}. Welcome to {new_working_location.name}",
                                                             link=link,company=employee.employee_company)
         notification_service.send_to_user(notification,employee.employee_id)
 
         #notify all signatories
         all_action_taker = EmployeeWorkingLocationTransferSignatoryApprovalLayer.get_all_action_taken_employees(transfer_request)
-        notification = notification_service.create_notification(title=f"Employee Transferred",description=f"Employee, {employee.employee_full_name()}({employee.employee_id}) has been transferred to {new_working_location.name}.",
+        notification = notification_service.create_notification(title=f"Employee Working Location Transferred",description=f"Employee, {employee.employee_full_name()}({employee.employee_id}) has been transferred to {new_working_location.name}.",
                                                             link=link,company=employee.employee_company)
         for _ in all_action_taker:
             notification_service.send_to_user(notification,_.employee_id)
