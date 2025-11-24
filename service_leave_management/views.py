@@ -1955,7 +1955,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             return LeaveRequest.objects.none()
             
         employee = self.request.user.employee_profile
-        return LeaveRequest.objects.filter(employee=employee)
+        return LeaveRequest.objects.filter(employee=employee).order_by('-pk')
     
     @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
