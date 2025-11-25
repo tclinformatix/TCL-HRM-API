@@ -1492,11 +1492,18 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 results = []
                 for balance in balances:
                     next_year_balance = balance.carry_forward_to_next_year()
-                    results.append({
-                        "employee_id": balance.employee.employee_id,
-                        "leave_type": balance.leave_policy.leave_type,
-                        "carried_forward": next_year_balance.carry_forward_balance
-                    })
+                    if next_year_balance:
+                        results.append({
+                            "employee_id": balance.employee.employee_id,
+                            "leave_type": balance.leave_policy.leave_type,
+                            "carried_forward": next_year_balance.carry_forward_balance if next_year_balance else 0
+                        })
+                    else:
+                        results.append({
+                            "employee_id": balance.employee.employee_id,
+                            "leave_type": balance.leave_policy.leave_type,
+                            "carried_forward": 0
+                        })
                 
                 # Log the action
                 self.log_action(
