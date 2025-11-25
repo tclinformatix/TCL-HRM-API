@@ -227,17 +227,21 @@ class EmployeeWorkingLocationTransferUtils:
                 return Response({'error':'You do not have permission to do this'},status=status.HTTP_400_BAD_REQUEST)
             
             highest_layer = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(company=employee.employee_company).order_by('-signatory_layer').first()
-            highest_layer_approval,created = EmployeeWorkingLocationTransferSignatoryApprovalLayer.objects.get_or_create(
+            highest_layer_approval = EmployeeWorkingLocationTransferSignatoryApprovalLayer.objects.get(
                 transfer_request = transfer_request,
-                signatory = highest_layer,
-                action_by = employee
+                signatory = highest_layer
             )
             highest_layer_approval.status = status_
             highest_layer_approval.comments = comments
             highest_layer_approval.save()
             if status_ == 'Approved':
+                if transfer_request.status == 'Approved':
+                    return Response({'error':f'Already approved, you may reject it'},status=status.HTTP_400_BAD_REQUEST)
                 self.all_layer_approved(transfer_request)
             else:
+                if transfer_request.status == 'Rejected':
+                    return Response({'error':f'Already rejected, you may approve it'},status=status.HTTP_400_BAD_REQUEST)
+                
                 if transfer_request.status == 'Approved' and transfer_request.transfer_applied:
                     employee = transfer_request.employee
                     employee.employee_working_location = transfer_request.current_location
@@ -246,7 +250,7 @@ class EmployeeWorkingLocationTransferUtils:
                     link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
                     notification = notification_service.create_notification(title=f"Working Location Trasnfer Request Rejected",description=f"Working Location Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
                                                                         link=link,company=transfer_request.employee.employee_company)
-                    notification_service.send_to_user(notification,transfer_request.initiated_by.employee.employee_id)
+                    notification_service.send_to_user(notification,transfer_request.initiated_by.employee_id)
                     transfer_request.status = 'Rejected'
                     transfer_request.save()
                 else:
@@ -254,7 +258,7 @@ class EmployeeWorkingLocationTransferUtils:
                     link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
                     notification = notification_service.create_notification(title=f"Working Location Trasnfer Request Rejected",description=f"Working Location Transfer Request for employee, {transfer_request.employee.employee_full_name()}({transfer_request.employee.employee_id}) has been rejected.",
                                                                         link=link,company=transfer_request.employee.employee_company)
-                    notification_service.send_to_user(notification,transfer_request.initiated_by.employee.employee_id)
+                    notification_service.send_to_user(notification,transfer_request.initiated_by.employee_id)
                     transfer_request.status = 'Rejected'
                     transfer_request.save()
             return True
@@ -326,7 +330,7 @@ class EmployeeWorkingLocationTransferUtils:
 
             notification = notification_service.create_notification(title=f"Working Location Trasnfer Request Rejected",description=f"Working Location Transfer Request for employee, {transfer_reject.transfer_request.employee.employee_full_name()}({transfer_reject.transfer_request.employee.employee_id}) has been rejected.",
                                                                 link=link,company=transfer_reject.transfer_request.employee.employee_company)
-            notification_service.send_to_user(notification,transfer_reject.transfer_request.initiated_by.employee.employee_id)
+            notification_service.send_to_user(notification,transfer_reject.transfer_request.initiated_by.employee_id)
             return True
         except Exception as e:
             return Response({'error':f'Error rejecting request by signatory: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)

@@ -1681,7 +1681,7 @@ class EmployeeWorkingLocationTransferRequestSerializer(serializers.ModelSerializ
                 'action_date': approval_layer.updated_at,
             })
         
-        return approval_layers
+        return approval_layers[::-1]
 
     
 class EmployeeWorkingLocationTransferSignatoryLayerSerializer(serializers.ModelSerializer):
