@@ -5469,25 +5469,37 @@ class PayrollRunExportUtils:
 
             # Build header row based on export settings
             header_row = [
-                Paragraph("Location<br/>Name", header_style),
-                Paragraph("Total<br/>Employees", header_style),
-                Paragraph("Total Gross<br/>Salary", header_style),
+                Paragraph("Working Location Name", header_style),
+                Paragraph("Total Employees", header_style),
+                Paragraph("Total Gross Salary", header_style),
             ]
 
             if totals_data.get('export_settings', {}).get('tax_calculation_enabled', True):
-                header_row.append(Paragraph("Total Tax<br/>Deductions", header_style))
+                header_row.append(Paragraph("Total Tax Deductions", header_style))
 
             if totals_data.get('export_settings', {}).get('include_overtime', True):
-                header_row.append(Paragraph("Total<br/>Overtime", header_style))
+                header_row.append(Paragraph("Total Overtime", header_style))
 
-            header_row.append(Paragraph("Net Payable<br/>Salary", header_style))
+            header_row.append(Paragraph("Net Payable Salary", header_style))
 
             location_summary_data.append(header_row)
 
             # Add data rows
+            location_list = totals_data['location_list_names'].split(',')
+            missing_locations = [
+                    loc for loc in sorted(location_summaries.keys())
+                    if loc not in location_list
+                ]
+            missing_text = ""
+            if missing_locations:
+                missing_text = (
+                    "* Employees in the following location(s) " + ", ".join(missing_locations) + " have 'employee salary location' selected in: "
+                    + totals_data['location_list_names']
+                    
+                )
             for location_name in sorted(location_summaries.keys()):
                 summary = location_summaries[location_name]
-                
+
                 row = [
                     Paragraph(location_name, value_style),
                     Paragraph(str(len(summary['total_employees'])), value_style),
@@ -5527,7 +5539,7 @@ class PayrollRunExportUtils:
 
             # Create table
             location_summary_table = Table(location_summary_data, colWidths=col_widths, repeatRows=1)
-
+            
             # Style the table
             location_summary_style = [
                 # Header styling
@@ -5555,6 +5567,8 @@ class PayrollRunExportUtils:
 
             location_summary_table.setStyle(TableStyle(location_summary_style))
             elements.append(location_summary_table)
+            if missing_text:
+                elements.append(Paragraph(missing_text, location_style))
 
             # Add signatory information
             elements.append(Spacer(1, 15))
@@ -5965,7 +5979,6 @@ class PayrollRunExportUtils:
 
     @staticmethod
     def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):
-
         export_settings = totals_data.get('export_settings', {}) if totals_data else {}
             
         exclude_fields = []
@@ -6033,7 +6046,10 @@ class PayrollRunExportUtils:
         df = df.reindex(columns=[c for c in desired_order if c in df.columns])
 
         for col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors='ignore')
+            try:
+                df[col] = pd.to_numeric(df[col])
+            except (ValueError, TypeError):
+                pass
         
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -6345,7 +6361,10 @@ class PayrollRunExportUtils:
                     location_df = location_df.reindex(columns=[c for c in location_desired_order if c in location_df.columns])
 
                     for col in location_df.columns:
-                        location_df[col] = pd.to_numeric(location_df[col], errors='ignore')
+                        try:
+                            location_df[col] = pd.to_numeric(location_df[col])
+                        except (ValueError, TypeError):
+                            pass
 
                     location_df.to_excel(writer, sheet_name=safe_sheet_name, index=False, startrow=1)
 
@@ -6360,32 +6379,34 @@ class PayrollRunExportUtils:
                     for col_idx, col_name in enumerate(location_df.columns, start=1):
                         if location_df[col_name].dtype in ['int64', 'float64']:
                             column_letter = get_column_letter(col_idx)
-                            for row_idx in range(3, len(location_df) + 3):
-                                cell = location_worksheet[f'{column_letter}{row_idx}']
-                                cell.number_format = '#,##0.00'
+                            # Use integer format for S/N column, decimal for others
+                            number_format = '#,##0.00' if col_name != 'S/N' else '#,##0'
+                            for excel_row_num in range(3, len(location_df) + 3):
+                                cell = location_worksheet[f'{column_letter}{excel_row_num}']
+                                cell.number_format = number_format
                     
-                    tax_dict = row.get('Tax Deductions Dictionary', {})
                     tax_sum = Decimal('0.00')
-                    for key,value in tax_dict.items():
-                        tax_sum+=Decimal(value)
-                    tax = tax_sum
-                    overtime_dict = row.get('Overtime Amount Dictionary', {})
                     overtime_sum = Decimal('0.00')
-                    for key,value in overtime_dict.items():
-                        overtime_sum += Decimal(value)
+
+                    for data_row in location_data:
+                        tax_dict = data_row.get('Tax Deductions Dictionary', {})
+                        for key, value in tax_dict.items():
+                            tax_sum += Decimal(str(value))
+                        
+                        overtime_dict = data_row.get('Overtime Amount Dictionary', {})
+                        for key, value in overtime_dict.items():
+                            overtime_sum += Decimal(str(value))
                     # Calculate location totals using actual values
                     location_totals = {
                         'total_employees': len(location_data),
-                        'total_allowances': sum(row.get('Total Allowances', 0) for row in location_data),
-                        'total_gross_salary': sum(row.get('Gross Salary', 0) for row in location_data),
-                        'total_deductions': sum(row.get('Total Deductions', 0) for row in location_data),
-                        'total_tax_deductions': tax,
-                        'total_overtime_hours': PayrollRunExportUtils.format_hours_minutes(sum(row.get('Overtime Hours', 0) for row in location_data)),
-                        'total_overtime_amount': overtime_sum,
+                        'total_allowances': sum(data_row.get('Total Allowances', 0) for data_row in location_data),
+                        'total_gross_salary': sum(data_row.get('Gross Salary', 0) for data_row in location_data),
+                        'total_deductions': sum(data_row.get('Total Deductions', 0) for data_row in location_data),
+                        'total_tax_deductions': float(tax_sum),
+                        'total_overtime_hours': PayrollRunExportUtils.format_hours_minutes(sum(data_row.get('Overtime Hours', 0) for data_row in location_data)),
+                        'total_overtime_amount': float(overtime_sum),
                     }
                     
-                    # Calculate net salary using formula approach
-                    calculated_net_total = max(0,location_totals['total_gross_salary'] - location_totals['total_deductions'])
                     
                     # Payment method totals calculated from net salary
                     payment_method_totals = {}
@@ -6483,9 +6504,10 @@ class PayrollRunExportUtils:
                 for col_idx, col_name in enumerate(df.columns, start=1):
                     if df[col_name].dtype in ['int64', 'float64']:
                         column_letter = get_column_letter(col_idx)
-                        for row_idx in range(2, len(df) + 2):
+                        number_format = '#,##0.00' if col_name != 'S/N' else '#,##0'
+                        for row_idx in range(3, len(df) + 3):
                             cell = worksheet[f'{column_letter}{row_idx}']
-                            cell.number_format = '#,##0.00'
+                            cell.number_format = number_format
                 
                 header_fill = PatternFill(start_color='00B050', end_color='00B050', fill_type='solid')
                 header_font = Font(color='FFFFFF', bold=True)

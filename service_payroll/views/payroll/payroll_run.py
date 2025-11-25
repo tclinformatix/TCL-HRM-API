@@ -2296,7 +2296,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Build payroll records query
             query = Q(employee__employee_company=company)
-            query &= Q(employee__employee_working_location__in=company_locations)
+            # query &= Q(employee__employee_working_location__in=company_locations)
+            query &= Q(employee__in=EmployeeBasicInformation.objects.annotate(
+                    effective_location=Coalesce(
+                        'employee_salary_location',
+                        'employee_working_location'
+                    )
+                    ).filter(
+                    effective_location__in=company_locations
+                    )
+                )
             
             # Filter by specific payroll run if provided
             if payroll_run_id:
@@ -2887,7 +2896,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Build payroll records query
             query = Q(employee__employee_company=company)
-            query &= Q(employee__employee_working_location__in=target_locations)
+            # query &= Q(employee__employee_working_location__in=target_locations)
+            query &= Q(employee__in=EmployeeBasicInformation.objects.annotate(
+                    effective_location=Coalesce(
+                        'employee_salary_location',
+                        'employee_working_location'
+                    )
+                    ).filter(
+                    effective_location__in=target_locations
+                    )
+                )
             
             # Filter by specific payroll run if provided
             if payroll_run_id:
