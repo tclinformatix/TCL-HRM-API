@@ -77,22 +77,6 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
             if not serializer.is_valid():
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
-            # Check for overlapping schedules
-            # effective_from = serializer.validated_data.get('effective_from')
-            # effective_to = serializer.validated_data.get('effective_to')
-            
-            # overlapping_schedules = EmployeeWorkSchedule.objects.filter(
-            #     employee=employee_code,
-            #     effective_from__lte=effective_to,
-            #     effective_to__gte=effective_from
-            # )
-            
-            # if overlapping_schedules.exists():
-            #     return Response(
-            #         {"detail": "This schedule overlaps with an existing schedule for this employee."},
-            #         status=status.HTTP_400_BAD_REQUEST
-            #     )
-            
             with transaction.atomic():
                 # Create the schedule
                 schedule = serializer.save()
@@ -122,9 +106,6 @@ class EmployeeWorkScheduleViewSet(viewsets.ModelViewSet):
     def update_employee_schedule(self, request, employee_code=None):
         """Update an existing employee work schedule using employee code."""
         try:
-            # Find the current schedule for this employee
-            from django.utils import timezone
-            today = timezone.now().date()
             
             schedule = EmployeeWorkSchedule.objects.filter(
                 employee=employee_code

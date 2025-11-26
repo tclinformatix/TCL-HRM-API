@@ -730,7 +730,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             Q(department_lead=employee) |
             Q(line_manager=employee)
         )
-        
+
         # If user is highest layer or superuser, show all approvals
         if user.is_superuser:
             queryset = self.get_queryset(request)
@@ -1492,11 +1492,18 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 results = []
                 for balance in balances:
                     next_year_balance = balance.carry_forward_to_next_year()
-                    results.append({
-                        "employee_id": balance.employee.employee_id,
-                        "leave_type": balance.leave_policy.leave_type,
-                        "carried_forward": next_year_balance.carry_forward_balance
-                    })
+                    if next_year_balance:
+                        results.append({
+                            "employee_id": balance.employee.employee_id,
+                            "leave_type": balance.leave_policy.leave_type,
+                            "carried_forward": next_year_balance.carry_forward_balance if next_year_balance else 0
+                        })
+                    else:
+                        results.append({
+                            "employee_id": balance.employee.employee_id,
+                            "leave_type": balance.leave_policy.leave_type,
+                            "carried_forward": 0
+                        })
                 
                 # Log the action
                 self.log_action(
@@ -1955,7 +1962,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             return LeaveRequest.objects.none()
             
         employee = self.request.user.employee_profile
-        return LeaveRequest.objects.filter(employee=employee)
+        return LeaveRequest.objects.filter(employee=employee).order_by('-pk')
     
     @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])

@@ -59,6 +59,7 @@ class LeaveRequestDocumentSerializer(serializers.ModelSerializer):
 
 class LeaveRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
+    employee_working_location = serializers.SerializerMethodField()
     leave_type = serializers.SerializerMethodField()
     excluded_days_info = serializers.SerializerMethodField()
     documents = LeaveRequestDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
@@ -68,6 +69,13 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         model = LeaveRequest
         fields = '__all__'
         read_only_fields = ('created_at', 'updated_at', 'leave_days')
+
+    def get_employee_working_location(self,obj):
+        if obj.employee:
+            return {
+                'location_id':obj.employee.employee_working_location.pk,
+                'location_name':obj.employee.employee_working_location.name
+            }
     
     def get_employee_name(self, obj):
         return obj.employee.employee_full_name()
@@ -126,6 +134,8 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
 
         return {
             "id": leave_request.id,
+            "location_id":leave_request.employee.employee_working_location.pk,
+            "location_name":leave_request.employee.employee_working_location.name,
             "employee_id": leave_request.employee.employee_id,
             "employee_name": leave_request.employee.employee_full_name(),
             "employee_designation":leave_request.employee.employee_designation.title,

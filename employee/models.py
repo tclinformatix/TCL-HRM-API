@@ -71,6 +71,15 @@ class EmployeeBasicInformation(models.Model):
         related_name="employee_working_location",
         verbose_name="Working Location"
     )
+
+    employee_salary_location = models.ForeignKey(
+        CompanyLocation,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="employee_salary_location",
+        verbose_name="Salary Location"
+    )
     
     employee_department = models.ForeignKey(
         CompanyDepartment,
