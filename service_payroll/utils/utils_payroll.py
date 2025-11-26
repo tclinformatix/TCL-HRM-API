@@ -49,7 +49,6 @@ from service_payroll.utils.utils_workhours import get_employee_salary_for_the_mo
 from service_payroll.audit_utils import AuditLogMixin
 from reportlab.lib.units import inch
 
-
 class PayrollUtils:
 
     
@@ -5392,6 +5391,173 @@ class PayrollRunExportUtils:
             
             # Add signatory information
             elements.append(Spacer(1, 5))
+            elements.append(PageBreak())
+
+            location_summary_title = Paragraph(
+                "Location Summary",
+                ParagraphStyle(
+                    'LocationSummaryTitle',
+                    parent=styles['Heading2'],
+                    fontSize=12,
+                    spaceAfter=10,
+                    alignment=TA_CENTER,
+                    textColor=colors.black,
+                    fontName='Helvetica-Bold'
+                )
+            )
+            elements.append(location_summary_title)
+            elements.append(Spacer(1, 8))
+
+            # Calculate location-wise summaries from data
+            location_summaries = {}
+            for record_data in data:
+                location_name = record_data.get('Location', 'Unknown')
+                
+                if location_name not in location_summaries:
+                    location_summaries[location_name] = {
+                        'total_employees': set(),
+                        'total_gross_salary': Decimal('0.00'),
+                        'total_deductions': Decimal('0.00'),
+                        'net_payable_salary': Decimal('0.00'),
+                        'total_tax_deductions': Decimal('0.00'),
+                        'total_overtime': Decimal('0.00'),
+                    }
+                
+                # Add unique employee
+                location_summaries[location_name]['total_employees'].add(record_data.get('EMP.ID'))
+                
+                # Sum values
+                location_summaries[location_name]['total_gross_salary'] += Decimal(str(record_data.get('Gross Pay', 0)))
+                location_summaries[location_name]['total_deductions'] += Decimal(str(record_data.get('Total', 0)))
+                location_summaries[location_name]['net_payable_salary'] += Decimal(str(record_data.get('Net Wages', 0)))
+                
+                # Conditional fields
+                if totals_data.get('export_settings', {}).get('tax_calculation_enabled', True):
+                    location_summaries[location_name]['total_tax_deductions'] += Decimal(str(record_data.get('AIT', 0)))
+                
+                if totals_data.get('export_settings', {}).get('include_overtime', True):
+                    # Sum overtime from dictionary
+                    overtime_dict = record_data.get('Overtime Amount Dictionary', {})
+                    if isinstance(overtime_dict, dict):
+                        for key, value in overtime_dict.items():
+                            try:
+                                location_summaries[location_name]['total_overtime'] += Decimal(str(value))
+                            except (ValueError, TypeError):
+                                continue
+
+            # Create location summary table
+            location_summary_data = []
+
+            # Create header with wrapping
+            header_style = ParagraphStyle(
+                'LocationSummaryHeader',
+                fontSize=8,
+                leading=9,
+                fontName='Helvetica-Bold',
+                alignment=TA_CENTER,
+                wordWrap='CJK',
+            )
+
+            value_style = ParagraphStyle(
+                'LocationSummaryValue',
+                fontSize=7,
+                leading=8,
+                fontName='Helvetica',
+                alignment=TA_CENTER,
+                wordWrap='CJK',
+            )
+
+            # Build header row based on export settings
+            header_row = [
+                Paragraph("Location<br/>Name", header_style),
+                Paragraph("Total<br/>Employees", header_style),
+                Paragraph("Total Gross<br/>Salary", header_style),
+            ]
+
+            if totals_data.get('export_settings', {}).get('tax_calculation_enabled', True):
+                header_row.append(Paragraph("Total Tax<br/>Deductions", header_style))
+
+            if totals_data.get('export_settings', {}).get('include_overtime', True):
+                header_row.append(Paragraph("Total<br/>Overtime", header_style))
+
+            header_row.append(Paragraph("Net Payable<br/>Salary", header_style))
+
+            location_summary_data.append(header_row)
+
+            # Add data rows
+            for location_name in sorted(location_summaries.keys()):
+                summary = location_summaries[location_name]
+                
+                row = [
+                    Paragraph(location_name, value_style),
+                    Paragraph(str(len(summary['total_employees'])), value_style),
+                    Paragraph(f"{summary['total_gross_salary']:,.0f}", value_style),
+                ]
+                
+                if totals_data.get('export_settings', {}).get('tax_calculation_enabled', True):
+                    row.append(Paragraph(f"{summary['total_tax_deductions']:,.0f}", value_style))
+                
+                if totals_data.get('export_settings', {}).get('include_overtime', True):
+                    row.append(Paragraph(f"{summary['total_overtime']:,.0f}", value_style))
+                
+                row.append(Paragraph(f"{summary['net_payable_salary']:,.0f}", value_style))
+                
+                location_summary_data.append(row)
+
+            # Calculate column widths
+            num_cols = len(header_row)
+            available_width = doc.width
+            base_col_width = available_width / num_cols
+
+            # Adjust widths - give more space to location name
+            col_widths = []
+            for i, col in enumerate(header_row):
+                if i == 0:  # Location name
+                    col_widths.append(base_col_width * 1.3)
+                elif i == 1:  # Total employees
+                    col_widths.append(base_col_width * 0.8)
+                else:
+                    col_widths.append(base_col_width * 1.0)
+
+            # Normalize to available width
+            total_width = sum(col_widths)
+            if total_width > available_width:
+                scale_factor = available_width / total_width
+                col_widths = [w * scale_factor for w in col_widths]
+
+            # Create table
+            location_summary_table = Table(location_summary_data, colWidths=col_widths, repeatRows=1)
+
+            # Style the table
+            location_summary_style = [
+                # Header styling
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
+                
+                # Data styling
+                ('ALIGN', (0, 1), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 1), (-1, -1), 'MIDDLE'),
+                
+                # Grid and padding
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+            ]
+
+            # Add alternating row colors
+            for i in range(1, len(location_summary_data)):
+                if i % 2 == 0:
+                    location_summary_style.append(('BACKGROUND', (0, i), (-1, i), colors.Color(0.97, 0.98, 1.0)))
+
+            location_summary_table.setStyle(TableStyle(location_summary_style))
+            elements.append(location_summary_table)
+
+            # Add signatory information
+            elements.append(Spacer(1, 15))
         try:
             company_obj = Company.objects.get(name=totals_data['company'])
             signatory_layers = PayrollSignatoryLayer.objects.filter(
