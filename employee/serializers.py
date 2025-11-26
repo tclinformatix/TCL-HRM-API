@@ -37,6 +37,12 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
         model = EmployeeBasicInformation
         fields = '__all__'
 
+    def validate(self, data):
+
+        if not data.get('employee_salary_location'):
+            data['employee_salary_location'] = None
+        return data
+
     def update(self, instance, validated_data):
         if 'employee_photo' in validated_data and validated_data['employee_photo']:
             if instance.employee_photo:
@@ -515,8 +521,8 @@ class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
             if effective_to is not None:
                 # New schedule has an end date
                 overlap_filter = (
-                    Q(effective_to_isnull=True, effective_from_lte=effective_to) |  # Open-ended schedules that start before new end
-                    Q(effective_to_gte=effective_from, effective_from_lte=effective_to)  # Schedules that overlap the range
+                    Q(effective_to__isnull=True, effective_from__lte=effective_to) |  
+                    Q(effective_to__gte=effective_from, effective_from__lte=effective_to)  
                 )
             else:
                 # New schedule is open-ended (no end date)
