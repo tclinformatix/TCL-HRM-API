@@ -5737,7 +5737,7 @@ class PayrollRunExportUtils:
             
             # Add totals row
             total_row_style = ParagraphStyle('OutstandingTotal', fontSize=9, 
-                                            alignment=TA_CENTER, fontName='Helvetica-Bold')
+                                            alignment=TA_CENTER, fontName='Helvetica-Bold',textColor=colors.white)
             total_row = [
                 Paragraph('', total_row_style),  # S/N
                 Paragraph('', total_row_style),  # Employee ID
