@@ -108,7 +108,9 @@ class CompanySerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
     
     def get_sister_companies(self, obj):
-        return [{'id': company.id, 'name': company.name} for company in obj.sister_companies]
+        if obj.sister_companies:
+            return [{'id': company.id, 'name': company.name} for company in obj.sister_companies]
+        return []
     
     def to_representation(self, instance):
         """Convert instance to JSON-serializable representation"""

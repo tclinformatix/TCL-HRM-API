@@ -81,7 +81,7 @@ class EncashmentSignatoryUtils:
     def get_all_signatory(self):
         try:
             companies,locations = self.get_user_allowed_data(self.request)
-            encashment_signatories = EncashmentSignatoryLayer.objects.all(company__in=companies).order_by('-id')
+            encashment_signatories = EncashmentSignatoryLayer.objects.filter(company__in=companies).order_by('-id')
             serializer = EncashmentSignatoryLayerSerializer(encashment_signatories, many=True)
             return serializer.data
 

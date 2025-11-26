@@ -3103,6 +3103,13 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
             encashment_signatory_utils = EncashmentSignatoryUtils(request)
             get_data = encashment_signatory_utils.get_individual_signatory(pk)
 
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EncashmentSignatoryLayer',
+                record_id=str(pk), 
+            )
+
             if 'error' in get_data:
                 return Response(get_data, status=status.HTTP_404_NOT_FOUND)
 
@@ -3121,6 +3128,13 @@ class EncashmentSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
         try:
             encashment_signatory_utils = EncashmentSignatoryUtils(request)
             all_data = encashment_signatory_utils.get_all_signatory()
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EncashmentSignatoryLayer',
+                record_id='ALL', 
+            )
 
             if 'error' in all_data:
                 return Response(all_data, status=status.HTTP_400_BAD_REQUEST)
@@ -3197,7 +3211,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
                 result = encashment_utils.approve_encashment_request(pk)
                 self.log_action(
                     request=request,
-                    action='READ',
+                    action='UPDATE',
                     model_name='EncashmentApproval',
                     record_id=str(pk)
                 )
@@ -3219,7 +3233,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
                 result = encashment_utils.reject_encashment_request(pk)
                 self.log_action(
                     request=request,
-                    action='READ',
+                    action='UPDATE',
                     model_name='EncashmentApproval',
                     record_id=str(pk)
                 )
@@ -3241,7 +3255,7 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
                 result = encashment_utils.override_encashment_request_by_highest_layer(pk)
                 self.log_action(
                     request=request,
-                    action='READ',
+                    action='UPDATE',
                     model_name='EncashmentApproval',
                     record_id=str(pk)
                 )
