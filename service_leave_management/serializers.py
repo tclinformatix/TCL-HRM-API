@@ -138,7 +138,7 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
             "location_name":leave_request.employee.employee_working_location.name,
             "employee_id": leave_request.employee.employee_id,
             "employee_name": leave_request.employee.employee_full_name(),
-            "employee_designation":leave_request.employee.employee_designation.title,
+            "employee_designation":leave_request.employee.employee_designation.title if leave_request.employee.employee_designation else '',
             "leave_type": leave_request.leave_policy.leave_type,
             "start_date": leave_request.leave_start_date,
             "end_date": leave_request.leave_end_date,
