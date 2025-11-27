@@ -20,7 +20,7 @@ class PrivateUserData:
         return ip
     
     @staticmethod
-    def _get_user_company_and_location(request):
+    def _get_user_company_and_location(request,jsonify=False):
         """Get user company and location from request"""
         user = request.user
         if user.is_authenticated:
