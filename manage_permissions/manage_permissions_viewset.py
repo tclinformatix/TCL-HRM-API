@@ -1576,6 +1576,28 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+    @require_permission(['employee-permissions'],['view'])
+    @action(detail=False, methods=['GET'], url_path='get-user-companies-locations', url_name='get-user-companies-locations')
+    def get_user_allowed_companies_and_locations(self, request, user_id=None):
+        try:
+            user_id = request.data.get('user_id')
+            if not user_id:
+                return Response({'error':'User ID is required'},status=status.HTTP_400_BAD_REQUEST)
+            
+            company_id_list,location_id_list = PrivateUserData._get_user_company_and_location_by_username(user_id,True)
+            self.log_action('read', changes={
+                'user_id': user_id,
+                'operation': 'get_user_company_and_locations'
+            })
+            
+            return Response({
+                'company_ids':company_id_list,
+                'location_ids':location_id_list
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check')
