@@ -20,6 +20,12 @@ from ..models import LeaveRequest, LeaveRequestApproval
 from employee.models import EmployeeBasicInformation
 from business_company.models import Company
 from django.conf import settings
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfbase import pdfmetrics
+
+
+FONT_PATH = os.path.join(settings.BASE_DIR, 'utils', 'fonts', 'Kalpurush.ttf')
+pdfmetrics.registerFont(TTFont('BanglaFont', FONT_PATH))
 
 class LeaveSummaryCanvas(canvas.Canvas):
     """Custom Canvas class to add footer to every page"""
@@ -141,10 +147,10 @@ class LeaveSummaryPDFGenerator:
         )
 
         self.table_cell_style = ParagraphStyle(
-            'TableCell',
+            'BanglaCell',
             parent=self.styles['Normal'],
             fontSize=7,
-            fontName='Helvetica'
+            fontName='BanglaFont'
         )
         
         self.title_style = ParagraphStyle(
