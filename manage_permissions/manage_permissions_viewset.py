@@ -3,12 +3,10 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
-from django.db.models import Q,Exists,OuterRef
+from django.db.models import Q
 from django.utils import timezone
 from datetime import datetime
-from collections import defaultdict
-
-from authentication.utils.service_auth import ServiceAuthentication
+from authentication.models import HRMUser
 
 from .models import (
     Feature, Action, Permission, Role, RolePermission, 
@@ -1577,8 +1575,8 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
         
-    @require_permission(['employee-permissions'],['view'])
-    @action(detail=False, methods=['GET'], url_path='get-user-companies-locations', url_name='get-user-companies-locations')
+    # @require_permission(['employee-permissions'],['view'])
+    @action(detail=False, methods=['POST'], url_path='get-user-companies-locations', url_name='get-user-companies-locations',permission_classes=[AllowAny])
     def get_user_allowed_companies_and_locations(self, request, user_id=None):
         try:
             user_id = request.data.get('user_id')
@@ -1587,7 +1585,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             
             company_id_list,location_id_list = PrivateUserData._get_user_company_and_location_by_username(user_id,True)
             self.log_action('read', changes={
-                'user_id': user_id,
+                'user_id': HRMUser.objects.filter(username=user_id).first(),
                 'operation': 'get_user_company_and_locations'
             })
             
