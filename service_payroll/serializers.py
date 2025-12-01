@@ -2443,19 +2443,19 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
 
         return value
 
-    def validate(self, data):
-        """Cross-field validation"""
-        advance_date = data.get('advance_date')
-        recovery_start_period = data.get('recovery_start_period')
+    # def validate(self, data):
+    #     """Cross-field validation"""
+    #     advance_date = data.get('advance_date')
+    #     recovery_start_period = data.get('recovery_start_period')
 
-        if advance_date and recovery_start_period:
-            # Recovery should start from a period after advance date
-            if recovery_start_period.start_date <= advance_date:
-                raise serializers.ValidationError({
-                    'recovery_start_period': 'Recovery period should start after the advance date.'
-                })
+    #     if advance_date and recovery_start_period:
+    #         # Recovery should start from a period after advance date
+    #         if recovery_start_period.start_date <= advance_date:
+    #             raise serializers.ValidationError({
+    #                 'recovery_start_period': 'Recovery period should start after the advance date.'
+    #             })
 
-        return data
+    #     return data
 
 
 class SalaryAdvanceListSerializer(serializers.ModelSerializer):

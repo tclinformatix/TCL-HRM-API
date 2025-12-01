@@ -20,7 +20,7 @@ class PrivateUserData:
         return ip
     
     @staticmethod
-    def _get_user_company_and_location(request):
+    def _get_user_company_and_location(request,jsonify=False):
         """Get user company and location from request"""
         user = request.user
         if user.is_authenticated:
@@ -77,7 +77,7 @@ class PrivateUserData:
         return [], []
     
     @staticmethod
-    def _get_user_company_and_location_by_username(username):
+    def _get_user_company_and_location_by_username(username,jsonify=False):
         company_list = []
         location_list = []
 
@@ -148,5 +148,12 @@ class PrivateUserData:
 
             except UserExtentededPermission.DoesNotExist:
                 pass
+        
+        if jsonify:
+            temp_comp_list = [c.pk for c in company_list]
+            temp_loc_list = [l.pk for l in location_list]
+
+            company_list = temp_comp_list
+            location_list = temp_loc_list
 
         return company_list, location_list
