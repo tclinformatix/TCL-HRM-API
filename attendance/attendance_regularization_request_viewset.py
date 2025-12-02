@@ -1184,9 +1184,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
-            # Order by creation date (oldest first)
-            queryset = queryset.order_by('created_at')
-            
             # Log the read action
             self.create_log(
                 request=request,
@@ -1293,9 +1290,8 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                         {"detail": "Invalid date_to format. Use YYYY-MM-DD."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
-            
-            # Order by creation date (newest first)
-            queryset = queryset.order_by('-pk','-created_at')
+                
+            queryset = queryset.order_by('-pk')
             
             # Log the read action
             self.create_log(
@@ -1313,7 +1309,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     'total_records': queryset.count()
                 }
             )
-            
             # Serialize and return
             serializer = AttendanceRegularizationRequestSerializer(queryset, many=True)
             
@@ -1387,8 +1382,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
             if location_id:
                 location = CompanyLocation.objects.filter(pk=location_id).first()
             
-            # Order by check-in time, then by employee name
-            # queryset = queryset.order_by('check_in_time', 'employee__employee_first_name')
             queryset = queryset.order_by('employee__employee_id')
             
             serializer = AttendanceRecordSerializer(queryset, many=True)

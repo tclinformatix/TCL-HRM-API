@@ -837,7 +837,7 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     url = f'{PRODUCTION_BASE_LINK}investment/investment-approval/'
                     detailed_url = f'{PRODUCTION_BASE_LINK}investment/investment-approval?id={approval.pk}'
                 
-                payroll_requests_dic.append({
+                investment_requests_dic.append({
                     'pk': approval.pk,
                     'employee': approval.investment.employee.employee_full_name(),
                     'url': url,
