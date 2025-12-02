@@ -195,11 +195,14 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
     def approve_leave(self,request,current_employee,pk):
         from ..models import (
             LeaveRequestApproval, 
+            CompanyLeaveSignatoryLayer
         )
         from ..serializers import (
             LeaveRequestApprovalSerializer
         )
         try:
+            user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
+            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
             leave_request_data = {
                 'leave_request_id': approval.leave_request.pk,
@@ -208,6 +211,9 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 'start_date':approval.leave_request.leave_start_date,
                 'end_date':approval.leave_request.leave_end_date
             }
+
+            if approval.leave_request.status in ['Approved','Rejected','Cancelled'] and not is_highest_in_any:
+                return ({'error':f"Leave Request already {approval.leave_request.status}. Only Highest layer can override now","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
             
             if approval.line_manager:
                 if approval.line_manager != current_employee:
@@ -417,17 +423,20 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
 
         except Exception as e:
-            return ({'error':'Error in approving leave approval',"leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
+            return ({'error':f'Error in approving leave approval: {str(e)}',"leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
         
     def reject_leave(self,request,current_employee,pk):
         
         try:
             from ..models import (
                 LeaveRequestApproval, 
+                CompanyLeaveSignatoryLayer
             )
             from ..serializers import (
                 LeaveRequestApprovalSerializer
             )
+            user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
+            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
             leave_request_data = {
                 'leave_request_id': approval.leave_request.pk,
@@ -436,6 +445,9 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 'start_date':approval.leave_request.leave_start_date,
                 'end_date':approval.leave_request.leave_end_date
             }
+            if approval.leave_request.status in ['Approved','Rejected','Cancelled'] and not is_highest_in_any:
+                return ({'error':f"Leave Request already {approval.leave_request.status}. Only Highest layer can override now","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
+            
             # Check if user is authorized to reject this request
             if approval.line_manager:
                 if approval.line_manager != current_employee:
@@ -528,4 +540,4 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 },status.HTTP_200_OK)
             
         except Exception as e:
-            return ({'error':'Error in rejecting leave approval',"leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
+            return ({'error':f'Error in rejecting leave approval: {str(e)}',"leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)

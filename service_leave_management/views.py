@@ -702,10 +702,26 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self,request,filter_status='Pending'):
+    def get_queryset(self,request,filter_status=None):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return LeaveRequestApproval.objects.filter(leave_request__employee__employee_company__in=companies,leave_request__employee__employee_working_location__in=locations,
-                                                   status = filter_status).order_by('-pk')
+        query_set = LeaveRequestApproval.objects.filter(
+            leave_request__employee__employee_company__in=companies,
+            leave_request__employee__employee_working_location__in=locations
+        ).select_related(
+            'leave_request',
+            'leave_request__employee',
+            'leave_request__employee__employee_company',
+            'leave_request__employee__employee_working_location',
+            'leave_request__leave_policy',
+            'signatory_layer',
+            'signatory_employee',
+            'line_manager',
+            'department_lead'
+        ).order_by('-pk')
+        if filter_status:
+            query_set = query_set.filter(status=filter_status)
+
+        return query_set
     
     @require_permission(['leave-approval'],['view'])
     @action(detail=False, methods=['get'])
@@ -722,18 +738,24 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
         
         status_filter = request.query_params.get('status', 'Pending')
+        final_status = request.query_params.get('final_status',None) #can be none
 
-        # Get approvals where user is either signatory or department head
-        queryset = self.get_queryset(request,filter_status=status_filter).filter(
-            Q(signatory_employee=employee) |
-            Q(department_lead=employee) |
-            Q(line_manager=employee)
-        )
+        if final_status:
+            queryset = self.get_queryset(request).filter(leave_request__status=final_status).filter(
+                Q(signatory_employee=employee) |
+                Q(department_lead=employee) |
+                Q(line_manager=employee)
+            )
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+        else:
+            # Get approvals where user is either signatory or department head
+            queryset = self.get_queryset(request,filter_status=status_filter).filter(
+                Q(signatory_employee=employee) |
+                Q(department_lead=employee) |
+                Q(line_manager=employee)
+            )
 
-        # If user is highest layer or superuser, show all approvals
-        if user.is_superuser:
-            queryset = self.get_queryset(request)
-        
         # Apply additional filters
         request_id = request.query_params.get('request_id', None)
         if request_id:
