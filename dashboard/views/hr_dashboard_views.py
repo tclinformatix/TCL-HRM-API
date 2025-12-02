@@ -19,6 +19,7 @@ from manage_permissions.utils.util_manage_permission import ManagePermission
 from service_payroll.models import PayrollSignatoryApprovalLayer
 from manage_permissions.manage_permission_decorators import require_permission
 from ..utils.hr_dashboard import HrDashboard
+from salary_appraisal.models import SalaryIncrementSignatoryApprovalLayer
 
 DEVELOPMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
 PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
@@ -881,6 +882,25 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     'detailed_url': detailed_url
                 })
 
+            #salary appraisal
+            salary_apprasial_dic = []
+            salary_appraisal_layer = SalaryIncrementSignatoryApprovalLayer.objects.filter(status='Pending',signatory__signatory = current_employee).select_related('signatory','salary_increment_request').order_by('-salary_increment_request__pk')
+            for approval in salary_appraisal_layer:
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    url = f'{DEVELOPMENT_BASE_LINK}salary-appraisal/salary-increment-approval'
+                    detailed_url = f'{DEVELOPMENT_BASE_LINK}salary-appraisal/salary-increment-approval?id={_.pk}'
+                else:
+                    url = f'{PRODUCTION_BASE_LINK}salary-appraisal/salary-increment-approval'
+                    detailed_url = f'{PRODUCTION_BASE_LINK}salary-appraisal/salary-increment-approval?id={_.pk}'
+                
+                salary_apprasial_dic.append({
+                    'pk': approval.pk,
+                    'salary_appraisal_request_id': approval.salary_increment_request.pk,
+                    'company': approval.salary_increment_request.employee.employee_company.name,
+                    'url': url,
+                    'detailed_url': detailed_url
+                })
+
 
             return Response({'data':{
                 'leave_request':leave_request_dic,
@@ -888,8 +908,9 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 'payroll_requests':payroll_requests_dic,
                 'investment_requests':investment_requests_dic,
                 'encashment_requests':encashment_request_dic,
-                'change_working_requests':change_working_location_dic
-                
+                'change_working_requests':change_working_location_dic,
+                'salary_appraisal_requests':salary_apprasial_dic
+
             }},status=status.HTTP_200_OK)
         
         except Exception as e:
