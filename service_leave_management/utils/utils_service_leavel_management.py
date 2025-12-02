@@ -201,20 +201,27 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         )
         try:
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
+            leave_request_data = {
+                'leave_request_id': approval.leave_request.pk,
+                'employee_name':approval.leave_request.employee.employee_full_name(),
+                'employee_id':approval.leave_request.employee.employee_id,
+                'start_date':approval.leave_request.leave_start_date,
+                'end_date':approval.leave_request.leave_end_date
+            }
             
             if approval.line_manager:
                 if approval.line_manager != current_employee:
-                    return ({"error": "You are not authorized to approve this request"},status.HTTP_403_FORBIDDEN)
+                    return ({"error": "You are not authorized to approve this request","leave_request_data":leave_request_data},status.HTTP_403_FORBIDDEN)
                 
                 approver_type = "Line Manager"
                 approver_name = approval.line_manager.employee_id
                 current_layer_info = "Line Manager"
             elif approval.department_lead:
                 if approval.department_lead != current_employee:
-                    return ({"error": "You are not authorized to approve this request"},status.HTTP_403_FORBIDDEN)
+                    return ({"error": "You are not authorized to approve this request","leave_request_data":leave_request_data},status.HTTP_403_FORBIDDEN)
             
                 if not approval._can_user_act_now():
-                    return ({"error": "You cannot approve this request at this time. Either the request got rejected/approved by line managers or you are not the current approver."},status.HTTP_400_BAD_REQUEST)
+                    return ({"error": "You cannot approve this request at this time. Either the request got rejected/approved by line managers or you are not the current approver.","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
                 
                 approver_type = "Department Head"
                 approver_name = approval.department_lead.employee_id
@@ -222,16 +229,16 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
             elif approval.signatory_layer:
                 if approval.signatory_employee != current_employee:
-                    return ({"error": "You are not authorized to approve this request"},status.HTTP_403_FORBIDDEN)
+                    return ({"error": "You are not authorized to approve this request","leave_request_data":leave_request_data},status.HTTP_403_FORBIDDEN)
                 
                 if not approval._can_user_act_now():
-                    return ({"error": "You cannot approve this request at this time. Either the request got rejected/approved by previous signatory layers or you are not the current approver."},status.HTTP_400_BAD_REQUEST)
+                    return ({"error": "You cannot approve this request at this time. Either the request got rejected/approved by previous signatory layers or you are not the current approver.","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
                 
                 approver_type = f"Signatory Layer {approval.signatory_layer.signatory_layer}"
                 approver_name = approval.signatory_employee.employee_id
                 current_layer_info = f"Layer {approval.signatory_layer.signatory_layer}"
             else:
-                return ({"error": "Invalid approval record"},status.HTTP_400_BAD_REQUEST)
+                return ({"error": "Invalid approval record","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
         
             # Get old data for change tracking
             old_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
@@ -399,12 +406,18 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     "approved_by": approver_type,
                     "is_final_approval": all_approvals_complete,
                     "approver": approver_name,
-                    "pending_approvals": pending_approvals.count()
+                    "pending_approvals": pending_approvals.count(),
+                    'leave_request_id': approval.leave_request.pk,
+                    'employee_name':approval.leave_request.employee.employee_full_name(),
+                    'employee_id':approval.leave_request.employee.employee_id,
+                    'start_date':approval.leave_request.leave_start_date,
+                    'end_date':approval.leave_request.leave_end_date
+
                 },status.HTTP_200_OK)
 
 
         except Exception as e:
-            return ({'error':'Error in approving leave approval'},status.HTTP_400_BAD_REQUEST)
+            return ({'error':'Error in approving leave approval',"leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
         
     def reject_leave(self,request,current_employee,pk):
         
@@ -415,29 +428,35 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             from ..serializers import (
                 LeaveRequestApprovalSerializer
             )
-
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
+            leave_request_data = {
+                'leave_request_id': approval.leave_request.pk,
+                'employee_name':approval.leave_request.employee.employee_full_name(),
+                'employee_id':approval.leave_request.employee.employee_id,
+                'start_date':approval.leave_request.leave_start_date,
+                'end_date':approval.leave_request.leave_end_date
+            }
             # Check if user is authorized to reject this request
             if approval.line_manager:
                 if approval.line_manager != current_employee:
-                    return ({"error": "You are not authorized to reject this request"},status.HTTP_403_FORBIDDEN)
+                    return ({"error": "You are not authorized to reject this request","leave_request_data":leave_request_data},status.HTTP_403_FORBIDDEN)
                 rejector_type = "Line Manager"
                 rejector_name = approval.line_manager.employee_id
             elif approval.department_lead:
                 if approval.department_lead != current_employee:
-                    return ({"error": "You are not authorized to reject this request"},status.HTTP_403_FORBIDDEN)
+                    return ({"error": "You are not authorized to reject this request","leave_request_data":leave_request_data},status.HTTP_403_FORBIDDEN)
                 rejector_type = "Department Head"
                 rejector_name = approval.department_lead.employee_id
             elif approval.signatory_layer:
                 if approval.signatory_employee != current_employee:
-                    return ({"error": "You are not authorized to reject this request"},status.HTTP_403_FORBIDDEN)
+                    return ({"error": "You are not authorized to reject this request","leave_request_data":leave_request_data},status.HTTP_403_FORBIDDEN)
                 rejector_type = f"Signatory Layer {approval.signatory_layer.signatory_layer}"
                 rejector_name = approval.signatory_employee.employee_id
             else:
-                return ({"error": "Invalid approval record"},status.HTTP_400_BAD_REQUEST)
+                return ({"error": "Invalid approval record","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
             
             if not approval._can_user_act_now():
-                return ({"error": "You cannot reject this request at this time. Either the request got rejected/approved by previous signatory layers or you are not the current approver."},status.HTTP_403_FORBIDDEN)
+                return ({"error": "You cannot reject this request at this time. Either the request got rejected/approved by previous signatory layers or you are not the current approver.","leave_request_data":leave_request_data},status.HTTP_403_FORBIDDEN)
 
             # Get old data for change tracking
             old_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
@@ -445,7 +464,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             # Comments required for rejection
             comments = request.data.get('comments')
             if not comments:
-                return ({"error": "Rejection reason is required"},status.HTTP_400_BAD_REQUEST)
+                return ({"error": "Rejection reason is required","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
             
             with transaction.atomic():
                 # Store information before changing status
@@ -500,8 +519,13 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     "leave_status": "Rejected",
                     "rejected_by": rejector_type,
                     "rejector": rejector_name,
-                    "rejection_reason": comments
+                    "rejection_reason": comments,
+                    'leave_request_id': approval.leave_request.pk,
+                    'employee_name':approval.leave_request.employee.employee_full_name(),
+                    'employee_id':approval.leave_request.employee.employee_id,
+                    'start_date':approval.leave_request.leave_start_date,
+                    'end_date':approval.leave_request.leave_end_date
                 },status.HTTP_200_OK)
             
         except Exception as e:
-            return ({'error':'Error in rejecting leave approval'},status.HTTP_400_BAD_REQUEST)
+            return ({'error':'Error in rejecting leave approval',"leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
