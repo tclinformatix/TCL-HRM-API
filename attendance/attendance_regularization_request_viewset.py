@@ -1144,8 +1144,6 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # FIXED: Check for both null AND empty string reviewer_comments
-            from django.db.models import Q
             companies,locations = PrivateUserData._get_user_company_and_location(request)
             queryset = AttendanceRegularizationRequest.objects.filter(
                 status='pending',
@@ -1215,6 +1213,41 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                     'date_to': date_to
                 },
                 "pending_requests": serializer.data
+            }, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            return Response(
+                {"detail": f"An error occurred: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+    @require_permission(['attendance-regularization-request'],['pending_request'])
+    @action(detail=True, methods=['GET'], url_path='pending-request',url_name='get_pending_request')
+    def get_attendance_regularization_request(self, request,pk=None):
+        """
+        Get single pending request.
+        """
+        try:
+
+            queryset = AttendanceRegularizationRequest.objects.filter(
+                pk=pk
+            ).select_related('employee', 'attendance_record').order_by('-pk').first()
+            
+            # Log the read action
+            self.create_log(
+                request=request,
+                action='READ',
+                model_name='AttendanceRegularizationRequest',
+                changes={
+                    'action': 'get_pending_request',
+                }
+            )
+            
+            # Serialize and return
+            serializer = AttendanceRegularizationRequestSerializer(queryset)
+            
+            return Response({
+                "pending_request": serializer.data
             }, status=status.HTTP_200_OK)
             
         except Exception as e:
