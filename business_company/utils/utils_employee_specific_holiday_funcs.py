@@ -21,7 +21,7 @@ class EmployeeSpecificHolidayUtil:
             companies,locations = self.get_allowed_data(self.request)
             company_ids = [com.id for com in companies]
             location_ids = [loc.id for loc in locations]
-            employees = EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations)
+            employees = EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
             employee_serailizer = EmployeeBasicInformationSerializer(employees,many=True)
 
             company = Company.objects.filter(id__in=company_ids)
