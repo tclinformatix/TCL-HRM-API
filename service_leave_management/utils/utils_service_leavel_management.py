@@ -278,13 +278,14 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 all_approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
                 pending_approvals = all_approvals.filter(status='Pending')
                 all_approvals_complete = not pending_approvals.exists()
+
+                user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
+                is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
                 
                 # Refresh to get updated status
                 leave_request.refresh_from_db()
                 
-                # Handle notifications based on ACTUAL approval completion
-                if all_approvals_complete:
-                    # FINAL APPROVAL - Send success notification to employee
+                if all_approvals_complete or is_highest_in_any:
                     try:
                         link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                         
