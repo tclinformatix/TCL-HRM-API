@@ -11,14 +11,15 @@ from .models import (
     EmployeeBankInformation,
     EmployeeWorkSchedule,EmployeeResignation,CompanyTermination,TerminationApproval,TerminationSignatoryLayer,EmployeeReportingHierarchy,
     EmployeeAdditionalDocuments, InvestmentSignatoryLayer, InvestmentSignatoryApproval, EmployeeEmergencyContactInformation,
-    EmployeeSpecificHoliday
+    EmployeeSpecificHoliday,
+    EmployeeWorkingLocationTransferRequest,EmployeeWorkingLocationTransferSignatoryApprovalLayer,
+    EmployeeWorkingLocationTransferSignatoryLayer
 )
-from attendance.models import WorkShift
 from datetime import timezone
 import os
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
-from core_hr.models import DocumentCategory, DocumentType, DocumentRecieved, DocumentRequest, DocumentFile, DocumentTag
+from core_hr.models import DocumentRequest
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Max
 
@@ -36,6 +37,12 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     class Meta:
         model = EmployeeBasicInformation
         fields = '__all__'
+
+    def validate(self, data):
+
+        if not data.get('employee_salary_location'):
+            data['employee_salary_location'] = None
+        return data
 
     def update(self, instance, validated_data):
         if 'employee_photo' in validated_data and validated_data['employee_photo']:
@@ -515,8 +522,8 @@ class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
             if effective_to is not None:
                 # New schedule has an end date
                 overlap_filter = (
-                    Q(effective_to_isnull=True, effective_from_lte=effective_to) |  # Open-ended schedules that start before new end
-                    Q(effective_to_gte=effective_from, effective_from_lte=effective_to)  # Schedules that overlap the range
+                    Q(effective_to__isnull=True, effective_from__lte=effective_to) |  
+                    Q(effective_to__gte=effective_from, effective_from__lte=effective_to)  
                 )
             else:
                 # New schedule is open-ended (no end date)
@@ -1566,3 +1573,274 @@ class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
                 ret[field.field_name] = field.to_representation(attribute)
         
         return ret
+    
+class EmployeeWorkingLocationTransferRequestSerializer(serializers.ModelSerializer):
+    approvals = serializers.SerializerMethodField()
+    employee_details = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EmployeeWorkingLocationTransferRequest
+        fields = '__all__'
+
+    def get_employee_details(self,obj):
+        if obj.employee:
+            employee = obj.employee
+            return {
+                'employee_id':employee.employee_id,
+                'employee_full_name':employee.employee_full_name(),
+                'company_name':employee.employee_company.name,
+                'designation':employee.employee_designation.title,
+                'department':employee.employee_department.name
+            }
+
+    def to_internal_value(self, data):
+        request = self.context.get('request')
+        if not request.data.get('employee'):
+            if request and request.user.is_authenticated:
+                try:
+                    employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                    data = data.copy()
+                    data['employee'] = employee.pk
+                except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.ValidationError({'employee': 'No employee matching query'})
+        else:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
+                data = data.copy()
+                data['employee'] = employee.pk
+            except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.Validation
+        return super().to_internal_value(data)
+    
+    def validate(self, data):
+        instance = self.instance
+        pending_query = EmployeeWorkingLocationTransferRequest.objects.filter(
+            employee=data.get('employee'),
+            status='Pending'
+        )
+        if instance:
+            pending_query = pending_query.exclude(pk=instance.pk)
+        
+        if pending_query.exists():
+            raise serializers.ValidationError(f"One Transfer Request already exists in Pending status.")
+        
+        return data
+
+    def get_approvals(self, obj):
+
+        approval_layers = []
+        company = obj.employee.employee_company
+        
+        # Check which layer the requester belongs to
+        requester_layers = EmployeeWorkingLocationTransferSignatoryLayer.get_employee_signatory_layers(
+            obj.employee, 
+            company
+        )
+        
+        # Determine the starting layer to display
+        if requester_layers.exists():
+            requester_layer_number = requester_layers.first().signatory_layer
+            
+            # If requester is in highest layer, no approvals to show
+            if EmployeeWorkingLocationTransferSignatoryLayer.is_employee_in_highest_layer(obj.employee, company):
+                return []
+            
+            starting_layer_number = requester_layer_number + 1
+        else:
+            starting_layer_number = 1
+        
+        all_approval_layers = obj.approval_layers.filter(
+            signatory__signatory_layer__gte=starting_layer_number
+        ).order_by('signatory__signatory_layer')
+        
+        for approval_layer in all_approval_layers:
+            signatories = []
+            
+            # Get all signatories in this layer
+            all_layer_signatories = approval_layer.signatory.signatory.all()
+            
+            for signatory_employee in all_layer_signatories:
+                signatory_data = {
+                    'employee_id': signatory_employee.employee_id,
+                    'employee_name': signatory_employee.employee_full_name(),
+                    'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                }
+                signatories.append(signatory_data)
+            
+            action_by_data = None
+            if approval_layer.action_by:
+                action_by_data = {
+                    'employee_id': approval_layer.action_by.employee_id,
+                    'employee_name': approval_layer.action_by.employee_full_name(),
+                    'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                }
+            
+            approval_layers.append({
+                'layer_type': 'Signatory',
+                'layer_number': approval_layer.signatory.signatory_layer,
+                'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
+                'all_signatories': signatories,
+                'total_signatories': len(signatories),
+                'layer_status': approval_layer.status,
+                'action_by': action_by_data,
+                'comments': approval_layer.comments,
+                'action_date': approval_layer.updated_at,
+            })
+        
+        return approval_layers[::-1]
+
+    
+class EmployeeWorkingLocationTransferSignatoryLayerSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    signatory_details = serializers.SerializerMethodField()
+    signatory_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = EmployeeWorkingLocationTransferSignatoryLayer
+        fields = ['id', 'company', 'company_name', 'signatory_layer', 
+                 'signatory', 'signatory_details', 'signatory_count', 
+                 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def get_signatory_details(self, obj):
+        return [
+            {
+                'employee_id': emp.employee_id,
+                'name': emp.employee_full_name(),
+                'designation': emp.employee_designation.title if emp.employee_designation else None
+            }
+            for emp in obj.signatory.all()
+        ]
+    
+    def get_signatory_count(self, obj):
+        return obj.signatory.count()
+    
+    def validate(self, attrs):
+        """Validate before save - check layer uniqueness"""
+        company = attrs.get('company')
+        signatory_layer = attrs.get('signatory_layer')
+        
+        instance = self.instance
+        
+        if EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(
+            company=company,
+            signatory_layer=signatory_layer
+        ).exclude(pk=instance.pk if instance else None).exists():
+            raise serializers.ValidationError({
+                'signatory_layer': f"A signatory layer with number {signatory_layer} already exists for this company."
+            })
+        
+        existing_layers = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(
+            company=company
+        ).exclude(pk=instance.pk if instance else None).order_by('signatory_layer')
+
+        if existing_layers.exists():
+            existing_layer_numbers = list(existing_layers.values_list('signatory_layer', flat=True))
+            
+            # If this is not the first layer, check sequential order
+            if signatory_layer != 1:
+                expected_layer = max(existing_layer_numbers) + 1
+                if signatory_layer != expected_layer and signatory_layer not in existing_layer_numbers:
+                    raise serializers.ValidationError({
+                        'signatory_layer': f"Signatory layer must be sequential. Expected layer {expected_layer}, but got {signatory_layer}."
+                    })
+        
+        return attrs
+    
+    def validate_employees_not_in_other_layers(self, employees):
+        """Validate that employees are not in other layers"""
+        for employee in employees:
+            existing_layers = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(
+                company=self.company,
+                signatory=employee
+            ).exclude(pk=self.pk)
+            
+            if existing_layers.exists():
+                from django.core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Employee {employee} is already assigned to another signatory layer for this company."
+                )
+
+class EmployeeWorkingLocationTransferSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='transfer_request.employee.employee_company.name', read_only=True)
+    signatory_layer_number = serializers.IntegerField(source='signatory.signatory_layer', read_only=True)
+    signatory_details = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='transfer_request.status', read_only=True)
+    action_by = serializers.SerializerMethodField()
+    transfer_request_details = serializers.SerializerMethodField()
+    approvals = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = EmployeeWorkingLocationTransferSignatoryApprovalLayer
+        fields = ['id', 'transfer_request',
+                 'company_name', 'signatory', 'signatory_layer_number', 'transfer_request_details',
+                 'signatory_details','approvals', 'status', 'status_display', 'comments','action_by',
+                 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_transfer_request_details(self,obj):
+        return {
+            "employee_id": obj.transfer_request.employee.employee_id,
+            "employee_full_name":obj.transfer_request.employee.employee_full_name(),
+            "current_working_location":obj.transfer_request.current_location.name,
+            "tranferred_location":obj.transfer_request.transferred_location.name,
+            "transfer_date":obj.transfer_request.transfer_date,
+            "reason":obj.transfer_request.reason
+        }
+    
+    def get_signatory_details(self, obj):
+        return [
+            {
+                'employee_id': emp.employee_id,
+                'name': emp.employee_full_name(),
+                'designation': emp.employee_designation.title if emp.employee_designation else None
+            }
+            for emp in obj.signatory.signatory.all()
+        ]
+    
+    def get_action_by(self,obj):
+        if obj.action_by:
+            return f"{obj.action_by.employee_id} - {obj.action_by.employee_full_name()}"
+        
+    def get_approvals(self, obj):
+        """Get detailed approval information with all signatories in each layer"""
+        approval_layers = []
+        
+        # Get all approval layers ordered by layer number
+        all_approval_layers = obj.transfer_request.approval_layers.all().order_by('signatory__signatory_layer')
+        
+        for approval_layer in all_approval_layers:
+            signatories = []
+            
+            # Get all signatories in this layer
+            all_layer_signatories = approval_layer.signatory.signatory.all()
+            
+            for signatory_employee in all_layer_signatories:
+                signatory_data = {
+                    'employee_id': signatory_employee.employee_id,
+                    'employee_name': signatory_employee.employee_full_name(),
+                    'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                }
+                signatories.append(signatory_data)
+            
+            action_by_data = None
+            if approval_layer.action_by:
+                action_by_data = {
+                    'employee_id': approval_layer.action_by.employee_id,
+                    'employee_name': approval_layer.action_by.employee_full_name(),
+                    'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                }
+            
+            approval_layers.append({
+                'layer_type': 'Signatory',
+                'layer_number': approval_layer.signatory.signatory_layer,
+                'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
+                'all_signatories': signatories,
+                'total_signatories': len(signatories),
+                'layer_status': approval_layer.status,
+                'action_by': action_by_data,
+                'comments': approval_layer.comments,
+                'action_date': approval_layer.updated_at,
+            })
+        
+        return approval_layers[::-1]

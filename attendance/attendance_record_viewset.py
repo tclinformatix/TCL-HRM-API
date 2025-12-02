@@ -42,6 +42,8 @@ import calendar
 from .attendance_lock import AttendanceLock
 from attendance.tasks import sync_biotime
 
+WEEKLY_HOLIDAYS = 'Weekly Holidays'
+
 class NumberedCanvas(canvas.Canvas):
     """Custom Canvas class to add page numbers to PDF"""
     
@@ -180,7 +182,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     
     def get_company_non_working_days(self,company):
         """Get non-working days for a company."""     
-        holidays = company.holidays.get(name='Weekly Holidays', is_recurring_weekly=True)
+        holidays = company.holidays.get(name=WEEKLY_HOLIDAYS, is_recurring_weekly=True)
         holidays = holidays.non_working_days.split(',') if "," in holidays.non_working_days else [holidays.non_working_days]
         
         return holidays

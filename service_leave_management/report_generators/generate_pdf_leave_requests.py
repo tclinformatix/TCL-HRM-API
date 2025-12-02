@@ -667,7 +667,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         flowables.append(recommended_header)
         flowables.append(Spacer(1, 5))
         
-        # Get all approval records (both department heads and signatories)
+        # Get all approval records (line managers, department heads and signatories)
         approvals = LeaveRequestApproval.objects.filter(
             leave_request=leave_request,
             action_taker=True
@@ -680,7 +680,10 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             'signatory_layer__signatory_department',
             'department_lead',
             'department_lead__employee_designation',
-            'department_lead__employee_department'
+            'department_lead__employee_department',
+            'line_manager',  
+            'line_manager__employee_designation',  
+            'line_manager__employee_department'  
         ).order_by('signatory_layer__signatory_layer', 'signatory_employee__employee_id')
 
         if not approvals:
@@ -691,12 +694,16 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         max_comment_lines = 0
         
         for approval in approvals:
-            # Handle department head approvals
-            if approval.department_lead:
+            if approval.line_manager:
+                signatory_name = approval.line_manager.employee_full_name()
+                designation = approval.line_manager.employee_designation.title if approval.line_manager.employee_designation else ''
+                department = approval.line_manager.employee_department.name if approval.line_manager.employee_department else ''
+                layer = -200  
+            elif approval.department_lead:
                 signatory_name = approval.department_lead.employee_full_name()
                 designation = approval.department_lead.employee_designation.title if approval.department_lead.employee_designation else ''
                 department = approval.department_lead.employee_department.name if approval.department_lead.employee_department else ''
-                layer = -100  # Special layer number for department heads
+                layer = -100  
             # Handle signatory layer approvals
             elif approval.signatory_employee:
                 signatory_name = approval.signatory_employee.employee_full_name()
@@ -729,8 +736,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
                 'department': department,
                 'layer': layer
             })
-
-        # Sort by layer (department heads first with -100, then signatory layers)
+            
         signatories.sort(key=lambda x: x['layer'])
 
         # Process signatories in groups of 3

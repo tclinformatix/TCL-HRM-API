@@ -101,7 +101,6 @@ class BaseLeaveManagementTestCase(APITestCase):
             leave_days_per_year=20,
             max_carry_forward_days=5,
             is_paid=True,
-            requires_approval=True,
             terms_and_conditions='Standard annual leave policy'
         )
         
@@ -112,7 +111,6 @@ class BaseLeaveManagementTestCase(APITestCase):
             leave_days_per_year=10,
             max_carry_forward_days=0,
             is_paid=True,
-            requires_approval=True,
             terms_and_conditions='Sick leave policy'
         )
         
@@ -205,7 +203,6 @@ class CompanyLeavePolicyViewSetTestCase(BaseLeaveManagementTestCase):
             'leave_days_per_year': 5,
             'max_carry_forward_days': 0,
             'is_paid': True,
-            'requires_approval': True,
             'terms_and_conditions': 'Paternity leave policy'
         }
         
@@ -234,7 +231,6 @@ class CompanyLeavePolicyViewSetTestCase(BaseLeaveManagementTestCase):
             'leave_days_per_year': 25,  # Changed from 20 to 25
             'max_carry_forward_days': 5,
             'is_paid': True,
-            'requires_approval': True,
             'terms_and_conditions': 'Updated annual leave policy'
         }
         
@@ -268,7 +264,6 @@ class CompanyLeavePolicyViewSetTestCase(BaseLeaveManagementTestCase):
             leave_days_per_year=3,
             max_carry_forward_days=0,
             is_paid=True,
-            requires_approval=True
         )
         
         url = f'/api/service_leave_management/policies/{policy_to_delete.id}/delete/'
