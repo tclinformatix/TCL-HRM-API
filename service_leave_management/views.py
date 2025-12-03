@@ -35,6 +35,7 @@ from notification.utils.service import notification_service
 import os,io
 from datetime import datetime
 from business_company.models import Company,Holiday
+from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 from attendance.models import AttendanceRecord
 from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
@@ -789,12 +790,12 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee = EmployeeBasicInformation.objects.get(employee_id=user.username)
             except EmployeeBasicInformation.DoesNotExist:
                 employee = None
-
-            if not employee:
-                return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
             
             # Get approvals where user is either signatory or department head
             approval = LeaveRequestApproval.objects.filter(pk=pk).first()
+            if approval.signatory_employee != employee:
+                return Response({"error": "Wrong Url"}, status=status.HTTP_400_BAD_REQUEST)
+            
             if not approval:
                 self.log_action(
                     request=request,
@@ -1379,7 +1380,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
             ws_policy = wb.create_sheet('Leave Policies')
             ws_policy.append([
                 'Policy ID', 'Leave Type', 'Days Per Year', 'Is Paid', 
-                'Requires Approval', 'Include Holidays'
+                'Include Holidays'
             ])
             for policy in leave_policies:
                 ws_policy.append([
@@ -1656,7 +1657,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                             leave_request.employee.employee_company,
                             current_date,
                             leave_request.employee.employee_working_location
-                        )
+                        ) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(leave_request.employee,current_date)
                         should_create_record = (
                             not is_holiday or 
                             leave_request.leave_policy.include_holidays
