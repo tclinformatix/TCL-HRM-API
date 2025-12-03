@@ -403,7 +403,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         if start_date:
             queryset = queryset.filter(leave_start_date__gte=start_date)
         if end_date:
-            queryset = queryset.filter(leave_end_date__lte=end_date)
+            queryset = queryset.filter(leave_start_date__lte=end_date)
             
         serializer = LeaveRequestSerializer(queryset, many=True,context={'request': request})
         

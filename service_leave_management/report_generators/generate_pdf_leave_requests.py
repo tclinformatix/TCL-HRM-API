@@ -672,7 +672,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             leave_request=leave_request,
             action_taker=True
         ).exclude(
-            status='Pending'
+            status__in=['Pending','Bypassed'] 
         ).select_related(
             'signatory_employee',
             'signatory_employee__employee_designation',
@@ -713,7 +713,7 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             else:
                 continue  # Skip invalid records
 
-            status_text = approval.status if approval.status != 'Pending' else ""
+            status_text = approval.status if approval.status not in ['Pending','Bypassed'] else ""
             
             # Only show comments if they exist and are not identical to the status
             if approval.comments and approval.comments.strip() and approval.comments.strip().lower() != approval.status.strip().lower():

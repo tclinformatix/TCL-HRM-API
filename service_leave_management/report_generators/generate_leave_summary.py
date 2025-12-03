@@ -364,7 +364,7 @@ class LeaveSummaryPDFGenerator:
                 leave_request=leave_request,
                 action_taker=True 
             ).exclude(
-                status='Pending'  
+                status__in=['Pending','Bypassed']  
             ).select_related(
                 'signatory_layer', 
                 'signatory_employee', 
