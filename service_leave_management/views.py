@@ -790,12 +790,12 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee = EmployeeBasicInformation.objects.get(employee_id=user.username)
             except EmployeeBasicInformation.DoesNotExist:
                 employee = None
-
-            if not employee:
-                return Response({"error": "Employee profile not found"}, status=status.HTTP_400_BAD_REQUEST)
             
             # Get approvals where user is either signatory or department head
             approval = LeaveRequestApproval.objects.filter(pk=pk).first()
+            if approval.signatory_employee != employee:
+                return Response({"error": "Wrong Url"}, status=status.HTTP_400_BAD_REQUEST)
+            
             if not approval:
                 self.log_action(
                     request=request,
