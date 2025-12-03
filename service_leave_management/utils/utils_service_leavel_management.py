@@ -287,7 +287,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 
                 if all_approvals_complete or is_highest_in_any:
                     try:
-                        #self.bypass_leave_approvals(all_approvals)
+                        self.bypass_leave_approvals(all_approvals)
                         link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                         
                         title = "Your Leave Request has been Approved"
