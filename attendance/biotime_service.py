@@ -358,6 +358,21 @@ class BiotimeService:
                         })
                         error_count += 1
                         continue
+
+                    regularized_record = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=attendance_date,
+                        is_regularized = True
+                    ).first()
+
+                    if regularized_record:
+                        self.logger.warning(f"Attendance Date: {attendance_date} is regularized. Cannot change now")
+                        errors.append({
+                            'employee_id': emp_code,
+                            'error': f'Attendance Date: {attendance_date} is regularized. Cannot change now'
+                        })
+                        error_count += 1
+                        continue
                     
                     # Filter by company if specified
                     if company_id and str(employee.employee_company.pk) != str(company_id):
@@ -810,7 +825,7 @@ class BiotimeService:
                             notes=notes
                         )
                         
-                    elif not attendance_exists.is_locked:
+                    elif not attendance_exists.is_locked or not attendance_exists.is_regularized:
                         AttendanceRecord.objects.filter(
                             employee=employee,
                             date=attendance_date,
@@ -830,7 +845,7 @@ class BiotimeService:
                     else:
                         errors.append({
                             'employee_id': employee.employee_id,
-                            'error': f'Cannot mark absent/on leave as Attendance Date: {attendance_date} is locked. Cannot change now'
+                            'error': f'Cannot mark absent/on leave as Attendance Date: {attendance_date} is locked/regularized. Cannot change now'
                         })
                         error_count += 1
             else:
@@ -850,10 +865,10 @@ class BiotimeService:
                     attendance_record.notes = ''
                     attendance_record.status = 'holiday'
                     attendance_record.save()
-                elif attendance_record.is_locked:
+                elif attendance_record.is_locked or attendance_record.is_regularized:
                     errors.append({
                         'employee_id': employee.employee_id,
-                        'error': f'Cannot mark Attendance Date as holiday: {attendance_date} is locked. Cannot change now'
+                        'error': f'Cannot mark Attendance Date as holiday: {attendance_date} is locked/regularized. Cannot change now'
                     })
                     error_count += 1
                 else: #updating

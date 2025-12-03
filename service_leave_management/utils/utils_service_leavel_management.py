@@ -287,6 +287,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 
                 if all_approvals_complete or is_highest_in_any:
                     try:
+                        self.bypass_leave_approvals(all_approvals)
                         link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                         
                         title = "Your Leave Request has been Approved"
@@ -553,3 +554,13 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             
         except Exception as e:
             return ({'error':f'Error in rejecting leave approval: {str(e)}',"leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
+        
+    def bypass_leave_approvals(self,leave_approval_requests):
+        """Utility function to change status to bypass"""
+        try:
+            for approval in leave_approval_requests:
+                if approval.status == 'Pending':
+                    approval.status = 'Bypassed'
+                    approval.save()
+        except Exception as e:
+            return ({'error':f'Error in marking leave approvals to bypass: {str(e)}'},status.HTTP_400_BAD_REQUEST)
