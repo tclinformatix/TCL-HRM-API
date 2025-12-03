@@ -1380,7 +1380,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
             ws_policy = wb.create_sheet('Leave Policies')
             ws_policy.append([
                 'Policy ID', 'Leave Type', 'Days Per Year', 'Is Paid', 
-                'Requires Approval', 'Include Holidays'
+                'Include Holidays'
             ])
             for policy in leave_policies:
                 ws_policy.append([
