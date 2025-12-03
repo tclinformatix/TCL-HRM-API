@@ -593,6 +593,7 @@ class LeaveRequestApproval(models.Model):
         ('Pending', 'Pending'),
         ('Approved', 'Approved'),
         ('Rejected', 'Rejected'),
+        ('Bypassed', 'Bypassed')
     ]
     
     leave_request = models.ForeignKey(LeaveRequest, on_delete=models.CASCADE, related_name='approvals')
