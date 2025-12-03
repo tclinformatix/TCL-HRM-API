@@ -326,10 +326,6 @@ class BiotimeService:
             for emp_code, punches in employee_punches.items():
                 employee = None
                 lock_acquired = False
-                if emp_code == "10105" or emp_code == 10105:
-                    pass
-                else:
-                    continue
                 try:
                     try:
                         employee = self._find_employee_by_numeric_id(emp_code)
@@ -758,12 +754,7 @@ class BiotimeService:
             if not is_holiday:
                 remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
                 for employee in remaining_employees:
-
-                    if employee.employee_id == "TCL10105":
-                        pass
-                    else:
-                        continue
-                    print("in sami")
+                    
                     attendance_exists = AttendanceRecord.objects.filter(
                         employee=employee,
                         date=attendance_date
@@ -795,12 +786,10 @@ class BiotimeService:
                     else:
                         status = 'absent'
                         notes = 'Auto-marked absent - No punch records found'
-                        print("initially absent")
                         if EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,attendance_date):
-                            print("he has holiday")
                             status = 'holiday'
                             notes = ''
-                            print("holiday")
+
 
                     if not attendance_exists:
                         # Create absent record
@@ -845,13 +834,11 @@ class BiotimeService:
                         })
                         error_count += 1
             else:
-                print("today is holiday")
                 attendance_record,created = AttendanceRecord.objects.get_or_create(
                     employee=employee,
                     date=attendance_date
                 )
                 if created:
-                    print("created attendance record")
                     attendance_record.check_in_method = ''
                     attendance_record.check_out_method = ''
                     attendance_record.check_in_location = 'N/A'
@@ -881,8 +868,6 @@ class BiotimeService:
                     attendance_record.notes = ''
                     attendance_record.status = 'holiday'
                     attendance_record.save()
-                    print("updating attendance trecord")
-                    print("okokko")
                         
                     
         return {
