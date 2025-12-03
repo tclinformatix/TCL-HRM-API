@@ -5,6 +5,7 @@ from django.utils import timezone
 from django.db.models import Q
 from attendance.models import AttendanceRecord
 from datetime import datetime
+from employee.models import EmployeeSpecificHoliday
 
 def get_working_hours_per_month(company):
     try:
@@ -112,20 +113,34 @@ def get_pay_period_holidays_count(employee, attendance_settings, start_date, end
         is_recurring_weekly=True,
         location=employee.employee_working_location
     )
+
+    try:
+        employee_specific_holiday = EmployeeSpecificHoliday.objects.get(employee=employee)
+        employee_holiday_days = [day.strip().lower() for day in employee_specific_holiday.holiday_days]
+    except EmployeeSpecificHoliday.DoesNotExist:
+        employee_holiday_days = []
     
     holiday_count = 0
     
     # Check each holiday date to see if it's a weekly recurring holiday
     for holiday_date in holiday_records:
         day_name = holiday_date.strftime('%A').lower()
+
+        is_company_holiday = False
+        is_employee_holiday = False
         
-        # Check if this day matches any weekly recurring holiday
         for holiday in weekly_holidays:
             if holiday.non_working_days:
                 non_working_days = [d.strip().lower() for d in holiday.non_working_days.split(',')]
                 if day_name in non_working_days:
-                    holiday_count += 1
-                    break  # Count each day only once
+                    is_company_holiday = True
+                    break
+        
+        if day_name in employee_holiday_days:
+            is_employee_holiday = True
+        
+        if is_company_holiday or is_employee_holiday:
+            holiday_count += 1
     
     return holiday_count
 
