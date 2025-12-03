@@ -35,6 +35,7 @@ from notification.utils.service import notification_service
 import os,io
 from datetime import datetime
 from business_company.models import Company,Holiday
+from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 from attendance.models import AttendanceRecord
 from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
@@ -1656,7 +1657,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                             leave_request.employee.employee_company,
                             current_date,
                             leave_request.employee.employee_working_location
-                        )
+                        ) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(leave_request.employee,current_date)
                         should_create_record = (
                             not is_holiday or 
                             leave_request.leave_policy.include_holidays
