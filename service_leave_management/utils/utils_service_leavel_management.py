@@ -6,6 +6,7 @@ from django.db import transaction
 from rest_framework import status
 from notification.utils.service import notification_service
 from ..audit_utils import AuditLogMixin
+from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 
 class ServiceLeaveManagementUtils(AuditLogMixin):
 
@@ -154,23 +155,26 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             return True
         
     @staticmethod
-    def update_attendance_record_on_approval(status,employee,leave_start_date,leave_end_date):
+    def update_attendance_record_on_approval(status,leave_policy,employee,leave_start_date,leave_end_date):
 
         from attendance.models import AttendanceRecord
         from business_company.models import Holiday
         current_date = leave_start_date
         while current_date <= leave_end_date:
             try:
-                if Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location):
-                    current_date += timedelta(days=1) 
-                    continue
-
                 attendance_record = AttendanceRecord.objects.get(employee=employee, date=current_date)
                 if hasattr(attendance_record, 'is_locked') and attendance_record.is_locked:
                     return {'error': f'Attendance for {current_date} is locked, cannot update.'}
                 
                 if status == 'Approved':
                     attendance_record.status = 'on leave'
+                    if leave_policy.include_holidays:
+                        attendance_record.status = 'on leave'
+                    else:
+                        if Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,current_date):
+                            attendance_record.status = 'holiday'
+                        else:
+                            attendance_record.status = 'on leave'
                     attendance_record.save()
                 elif status in ['Cancelled','Rejected']:
                     attendance_record.status = 'absent'
@@ -183,6 +187,13 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 )
                 if status == 'Approved':
                     attendance_record.status = 'on leave'
+                    if leave_policy.include_holidays:
+                        attendance_record.status = 'on leave'
+                    else:
+                        if Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,current_date):
+                            attendance_record.status = 'holiday'
+                        else:
+                            attendance_record.status = 'on leave'
                     attendance_record.save()
                 elif status in ['Cancelled','Rejected']:
                     attendance_record.status = 'absent'
@@ -267,13 +278,14 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 all_approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
                 pending_approvals = all_approvals.filter(status='Pending')
                 all_approvals_complete = not pending_approvals.exists()
+
+                user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
+                is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
                 
                 # Refresh to get updated status
                 leave_request.refresh_from_db()
                 
-                # Handle notifications based on ACTUAL approval completion
-                if all_approvals_complete:
-                    # FINAL APPROVAL - Send success notification to employee
+                if all_approvals_complete or is_highest_in_any:
                     try:
                         link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
                         

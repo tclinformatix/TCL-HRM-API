@@ -319,6 +319,12 @@ class TokenValidationView(APIView, ServiceAuthMixin):
                        hasattr(user.employee_profile, 'employee_company') and user.employee_profile.employee_company 
                     else None
                 ),
+                'location_reference_id': (
+                    user.employee_profile.employee_working_location.id
+                    if hasattr(user, 'employee_profile') and user.employee_profile and 
+                       hasattr(user.employee_profile, 'employee_working_location') and user.employee_profile.employee_working_location
+                    else None
+                ),
                 'is_admin': getattr(user, 'is_admin', False),
                 'is_blocked': getattr(user, 'is_blocked', False),
                 'is_verified': getattr(user, 'is_verified', False),
