@@ -60,7 +60,11 @@ class Action(models.Model):
         ('view_salary_appraisals','View Salary Appraisals'),
         ('view_salary_requests','View Salary Requests'),
         ('lock_unlock_attendance','Lock Unlock Attendance'),
-        ('create_hrm_user','Create HRM User')
+        ('create_hrm_user','Create HRM User'),
+
+
+        #ERP Actions
+        ('account-code-edit','Account Code Edit')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
