@@ -838,12 +838,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
                 
                 payroll_utils = PayrollUtils()
-                employee_email_sent = payroll_utils.mark_as_paid(request,payroll_run,employee_ids,payment_date,send_emails)
+                payroll_utils.mark_as_paid(request,payroll_run,employee_ids,payment_date,send_emails)
 
                 return Response({
                     'message': 'Payroll run marked as paid successfully',
                     'payment_date': payment_date,
-                    'email_results': employee_email_sent
                 }, status=status.HTTP_200_OK)
 
         except Exception as e:
