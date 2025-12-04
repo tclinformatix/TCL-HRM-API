@@ -21,7 +21,7 @@ class EmployeeSpecificHolidayUtil:
             companies,locations = self.get_allowed_data(self.request)
             company_ids = [com.id for com in companies]
             location_ids = [loc.id for loc in locations]
-            employees = EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations)
+            employees = EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
             employee_serailizer = EmployeeBasicInformationSerializer(employees,many=True)
 
             company = Company.objects.filter(id__in=company_ids)
@@ -158,19 +158,6 @@ class EmployeeSpecificHolidayUtil:
             
         except Exception as e:
             return {'error': f'Error in bulk update: {str(e)}'}
-        
-    @staticmethod
-    def remove_employee_with_specific_holiday(employee_list, attendance_date):
-
-        day_name = attendance_date.strftime('%A').lower()
-        employees_with_holiday_ids = EmployeeSpecificHoliday.objects.filter(
-            employee__in=employee_list,
-            holiday_days__contains=day_name
-        ).values_list('employee_id', flat=True)
-        if hasattr(employee_list, 'exclude'): 
-            return employee_list.exclude(employee_id__in=employees_with_holiday_ids)
-        else: 
-            return [emp for emp in employee_list if emp.id not in employees_with_holiday_ids]
         
     @staticmethod
     def employee_has_specific_holiday(employee,attendance_date):

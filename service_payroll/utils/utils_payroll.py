@@ -48,13 +48,15 @@ from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from service_payroll.audit_utils import AuditLogMixin
 from reportlab.lib.units import inch
+from django.core.serializers.json import DjangoJSONEncoder
+import json
+from ..tasks import send_payroll_email
 
 class PayrollUtils:
 
     
     def mark_as_paid(self,request,payroll_run,employee_ids,payment_date,send_emails):
         try:
-            employee_email_sent = []
             payroll_employees = EmployeeBasicInformation.objects.filter(
                 employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee_id', flat=True)
             )
@@ -103,7 +105,6 @@ class PayrollUtils:
                 payroll_record.save()
                 payroll_record_system_generated.save()
 
-                email_results = {'sent': 0, 'failed': 0, 'errors': []}
                 if send_emails:
                     try:
                         employee_calc_data = {
@@ -112,25 +113,15 @@ class PayrollUtils:
                                 'days_worked': payroll_record.days_worked,
                                 'days_absent': payroll_record.days_absent,
                                 'days_on_leave': payroll_record.days_on_leave,
-                                'total_workhours': payroll_record.overtime_hours  # Approximate
+                                'total_workhours': payroll_record.overtime_hours
                             }
                         }
-
-                        print("sending email")
-                        success, message = PayrollUtils.send_payroll_email(
+                        PayrollUtils.send_payroll_email(
                             request, payroll_record.employee, payroll_record, employee_calc_data
                         )
-                        
-                        if success:
-                            email_results['sent'] += 1
-                            employee_email_sent.append(employee.employee_full_name())
-                        else:
-                            email_results['failed'] += 1
-                            email_results['errors'].append(f"{payroll_record.employee.employee_id}: {message}")
                             
                     except Exception as e:
-                        email_results['failed'] += 1
-                        email_results['errors'].append(f"{payroll_record.employee.employee_id}: {str(e)}")
+                        pass
 
                 payment_method_results = {'created': 0, 'failed':0,'errors': []}
                 try:
@@ -179,8 +170,6 @@ class PayrollUtils:
                         'employee_full_name':payroll_record.employee.employee_full_name(),
                         'overtime_records_updated': len(overtime_records),
                         'bonus_records_updated': len(bonus_records),
-                        'emails_sent': email_results['sent'],
-                        'emails_failed': email_results['failed'],
                         'payment_method_created': payment_method_results['created'],
                         'payment_method_failed':payment_method_results['failed']
                     }
@@ -192,8 +181,6 @@ class PayrollUtils:
             if payroll_employee_counts == payroll_records_paid_counts:
                 payroll_run.status = 'PAID'
                 payroll_run.save()
-            
-            return employee_email_sent
 
         except Exception as e:
             raise Exception(f"Error marking payroll as paid: {str(e)}")
@@ -2898,16 +2885,15 @@ class PayrollUtils:
             }
             
             
+            json_context = json.loads(json.dumps(context, cls=DjangoJSONEncoder))
             # Send email with DOC attachment
-            success, message, log_id = AutomatedEmailService.send_email(
+            send_payroll_email.delay(
                 to_emails=[employee_email],
                 subject=f"Payroll Slip for {context['month_year']}",
                 template_name='payroll_statement',
-                context_data=context,
+                context_data=json_context,
                 purpose='auth'
             )
-            
-            return success, message
             
         except Exception as e:
             print(f"Error sending payroll email: {str(e)}")

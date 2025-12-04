@@ -10,15 +10,16 @@ from datetime import datetime, timedelta
 from calendar import monthrange
 from attendance.models import AttendanceRecord,AttendanceRegularizationRequest
 from business_company.models import Company, CompanyLocation
-from employee.models import EmployeeBasicInformation,InvestmentSignatoryApproval
+from employee.models import EmployeeBasicInformation,InvestmentSignatoryApproval,EmployeeWorkingLocationTransferSignatoryApprovalLayer
 from system_manager.utils import PrivateUserData
-from service_leave_management.models import LeaveRequestApproval
+from service_leave_management.models import LeaveRequestApproval,EncashmentSignatoryApprovalLayer
 import os
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from service_payroll.models import PayrollSignatoryApprovalLayer
 from manage_permissions.manage_permission_decorators import require_permission
 from ..utils.hr_dashboard import HrDashboard
+from salary_appraisal.models import SalaryIncrementSignatoryApprovalLayer
 
 DEVELOPMENT_BASE_LINK = os.environ.get('DEVELOPMENT_BASE_LINK')
 PRODUCTION_BASE_LINK = os.environ.get('PRODUCTION_BASE_LINK')
@@ -836,18 +837,80 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     url = f'{PRODUCTION_BASE_LINK}investment/investment-approval/'
                     detailed_url = f'{PRODUCTION_BASE_LINK}investment/investment-approval?id={approval.pk}'
                 
-                payroll_requests_dic.append({
+                investment_requests_dic.append({
                     'pk': approval.pk,
                     'employee': approval.investment.employee.employee_full_name(),
                     'url': url,
                     'detailed_url': detailed_url
                 })
 
+            #encashment approval
+            encashment_request_dic = []
+            encashment_approval_layer = EncashmentSignatoryApprovalLayer.objects.filter(status='Pending',signatory__signatory = current_employee).select_related('signatory','encashment_request__employee').order_by('-encashment_request__pk')
+            for approval in encashment_approval_layer:
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    url = f'{DEVELOPMENT_BASE_LINK}leave-management/encashment-approval'
+                    detailed_url = f'{DEVELOPMENT_BASE_LINK}leave-management/encashment-approval?id={_.pk}'
+                else:
+                    url = f'{PRODUCTION_BASE_LINK}leave-management/encashment-approval'
+                    detailed_url = f'{PRODUCTION_BASE_LINK}leave-management/encashment-approval?id={_.pk}'
+                
+                encashment_request_dic.append({
+                    'pk': approval.pk,
+                    'encashment_id': approval.encashment_request.pk,
+                    'company': approval.encashment_request.employee.employee_company.name,
+                    'url': url,
+                    'detailed_url': detailed_url
+                })
+
+            #working location change
+            change_working_location_dic = []
+            change_working_location_layer = EmployeeWorkingLocationTransferSignatoryApprovalLayer.objects.filter(status='Pending',signatory__signatory = current_employee).select_related('signatory','transfer_request__employee').order_by('-transfer_request__pk')
+            for approval in change_working_location_layer:
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    url = f'{DEVELOPMENT_BASE_LINK}employees/employee-working-location-transfer-approval'
+                    detailed_url = f'{DEVELOPMENT_BASE_LINK}employees/employee-working-location-transfer-approval?id={_.pk}'
+                else:
+                    url = f'{PRODUCTION_BASE_LINK}employees/employee-working-location-transfer-approval'
+                    detailed_url = f'{PRODUCTION_BASE_LINK}employees/employee-working-location-transfer-approval?id={_.pk}'
+                
+                change_working_location_dic.append({
+                    'pk': approval.pk,
+                    'transfer_request_id': approval.transfer_request.pk,
+                    'company': approval.transfer_request.employee.employee_company.name,
+                    'url': url,
+                    'detailed_url': detailed_url
+                })
+
+            #salary appraisal
+            salary_apprasial_dic = []
+            salary_appraisal_layer = SalaryIncrementSignatoryApprovalLayer.objects.filter(status='Pending',signatory__signatory = current_employee).select_related('signatory','salary_increment_request').order_by('-salary_increment_request__pk')
+            for approval in salary_appraisal_layer:
+                if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+                    url = f'{DEVELOPMENT_BASE_LINK}salary-appraisal/salary-increment-approval'
+                    detailed_url = f'{DEVELOPMENT_BASE_LINK}salary-appraisal/salary-increment-approval?id={_.pk}'
+                else:
+                    url = f'{PRODUCTION_BASE_LINK}salary-appraisal/salary-increment-approval'
+                    detailed_url = f'{PRODUCTION_BASE_LINK}salary-appraisal/salary-increment-approval?id={_.pk}'
+                
+                salary_apprasial_dic.append({
+                    'pk': approval.pk,
+                    'salary_appraisal_request_id': approval.salary_increment_request.pk,
+                    'company': approval.salary_increment_request.employee.employee_company.name,
+                    'url': url,
+                    'detailed_url': detailed_url
+                })
+
+
             return Response({'data':{
                 'leave_request':leave_request_dic,
                 'regularization_requests':attendance_regularization_request_dic,
                 'payroll_requests':payroll_requests_dic,
-                'investment_requests':investment_requests_dic
+                'investment_requests':investment_requests_dic,
+                'encashment_requests':encashment_request_dic,
+                'change_working_requests':change_working_location_dic,
+                'salary_appraisal_requests':salary_apprasial_dic
+
             }},status=status.HTTP_200_OK)
         
         except Exception as e:
