@@ -6958,7 +6958,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Build employee query
             employee_queryset = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status__in = ['Active','On Leave','Resigned','Terminated','Retired']
+                employee_status__in=['Active', 'On Leave', 'Resigned', 'Terminated', 'Retired'],
+                employee_joining_date__lte=end_date 
             ).select_related(
                 'employee_department',
                 'employee_designation',
@@ -7066,6 +7067,16 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             for index, employee in enumerate(employee_queryset, start=1):
                 total_employees += 1
+
+                if employee.employee_joining_date and (start_date <= employee.employee_joining_date <= end_date):
+                    start_date = employee.employee_joining_date
+
+                if employee.employee_resigned_date and (start_date <= employee.employee_resigned_date <= end_date):
+                    end_date = employee.employee_resigned_date
+                elif employee.employee_termination_date and (start_date <= employee.employee_termination_date <=end_date):
+                    end_date = employee.employee_resigned_date
+                elif employee.employee_retired_date and (start_date <= employee.employee_retired_date <=end_date):
+                    end_date = employee.employee_retired_date
                 
                 # Get attendance records for this employee
                 attendance_records = AttendanceRecord.objects.filter(
@@ -7079,23 +7090,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 total_regular_hours = 0
                 total_overtime_hours = 0
                 
-                current_date = start_date
-                while current_date <= end_date:
-                    # Check if it's a working day
-                    is_weekend = False
-                    company_weekend_days = list(self.get_company_non_working_days(company))
-                    for days in company_weekend_days:
-                        if current_date.weekday() == self.get_week_day_number(days):
-                            is_weekend = True
-                            break
-                    
-                    is_holiday = Holiday.is_date_off(company, current_date,employee.employee_working_location)
-                    if not (is_weekend or is_holiday):
-                        working_days_count += 1
-                    
-                    current_date += timedelta(days=1)
-                
                 # Calculate attendance statistics
+                working_days_count = attendance_records.exclude(status='holiday').count()
                 present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
                 absent_days = attendance_records.filter(status='absent').count()
                 late_days = attendance_records.filter(status='late').count()
@@ -7318,15 +7314,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
+            # Date range for the month
+            start_date = date(year, month_num, 1)
+            if month_num == 12:
+                end_date = date(year + 1, 1, 1) - timedelta(days=1)
+            else:
+                end_date = date(year, month_num + 1, 1) - timedelta(days=1)
+            
             # Build employee query
             employee_queryset = EmployeeBasicInformation.objects.filter(
                 employee_company=company,
-                employee_status__in = ['Active','On Leave','Resigned','Terminated','Retired']
+                employee_status__in=['Active', 'On Leave', 'Resigned', 'Terminated', 'Retired'],
+                employee_joining_date__lte=end_date
             ).select_related(
                 'employee_department',
                 'employee_designation',
                 'employee_working_location'
             )
+
             
             # Apply filters
             if location:
@@ -7334,7 +7339,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if department:
                 employee_queryset = employee_queryset.filter(employee_department=department)
 
-            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            locations = PrivateUserData._get_user_company_and_location(request)[1]
             if not location:
                 employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
             
@@ -7346,13 +7351,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     {"detail": "No active employees found with the specified criteria."},
                     status=status.HTTP_404_NOT_FOUND
                 )
-            
-            # Date range for the month
-            start_date = date(year, month_num, 1)
-            if month_num == 12:
-                end_date = date(year + 1, 1, 1) - timedelta(days=1)
-            else:
-                end_date = date(year, month_num + 1, 1) - timedelta(days=1)
             
             # Create PDF buffer
             buffer = BytesIO()
@@ -7545,8 +7543,21 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Process each employee
             for index, employee in enumerate(employee_queryset, start=1):
+
                 total_employees += 1
-                
+
+                if employee.employee_joining_date and (start_date <= employee.employee_joining_date <= end_date):
+                    start_date = employee.employee_joining_date
+
+                if employee.employee_resigned_date and (start_date <= employee.employee_resigned_date <= end_date):
+                    end_date = employee.employee_resigned_date
+                elif employee.employee_termination_date and (start_date <= employee.employee_termination_date <=end_date):
+                    end_date = employee.employee_resigned_date
+                elif employee.employee_retired_date and (start_date <= employee.employee_retired_date <=end_date):
+                    end_date = employee.employee_retired_date
+                elif employee.employee_status in ['Resigned','Terminated','Retired']:
+                    continue
+
                 # Get attendance records for this employee
                 attendance_records = AttendanceRecord.objects.filter(
                     employee=employee,
@@ -7561,26 +7572,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Calculate working days and statistics
                 working_days_count = 0
                 total_worked_hours = 0
-                total_regular_hours = 0
                 total_overtime_hours = 0
                 
-                current_date = start_date
-                while current_date <= end_date:
-                    # Check if it's a working day
-                    is_weekend = False
-                    company_weekend_days = list(self.get_company_non_working_days(company))
-                    for days in company_weekend_days:
-                        if current_date.weekday() == self.get_week_day_number(days):
-                            is_weekend = True
-                            break
-                    
-                    is_holiday = Holiday.is_date_off(company, current_date,employee.employee_working_location)
-                    if not (is_weekend or is_holiday):
-                        working_days_count += 1
-                    
-                    current_date += timedelta(days=1)
-                
                 # Calculate attendance statistics
+                working_days_count = attendance_records.exclude(status = 'holiday').count()
                 present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
                 absent_days = attendance_records.filter(status='absent').count()
                 late_days = attendance_records.filter(status='late').count()
@@ -7594,7 +7589,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     if record.overtime_hours:
                         total_overtime_hours += record.overtime_hours
                 
-                total_regular_hours = total_worked_hours - total_overtime_hours
                 attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
                 
                 # Determine overall status
@@ -7607,7 +7601,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 else:
                     status_text = "Poor"
                 
-                # Add to company totals
                 company_totals['working_days'] += working_days_count
                 company_totals['present'] += present_days
                 company_totals['absent'] += absent_days
