@@ -1065,7 +1065,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @require_permission(['loan-management'],['export'])
+    @require_permission(['employee-loans'],['export'])
     @action(detail=False, methods=['get'], url_path='export-pdf')
     def export_loans_pdf(self, request):
         """Export employee loans as PDF report"""
@@ -1358,7 +1358,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['loan-management'],['excel_export'])
+    @require_permission(['employee-loans'],['excel_export'])
     @action(detail=False, methods=['get'], url_path='export-excel')
     def export_loans_excel(self, request):
         """Export employee loans as Excel spreadsheet"""
