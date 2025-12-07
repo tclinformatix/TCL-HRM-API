@@ -319,7 +319,7 @@ employee_loan_routes = [
     path('<int:pk>/reject/', EmployeeLoanViewSet.as_view({'post': 'reject_loan'}), name='employee-loan-reject'),
     path('<int:pk>/activate/', EmployeeLoanViewSet.as_view({'post': 'activate_loan'}), name='employee-loan-activate'),
     path('create/', EmployeeLoanViewSet.as_view({'post': 'create_loan'}), name='create-loan'),
-    path('<int:pk>/update/', EmployeeLoanViewSet.as_view({'post': 'update_loan'}), name='update-loan'),
+    path('<int:pk>/update/', EmployeeLoanViewSet.as_view({'put': 'update_loan'}), name='update-loan'),
     path('<int:pk>/delete/', EmployeeLoanViewSet.as_view({'delete': 'delete_loan'}), name='delete-loan'),
     path('bulk-approve/', EmployeeLoanViewSet.as_view({'post': 'bulk_approve'}), name='employee-loan-bulk-approve'),
     path('bulk-reject/', EmployeeLoanViewSet.as_view({'post': 'bulk_reject'}), name='employee-loan-bulk-reject'),
@@ -327,6 +327,8 @@ employee_loan_routes = [
     path('summary/', EmployeeLoanViewSet.as_view({'get': 'loan_summary'}), name='employee-loan-summary'),
     path('download-template/', EmployeeLoanViewSet.as_view({'get': 'download_loan_template'}), name='download-loan-template'),
     path('upload-bulk-loans/', EmployeeLoanViewSet.as_view({'post': 'upload_bulk_loans'}), name='upload-bulk-loans'),
+    path('export-pdf/', EmployeeLoanViewSet.as_view({'post': 'export_loans_pdf'}),name='export-loans-pdf'),
+    path('export-excel/', EmployeeLoanViewSet.as_view({'post': 'export_loans_excel'}),name='export-loans-excel'),
 
     # Employee loan requests (My Loans)
     path('my-loans/', MyLoanViewSet.as_view({'get': 'my_loans'}), name='my-loans'),

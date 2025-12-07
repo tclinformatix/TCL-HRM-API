@@ -6,18 +6,24 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-import os
+import os,io
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils import PrivateUserData
 from notification.utils.service import notification_service
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Font, PatternFill, Alignment,Border, Side
 from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
 import openpyxl
 from datetime import datetime
 from manage_permissions.manage_permission_decorators import require_permission
+from attendance.attendance_record_viewset import NumberedCanvas
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.units import inch
+from reportlab.lib import colors
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
 
 
@@ -1058,3 +1064,546 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @require_permission(['employee-loans'],['export'])
+    @action(detail=False, methods=['get'], url_path='export-pdf')
+    def export_loans_pdf(self, request):
+        """Export employee loans as PDF report"""
+        try:
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            status_filter = request.query_params.get('status')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            location_id = request.query_params.get('location_id')
+            loan_type_id = request.query_params.get('loan_type_id')
+            
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": f"Company with ID {company_id} not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            queryset = EmployeeLoan.objects.filter(
+                employee__employee_company_id=company_id
+            ).select_related(
+                'employee__employee_department',
+                'employee__employee_designation',
+                'employee__employee_working_location',
+                'loan_type',
+                'approved_by'
+            )
+            
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            if start_date:
+                queryset = queryset.filter(loan_date__gte=start_date)
+            if end_date:
+                queryset = queryset.filter(loan_date__lte=start_date)
+            if location_id:
+                queryset = queryset.filter(employee__employee_working_location__id=location_id)
+            if loan_type_id:
+                queryset = queryset.filter(loan_type__id=loan_type_id)
+            
+            queryset = queryset.order_by('-loan_date')
+            
+            if not queryset.exists():
+                return Response(
+                    {"error": "No loan data found for the specified criteria"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            buffer = io.BytesIO()
+            doc = SimpleDocTemplate(
+                buffer, 
+                pagesize=landscape(A4),
+                rightMargin=0.5*inch,
+                leftMargin=0.5*inch,
+                topMargin=0.3*inch,
+                bottomMargin=0.7*inch
+            )
+            
+            styles = getSampleStyleSheet()
+            story = []
+            
+            title_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading1'],
+                fontSize=15,
+                spaceAfter=10,
+                alignment=1
+            )
+            
+            subtitle_style = ParagraphStyle(
+                'CustomSubtitle',
+                parent=styles['Heading2'],
+                fontSize=12,
+                spaceAfter=10,
+                alignment=1
+            )
+            
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=90, height=90)
+                logo.hAlign = 'LEFT'
+            else:
+                logo = Spacer(1, 90)
+            
+            title = Paragraph(f"{company.name.upper()}<br/>", title_style)
+            
+            filter_text = "Employee Loan Report"
+            if employee_id:
+                emp = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+                if emp:
+                    filter_text += f"<br/>Employee: {emp.employee_full_name()} ({employee_id})"
+            if status_filter:
+                filter_text += f"<br/>Status: {status_filter}"
+            if start_date or end_date:
+                date_range = f"<br/>Period: {start_date or 'Start'} to {end_date or 'Present'}"
+                filter_text += date_range
+            
+            sub_heading = Paragraph(filter_text, subtitle_style)
+            
+            nexora_logo = NumberedCanvas.get_nexora_logo()
+            
+            header_table = Table(
+                [[logo, title, nexora_logo]],
+                colWidths=[90, doc.width - 180, 90],
+                rowHeights=90
+            )
+            
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+            
+            story.append(header_table)
+            story.append(Spacer(1, 5))
+            story.append(sub_heading)
+            story.append(Spacer(1, 15))
+            
+            total_loans = queryset.count()
+            total_amount = queryset.aggregate(Sum('loan_amount'))['loan_amount__sum'] or 0
+            total_paid = queryset.aggregate(Sum('total_paid'))['total_paid__sum'] or 0
+            total_outstanding = queryset.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or 0
+            
+            summary_style = ParagraphStyle(
+                'Summary',
+                parent=styles['Normal'],
+                fontSize=10,
+                spaceAfter=5
+            )
+            
+            summary_text = f"""
+            <b>Summary:</b> Total Loans: {total_loans} | 
+            Total Amount: {total_amount:,.2f} | 
+            Total Paid: {total_paid:,.2f} | 
+            Outstanding: {total_outstanding:,.2f}
+            """
+            story.append(Paragraph(summary_text, summary_style))
+            story.append(Spacer(1, 10))
+
+            cell_style = ParagraphStyle(
+                'CellStyle',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=9,
+                alignment=0
+            )
+
+            cell_style_center = ParagraphStyle(
+                'CellStyleCenter',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=9,
+                alignment=1
+            )
+
+            header_style_center = ParagraphStyle(
+                'CellStyleCenter',
+                parent=styles['Normal'],
+                fontSize=8,
+                leading=9,
+                alignment=1,
+                textColor=colors.white
+            )
+
+            cell_style_right = ParagraphStyle(
+                'CellStyleRight',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=9,
+                alignment=2
+            )
+            
+            table_data = [[
+                Paragraph('<b>S/N</b>', header_style_center),
+                Paragraph('<b>Employee ID</b>', header_style_center),
+                Paragraph('<b>Employee Name</b>', header_style_center),
+                Paragraph('<b>Department</b>', header_style_center),
+                Paragraph('<b>Designation</b>', header_style_center),
+                Paragraph('<b>Loan Type</b>', header_style_center),
+                Paragraph('<b>Loan Date</b>', header_style_center),
+                Paragraph('<b>Amount</b>', header_style_center),
+                Paragraph('<b>Interest Rate</b>', header_style_center),
+                Paragraph('<b>Paid</b>', header_style_center),
+                Paragraph('<b>Balance</b>', header_style_center),
+                Paragraph('<b>Installments</b>', header_style_center),
+                Paragraph('<b>Status</b>', header_style_center),
+                Paragraph('<b>Approved By</b>', header_style_center)
+            ]]
+            
+            for idx, loan in enumerate(queryset, start=1):
+                table_data.append([
+                    Paragraph(str(idx), cell_style_center),
+                    Paragraph(loan.employee.employee_id, cell_style),
+                    Paragraph(loan.employee.employee_full_name(), cell_style),
+                    Paragraph(loan.employee.employee_department.name if loan.employee.employee_department else 'N/A', cell_style),
+                    Paragraph(loan.employee.employee_designation.title if loan.employee.employee_designation else 'N/A', cell_style),
+                    Paragraph(loan.loan_type.loan_name, cell_style),
+                    Paragraph(loan.loan_date.strftime('%Y-%m-%d'), cell_style_center),
+                    Paragraph(f"{loan.loan_amount:,.2f}", cell_style_right),
+                    Paragraph(f"{loan.interest_rate}%", cell_style_center),
+                    Paragraph(f"{loan.total_paid:,.2f}", cell_style_right),
+                    Paragraph(f"{loan.remaining_balance:,.2f}", cell_style_right),
+                    Paragraph(str(loan.total_installments), cell_style_center),
+                    Paragraph(loan.get_status_display(), cell_style_center),
+                    Paragraph(loan.approved_by.employee_full_name() if loan.approved_by else 'N/A', cell_style)
+                ])
+            
+            totals_row = [
+                Paragraph('<b>TOTAL</b>', header_style_center),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph(f"<b>{total_amount:,.2f}</b>", cell_style_right),
+                Paragraph('', cell_style),
+                Paragraph(f"<b>{total_paid:,.2f}</b>", cell_style_right),
+                Paragraph(f"<b>{total_outstanding:,.2f}</b>", cell_style_right),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style)
+            ]
+            table_data.append(totals_row)
+            
+            col_widths = [0.4*inch, 0.8*inch, 1.2*inch, 0.9*inch, 0.9*inch, 0.9*inch,
+                        0.8*inch, 0.8*inch, 0.7*inch, 0.8*inch, 0.8*inch, 0.7*inch, 0.8*inch, 1*inch]
+            
+            data_table = Table(table_data, colWidths=col_widths, repeatRows=1)
+            data_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+                ('ALIGN', (0, 1), (0, -1), 'CENTER'),
+                ('ALIGN', (1, 1), (5, -1), 'LEFT'),
+                ('ALIGN', (6, 1), (6, -1), 'CENTER'),
+                ('ALIGN', (7, 1), (7, -1), 'RIGHT'),
+                ('ALIGN', (8, 1), (8, -1), 'CENTER'),
+                ('ALIGN', (9, 1), (10, -1), 'RIGHT'),
+                ('ALIGN', (11, 1), (-1, -1), 'CENTER'),
+                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -1), 7),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white]),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ]))
+            
+            story.append(data_table)
+            
+            doc.build(story, canvasmaker=NumberedCanvas)
+            
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='EmployeeLoan',
+                record_id=f'pdf_export_company_{company_id}',
+                changes={'filters': request.query_params.dict()}
+            )
+            
+            buffer.seek(0)
+            response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+            filename = f'{company.name}_Employee_Loans_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            return response
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @require_permission(['employee-loans'],['excel_export'])
+    @action(detail=False, methods=['get'], url_path='export-excel')
+    def export_loans_excel(self, request):
+        """Export employee loans as Excel spreadsheet"""
+        try:
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            status_filter = request.query_params.get('status')
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            location_id = request.query_params.get('location_id')
+            loan_type_id = request.query_params.get('loan_type_id')
+            
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": f"Company with ID {company_id} not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            queryset = EmployeeLoan.objects.filter(
+                employee__employee_company_id=company_id
+            ).select_related(
+                'employee__employee_department',
+                'employee__employee_designation',
+                'employee__employee_working_location',
+                'loan_type',
+                'approved_by'
+            )
+            
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            if start_date:
+                queryset = queryset.filter(loan_date__gte=start_date)
+            if end_date:
+                queryset = queryset.filter(loan_date__lte=end_date)
+            if location_id:
+                queryset = queryset.filter(employee__employee_working_location__id=location_id)
+            if loan_type_id:
+                queryset = queryset.filter(loan_type__id=loan_type_id)
+            
+            queryset = queryset.order_by('-loan_date')
+            
+            if not queryset.exists():
+                return Response(
+                    {"error": "No loan data found for the specified criteria"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Employee Loans"
+            
+            header_font = Font(bold=True, color="FFFFFF", size=11)
+            header_fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
+            header_alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            
+            title_font = Font(bold=True, size=14)
+            title_alignment = Alignment(horizontal="center", vertical="center")
+            
+            border = Border(
+                left=Side(style='thin'),
+                right=Side(style='thin'),
+                top=Side(style='thin'),
+                bottom=Side(style='thin')
+            )
+            
+            ws.merge_cells('A1:Q1')
+            ws['A1'] = f"{company.name.upper()} - Employee Loan Report"
+            ws['A1'].font = title_font
+            ws['A1'].alignment = title_alignment
+            
+            filter_info = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            if employee_id:
+                emp = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+                if emp:
+                    filter_info += f" | Employee: {emp.employee_full_name()} ({employee_id})"
+            if status_filter:
+                filter_info += f" | Status: {status_filter}"
+            if start_date or end_date:
+                filter_info += f" | Period: {start_date or 'Start'} to {end_date or 'Present'}"
+            
+            ws.merge_cells('A2:Q2')
+            ws['A2'] = filter_info
+            ws['A2'].alignment = Alignment(horizontal="center")
+            
+            total_loans = queryset.count()
+            total_amount = queryset.aggregate(Sum('loan_amount'))['loan_amount__sum'] or 0
+            total_paid = queryset.aggregate(Sum('total_paid'))['total_paid__sum'] or 0
+            total_outstanding = queryset.aggregate(Sum('remaining_balance'))['remaining_balance__sum'] or 0
+            
+            ws.merge_cells('A4:Q4')
+            summary_text = (f"Summary: Total Loans: {total_loans} | "
+                        f"Total Amount: {total_amount:,.2f} | "
+                        f"Total Paid: {total_paid:,.2f} | "
+                        f"Outstanding: {total_outstanding:,.2f}")
+            ws['A4'] = summary_text
+            ws['A4'].font = Font(bold=True)
+            ws['A4'].alignment = Alignment(horizontal="center")
+            
+            headers = [
+                'S/N',
+                'Employee ID',
+                'Employee Name',
+                'Department',
+                'Designation',
+                'Location',
+                'Loan Type',
+                'Loan Date',
+                'Repayment Start',
+                'Amount',
+                'Interest Rate',
+                'Installments',
+                'Installment Amount',
+                'Total Paid',
+                'Balance',
+                'Status',
+                'Approved By',
+                'Approved Date',
+                'Remarks'
+            ]
+            
+            row = 6
+            for col, header in enumerate(headers, start=1):
+                cell = ws.cell(row=row, column=col, value=header)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = header_alignment
+                cell.border = border
+            
+            row = 7
+            for idx, loan in enumerate(queryset, start=1):
+                ws.cell(row=row, column=1, value=idx)
+                ws.cell(row=row, column=2, value=loan.employee.employee_id)
+                ws.cell(row=row, column=3, value=loan.employee.employee_full_name())
+                ws.cell(row=row, column=4, value=loan.employee.employee_department.name if loan.employee.employee_department else 'N/A')
+                ws.cell(row=row, column=5, value=loan.employee.employee_designation.title if loan.employee.employee_designation else 'N/A')
+                ws.cell(row=row, column=6, value=loan.employee.employee_working_location.name if loan.employee.employee_working_location else 'N/A')
+                ws.cell(row=row, column=7, value=loan.loan_type.loan_name)
+                ws.cell(row=row, column=8, value=loan.loan_date.strftime('%Y-%m-%d'))
+                ws.cell(row=row, column=9, value=loan.repayment_start_date.strftime('%Y-%m-%d') if loan.repayment_start_date else 'N/A')
+                ws.cell(row=row, column=10, value=float(loan.loan_amount))
+                ws.cell(row=row, column=11, value=float(loan.interest_rate))
+                ws.cell(row=row, column=12, value=loan.total_installments)
+                ws.cell(row=row, column=13, value=float(loan.installment_amount))
+                ws.cell(row=row, column=14, value=float(loan.total_paid))
+                ws.cell(row=row, column=15, value=float(loan.remaining_balance))
+                ws.cell(row=row, column=16, value=loan.get_status_display())
+                ws.cell(row=row, column=17, value=loan.approved_by.employee_full_name() if loan.approved_by else 'N/A')
+                ws.cell(row=row, column=18, value=loan.approved_at.strftime('%Y-%m-%d %H:%M') if loan.approved_at else 'N/A')
+                ws.cell(row=row, column=19, value=loan.remarks or '')
+                
+                for col in range(1, 20):
+                    cell = ws.cell(row=row, column=col)
+                    cell.border = border
+                    if col == 1:
+                        cell.alignment = Alignment(horizontal="center")
+                    elif col in [10, 13, 14, 15]:
+                        cell.alignment = Alignment(horizontal="right")
+                        cell.number_format = '#,##0.00'
+                    elif col == 11:
+                        cell.alignment = Alignment(horizontal="center")
+                        cell.number_format = '0.00"%"'
+                    elif col == 12:
+                        cell.alignment = Alignment(horizontal="center")
+                
+                row += 1
+
+            totals_row = row
+            ws.cell(row=totals_row, column=1, value='TOTAL').font = Font(bold=True)
+            ws.cell(row=totals_row, column=10, value=float(total_amount)).font = Font(bold=True)
+            ws.cell(row=totals_row, column=10).number_format = '#,##0.00'
+            ws.cell(row=totals_row, column=14, value=float(total_paid)).font = Font(bold=True)
+            ws.cell(row=totals_row, column=14).number_format = '#,##0.00'
+            ws.cell(row=totals_row, column=15, value=float(total_outstanding)).font = Font(bold=True)
+            ws.cell(row=totals_row, column=15).number_format = '#,##0.00'
+            
+            totals_fill = PatternFill(start_color="ADD8E6", end_color="ADD8E6", fill_type="solid")
+            for col in range(1, 20):
+                cell = ws.cell(row=totals_row, column=col)
+                cell.fill = totals_fill
+                cell.border = border
+                if col in [10, 14, 15]:
+                    cell.alignment = Alignment(horizontal="right")
+                elif col == 1:
+                    cell.alignment = Alignment(horizontal="center")
+            
+            column_widths = {
+                'A': 6,   # S/N
+                'B': 12,  # Employee ID
+                'C': 20,  # Employee Name
+                'D': 15,  # Department
+                'E': 15,  # Designation
+                'F': 15,  # Location
+                'G': 15,  # Loan Type
+                'H': 12,  # Loan Date
+                'I': 15,  # Repayment Start
+                'J': 12,  # Amount
+                'K': 12,  # Interest Rate
+                'L': 12,  # Installments
+                'M': 15,  # Installment Amount
+                'N': 12,  # Total Paid
+                'O': 12,  # Balance
+                'P': 15,  # Status
+                'Q': 20,  # Approved By
+                'R': 18,  # Approved Date
+                'S': 30   # Remarks
+            }
+            
+            for col_letter, width in column_widths.items():
+                ws.column_dimensions[col_letter].width = width
+            
+            ws.freeze_panes = 'B7'
+            
+            buffer = io.BytesIO()
+            wb.save(buffer)
+            
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='EmployeeLoan',
+                record_id=f'excel_export_company_{company_id}',
+                changes={'filters': request.query_params.dict()}
+            )
+            
+            buffer.seek(0)
+            response = HttpResponse(
+                buffer.getvalue(),
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            filename = f'{company.name}_Employee_Loans_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            return response
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
