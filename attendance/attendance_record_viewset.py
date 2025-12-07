@@ -5724,7 +5724,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Helper function to get status display and color
             def get_status_info(attendance_record, is_employee_holiday, is_weekend):
-                if attendance_record:
+                if is_employee_holiday:
+                    return ('HOLIDAY', 'FFE4E1')
+                elif is_weekend:
+                    return ('WEEKEND', 'E6E6FA')
+                elif attendance_record:
                     status_map = {
                         'present': ('PRESENT', '90EE90'),
                         'absent': ('ABSENT', 'FFB6C1'),
@@ -5734,10 +5738,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'exchanged leave': ('EXCHANGED LEAVE', '90EE90')
                     }
                     return status_map.get(attendance_record.status, (attendance_record.status.upper(), 'FFFFFF'))
-                elif is_employee_holiday:
-                    return ('HOLIDAY', 'FFE4E1')
-                elif is_weekend:
-                    return ('WEEKEND', 'E6E6FA')
                 else:
                     return ('NO RECORD', 'F0F0F0')
             
@@ -6231,15 +6231,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             table_data = []
             
             def get_status_display(attendance_record, is_employee_holiday, is_weekend):
-                if attendance_record:
+                if is_employee_holiday:
+                    return 'HOLIDAY'
+                elif is_weekend:
+                    return 'WEEKEND'
+                elif attendance_record:
                     # Check if present but no times - flag as inconsistent
                     if not attendance_record.check_in_time:
                         return 'ABSENT'
                     return attendance_record.status.upper()
-                elif is_employee_holiday:
-                    return 'HOLIDAY'
-                elif is_weekend:
-                    return 'WEEKEND'
                 else:
                     return 'NO RECORD'
                 
