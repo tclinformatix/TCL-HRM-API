@@ -672,7 +672,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             if start_date:
                 queryset = queryset.filter(advance_date__gte=start_date)
             if end_date:
-                queryset = queryset.filter(advance_date__lte=end_date)
+                queryset = queryset.filter(advance_date__lte=start_date)
             if location_id:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             
@@ -973,7 +973,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             if start_date:
                 queryset = queryset.filter(advance_date__gte=start_date)
             if end_date:
-                queryset = queryset.filter(advance_date__lte=end_date)
+                queryset = queryset.filter(advance_date__lte=start_date)
             if location_id:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             
