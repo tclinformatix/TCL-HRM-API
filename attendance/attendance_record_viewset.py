@@ -7760,7 +7760,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Create table
             data_table = Table(employee_data, colWidths=col_widths, repeatRows=1)
             
-            # Table styling - FIXED: updated column alignment indices
             table_style = [
                 # Header row styling
                 ('BACKGROUND', (0, 0), (-1, 0), colors.green),
@@ -9401,7 +9400,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if department:
                 employee_queryset = employee_queryset.filter(employee_department=department)
 
-            companies, locations = PrivateUserData._get_user_company_and_location(request)
+            locations = PrivateUserData._get_user_company_and_location(request)[1]
             if not location:
                 employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
             
