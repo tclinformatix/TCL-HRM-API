@@ -321,9 +321,8 @@ class BiotimeService:
         
         processed_employee_ids = set()
         # Process each employee's punches
-        with transaction.atomic():
-            #this loop checks for employee who punched in biotime
-            for emp_code, punches in employee_punches.items():
+        for emp_code, punches in employee_punches.items():
+            with transaction.atomic():
                 employee = None
                 lock_acquired = False
                 try:
@@ -765,11 +764,11 @@ class BiotimeService:
                     if lock_acquired:
                         cache.delete(lock_key)
 
-            #marking others as absent for the company employees if not holiday
-            if not is_holiday:
-                remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
-                for employee in remaining_employees:
-                    
+        #marking others as absent for the company employees if not holiday
+        if not is_holiday:
+            remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
+            for employee in remaining_employees:
+                with transaction.atomic():
                     attendance_exists = AttendanceRecord.objects.filter(
                         employee=employee,
                         date=attendance_date
@@ -848,7 +847,8 @@ class BiotimeService:
                             'error': f'Cannot mark absent/on leave as Attendance Date: {attendance_date} is locked/regularized. Cannot change now'
                         })
                         error_count += 1
-            else:
+        else:
+            with transaction.atomic():
                 attendance_record,created = AttendanceRecord.objects.get_or_create(
                     employee=employee,
                     date=attendance_date
