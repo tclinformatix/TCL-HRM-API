@@ -327,6 +327,8 @@ employee_loan_routes = [
     path('summary/', EmployeeLoanViewSet.as_view({'get': 'loan_summary'}), name='employee-loan-summary'),
     path('download-template/', EmployeeLoanViewSet.as_view({'get': 'download_loan_template'}), name='download-loan-template'),
     path('upload-bulk-loans/', EmployeeLoanViewSet.as_view({'post': 'upload_bulk_loans'}), name='upload-bulk-loans'),
+    path('export-pdf/', EmployeeLoanViewSet.as_view({'post': 'export_loans_pdf'}),name='export-loans-pdf'),
+    path('export-excel/', EmployeeLoanViewSet.as_view({'post': 'export_loans_excel'}),name='export-loans-excel'),
 
     # Employee loan requests (My Loans)
     path('my-loans/', MyLoanViewSet.as_view({'get': 'my_loans'}), name='my-loans'),
