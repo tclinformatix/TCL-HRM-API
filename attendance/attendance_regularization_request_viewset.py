@@ -317,7 +317,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 )
                 users = ManagePermission.get_users_with_permission(permissions)
 
-                link = notification_service.generate_link('attendance/attendance-regularization-request')
+                link = notification_service.generate_link(f'attendance/attendance-regularization-request?id={regularization_request.pk}')
                 notification_description = f"A New Attendance Regularization Request Has Been Made by {employee}"
                 if requested_status == 'on leave' and leave_policy:
                     notification_description += f" for {leave_policy.leave_type} leave"
