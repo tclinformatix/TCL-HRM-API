@@ -1264,6 +1264,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 Paragraph('<b>Paid</b>', header_style_center),
                 Paragraph('<b>Balance</b>', header_style_center),
                 Paragraph('<b>Installments</b>', header_style_center),
+                Paragraph('<b>Installment Amount</b>', header_style_center),
                 Paragraph('<b>Status</b>', header_style_center),
                 Paragraph('<b>Approved By</b>', header_style_center)
             ]]
@@ -1282,6 +1283,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     Paragraph(f"{loan.total_paid:,.2f}", cell_style_right),
                     Paragraph(f"{loan.remaining_balance:,.2f}", cell_style_right),
                     Paragraph(str(loan.total_installments), cell_style_center),
+                    Paragraph(str(loan.installment_amount), cell_style_center),
                     Paragraph(loan.get_status_display(), cell_style_center),
                     Paragraph(loan.approved_by.employee_full_name() if loan.approved_by else 'N/A', cell_style)
                 ])
@@ -1298,6 +1300,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 Paragraph('', cell_style),
                 Paragraph(f"<b>{total_paid:,.2f}</b>", cell_style_right),
                 Paragraph(f"<b>{total_outstanding:,.2f}</b>", cell_style_right),
+                Paragraph('', cell_style),
                 Paragraph('', cell_style),
                 Paragraph('', cell_style),
                 Paragraph('', cell_style)
@@ -1402,7 +1405,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             if start_date:
                 queryset = queryset.filter(loan_date__gte=start_date)
             if end_date:
-                queryset = queryset.filter(loan_date__lte=end_date)
+                queryset = queryset.filter(loan_date__lte=start_date)
             if location_id:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if loan_type_id:
