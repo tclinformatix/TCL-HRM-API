@@ -1109,7 +1109,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             if start_date:
                 queryset = queryset.filter(loan_date__gte=start_date)
             if end_date:
-                queryset = queryset.filter(loan_date__lte=start_date)
+                queryset = queryset.filter(loan_date__lte=end_date)
             if location_id:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if loan_type_id:
@@ -1405,7 +1405,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             if start_date:
                 queryset = queryset.filter(loan_date__gte=start_date)
             if end_date:
-                queryset = queryset.filter(loan_date__lte=start_date)
+                queryset = queryset.filter(loan_date__lte=end_date)
             if location_id:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if loan_type_id:
