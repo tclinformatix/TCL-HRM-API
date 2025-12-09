@@ -1307,8 +1307,23 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             ]
             table_data.append(totals_row)
             
-            col_widths = [0.4*inch, 0.8*inch, 1.2*inch, 0.9*inch, 0.9*inch, 0.9*inch,
-                        0.8*inch, 0.8*inch, 0.7*inch, 0.8*inch, 0.8*inch, 0.7*inch, 0.8*inch, 0.8*inch, 1*inch]
+            col_widths = [
+                0.35*inch,   # S/N
+                0.7*inch,    # Employee ID
+                1.0*inch,    # Employee Name
+                0.75*inch,   # Department
+                0.75*inch,   # Designation
+                0.75*inch,   # Loan Type
+                0.7*inch,    # Loan Date
+                0.7*inch,    # Amount
+                0.55*inch,   # Interest Rate
+                0.7*inch,    # Paid
+                0.7*inch,    # Balance
+                0.55*inch,   # Installments
+                0.7*inch,    # Installment Amount
+                0.75*inch,   # Status
+                1.0*inch     # Approved By
+            ]
             
             data_table = Table(table_data, colWidths=col_widths, repeatRows=1)
             data_table.setStyle(TableStyle([
