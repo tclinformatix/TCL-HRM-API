@@ -1885,7 +1885,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['role-permissions'],['create'])
+    @require_permission(['role-permissions'],['location-permission'])
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_companies_locations_to_role(self, request):
         """Assigns companies and locations to a role with optimized handling."""
@@ -2301,7 +2301,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
-    @require_permission(['restricted'],['view'])
+    @require_permission(['employee-permissions'],['location-permission'])
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_companies_locations_to_user(self, request):
         """Assigns companies and locations to a user with optimized handling."""
