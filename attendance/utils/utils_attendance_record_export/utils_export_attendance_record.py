@@ -2834,10 +2834,28 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     emp.employee_resigned_date
                 ] if d
             ]
-            if leave_dates and ((min(leave_dates) < start_date) or min(leave_dates) > end_date):
+            if leave_dates and not (start_date <= min(leave_dates) <= end_date):
                 continue
             
             result.append(emp)
+        return result
+    
+    def filter_employee_for_daily(self, target_date, employee_queryset):
+        result = []
+        for emp in employee_queryset:
+            
+            leave_dates = [
+                d for d in [
+                    emp.employee_termination_date,
+                    emp.employee_retired_date,
+                    emp.employee_resigned_date
+                ] if d
+            ]
+            if leave_dates and target_date > min(leave_dates):
+                continue
+            
+            result.append(emp)
+
         return result
     
     def format_hours_minutes(self, decimal_hours):
