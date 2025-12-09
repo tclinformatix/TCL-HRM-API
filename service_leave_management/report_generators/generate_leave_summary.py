@@ -515,9 +515,8 @@ class LeaveSummaryPDFGenerator:
                 filename_date = selected_date.strftime('%Y-%m-%d')
             else:
                 leave_requests = LeaveRequest.objects.filter(
-                    leave_start_date__gte=start_date,
-                    leave_end_date__lte=end_date
-                )
+                    leave_start_date__gte=start_date
+                ).filter(leave_start_date__lte=end_date)
                 date_subtitle = f"Requests Submitted: {start_date.strftime('%d %B, %Y')} to {end_date.strftime('%d %B, %Y')}"
                 filename_date = f"{start_date.strftime('%Y-%m-%d')}_to_{end_date.strftime('%Y-%m-%d')}"
 
