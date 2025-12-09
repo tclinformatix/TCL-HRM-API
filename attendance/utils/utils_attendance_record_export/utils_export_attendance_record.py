@@ -3006,6 +3006,611 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
         except Exception as e:
             return {'error': f'Error exporting company monthly attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
 
+    def export_employee_custom_range_attendance(self):
+        try:
+
+            # Get parameters
+            employee_id = self.request.query_params.get('employee_id')
+            start_date_str = self.request.query_params.get('start_date')
+            end_date_str = self.request.query_params.get('end_date')
+            company_id = self.request.query_params.get('company_id')
+            
+            # Validate required parameters
+            if not all([employee_id, start_date_str, end_date_str, company_id]):
+                raise Exception("employee_id, start_date, end_date, and company_id are required.")
+            
+            # Parse dates
+            try:
+                start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
+                end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
+            except ValueError:
+                raise Exception("Invalid date format. Use YYYY-MM-DD.")
+            
+            # Validate date range
+            if start_date > end_date:
+                raise Exception("start_date must be before or equal to end_date.")
+            
+            # Limit date range
+            if (end_date - start_date).days > 365:
+                raise Exception("Date range cannot exceed 365 days.")
+            
+            # Verify company exists
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                raise Exception("Company does not exist.")
+            
+            # Get employee with related data
+            try:
+                employee = EmployeeBasicInformation.objects.select_related(
+                    'employee_department',
+                    'employee_company',
+                    'employee_working_location'
+                ).get(employee_id=employee_id)
+            except EmployeeBasicInformation.DoesNotExist:
+                raise Exception("Employee does not exist.")
+            
+            # Get location from employee's working location
+            location = employee.employee_working_location
+            if not location:
+                raise Exception("Employee does not have a working location assigned.")
+            
+            # Get attendance settings
+            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            if not attendance_settings:
+                raise Exception("Attendance settings not found for this company.")
+            
+             # Get attendance records for the date range
+            attendance_records = AttendanceRecord.objects.filter(
+                employee=employee,
+                date__range=[start_date, end_date]
+            ).order_by('date')
+
+
+            # Process each day in the date range
+            detailed_records = []
+            total_worked_hours = 0
+            total_regular_hours = 0
+            total_overtime_hours = 0
+            total_late_hours = 0
+            
+            # Track different types of days
+            working_days_count = 0
+            holiday_days = []
+
+            current_date = start_date
+            while current_date <= end_date:
+                # Find attendance record for this date
+                attendance_record = attendance_records.filter(date=current_date).first()
+                
+                # Check if it's a company holiday
+                is_holiday = True if attendance_record.status == 'holiday' else False
+            
+                if not is_holiday:
+                    working_days_count += 1
+                
+                # Track holiday and weekend days
+                if is_holiday:
+                    holiday_days.append({
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'name': 'Holiday'
+                    })
+                
+                if attendance_record:
+                    # Calculate worked hours
+                    worked_hours = attendance_record.workhours or 0
+                    overtime_hours = attendance_record.overtime_hours or 0
+                    regular_hours = max(0, worked_hours - overtime_hours)
+                    late_minutes = attendance_record.late_minutes or 0
+                    late_hours = late_minutes / 60
+                    
+                    # Add to totals
+                    total_worked_hours += worked_hours
+                    total_regular_hours += regular_hours
+                    total_overtime_hours += overtime_hours
+                    total_late_hours += late_hours
+                    
+                    # Fetch punch data if strict_attendance is enabled
+                    all_punches = []    
+                    record_data = {
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'weekday':current_date.strftime('%a'),
+                        'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                        'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                        'worked_hours': worked_hours,
+                        'regular_hours': regular_hours,
+                        'overtime_hours': overtime_hours,
+                        'late_minutes': late_minutes,
+                        'late_hours': late_hours,
+                        'status': attendance_record.status,
+                        'is_holiday': is_holiday,
+                        'notes': attendance_record.notes or '',
+                        'check_in_location': attendance_record.check_in_location or '-',
+                        'check_out_location': attendance_record.check_out_location or '-',
+                        'punch_data': ' | '.join(all_punches) if all_punches else 'No punch data',
+                        'total_punches': len(all_punches)
+                    }
+                else:
+                    record_data = {
+                        'date': current_date.strftime('%Y-%m-%d'),
+                        'weekday':current_date.strftime('%a'),
+                        'clock_in': '--:--:--',
+                        'clock_out': '--:--:--',
+                        'worked_hours': 0,
+                        'regular_hours': 0,
+                        'overtime_hours': 0,
+                        'late_minutes': 0,
+                        'late_hours': 0,
+                        'status': 'no record',
+                        'is_holiday': is_holiday,
+                        'notes':'no record',
+                        'check_in_location': '-',
+                        'check_out_location': '-',
+                        'punch_data': '-',
+                        'total_punches': 0
+                    }
+
+                detailed_records.append(record_data)
+                current_date += timedelta(days=1)
+
+            total_days = (end_date - start_date).days + 1
+            present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
+            absent_days = attendance_records.filter(status='absent').count()
+            late_days = attendance_records.filter(status='late').count()
+            half_days = attendance_records.filter(status='half day').count()
+            on_leave_days = attendance_records.filter(status='on leave').count()
+            holiday_days_count = attendance_records.filter(status='holiday').count()
+            total_present_days = present_days + late_days + half_days
+            attendance_percentage = (total_present_days/ working_days_count * 100) if working_days_count > 0 else 0
+
+            return {
+                'company': company,
+                'employee': employee,
+                'total_days': total_days,
+                'start_date': start_date,
+                'end_date': end_date,
+                'location': location,
+                'working_days_count': working_days_count,
+                'holiday_days': holiday_days_count,
+                'present_days': present_days,
+                'absent_days': absent_days,
+                'late_days': late_days,
+                'half_days': half_days,
+                'on_leave_days': on_leave_days,
+                'attendance_percentage': attendance_percentage,
+                'detailed_records': detailed_records,
+                'total_worked_hours': total_worked_hours,
+                'total_regular_hours': total_regular_hours,
+                'total_overtime_hours': total_overtime_hours,
+                'total_late_hours': total_late_hours
+
+            }
+    
+        except Exception as e:
+            return {'error':f'Error exporting employee custom range attendance: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
+        
+    def export_employee_custom_range_attendance_excel(self):
+        try:
+            result = self.export_employee_custom_range_attendance()
+            employee = result['employee']
+            company = result['company']
+            total_days = result['total_days']
+            start_date = result['start_date']
+            end_date = result['end_date']
+            location = result['location']
+            working_days_count = result['working_days_count']
+            present_days = result['present_days']
+            absent_days = result['absent_days']
+            late_days = result['late_days']
+            half_days = result['half_days']
+            on_leave_days = result['on_leave_days']
+            holiday_days = result['holiday_days']
+            attendance_percentage = result['attendance_percentage']
+            detailed_records = result['detailed_records']
+            total_worked_hours = result['total_worked_hours']
+            total_regular_hours = result['total_regular_hours']
+            total_overtime_hours = result['total_overtime_hours']
+            total_late_hours = result['total_late_hours']
+            # Create Excel workbook
+            wb = Workbook()
+            ws = wb.active
+            ws.title = f"Custom Range Report - {employee.employee_first_name}"
+            
+            # Define styles
+            header_font = Font(bold=True, color="FFFFFF")
+            header_fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
+            info_font = Font(bold=True)
+            center_alignment = Alignment(horizontal="center", vertical="center")
+            border = Border(
+                left=Side(style='thin'),
+                right=Side(style='thin'),
+                top=Side(style='thin'),
+                bottom=Side(style='thin')
+            )
+            
+            # Employee Information Section
+            row = 1
+            columns_count = 14
+            ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
+            cell = ws[f'A{row}']
+            cell.value = f"CUSTOM RANGE ATTENDANCE REPORT - {company.name.upper()}"
+            cell.font = Font(bold=True, size=16)
+            cell.alignment = center_alignment
+            
+            row += 2
+            # Employee details
+            employee_info = [
+                ['Employee ID:', employee.employee_id, 'Department:', employee.employee_department.name if employee.employee_department else '-'],
+                ['Employee Name:', employee.employee_full_name(), 'Location:', location.name],
+                ['Designation:', employee.employee_designation.title if employee.employee_designation else '-', 'Date Range:', f"{start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}"],
+                ['', '', 'Total Days:', total_days]
+            ]
+            
+            for info_row in employee_info:
+                for col, value in enumerate(info_row, 1):
+                    cell = ws.cell(row=row, column=col, value=value)
+                    if col % 2 == 1:
+                        cell.font = info_font
+                row += 1
+            
+            # Summary Section
+            row += 1
+            ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
+            cell = ws[f'A{row}']
+            cell.value = "ATTENDANCE SUMMARY"
+            cell.font = Font(bold=True, size=14)
+            cell.alignment = center_alignment
+            
+            row += 1
+            summary_data = [
+                ['Total Days:', total_days, 'Working Days:', working_days_count],
+                ['Present Days:', present_days, 'Absent Days:', absent_days],
+                ['Late Days:', late_days, 'Half Days:', half_days],
+                ['Leave Days:', on_leave_days, 'Attendance ((P + L + Half)/ Working Days) %:', f"{attendance_percentage:.1f}%"],
+                ['Holidays:', holiday_days],
+                ['Total Hours:', self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
+                ['Regular Hours:', self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hrs 0 mints", 'Total Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints"]
+            ]
+            
+            for summary_row in summary_data:
+                for col, value in enumerate(summary_row, 1):
+                    cell = ws.cell(row=row, column=col, value=value)
+                    if col % 2 == 1:
+                        cell.font = info_font
+                row += 1
+            
+            # Daily Attendance Table
+            row += 2
+            headers = ['SL no.','Date', 'Day', 'Check In', 'Check Out', 'Work Hours', 'Regular Hours', 'Overtime', 'Late Mins', 'Late Hours', 'Status', 'In Location', 'Out Location', 'Notes']
+            
+            for col, header in enumerate(headers, 1):
+                cell = ws.cell(row=row, column=col, value=header)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = center_alignment
+                cell.border = border
+            
+            row += 1
+            
+            # Add daily records
+            for index, record in enumerate(detailed_records, start=1):
+                data = [
+                    index,
+                    record['date'],
+                    record['weekday'],
+                    record['clock_in'],
+                    record['clock_out'],
+                    self.format_hours_minutes(record['worked_hours']) if record['worked_hours'] else "0 hrs 0 mints",
+                    self.format_hours_minutes(record['regular_hours']) if record['regular_hours'] else "0 hrs 0 mints",
+                    self.format_hours_minutes(record['overtime_hours']) if record['overtime_hours'] else "0 hrs 0 mints",
+                    record['late_minutes'],
+                    self.format_hours_minutes(record['late_hours']) if record['late_hours'] else "0 hrs 0 mints",
+                    record['status'].upper(),
+                    record['check_in_location'],
+                    record['check_out_location'],
+                    record['notes']
+                ]
+                
+                for col, value in enumerate(data, 1):
+                    cell = ws.cell(row=row, column=col, value=value)
+                    cell.border = border
+                    
+                    notes_col = 14
+                    punch_data_col = None
+                    
+                    if col == notes_col:
+                        cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+                    elif col == punch_data_col:
+                        cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+                    else:
+                        cell.alignment = center_alignment
+                
+                # Color coding
+                status_ = record['status']
+                for c in range(1, len(headers) + 1):
+                    if c == 11 or c == 4 or c ==5:  # Status, Check In, Check Out columns
+                        ws.cell(row=row, column=c).fill = PatternFill(start_color=STATUS_COLORS_EXCEL[status_], end_color=STATUS_COLORS_EXCEL[status_], fill_type="solid")            
+                ws.row_dimensions[row].height = 30
+                row += 1
+            
+            # Create HTTP response
+            response = HttpResponse(
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            response['Content-Disposition'] = f'attachment; filename="{employee.employee_id}_{location.name}_{start_date.strftime("%Y_%m_%d")}_to_{end_date.strftime("%Y_%m_%d")}_Attendance_Report.xlsx"'
+            wb.save(response)
+            
+            # Log the report generation
+            self.log_action(
+                record_id=str(employee.employee_id),
+                request=self.request,
+                action='EXCEL_REPORT',
+                model_name='AttendanceRecord',
+                changes={
+                    'report_type': 'employee_custom_range_excel',
+                    'employee_id': str(employee.employee_id),
+                    'company_id': str(company.id),
+                    'location_id': str(location.id) if location else '',
+                    'total_days': total_days,
+                    'working_days': working_days_count,
+                    'file_name': f"{employee.employee_id}_{location.name}_{start_date.strftime('%Y_%m_%d')}_to_{end_date.strftime('%Y_%m_%d')}_Attendance_Report.xlsx"
+                }
+            )
+            return response, status.HTTP_200_OK
+        
+        except Exception as e:
+            return {'error':f'Error exporting employee custom range attendance excel: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
+    
+    def export_employee_custom_range_attendance_pdf(self):
+        try:
+            result = self.export_employee_custom_range_attendance()
+            employee = result['employee']
+            company = result['company']
+            total_days = result['total_days']
+            start_date = result['start_date']
+            end_date = result['end_date']
+            location = result['location']
+            working_days_count = result['working_days_count']
+            present_days = result['present_days']
+            absent_days = result['absent_days']
+            late_days = result['late_days']
+            half_days = result['half_days']
+            on_leave_days = result['on_leave_days']
+            holiday_days = result['holiday_days']
+            attendance_percentage = result['attendance_percentage']
+            detailed_records = result['detailed_records']
+            total_worked_hours = result['total_worked_hours']
+            total_regular_hours = result['total_regular_hours']
+            total_overtime_hours = result['total_overtime_hours']
+            total_late_hours = result['total_late_hours']
+
+
+            # Generate PDF
+            buffer = BytesIO()
+            doc = SimpleDocTemplate(
+                buffer,
+                pagesize=A4,
+                rightMargin=0.5*inch,
+                leftMargin=0.5*inch,
+                topMargin=0.1*inch,
+                bottomMargin=0.7*inch
+            )
+            
+            elements = []
+            styles = getSampleStyleSheet()
+
+            title_style = ParagraphStyle(
+                'CustomTitle',
+                parent=styles['Heading1'],
+                fontSize=16,
+                spaceAfter=10,
+                alignment=1
+            )
+
+            subtitle_style = ParagraphStyle(
+                'Subtitle',
+                parent=styles['Heading2'],
+                fontSize=12,
+                spaceAfter=10,
+                alignment=1
+            )
+            
+            text_style = ParagraphStyle(
+                'TextStyle',
+                parent=styles['Normal'],
+                fontSize=6,
+                alignment=1,
+                wordWrap='CJK'
+            )
+
+            # Remarks style for text wrapping
+            remarks_style = ParagraphStyle(
+                'RemarksStyle',
+                parent=styles['Normal'],
+                fontSize=6,
+                alignment=0,
+                wordWrap='CJK'
+            )
+
+            # Prepare logo
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=100, height=100)
+                logo.hAlign = 'LEFT'
+            else:
+                logo = Spacer(1, 80)
+
+            # Title text
+            title = Paragraph(f"{company.name.upper()}<br/>", title_style)
+            sub_heading = Paragraph(f"Employee Attendance Report<br/>{start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}", subtitle_style)
+            nexora_logo = NumberedCanvas.get_nexora_logo()
+
+            header_table = Table(
+                [[logo, title, nexora_logo]],
+                colWidths=[90, doc.width - 180, 90],
+                rowHeights=90
+            )
+
+            header_table.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+
+            elements.append(header_table)
+            elements.append(Spacer(1, 5))
+            elements.append(sub_heading)
+            elements.append(Spacer(1, 5))
+            
+            # Employee Information
+            emp_info_data = [
+                ['Employee ID:', employee.employee_id],
+                ['Name:', employee.employee_full_name()],
+                ['Department:', employee.employee_department.name if employee.employee_department else 'N/A'],
+                ['Designation:', employee.employee_designation.title if employee.employee_designation else 'N/A'],
+                ['Location:', location.name],
+                ['Company:', company.name]
+            ]
+            
+            emp_table = Table(emp_info_data, colWidths=[2*inch, 3*inch])
+            emp_table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ]))
+            
+            elements.append(emp_table)
+            elements.append(Spacer(1, 10))
+            
+            # Daily Attendance Table
+            attendance_data = [['Date', 'Day', 'Check In', 'Check Out', 'Worked Hours', 'Late Hrs', 'Status', 'Remarks']]
+            for record in detailed_records:
+                # Append data for ALL dates
+                attendance_data.append([
+                    Paragraph(record['date'], text_style),
+                    Paragraph(record['weekday'], text_style),
+                    Paragraph(record['clock_in'], text_style),
+                    Paragraph(record['clock_out'], text_style),
+                    Paragraph(str(record['worked_hours']), text_style),
+                    Paragraph(str(record['late_hours']), text_style),
+                    Paragraph(record['status'], text_style),
+                    Paragraph(record['notes'], remarks_style)
+                ])
+            # Summary Information with formatted hours
+            summary_data = [
+                ['Total Days:', str(total_days)],
+                ['Working Days:', str(working_days_count)],
+                ['Present Days:', str(present_days)],
+                ['Absent Days:', str(absent_days)],
+                ['Late Days:', str(late_days)],
+                ['Holidays:', holiday_days],
+                ['Leave Days:', on_leave_days],
+                ['Total Worked Hours:',total_worked_hours],
+                ['Total Late Hours:', total_late_hours]
+            ]
+            
+            summary_table = Table(summary_data, colWidths=[2*inch, 1.5*inch])
+            summary_table.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ]))
+            
+            elements.append(summary_table)
+            elements.append(Spacer(1, 10))
+            
+            # Create attendance table with adjusted column widths for wrapped text
+            attendance_table = Table(attendance_data, colWidths=[0.75*inch, 0.65*inch, 0.65*inch, 0.65*inch, 0.55*inch, 0.55*inch, 0.7*inch, 1.8*inch], repeatRows=1)
+            
+            # Base table style
+            table_style = [
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 6),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ('TOPPADDING', (0, 0), (-1, -1), 2),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (7, 1), (7, -1), 'LEFT'),
+            ]
+            
+            # Apply color coding based on status
+            for i in range(1, len(attendance_data)):  # Skip header
+                # Extract text from Paragraph object
+                status_para = attendance_data[i][6]
+                if hasattr(status_para, 'text'):
+                    status_text = status_para.text.lower()
+                else:
+                    status_text = str(status_para).lower()
+                
+                late_hrs_para = attendance_data[i][5]
+                if hasattr(late_hrs_para, 'text'):
+                    late_hrs_text = late_hrs_para.text
+                else:
+                    late_hrs_text = str(late_hrs_para)
+                
+                # Convert late hours text to float for comparison
+                try:
+                    late_hrs_value = 0
+                    if late_hrs_text and late_hrs_text != "0h 0m":
+                        import re
+                        hours_match = re.search(r'(\d+)h', late_hrs_text)
+                        mins_match = re.search(r'(\d+)m', late_hrs_text)
+                        if hours_match:
+                            late_hrs_value += int(hours_match.group(1))
+                        if mins_match:
+                            late_hrs_value += int(mins_match.group(1)) / 60
+                except:
+                    late_hrs_value = 0
+                
+                table_style.extend([
+                    ('BACKGROUND', (2, i), (2, i),STATUS_COLORS_PDF[status_text]),
+                    ('TEXTCOLOR',  (2, i), (2, i), colors.black),
+                    ('BACKGROUND', (3, i), (3, i),STATUS_COLORS_PDF[status_text]),
+                    ('TEXTCOLOR',  (3, i), (3, i), colors.black),
+                    ('BACKGROUND', (6, i), (6, i),STATUS_COLORS_PDF[status_text]),
+                    ('TEXTCOLOR',  (6, i), (6, i), colors.black),
+                ])
+            
+            attendance_table.setStyle(TableStyle(table_style))
+            elements.append(attendance_table)
+            
+            # Build PDF
+            doc.build(elements, canvasmaker=NumberedCanvas)
+            
+            # Create HTTP response
+            buffer.seek(0)
+            response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+            response['Content-Disposition'] = f'attachment; filename="Attendance_Report_{employee.employee_id}_{location.name}_{start_date.strftime("%Y-%m-%d")}_{end_date.strftime("%Y-%m-%d")}.pdf"'
+            
+            # Log the PDF generation
+            self.log_action(
+                request=self.request,
+                record_id=str(employee.employee_id),
+                action='PDF_REPORT',
+                model_name='AttendanceRecord',
+                changes={
+                    'report_type': 'employee_custom_range_pdf',
+                    'employee_id': str(employee.employee_id),
+                    'company_id':str(company.id),
+                    'location_id': str(location.id) if location else ''
+                }
+            )
+            
+            return response, status.HTTP_200_OK
+        except Exception as e:
+            return {'error':f'Error exporting employee custom range attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
     
     def filter_employee_for_month(self,start_date,end_date,employee_queryset):
         result = []
