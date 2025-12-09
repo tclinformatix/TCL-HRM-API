@@ -765,8 +765,8 @@ class BiotimeService:
                         cache.delete(lock_key)
 
         #marking others as absent for the company employees if not holiday
+        remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
         if not is_holiday:
-            remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
             for employee in remaining_employees:
                 with transaction.atomic():
                     attendance_exists = AttendanceRecord.objects.filter(
@@ -848,41 +848,42 @@ class BiotimeService:
                         })
                         error_count += 1
         else:
-            with transaction.atomic():
-                attendance_record,created = AttendanceRecord.objects.get_or_create(
-                    employee=employee,
-                    date=attendance_date
-                )
-                if created:
-                    attendance_record.check_in_method = ''
-                    attendance_record.check_out_method = ''
-                    attendance_record.check_in_location = 'N/A'
-                    attendance_record.check_out_location = 'N/A'
-                    attendance_record.workhours = 0
-                    attendance_record.overtime_hours = 0
-                    attendance_record.late_minutes = 0
-                    attendance_record.is_locked = False
-                    attendance_record.notes = ''
-                    attendance_record.status = 'holiday'
-                    attendance_record.save()
-                elif attendance_record.is_locked or attendance_record.is_regularized:
-                    errors.append({
-                        'employee_id': employee.employee_id,
-                        'error': f'Cannot mark Attendance Date as holiday: {attendance_date} is locked/regularized. Cannot change now'
-                    })
-                    error_count += 1
-                else: #updating
-                    attendance_record.check_in_method = ''
-                    attendance_record.check_out_method = ''
-                    attendance_record.check_in_location = 'N/A'
-                    attendance_record.check_out_location = 'N/A'
-                    attendance_record.workhours = 0
-                    attendance_record.overtime_hours = 0
-                    attendance_record.late_minutes = 0
-                    attendance_record.is_locked = False
-                    attendance_record.notes = ''
-                    attendance_record.status = 'holiday'
-                    attendance_record.save()
+            for employee in remaining_employees:
+                with transaction.atomic():
+                    attendance_record,created = AttendanceRecord.objects.get_or_create(
+                        employee=employee,
+                        date=attendance_date
+                    )
+                    if created:
+                        attendance_record.check_in_method = ''
+                        attendance_record.check_out_method = ''
+                        attendance_record.check_in_location = 'N/A'
+                        attendance_record.check_out_location = 'N/A'
+                        attendance_record.workhours = 0
+                        attendance_record.overtime_hours = 0
+                        attendance_record.late_minutes = 0
+                        attendance_record.is_locked = False
+                        attendance_record.notes = ''
+                        attendance_record.status = 'holiday'
+                        attendance_record.save()
+                    elif attendance_record.is_locked or attendance_record.is_regularized:
+                        errors.append({
+                            'employee_id': employee.employee_id,
+                            'error': f'Cannot mark Attendance Date as holiday: {attendance_date} is locked/regularized. Cannot change now'
+                        })
+                        error_count += 1
+                    else: #updating
+                        attendance_record.check_in_method = ''
+                        attendance_record.check_out_method = ''
+                        attendance_record.check_in_location = 'N/A'
+                        attendance_record.check_out_location = 'N/A'
+                        attendance_record.workhours = 0
+                        attendance_record.overtime_hours = 0
+                        attendance_record.late_minutes = 0
+                        attendance_record.is_locked = False
+                        attendance_record.notes = ''
+                        attendance_record.status = 'holiday'
+                        attendance_record.save()
                         
                     
         return {

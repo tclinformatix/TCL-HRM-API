@@ -117,20 +117,6 @@ def process_company_attendance(company_id: str, date: str = None):
         # Use provided date or today
         if not date:
             date = timezone.now().date().strftime('%Y-%m-%d')
-        check_date = datetime.strptime(date, '%Y-%m-%d').date()
-        
-        from business_company.models import Holiday
-        
-        # Check working day once (applies to all locations)
-        weekday = check_date.strftime('%A').lower()
-        if weekday not in attendance_settings.working_days:
-            logger.info(f"{date} is not a working day for company {company.name}")
-            return {
-                'success': True,
-                'message': f'{date} is not a working day',
-                'working_days': list(attendance_settings.working_days),
-                'processed': False
-            }
         
         # Check biometric tracking once (applies to all locations)
         if 'biometric' not in attendance_settings.tracking_methods:
@@ -188,9 +174,7 @@ def process_company_attendance(company_id: str, date: str = None):
             'location_results': location_results,
             'processed': len(processed_locations) > 0
         }
-        
-        
-        print("FINISHED RUNNING TASK PROCESS COMPANY ATTENDANCE\n\n")
+             
         return final_result
         
     except Exception as e:
