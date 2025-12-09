@@ -91,13 +91,33 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 worked_hours = attendance_record.workhours or 0
                 overtime_hours = attendance_record.overtime_hours or 0
 
-            return (company,employee,attendance_record,worked_hours,overtime_hours,total_late_hours,target_date,report_date,attendance_settings)
+            return {
+                'company':company,
+                'employee':employee,
+                'attendance_record':attendance_record,
+                'worked_hours':worked_hours,
+                'overtime_hours':overtime_hours,
+                'total_late_hours':total_late_hours,
+                'target_date':target_date,
+                'report_date':report_date,
+                'attendance_settings':attendance_settings
+            }
         except Exception as e:
             return {'error': str(e)}, status.HTTP_500_INTERNAL_SERVER_ERROR
     
     def export_employee_daily_attendance_excel(self):
         try:
-            company,employee,attendance_record,worked_hours,overtime_hours,total_late_hours,target_date,report_date,attendance_settings = self.export_employee_daily_attendance()
+
+            result = self.export_employee_daily_attendance()
+            company = result['company']
+            employee = result['employee']
+            attendance_record = result['attendance_record']
+            worked_hours = result['worked_hours']
+            overtime_hours = result['overtime_hours']
+            total_late_hours = result['total_late_hours']
+            target_date = result['target_date']
+            report_date = result['report_date']
+            attendance_settings = result['attendance_settings']
             wb = Workbook()
             ws = wb.active
             ws.title = "Daily Attendance"
@@ -221,7 +241,16 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     
     def export_employee_daily_attendance_pdf(self):
         try:
-            company,employee,attendance_record,worked_hours,overtime_hours,total_late_hours,target_date,report_date,attendance_settings = self.export_employee_daily_attendance()
+            result = self.export_employee_daily_attendance()
+            company = result['company']
+            employee = result['employee']
+            attendance_record = result['attendance_record']
+            worked_hours = result['worked_hours']
+            overtime_hours = result['overtime_hours']
+            total_late_hours = result['total_late_hours']
+            target_date = result['target_date']
+            report_date = result['report_date']
+            attendance_settings = result['attendance_settings']
             # Create PDF
             buffer = io.BytesIO()
             doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=0.5*inch,
@@ -483,16 +512,49 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             leave_days = attendance_records.filter(status__in=['on leave', 'exchanged leave']).count()
             total_present = present_days + late_days + half_days
 
-            return (company,location,employee,total_present,daily_records,present_days,absent_days,late_days,holiday_count,leave_days,
-                    total_weekly_hours,total_overtime_hours,total_late_hours,working_days_count,start_date,end_date,week_start)
+            return {
+                'company':company,
+                'location':location,
+                'employee':employee,
+                'total_present':total_present,
+                'daily_records':daily_records,
+                'present_days':present_days,
+                'absent_days':absent_days,
+                'late_days':late_days,
+                'holiday_count':holiday_count,
+                'leave_days':leave_days,
+                'total_weekly_hours':total_weekly_hours,
+                'total_overtime_hours':total_overtime_hours,
+                'total_late_hours':total_late_hours,
+                'working_days_count':working_days_count,
+                'start_date':start_date,
+                'end_date':end_date,
+                'week_start':week_start
+            }
 
         except Exception as e:
             return {'error': str(e)}, status.HTTP_500_INTERNAL_SERVER_ERROR
     
     def export_employee_weekly_attendance_pdf(self):
         try:
-
-            company,location,employee,total_present,daily_records,present_days,absent_days,late_days,holiday_count,leave_days,total_weekly_hours,total_overtime_hours,total_late_hours,working_days_count,start_date,end_date,week_start = self.export_employee_weekly_attendance()
+            result = self.export_employee_weekly_attendance()
+            company = result['company']
+            location = result['location']
+            employee = result['employee']
+            total_present = result['total_present']
+            daily_records = result['daily_records']
+            present_days = result['present_days']
+            absent_days = result['absent_days']
+            late_days = result['late_days']
+            holiday_count = result['holiday_count']
+            leave_days = result['leave_days']
+            total_weekly_hours = result['total_weekly_hours']
+            total_overtime_hours = result['total_overtime_hours']
+            total_late_hours = result['total_late_hours']
+            working_days_count = result['working_days_count']
+            start_date = result['start_date']
+            end_date = result['end_date']
+            week_start = result['week_start']
             buffer = BytesIO()
             doc = SimpleDocTemplate(buffer, pagesize=A4,rightMargin=0.5*inch,leftMargin=0.5*inch,topMargin=0.1*inch,bottomMargin=0.7*inch)
             
@@ -699,8 +761,24 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
         
     def export_employee_weekly_attendance_excel(self):
         try:
-
-            company,location,employee,total_present,daily_records,present_days,absent_days,late_days,holiday_count,leave_days,total_weekly_hours,total_overtime_hours,total_late_hours,working_days_count,start_date,end_date,week_start = self.export_employee_weekly_attendance()
+            result = self.export_employee_weekly_attendance()
+            company = result['company']
+            location = result['location']
+            employee = result['employee']
+            total_present = result['total_present']
+            daily_records = result['daily_records']
+            present_days = result['present_days']
+            absent_days = result['absent_days']
+            late_days = result['late_days']
+            holiday_count = result['holiday_count']
+            leave_days = result['leave_days']
+            total_weekly_hours = result['total_weekly_hours']
+            total_overtime_hours = result['total_overtime_hours']
+            total_late_hours = result['total_late_hours']
+            working_days_count = result['working_days_count']
+            start_date = result['start_date']
+            end_date = result['end_date']
+            week_start = result['week_start']
             # Create Excel workbook
             wb = Workbook()
             ws = wb.active
@@ -755,7 +833,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ['Working Days:', str(working_days_count), 'Present Days:', str(present_days)],
                 ['Absent Days:', str(absent_days), 'Late Days:', str(late_days)],
                 ['Total Hours:', self.format_hours_minutes(total_weekly_hours) if total_weekly_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
-                ['Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Attendance %:', f"{attendance_percentage:.1f}%"],
+                ['Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Attendance ((P + L + Half)/ Working Days) %:', f"{attendance_percentage:.1f}%"],
                 ['Holiday:', holiday_count],
                 ['Leave Days:', leave_days],
             ]
@@ -1034,16 +1112,50 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             total_present = present_days + late_days + half_days
             attendance_percentage = (total_present / working_days_count * 100) if working_days_count > 0 else 0
-            return (detailed_records,employee,company,attendance_percentage,location,start_date,end_date,total_days,
-                    working_days_count,present_days,late_days,absent_days,leave_days,holiday_count,
-                    total_late_hours,total_worked_hours,total_overtime_hours)
+
+            return {
+                'detailed_records':detailed_records,
+                'employee':employee,
+                'company':company,
+                'attendance_percentage':attendance_percentage,
+                'location':location,
+                'start_date':start_date,
+                'end_date':end_date,
+                'total_days':total_days,
+                'working_days_count':working_days_count,
+                'present_days':present_days,
+                'late_days':late_days,
+                'absent_days':absent_days,
+                'leave_days':leave_days,
+                'holiday_count':holiday_count,
+                'total_late_hours':total_late_hours,
+                'total_worked_hours':total_worked_hours,
+                'total_overtime_hours':total_overtime_hours
+            }
         except Exception as e:
             return {'error':f'Error in exporting employee monthly attendande: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
     
     def export_employee_monthly_attendance_pdf(self):
 
         try:
-            detailed_records,employee,company,attendance_percentage,location,start_date,end_date,total_days,working_days_count,present_days,late_days,absent_days,leave_days,holiday_count,total_late_hours,total_worked_hours,total_overtime_hours = self.export_employee_monthly_attendance()
+            result = self.export_employee_monthly_attendance()
+            detailed_records = result['detailed_records']
+            employee = result['employee']
+            company = result['company']
+            attendance_percentage = result['attendance_percentage']
+            location = result['location']
+            start_date = result['start_date']
+            end_date = result['end_date']
+            total_days = result['total_days']
+            working_days_count = result['working_days_count']
+            present_days = result['present_days']
+            late_days = result['late_days']
+            absent_days = result['absent_days']
+            leave_days = result['leave_days']
+            holiday_count = result['holiday_count']
+            total_late_hours = result['total_late_hours']
+            total_worked_hours = result['total_worked_hours']
+            total_overtime_hours = result['total_overtime_hours']
             # Create PDF with single page layout
             buffer = io.BytesIO()
             doc = SimpleDocTemplate(
@@ -1272,7 +1384,24 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     
     def export_employee_monthly_attendance_excel(self):
         try:
-            detailed_records,employee,company,attendance_percentage,location,start_date,end_date,total_days,working_days_count,present_days,late_days,absent_days,leave_days,holiday_count,total_late_hours,total_worked_hours,total_overtime_hours = self.export_employee_monthly_attendance()
+            result = self.export_employee_monthly_attendance()
+            detailed_records = result['detailed_records']
+            employee = result['employee']
+            company = result['company']
+            attendance_percentage = result['attendance_percentage']
+            location = result['location']
+            start_date = result['start_date']
+            end_date = result['end_date']
+            total_days = result['total_days']
+            working_days_count = result['working_days_count']
+            present_days = result['present_days']
+            late_days = result['late_days']
+            absent_days = result['absent_days']
+            leave_days = result['leave_days']
+            holiday_count = result['holiday_count']
+            total_late_hours = result['total_late_hours']
+            total_worked_hours = result['total_worked_hours']
+            total_overtime_hours = result['total_overtime_hours']
             wb = Workbook()
             ws = wb.active
             ws.title = f"Attendance Report - {employee.employee_first_name}"
@@ -1326,7 +1455,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ['Total Days:', (end_date - start_date).days + 1, 'Working Days:', working_days_count],
                 ['Present Days:', present_days, 'Absent Days:', absent_days],
                 ['Late Days:', late_days],
-                ['Leave Days:', leave_days, 'Attendance %:', f"{attendance_percentage:.1f}%"],
+                ['Leave Days:', leave_days, 'Attendance ((P + L + Half)/ Working Days) %:', f"{attendance_percentage:.1f}%"],
                 ['Holidays:', holiday_count],
                 ['Total Hours:', self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
                 ['Total Late Minutes:', (total_late_hours * 60), 'Total Late Hours:', f"{total_late_hours:.2f}"],
@@ -1530,8 +1659,19 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             total_late_hours = total_late_minutes / 60 
             late_days_count = attendance_records.filter(late_minutes__gt=0).count()
 
-            return (attendance_settings,company,target_date,location,department,status_filter,filtered_employees,employee_queryset,
-                    total_late_hours,late_days_count,attendance_records)
+            return {
+                'attendance_settings':attendance_settings,
+                'company':company,
+                'target_date':target_date,
+                'location':location,
+                'department':department,
+                'status_filter':status_filter,
+                'filtered_employees':filtered_employees,
+                'employee_queryset':employee_queryset,
+                'total_late_hours':total_late_hours,
+                'late_days_count':late_days_count,
+                'attendance_records':attendance_records
+            }
 
 
         except Exception as e:
@@ -1539,7 +1679,19 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
         
     def export_company_daily_attendance_excel(self):
         try:
-            attendance_settings,company,target_date,location,department,status_filter,filtered_employees,employee_queryset,total_late_hours,late_days_count,attendance_records= self.export_company_daily_attendance()
+            result = self.export_company_daily_attendance()
+            attendance_settings = result['attendance_settings']
+            company = result['company']
+            target_date = result['target_date']
+            location = result['location']
+            department = result['department']
+            status_filter = result['status_filter']
+            filtered_employees = result['filtered_employees']
+            employee_queryset = result['employee_queryset']
+            total_late_hours = result['total_late_hours']
+            late_days_count = result['late_days_count']
+            attendance_records = result['attendance_records']
+
             # Create Excel workbook
             wb = Workbook()
             ws = wb.active
@@ -1774,7 +1926,18 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     
     def export_company_daily_attendance_pdf(self):
         try:
-            attendance_settings,company,target_date,location,department,status_filter,filtered_employees,employee_queryset,total_late_hours,late_days_count,attendance_records= self.export_company_daily_attendance()
+            result = self.export_company_daily_attendance()
+            attendance_settings = result['attendance_settings']
+            company = result['company']
+            target_date = result['target_date']
+            location = result['location']
+            department = result['department']
+            status_filter = result['status_filter']
+            filtered_employees = result['filtered_employees']
+            employee_queryset = result['employee_queryset']
+            total_late_hours = result['total_late_hours']
+            late_days_count = result['late_days_count']
+            attendance_records = result['attendance_records']
             # Create PDF
             buffer = BytesIO()
             doc = SimpleDocTemplate(
@@ -2221,19 +2384,32 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     status_
                 ])
                 
-        
-
-            return company,company_totals,result_record,start_date,end_date,location,department,filtered_employees
-            
-
+            return {
+                'company':company,
+                'company_totals':company_totals,
+                'result_record':result_record,
+                'start_date':start_date,
+                'end_date':end_date,
+                'location':location,
+                'department':department,
+                'filtered_employees':filtered_employees
+            }
         
         except Exception as e:
             return {'error':f'Error exporting company monthly attendance: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
         
     def export_company_monthly_attendance_excel(self):
         try:
+            result = self.export_company_monthly_attendance()
+            company = result['company']
+            company_totals = result['company_totals']
+            record = result['result_record']
+            start_date = result['start_date']
+            end_date = result['end_date']
+            location = result['location']
+            department = result['department']
+            filtered_employee = result['filtered_employees']
             
-            company,company_totals,record,start_date,end_date,location,department,filtered_employee = self.export_company_monthly_attendance()
             wb = Workbook()
             ws = wb.active
             ws.title = "Company Attendance Summary"
@@ -2278,7 +2454,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             headers = [
                 'SL no.','Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
                 'Working Days', 'Present', 'Absent', 'Late', 'Half Day', 'On Leave',
-                'Total Hours', 'Regular Hours', 'Overtime', 'Attendance % ( P + L + H )', 'Status'
+                'Total Hours', 'Regular Hours', 'Overtime', 'Attendance % ( (P + L + H) / Working Days )', 'Status'
             ]
             
             for col, header in enumerate(headers, 1):
@@ -2386,7 +2562,15 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     
     def export_company_monthly_attendance_pdf(self):
         try:
-            company, company_totals, record, start_date, end_date, location, department, filtered_employee = self.export_company_monthly_attendance()
+            result = self.export_company_monthly_attendance()
+            company = result['company']
+            company_totals = result['company_totals']
+            record = result['result_record']
+            start_date = result['start_date']
+            end_date = result['end_date']
+            location = result['location']
+            department = result['department']
+            filtered_employee = result['filtered_employees']
         
             # Create PDF buffer
             buffer = BytesIO()
@@ -2551,7 +2735,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             headers = [
                 'SL', 'Emp ID', 'Name', 'Designation', 
                 'Work Days', 'Present', 'Absent', 'Late', 'Half Day', 'Leave',
-                'Total Hrs', 'OT Hrs', 'Attend %', 'Status', 'Late Hours'
+                'Total Hrs', 'OT Hrs', 'Attend ((P+L+Half)/WrkD)%', 'Status', 'Late Hours'
             ]
             employee_data.append(headers)
 
