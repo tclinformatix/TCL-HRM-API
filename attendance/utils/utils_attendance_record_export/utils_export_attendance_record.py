@@ -439,7 +439,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             while current_date <= end_date:
                 # Find attendance record for this date
                 attendance_record = attendance_records.filter(date=current_date).first()
-                if attendance_record and attendance_record.status not in ['holiday','on leave','exchanged leave']:
+                if attendance_record and attendance_record.status not in ['holiday']:
                     working_days_count +=1
                 late_hours = (attendance_record.late_minutes / 60 or 0) if attendance_record else 0
                 
@@ -478,7 +478,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 else:
                     remarks = "-"
                 
-                if attendance_record and attendance_record.status not in ['holiday','on leave','exchanged leave']:
+                if attendance_record and attendance_record.status not in ['holiday']:
                     daily_hours = float(attendance_record.workhours) if attendance_record.workhours else 0
                     overtime_hours = float(attendance_record.overtime_hours) if attendance_record.overtime_hours else 0
                     regular_hours = daily_hours
@@ -510,7 +510,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             late_days = attendance_records.filter(status='late').count()
             holiday_count = attendance_records.filter(status='holiday').count()
             leave_days = attendance_records.filter(status__in=['on leave', 'exchanged leave']).count()
-            total_present = present_days + late_days + half_days
+            total_present = present_days + late_days + half_days + leave_days
 
             return {
                 'company':company,
@@ -833,7 +833,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ['Working Days:', str(working_days_count), 'Present Days:', str(present_days)],
                 ['Absent Days:', str(absent_days), 'Late Days:', str(late_days)],
                 ['Total Hours:', self.format_hours_minutes(total_weekly_hours) if total_weekly_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
-                ['Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Attendance ((P + L + Half)/ Working Days) %:', f"{attendance_percentage:.1f}%"],
+                ['Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Attendance ((P + L + Half + Leave)/ Working Days) %:', f"{attendance_percentage:.1f}%"],
                 ['Holiday:', holiday_count],
                 ['Leave Days:', leave_days],
             ]
@@ -1015,7 +1015,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 # Determine if it's a non-working day
                 is_holiday =  True if attendance_record and attendance_record.status == 'holiday' else False
                 # Count working days
-                if attendance_record and attendance_record.status not in ['holiday','on leave','exchanged leave']:
+                if attendance_record and attendance_record.status not in ['holiday']:
                     working_days_count += 1
                 
                 # Track holiday and weekend days
@@ -1107,10 +1107,10 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             half_days = attendance_records.filter(status='half day').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
-            leave_days = attendance_records.filter(status='on leave').count()
+            leave_days = attendance_records.filter(status__in=['on leave','exchanged leave']).count()
             holiday_count = attendance_records.filter(status='holiday').count()
 
-            total_present = present_days + late_days + half_days
+            total_present = present_days + late_days + half_days + leave_days
             attendance_percentage = (total_present / working_days_count * 100) if working_days_count > 0 else 0
 
             return {
@@ -1455,7 +1455,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ['Total Days:', (end_date - start_date).days + 1, 'Working Days:', working_days_count],
                 ['Present Days:', present_days, 'Absent Days:', absent_days],
                 ['Late Days:', late_days],
-                ['Leave Days:', leave_days, 'Attendance ((P + L + Half)/ Working Days) %:', f"{attendance_percentage:.1f}%"],
+                ['Leave Days:', leave_days, 'Attendance ((P + L + Half + Leave)/ Working Days) %:', f"{attendance_percentage:.1f}%"],
                 ['Holidays:', holiday_count],
                 ['Total Hours:', self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
                 ['Total Late Minutes:', (total_late_hours * 60), 'Total Late Hours:', f"{total_late_hours:.2f}"],
@@ -1790,11 +1790,10 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 
                 if record:
                     # Count attendance status
-                    if record.status in ['present', 'exchanged leave']:
-                        if record.status == 'present':
-                            present_count += 1
-                        else:
-                            exchanged_leave_count += 1
+                    if record.status == 'present':
+                        present_count += 1
+                    elif record.status == 'exchanged leave':
+                        exchanged_leave_count += 1
                     elif record.status == 'absent':
                         absent_count += 1
                     elif record.status == 'late':
@@ -2332,11 +2331,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 
                 # Calculate attendance statistics
                 working_days_count = attendance_records.exclude(status='holiday').count()
-                present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
+                present_days = attendance_records.filter(status='present').count()
                 absent_days = attendance_records.filter(status='absent').count()
                 late_days = attendance_records.filter(status='late').count()
                 half_days = attendance_records.filter(status='half day').count()
-                on_leave_days = attendance_records.filter(status='on leave').count()
+                on_leave_days = attendance_records.filter(status__in=['on leave','exchanged leave']).count()
                 
                 # Calculate total hours
                 for record in attendance_records:
@@ -2346,7 +2345,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         total_overtime_hours += record.overtime_hours
                 
                 total_regular_hours = total_worked_hours - total_overtime_hours
-                total_present_days = present_days + late_days + half_days
+                total_present_days = present_days + late_days + half_days + on_leave_days
                 attendance_percentage = (total_present_days / working_days_count * 100) if working_days_count > 0 else 0
                 
                 # Determine overall status
@@ -2740,7 +2739,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             headers = [
                 'SL', 'Emp ID', 'Name', 'Designation', 
                 'Work Days', 'Present', 'Absent', 'Late', 'Half Day', 'Leave',
-                'Total Hrs', 'OT Hrs', 'Attend ((P+L+Half)/WrkD)%', 'Status', 'Late Hours'
+                'Total Hrs', 'OT Hrs', 'Attend ((P+L+Half+Leave)/WrkD)%', 'Status', 'Late Hours'
             ]
             employee_data.append(headers)
 
@@ -2784,7 +2783,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             # Add totals row
             total_employees = len(record)
-            total_attendance_percentage = (company_totals['present'] / company_totals['working_days'] * 100) if company_totals['working_days'] > 0 else 0
+            total_attendance_percentage = ((company_totals['present'] + company_totals['late'] + company_totals['half_day'] + company_totals['on_leave'] )/ company_totals['working_days'] * 100) if company_totals['working_days'] > 0 else 0
 
             total_row = [
                 '', 'TOTAL', f"{total_employees} Employees", '',
@@ -3091,7 +3090,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 # Check if it's a company holiday
                 is_holiday = True if attendance_record.status == 'holiday' else False
             
-                if attendance_record and attendance_record.status not in ['holiday','on leave','exchanged leave']:
+                if attendance_record and attendance_record.status not in ['holiday']:
                     working_days_count += 1
                 
                 # Track holiday and weekend days
@@ -3159,13 +3158,13 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 current_date += timedelta(days=1)
 
             total_days = (end_date - start_date).days + 1
-            present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
+            present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
             half_days = attendance_records.filter(status='half day').count()
-            on_leave_days = attendance_records.filter(status='on leave').count()
+            on_leave_days = attendance_records.filter(status__in=['on leave','exchanged leave']).count()
             holiday_days_count = attendance_records.filter(status='holiday').count()
-            total_present_days = present_days + late_days + half_days
+            total_present_days = present_days + late_days + half_days + on_leave_days
             attendance_percentage = (total_present_days/ working_days_count * 100) if working_days_count > 0 else 0
 
             return {
@@ -3271,7 +3270,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ['Total Days:', total_days, 'Working Days:', working_days_count],
                 ['Present Days:', present_days, 'Absent Days:', absent_days],
                 ['Late Days:', late_days, 'Half Days:', half_days],
-                ['Leave Days:', on_leave_days, 'Attendance ((P + L + Half)/ Working Days) %:', f"{attendance_percentage:.1f}%"],
+                ['Leave Days:', on_leave_days, 'Attendance ((P + L + Half + Leave)/ Working Days) %:', f"{attendance_percentage:.1f}%"],
                 ['Holidays:', holiday_days],
                 ['Total Hours:', self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints", 'Overtime Hours:', self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints"],
                 ['Regular Hours:', self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hrs 0 mints", 'Total Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints"]
