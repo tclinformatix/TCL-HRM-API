@@ -1627,8 +1627,7 @@ class PayrollSignatoryApprovalLayer(models.Model):
     APPROVAL_STATUS_CHOICES = [
         ('Pending', 'Pending'),
         ('Approved', 'Approved'),
-        ('Rejected', 'Rejected'),
-        ('Bypassed', 'Bypassed')
+        ('Rejected', 'Rejected')
     ]
 
     payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='approval_layers')
