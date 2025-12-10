@@ -1100,7 +1100,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 'employee__employee_working_location',
                 'loan_type',
                 'approved_by'
-            )
+            ).order_by('employee__employee_id')
             
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
@@ -1411,7 +1411,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 'employee__employee_working_location',
                 'loan_type',
                 'approved_by'
-            )
+            ).order_by('employee__employee_id')
             
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
