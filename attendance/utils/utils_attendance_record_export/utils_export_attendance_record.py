@@ -2736,12 +2736,34 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 return wrap_text(text, max_length)
 
             employee_data = []
-            headers = [
-                'SL', 'Emp ID', 'Name', 'Designation', 
-                'Work Days', 'Present', 'Absent', 'Late', 'Half Day', 'Leave',
-                'Total Hrs', 'OT Hrs', 'Attend ((P+L+Half+Leave)/WrkD)%', 'Status', 'Late Hours'
+            header_style = ParagraphStyle(
+                'HeaderStyle',
+                parent=styles['Normal'],
+                fontName='Helvetica-Bold',
+                fontSize=7,
+                alignment=1,  # center
+                leading=8,
+                textColor=colors.white
+            )
+
+            wrapped_headers = [
+                Paragraph('SL', header_style),
+                Paragraph('Emp ID', header_style),
+                Paragraph('Name', header_style),
+                Paragraph('Designation', header_style),
+                Paragraph('Work<br/>Days', header_style),
+                Paragraph('Present', header_style),
+                Paragraph('Absent', header_style),
+                Paragraph('Late', header_style),
+                Paragraph('Half<br/>Day', header_style),
+                Paragraph('Leave', header_style),
+                Paragraph('Total<br/>Hrs', header_style),
+                Paragraph('OT<br/>Hrs', header_style),
+                Paragraph('Attend<br/>((P+L+Half+Leave)/WrkD)%', header_style),
+                Paragraph('Status', header_style),
+                Paragraph('Late<br/>Hours', header_style),
             ]
-            employee_data.append(headers)
+            employee_data.append(wrapped_headers)
 
             # Process record data into PDF table format
             # record structure: [emp_id, name, dept, designation, location, work_days, present, absent, late, half_day, on_leave, total_hrs, regular_hrs, ot_hrs, attendance_%, status, late_hrs]
