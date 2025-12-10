@@ -290,7 +290,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 .filter(
                     employee_company=company,
                     effective_location__in=locations,
-                    employee_status='Active',
+                    employee_status__in=['Active','Resigned','On Leave','Retired','Terminated'],
                     salary_assignments__isnull=False,
                     salary_assignments__is_active=True,
                     salary_assignments__effective_from__lte=today,
@@ -298,6 +298,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 .filter(
                     Q(salary_assignments__effective_to__gte=today) |
                     Q(salary_assignments__effective_to__isnull=True)
+                ).filter(
+                    Q(employee_joining_date__lte=pay_period.end_date) &
+                    (
+                        Q(employee_termination_date__isnull=True) |
+                        Q(employee_termination_date__gt=pay_period.start_date,employee_termination_date__lt=pay_period.end_date)
+                    ) &
+                    (
+                        Q(employee_resigned_date__isnull=True) |
+                        Q(employee_resigned_date__gt=pay_period.start_date,employee_resigned_date__lt=pay_period.end_date)
+                    ) &
+                    (
+                        Q(employee_retired_date__isnull=True) |
+                        Q(employee_retired_date__gt=pay_period.start_date,employee_retired_date__lt=pay_period.end_date)
+                    )
                 )
                 .select_related(
                     'employee_department',
