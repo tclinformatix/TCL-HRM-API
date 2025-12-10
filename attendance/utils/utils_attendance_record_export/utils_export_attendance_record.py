@@ -2899,7 +2899,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 return final_widths, minimum_widths
             
             # Calculate optimal column widths
-            col_widths, minimum_widths = calculate_column_widths(employee_data, headers)
+            col_widths, minimum_widths = calculate_column_widths(employee_data, wrapped_headers)
             
             # Ensure table fits within page width
             max_table_width = 9.8 * inch
