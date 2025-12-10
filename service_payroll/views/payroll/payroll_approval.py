@@ -182,12 +182,12 @@ class PayrollApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     #override logic
                     layers = PayrollSignatoryApprovalLayer.objects.filter(payroll_run=approval.payroll_run).exclude(id=approval.pk)
                     for lay in layers:
-                        lay.status = 'Approved'
-                        lay.save()
+                        if lay.status == 'Pending':
+                            lay.status = 'Bypassed'
+                            lay.save()
                     
                     # Process financial updates
                     payroll_util = PayrollApprovalUtil()
-                    print("processing financial stuffs")
                     payroll_util._process_financial_updates(approval.payroll_run)
                 else:
                     # Not final - notify next layer
