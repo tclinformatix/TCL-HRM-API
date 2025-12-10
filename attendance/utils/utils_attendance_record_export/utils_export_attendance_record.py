@@ -1015,7 +1015,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 # Determine if it's a non-working day
                 is_holiday =  True if attendance_record and attendance_record.status == 'holiday' else False
                 # Count working days
-                if not is_holiday:
+                if attendance_record and attendance_record.status not in ['holiday','on leave','exchanged leave']:
                     working_days_count += 1
                 
                 # Track holiday and weekend days
@@ -1765,6 +1765,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             for index, record in enumerate(attendance_records, start=1):
                 total_employees += 1
+
+                if not record:
+                    continue
                 
                 # Initialize data
                 employee_data = [
@@ -2051,6 +2054,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             )
 
             for idx, record in enumerate(attendance_records, start=1):
+                if not record:
+                    continue
                 late_hours = (record.late_minutes or 0)/60 if record else 0
                 total_employees += 1
                 status_display = record.status
@@ -2335,9 +2340,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 
                 # Calculate total hours
                 for record in attendance_records:
-                    if record.workhours:
+                    if record and record.workhours:
                         total_worked_hours += record.workhours
-                    if record.overtime_hours:
+                    if record and record.overtime_hours:
                         total_overtime_hours += record.overtime_hours
                 
                 total_regular_hours = total_worked_hours - total_overtime_hours
@@ -3086,7 +3091,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 # Check if it's a company holiday
                 is_holiday = True if attendance_record.status == 'holiday' else False
             
-                if not is_holiday:
+                if attendance_record and attendance_record.status not in ['holiday','on leave','exchanged leave']:
                     working_days_count += 1
                 
                 # Track holiday and weekend days
@@ -3623,7 +3628,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     emp.employee_resigned_date
                 ] if d
             ]
-            if leave_dates and not (start_date <= min(leave_dates) <= end_date):
+            if leave_dates and min(leave_dates) < start_date:
                 continue
             
             result.append(emp)
