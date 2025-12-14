@@ -793,7 +793,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Get approvals where user is either signatory or department head
             approval = LeaveRequestApproval.objects.filter(pk=pk).first()
-            if approval.signatory_employee != employee:
+            if approval.signatory_employee != employee and not LeaveRequestApproval.objects.filter(leave_request=approval.leave_request).filter(Q(signatory_employee=employee)|Q(department_lead=employee)).exists():
                 return Response({"error": "Wrong Url"}, status=status.HTTP_400_BAD_REQUEST)
             
             if not approval:
