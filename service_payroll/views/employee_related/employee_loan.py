@@ -33,7 +33,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self, request,filter_status=None):
+    def get_queryset(self, request,filter_status=''):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         if filter_status:
             return EmployeeLoan.objects.filter(
@@ -54,7 +54,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch all employee loans in reviewer's scope"""
         
         # Optional filters
-        status_filter = request.query_params.get('status',None)
+        status_filter = request.query_params.get('status','')
         employee_id = request.query_params.get('employee_id')
         loan_type_id = request.query_params.get('loan_type_id')
 
