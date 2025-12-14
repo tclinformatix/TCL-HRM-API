@@ -29,7 +29,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self,request,filter_status=None):
+    def get_queryset(self,request,filter_status=''):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         if filter_status:
             return SalaryAdvance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations,
@@ -47,7 +47,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch all salary advances with optional filtering"""
 
         # Apply filters
-        status_filter = request.query_params.get('status',None)
+        status_filter = request.query_params.get('status','')
         employee_id = request.query_params.get('employee_id')
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
