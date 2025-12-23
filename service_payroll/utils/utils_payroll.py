@@ -12,7 +12,7 @@ from service_payroll.models import (
     EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings,
     OutstandingDeductions,
     PayrollRecordSystemGenerated,PayrollLineItemSystemGenerated,OutstandingDeductionsSystemGenerated,
-    TaxDetails,AdvanceRecovery,PayrollSignatoryLayer
+    TaxDetails,AdvanceRecovery,PayrollSignatoryLayer,LoanRepayment
 )
 from django.http import HttpResponse
 from openpyxl.utils import get_column_letter
@@ -23,9 +23,7 @@ from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
 from attendance.models import AttendanceRecord
 from ..utils.utils_tax import TaxCalculationService
 from ..utils.utils_workhours import get_employee_salary_for_the_month,get_pay_period_holidays_count,get_other_holidays_count
-from django.conf import settings
 from datetime import date
-from utils.services.email.automated_email_service import AutomatedEmailService
 import copy
 from rest_framework.response import Response
 from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
@@ -53,6 +51,22 @@ import json
 from ..tasks import send_payroll_email
 
 class PayrollUtils:
+
+
+    def payroll_loan_breakdown(self,request):
+
+        try:
+            employee_id = request.query_params.get('employee_id')
+
+            if employee_id:
+                try:
+                    employees = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                except EmployeeBasicInformation.DoesNotExist:
+                    return Exception("No employee found with this id")
+            else:
+                employees = EmployeeBasicInformation.objects.filter()
+        except Exception as e:
+            raise Exception(f"Error fetching payroll loan break down: {str(e)}")
 
     
     def mark_as_paid(self,request,payroll_run,employee_ids,payment_date,send_emails):
