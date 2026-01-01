@@ -466,12 +466,10 @@ class BiotimeService:
                         # Assume odd punches are IN, even punches are OUT
                         for i, punch in enumerate(sorted_punches):
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                            print(punch_time)
                             if timezone.is_naive(punch_time):
                                 punch_time = timezone.make_aware(punch_time)
 
                             punch_state = int(punch.get('punch_state', None))
-                            print(punch_state)
     
                             if punch_state == 0:  #CHECK IN
                                 if not check_ins or (punch_time - check_ins[-1]).total_seconds() >= 60:
@@ -500,6 +498,8 @@ class BiotimeService:
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=attendance_date, leave_end_date__gte=attendance_date, status='Approved').exists()
                         if on_leave:
                             status = 'on leave'
+                        if status == 'holiday' and check_in_time:
+                            status = 'present'
 
                         check_out_time = None
                         make_workhour_zero = False
@@ -629,7 +629,7 @@ class BiotimeService:
                         if check_in_time:
                             late_minutes = self.calculate_late_minutes(employee, check_in_time, attendance_date)
                         else:
-                                late_minutes = 0
+                            late_minutes = 0
 
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
@@ -640,6 +640,8 @@ class BiotimeService:
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=attendance_date, leave_end_date__gte=attendance_date, status='Approved').exists()
                         if on_leave:
                             status = 'on leave'
+                        if status == 'holiday' and check_in_time:
+                            status = 'present'
 
                         check_out_time = None
                         make_workhour_zero = False
