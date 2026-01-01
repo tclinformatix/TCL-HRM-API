@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Sum, Prefetch
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -643,6 +643,12 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             location_id = request.query_params.get('location_id')
+            detailed_breakdown = request.query_params.get('detailed_breakdown', False)
+
+            if detailed_breakdown == 'false':
+                detailed_breakdown = False
+            else:
+                detailed_breakdown = True
             
             if not company_id:
                 return Response(
@@ -667,6 +673,11 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 'employee__employee_working_location',
                 'recovery_start_period',
                 'approved_by'
+            ).prefetch_related(
+                Prefetch(
+                    'recoveries',
+                    queryset=AdvanceRecovery.objects.select_related('pay_period').order_by('recovery_date')
+                )
             )
             
             # Apply filters
@@ -824,6 +835,15 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 leading=9,
                 alignment=2  # Right alignment
             )
+
+            advance_header_style = ParagraphStyle(
+                'AdvanceHeader',
+                parent=styles['Normal'],
+                fontSize=9,
+                spaceAfter=5,
+                spaceBefore=10,
+                textColor=colors.darkblue
+            )
             
             # Data table with updated column order
             table_data = [[
@@ -907,7 +927,205 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             ]))
             
             story.append(data_table)
-            
+
+            if detailed_breakdown:
+                story.append(Spacer(1, 30))
+
+                breakdown_title_style = ParagraphStyle(
+                    'BreakdownTitle',
+                    parent=styles['Heading2'],
+                    fontSize=12,
+                    spaceAfter=10,
+                    spaceBefore=15,
+                    alignment=1
+                )
+
+                story.append(Paragraph("<b>DETAILED RECOVERY BREAKDOWN</b>", breakdown_title_style))
+                story.append(Spacer(1, 15))
+
+                for advance in queryset:
+                    recoveries = advance.recoveries.all()
+                    advance_info = (
+                        f"<b>Employee:</b> {advance.employee.employee_full_name()} ({advance.employee.employee_id}) | "
+                        f"{advance.employee.employee_department.name if advance.employee.employee_department else 'N/A'}, "
+                        f"{advance.employee.employee_designation.title if advance.employee.employee_designation else 'N/A'}"
+                    )
+                    story.append(Paragraph(advance_info, advance_header_style))
+                    
+                    # Advance info header table
+                    advance_info_data = [[
+                        Paragraph('<b>Employee ID</b>', header_style_center),
+                        Paragraph('<b>Employee Name</b>', header_style_center),
+                        Paragraph('<b>Advance Date</b>', header_style_center),
+                        Paragraph('<b>Advance Amount</b>', header_style_center),
+                        Paragraph('<b>Installments</b>', header_style_center),
+                        Paragraph('<b>Installment Amt</b>', header_style_center),
+                        Paragraph('<b>Total Recovered</b>', header_style_center),
+                        Paragraph('<b>Remaining Balance</b>', header_style_center),
+                        Paragraph('<b>Status</b>', header_style_center),
+                    ]]
+                    
+                    advance_info_data.append([
+                        Paragraph(advance.employee.employee_id, cell_style),
+                        Paragraph(advance.employee.employee_full_name(), cell_style),
+                        Paragraph(advance.advance_date.strftime('%Y-%m-%d'), cell_style_center),
+                        Paragraph(f"{advance.advance_amount:,.2f}", cell_style_right),
+                        Paragraph(str(advance.recovery_installments), cell_style_center),
+                        Paragraph(f"{advance.installment_amount:,.2f}", cell_style_right),
+                        Paragraph(f"{advance.total_recovered:,.2f}", cell_style_right),
+                        Paragraph(f"{advance.remaining_balance:,.2f}", cell_style_right),
+                        Paragraph(advance.get_status_display(), cell_style_center),
+                    ])
+                    
+                    advance_info_col_widths = [
+                        1.1*inch,    # Employee ID
+                        1.6*inch,    # Employee Name
+                        1.0*inch,    # Advance Date
+                        1.2*inch,    # Advance Amount
+                        0.9*inch,    # Installments
+                        1.1*inch,    # Installment Amt
+                        1.2*inch,    # Total Recovered
+                        1.3*inch,    # Remaining Balance
+                        1.0*inch,    # Status
+                    ]
+                    
+                    advance_info_table = Table(advance_info_data, colWidths=advance_info_col_widths, repeatRows=1)
+                    advance_info_table.setStyle(TableStyle([
+                        ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                        ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                        ('FONTSIZE', (0, 0), (-1, 0), 8),
+                        ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+                        ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                        ('FONTSIZE', (0, 1), (-1, -1), 7),
+                        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white]),
+                        ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+                        ('TOPPADDING', (0, 0), (-1, -1), 4),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ]))
+                    
+                    story.append(advance_info_table)
+                    story.append(Spacer(1, 5))
+                    
+                    recovery_data = [[
+                        Paragraph('<b>S/N</b>', header_style_center),
+                        Paragraph('<b>Pay Period</b>', header_style_center),
+                        Paragraph('<b>Recovery Date</b>', header_style_center),
+                        Paragraph('<b>Amount Recovered</b>', header_style_center),
+                        Paragraph('<b>Balance After</b>', header_style_center),
+                        Paragraph('<b>Remarks</b>', header_style_center),
+                        Paragraph('', header_style_center),
+                        Paragraph('', header_style_center),
+                        Paragraph('', header_style_center),
+                    ]]
+
+                    if recoveries.exists():
+                        running_balance = advance.advance_amount
+                        for idx, recovery in enumerate(recoveries, start=1):
+                            running_balance -= recovery.amount_recovered
+                            recovery_data.append([
+                                Paragraph(str(idx), cell_style_center),
+                                Paragraph(
+                                    recovery.pay_period.period_name if recovery.pay_period else 'N/A', 
+                                    cell_style
+                                ),
+                                Paragraph(recovery.recovery_date.strftime('%Y-%m-%d'), cell_style_center),
+                                Paragraph(f"{recovery.amount_recovered:,.2f}", cell_style_right),
+                                Paragraph(f"{max(running_balance, 0):,.2f}", cell_style_right),
+                                Paragraph(recovery.remarks[:80] + '...' if len(recovery.remarks) > 80 else recovery.remarks, cell_style),
+                                Paragraph('', cell_style),
+                                Paragraph('', cell_style),
+                                Paragraph('', cell_style),
+                            ])
+                        
+                        # Totals row for recoveries
+                        total_amount_recovered = sum(r.amount_recovered for r in recoveries)
+                        
+                        recovery_data.append([
+                            Paragraph('<b>TOTAL</b>', header_style_center),
+                            Paragraph('', cell_style),
+                            Paragraph('', cell_style),
+                            Paragraph(f"<b>{total_amount_recovered:,.2f}</b>", cell_style_right),
+                            Paragraph(f"<b>{advance.remaining_balance:,.2f}</b>", cell_style_right),
+                            Paragraph('', cell_style),
+                            Paragraph('', cell_style),
+                            Paragraph('', cell_style),
+                            Paragraph('', cell_style),
+                        ])
+                    else:
+                        # No recoveries row
+                        recovery_data.append([
+                            Paragraph('-', cell_style_center),
+                            Paragraph('No recoveries recorded', cell_style),
+                            Paragraph('-', cell_style_center),
+                            Paragraph('0.00', cell_style_right),
+                            Paragraph(f"{advance.remaining_balance:,.2f}", cell_style_right),
+                            Paragraph('', cell_style),
+                            Paragraph('', cell_style),
+                            Paragraph('', cell_style),
+                            Paragraph('', cell_style),
+                        ])
+
+                    # Use same column widths as advance info table
+                    recovery_col_widths = [
+                        1.1*inch,    # S/N (matches Employee ID)
+                        1.6*inch,    # Pay Period (matches Employee Name)
+                        1.0*inch,    # Recovery Date (matches Advance Date)
+                        1.2*inch,    # Amount Recovered (matches Advance Amount)
+                        0.9*inch,    # Balance After (matches Installments)
+                        1.1*inch,    # Remarks span start (matches Installment Amt)
+                        1.2*inch,    # Remarks span (matches Total Recovered)
+                        1.3*inch,    # Remarks span (matches Remaining Balance)
+                        1.0*inch,    # Remarks span end (matches Status)
+                    ]
+
+                    recovery_table = Table(recovery_data, colWidths=recovery_col_widths, repeatRows=1)
+
+                    # Add SPAN for Remarks column (columns 5-8) for all rows
+                    span_styles = [('SPAN', (5, row), (8, row)) for row in range(len(recovery_data))]
+                    
+                    table_style_list = span_styles + [
+                        ('BACKGROUND', (0, 0), (-1, 0), colors.gray),
+                        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                        ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                        ('FONTSIZE', (0, 0), (-1, 0), 8),
+                        ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+                        ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                        ('FONTSIZE', (0, 1), (-1, -1), 7),
+                        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white]),
+                        ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+                        ('TOPPADDING', (0, 0), (-1, -1), 4),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ]
+                    
+                    # Add totals row styling only if there are recoveries
+                    if recoveries.exists():
+                        table_style_list.append(('BACKGROUND', (0, -1), (-1, -1), colors.lightgrey))
+                    
+                    recovery_table.setStyle(TableStyle(table_style_list))
+                    
+                    story.append(recovery_table)
+                    story.append(Spacer(1, 10))
+                    
+                    # Separator line
+                    separator_style = ParagraphStyle(
+                        'Separator',
+                        parent=styles['Normal'],
+                        fontSize=8,
+                        alignment=1,
+                        textColor=colors.grey
+                    )
+                    story.append(Paragraph('-' * 150, separator_style))
+                    story.append(Spacer(1, 15))
+
             # Build PDF
             doc.build(story, canvasmaker=NumberedCanvas)
             
@@ -944,6 +1162,12 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             location_id = request.query_params.get('location_id')
+            detailed_breakdown = request.query_params.get('detailed_breakdown', True)
+
+            if detailed_breakdown == 'false':
+                detailed_breakdown = False
+            else:
+                detailed_breakdown = True
             
             if not company_id:
                 return Response(
@@ -968,6 +1192,11 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 'employee__employee_working_location',
                 'recovery_start_period',
                 'approved_by'
+            ).prefetch_related(
+                Prefetch(
+                    'recoveries',
+                    queryset=AdvanceRecovery.objects.select_related('pay_period').order_by('recovery_date')
+                )
             )
             
             # Apply filters
@@ -984,11 +1213,6 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             
             queryset = queryset.order_by('-advance_date')
             
-            if not queryset.exists():
-                return Response(
-                    {"error": "No salary advance data found for the specified criteria"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
             
             # Create workbook
             wb = Workbook()
@@ -1154,7 +1378,160 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Freeze panes (freeze first row and first column)
             ws.freeze_panes = 'B7'
-            
+
+            # Detailed breakdown sheets for each employee
+            if detailed_breakdown:
+                # Group advances by employee
+                employee_advances = {}
+                for advance in queryset:
+                    emp_key = advance.employee.employee_id
+                    if emp_key not in employee_advances:
+                        employee_advances[emp_key] = {
+                            'employee': advance.employee,
+                            'advances': []
+                        }
+                    employee_advances[emp_key]['advances'].append(advance)
+                
+                for emp_id, data in employee_advances.items():
+                    employee = data['employee']
+                    advances = data['advances']
+                    
+                    # Create sheet name (max 31 characters for Excel)
+                    emp_name = employee.employee_full_name()[:15]
+                    sheet_name = f"{emp_name} ({emp_id})"[:31]
+                    
+                    # Create new sheet
+                    ws_emp = wb.create_sheet(title=sheet_name)
+                    
+                    # Employee header info
+                    ws_emp.merge_cells('A1:F1')
+                    ws_emp['A1'] = f"{employee.employee_full_name()} ({employee.employee_id})"
+                    ws_emp['A1'].font = Font(bold=True, size=14)
+                    ws_emp['A1'].alignment = Alignment(horizontal="center")
+                    
+                    ws_emp.merge_cells('A2:F2')
+                    dept_name = employee.employee_department.name if employee.employee_department else 'N/A'
+                    desig_name = employee.employee_designation.title if employee.employee_designation else 'N/A'
+                    ws_emp['A2'] = f"{dept_name} | {desig_name}"
+                    ws_emp['A2'].font = Font(bold=True, size=11)
+                    ws_emp['A2'].alignment = Alignment(horizontal="center")
+                    
+                    current_row = 4
+                    
+                    for advance in advances:
+                        recoveries = advance.recoveries.all()
+                        
+                        # Advance info header
+                        ws_emp.merge_cells(f'A{current_row}:F{current_row}')
+                        ws_emp[f'A{current_row}'] = f"Advance Date: {advance.advance_date.strftime('%Y-%m-%d')} | Amount: {advance.advance_amount:,.2f} | Status: {advance.get_status_display()}"
+                        ws_emp[f'A{current_row}'].font = Font(bold=True, color="FFFFFF")
+                        ws_emp[f'A{current_row}'].fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
+                        ws_emp[f'A{current_row}'].alignment = Alignment(horizontal="center")
+                        current_row += 1
+                        
+                        # Advance summary table headers
+                        advance_headers = ['Advance Amount', 'Installments', 'Installment Amt', 'Total Recovered', 'Remaining Balance', 'Approved By']
+                        for col, header in enumerate(advance_headers, start=1):
+                            cell = ws_emp.cell(row=current_row, column=col, value=header)
+                            cell.font = Font(bold=True, color="FFFFFF")
+                            cell.fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
+                            cell.alignment = Alignment(horizontal="center")
+                            cell.border = border
+                        current_row += 1
+                        
+                        # Advance summary data
+                        advance_data = [
+                            float(advance.advance_amount),
+                            advance.recovery_installments,
+                            float(advance.installment_amount),
+                            float(advance.total_recovered),
+                            float(advance.remaining_balance),
+                            advance.approved_by.employee_full_name() if advance.approved_by else 'N/A'
+                        ]
+                        for col, value in enumerate(advance_data, start=1):
+                            cell = ws_emp.cell(row=current_row, column=col, value=value)
+                            cell.border = border
+                            if col in [1, 3, 4, 5]:
+                                cell.number_format = '#,##0.00'
+                                cell.alignment = Alignment(horizontal="right")
+                            else:
+                                cell.alignment = Alignment(horizontal="center")
+                        current_row += 2
+                        
+                        # Recovery details header
+                        ws_emp[f'A{current_row}'] = "Recovery Details"
+                        ws_emp[f'A{current_row}'].font = Font(bold=True, size=11)
+                        current_row += 1
+                        
+                        # Recovery table headers
+                        recovery_headers = ['S/N', 'Pay Period', 'Recovery Date', 'Amount Recovered', 'Balance After', 'Remarks']
+                        for col, header in enumerate(recovery_headers, start=1):
+                            cell = ws_emp.cell(row=current_row, column=col, value=header)
+                            cell.font = Font(bold=True, color="FFFFFF")
+                            cell.fill = PatternFill(start_color="808080", end_color="808080", fill_type="solid")
+                            cell.alignment = Alignment(horizontal="center")
+                            cell.border = border
+                        current_row += 1
+                        
+                        if recoveries.exists():
+                            running_balance = advance.advance_amount
+                            total_amount_recovered = 0
+                            
+                            for idx, recovery in enumerate(recoveries, start=1):
+                                running_balance -= recovery.amount_recovered
+                                total_amount_recovered += recovery.amount_recovered
+                                
+                                recovery_data = [
+                                    idx,
+                                    recovery.pay_period.period_name if recovery.pay_period else 'N/A',
+                                    recovery.recovery_date.strftime('%Y-%m-%d'),
+                                    float(recovery.amount_recovered),
+                                    float(max(running_balance, 0)),
+                                    recovery.remarks[:50] if recovery.remarks else ''
+                                ]
+                                
+                                for col, value in enumerate(recovery_data, start=1):
+                                    cell = ws_emp.cell(row=current_row, column=col, value=value)
+                                    cell.border = border
+                                    if col in [4, 5]:
+                                        cell.number_format = '#,##0.00'
+                                        cell.alignment = Alignment(horizontal="right")
+                                    elif col in [1, 3]:
+                                        cell.alignment = Alignment(horizontal="center")
+                                current_row += 1
+                            
+                            # Totals row
+                            totals_data = ['TOTAL', '', '', float(total_amount_recovered), float(advance.remaining_balance), '']
+                            for col, value in enumerate(totals_data, start=1):
+                                cell = ws_emp.cell(row=current_row, column=col, value=value)
+                                cell.font = Font(bold=True)
+                                cell.fill = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
+                                cell.border = border
+                                if col in [4, 5]:
+                                    cell.number_format = '#,##0.00'
+                                    cell.alignment = Alignment(horizontal="right")
+                                elif col == 1:
+                                    cell.alignment = Alignment(horizontal="center")
+                            current_row += 1
+                        else:
+                            # No recoveries row
+                            ws_emp.cell(row=current_row, column=1, value='-').alignment = Alignment(horizontal="center")
+                            ws_emp.cell(row=current_row, column=2, value='No recoveries recorded')
+                            ws_emp.cell(row=current_row, column=3, value='-').alignment = Alignment(horizontal="center")
+                            ws_emp.cell(row=current_row, column=4, value=0).number_format = '#,##0.00'
+                            ws_emp.cell(row=current_row, column=5, value=float(advance.remaining_balance)).number_format = '#,##0.00'
+                            ws_emp.cell(row=current_row, column=6, value='')
+                            for col in range(1, 7):
+                                ws_emp.cell(row=current_row, column=col).border = border
+                            current_row += 1
+                        
+                        current_row += 2  # Space between advances
+                    
+                    # Set column widths for employee sheet
+                    emp_col_widths = {'A': 18, 'B': 25, 'C': 15, 'D': 18, 'E': 18, 'F': 30}
+                    for col_letter, width in emp_col_widths.items():
+                        ws_emp.column_dimensions[col_letter].width = width
+
             # Save to buffer
             buffer = io.BytesIO()
             wb.save(buffer)
