@@ -149,10 +149,14 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
     def can_take_earned_leave(employee,leave_policy):
 
         current_date = timezone.now().year
-        if not (abs(current_date - employee.employee_joining_date.year))*12 >= leave_policy.employee_eligibilty:
-            return False
-        else:
+        joining_date = employee.employee_joining_date
+        months_completed = (
+            (current_date.year - joining_date.year) * 12
+            + (current_date.month - joining_date.month)
+        )
+        if months_completed >= leave_policy.employee_eligibilty:
             return True
+        return False
         
     @staticmethod
     def update_attendance_record_on_approval(status,leave_policy,employee,leave_start_date,leave_end_date):
@@ -564,3 +568,24 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     approval.save()
         except Exception as e:
             return ({'error':f'Error in marking leave approvals to bypass: {str(e)}'},status.HTTP_400_BAD_REQUEST)
+    
+    def employee_earned_leave_eligibility(self,employee):
+        from ..models import CompanyLeavePolicy
+        earned_leave_policy = CompanyLeavePolicy.objects.filter(
+            company=employee.employee_company,
+            include_earned_leave=True,
+            is_active=True
+        ).first()
+
+        if not earned_leave_policy:
+            return False
+        
+        current_date = timezone.now().date()
+        joining_date = employee.employee_joining_date
+        months_completed = (
+            (current_date.year - joining_date.year) * 12
+            + (current_date.month - joining_date.month)
+        )
+        if months_completed >= earned_leave_policy.employee_eligibilty:
+            return True
+        return False

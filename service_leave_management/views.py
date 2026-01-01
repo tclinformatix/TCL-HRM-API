@@ -366,9 +366,10 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             if not employee_id:
                 return Response({'error':'Employee Id is required'},status=status.HTTP_400_BAD_REQUEST)
-            current_date = timezone.now().year
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-            if abs(current_date - employee.employee_joining_date.year) >= 1:
+            
+            service_leave_management = ServiceLeaveManagementUtils()
+            if service_leave_management.employee_earned_leave_eligibility(employee):
                 return Response({'is_eligible':True},status=status.HTTP_200_OK)
             else:
                 return Response({'is_eligible':False},status=status.HTTP_200_OK)
@@ -1728,12 +1729,12 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
 
             employee_id = request.user.username
-            current_date = timezone.now().year
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             except:
                 return Response({'is_eligible':False},status=status.HTTP_200_OK)
-            if abs(current_date - employee.employee_joining_date.year) >= 1:
+            service_leave_management = ServiceLeaveManagementUtils()
+            if service_leave_management.employee_earned_leave_eligibility(employee):
                 return Response({'is_eligible':True},status=status.HTTP_200_OK)
             else:
                 return Response({'is_eligible':False},status=status.HTTP_200_OK)
@@ -1829,7 +1830,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         
         serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
-        all_leave_types = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True)
+        all_leave_types = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True).exclude(include_earned_leave=True)
         for _ in all_leave_types:
             if not EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year,leave_policy=_).exists():
                 EmployeeLeaveBalance.objects.create(
@@ -2164,33 +2165,6 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                 year=year,
                 leave_policy__is_special_leave=False
             )
-            balances
-            
-            # If no balances found for the year, try to generate them
-            if not balances.exists():
-                # Get company leave policies
-                company = employee.employee_company
-                if not company:
-                    return Response({"error": "No company associated with this employee"}, status=status.HTTP_400_BAD_REQUEST)
-                
-                policies = CompanyLeavePolicy.objects.filter(company=company,is_active=True)
-                
-                # Create balance records for each policy
-                new_balances = []
-                for policy in policies:
-                    balance = EmployeeLeaveBalance.objects.create(
-                        employee=employee,
-                        leave_policy=policy,
-                        year=year,
-                        total_used_days=0,
-                        carry_forward_balance=0
-                    )
-                    if not policy.is_special_leave:
-                        new_balances.append(balance)
-                
-                # Use the newly created balances
-                balances = new_balances
-            
             serializer = EmployeeLeaveBalanceSerializer(balances, many=True)
             
             # Log the read action
