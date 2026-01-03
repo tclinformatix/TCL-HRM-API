@@ -466,12 +466,10 @@ class BiotimeService:
                         # Assume odd punches are IN, even punches are OUT
                         for i, punch in enumerate(sorted_punches):
                             punch_time = datetime.datetime.strptime(punch['punch_time'], '%Y-%m-%d %H:%M:%S')
-                            print(punch_time)
                             if timezone.is_naive(punch_time):
                                 punch_time = timezone.make_aware(punch_time)
 
                             punch_state = int(punch.get('punch_state', None))
-                            print(punch_state)
     
                             if punch_state == 0:  #CHECK IN
                                 if not check_ins or (punch_time - check_ins[-1]).total_seconds() >= 60:
@@ -629,7 +627,7 @@ class BiotimeService:
                         if check_in_time:
                             late_minutes = self.calculate_late_minutes(employee, check_in_time, attendance_date)
                         else:
-                                late_minutes = 0
+                            late_minutes = 0
 
                         # Determine attendance status based on work shift
                         status = self.determine_attendance_status_with_shift(
@@ -897,7 +895,18 @@ class BiotimeService:
         """Determine attendance status based on work shift and check-in time."""
         try:
             if is_holiday or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,date):
-                return 'holiday'
+                if check_in_time:
+                    check_in_normalized = check_in_time.replace(second=0, microsecond=0)
+                    grace_time_normalized = grace_time.replace(second=0, microsecond=0)
+                    if check_in_normalized <= grace_time_normalized:
+                        return 'present'
+                    else:
+                        if workshift and workshift.flexible_hours:
+                            return 'present'
+                        else:
+                            return 'late'
+                else:
+                    return 'holiday'
             
             if not check_in_time:
                 return 'absent'

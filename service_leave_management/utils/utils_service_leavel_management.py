@@ -7,6 +7,7 @@ from rest_framework import status
 from notification.utils.service import notification_service
 from ..audit_utils import AuditLogMixin
 from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
+from datetime import datetime
 
 class ServiceLeaveManagementUtils(AuditLogMixin):
 
@@ -589,3 +590,32 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         if months_completed >= earned_leave_policy.employee_eligibilty:
             return True
         return False
+    
+    def get_days_breakdown_for_year_interval(self,leave):
+        """Util function to get breakdown of leave balance days per year"""
+        days_per_year = {}
+        prev_year_days = (31 - leave.leave_start_date.day) + 1
+        current_year_days = (leave.leave_end_date.day - 1) + 1
+        days_per_year[leave.leave_start_date.year] = prev_year_days
+        days_per_year[leave.leave_end_date.year] = current_year_days
+        return  days_per_year
+    
+    def create_leave_balance(self,employee,year,policy):
+        """Utility function to create leave balance"""
+        from ..models import EmployeeLeaveBalance
+        if isinstance(year, str):
+            year = datetime.strptime(year, '%Y-%m-%d').date().year
+        if not EmployeeLeaveBalance.objects.filter(employee=employee,year=year).exists():
+            EmployeeLeaveBalance.objects.create(
+                employee=employee,
+                year=year,
+                leave_policy=policy,
+                total_used_days = 0,
+                leave_balance = policy.leave_days_per_year,
+                carry_forward_balance = 0
+            )
+
+
+
+
+
