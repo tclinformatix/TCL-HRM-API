@@ -452,7 +452,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             company_leave_policy_id = data.get('leave_policy')
             if not company_leave_policy_id:
                 return Response({"error": "Company Leave Policy ID is required."}, status=status.HTTP_400_BAD_REQUEST)
-            
+            service_leave_management = ServiceLeaveManagementUtils()
             serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
@@ -466,16 +466,9 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             elif company_leave_policy.is_special_leave:
                 if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
                     return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
-                
-            if not EmployeeLeaveBalance.objects.filter(employee=employee,leave_policy=company_leave_policy,year=timezone.now().year).exists():
-                current_year = timezone.now().year
-                EmployeeLeaveBalance.objects.create(
-                    employee=employee,
-                    leave_policy=company_leave_policy,
-                    year=current_year,
-                    total_used_days=0,
-                    leave_balance=company_leave_policy.leave_days_per_year
-                )
+            
+            service_leave_management.create_leave_balance(employee,data['leave_start_date'],company_leave_policy)
+            service_leave_management.create_leave_balance(employee,data['leave_end_date'],company_leave_policy)
             
             if serializer.is_valid():
                 with transaction.atomic():
@@ -879,7 +872,6 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                  
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        
     
     @require_permission(['leave-approval'],['reject'])
     @action(detail=False, methods=['post'])
@@ -1306,6 +1298,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Get company leave policies
             leave_policies = CompanyLeavePolicy.objects.filter(company=company,is_active=True)
+            service_leave_management = ServiceLeaveManagementUtils()
             
             # Create workbook
             wb = Workbook()
@@ -1351,20 +1344,15 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
             
             for employee in employees:
                 for policy in leave_policies:
-                    try:
-                        balance = EmployeeLeaveBalance.objects.get(
-                            employee=employee,
-                            leave_policy=policy,
-                            year=year
-                        )
-                        available = balance.get_available_balance()
-                        used_days = balance.total_used_days
-                        carry_forward = balance.carry_forward_balance
-                    except EmployeeLeaveBalance.DoesNotExist:
-                        # Create default balance if doesn't exist
-                        available = policy.leave_days_per_year
-                        used_days = 0
-                        carry_forward = 0
+                    service_leave_management.create_leave_balance(employee,year,policy)
+                    balance = EmployeeLeaveBalance.objects.get(
+                        employee=employee,
+                        leave_policy=policy,
+                        year=year
+                    )
+                    available = balance.get_available_balance()
+                    used_days = balance.total_used_days
+                    carry_forward = balance.carry_forward_balance
                     
                     ws_balance.append([
                         employee.employee_id,
@@ -1461,6 +1449,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
             company_id = request.data.get('company_id')
             file_obj = request.FILES.get('file')
             year = request.data.get('year', timezone.now().year)
+            service_leave_management = ServiceLeaveManagementUtils()
             
             if not company_id:
                 return Response(
@@ -1600,27 +1589,41 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     continue
                 
                 # Check leave balance
-                try:
-                    balance = EmployeeLeaveBalance.objects.get(
-                        employee=employee,
-                        leave_policy=leave_policy,
-                        year=year
-                    )
-                    available = balance.get_available_balance()
-                except EmployeeLeaveBalance.DoesNotExist:
-                    # Create balance record if doesn't exist
-                    balance = EmployeeLeaveBalance.objects.create(
-                        employee=employee,
-                        leave_policy=leave_policy,
-                        year=year,
-                        total_used_days=0,
-                        carry_forward_balance=0
+                if leave_start_date.year != leave_end_date.year:
+                    total_balance = 0
+                    days_per_year = service_leave_management.get_days_breakdown_for_year_interval()
+                    for key,val in days_per_year.items():
+                        balance = EmployeeLeaveBalance.objects.get(
+                            employee=employee,
+                            leave_policy = leave_policy,
+                            year = key
+                        )
+                        total_balance += balance.get_available_balance()
+                    if leave_days > total_balance:
+                        errors.append(f"Row {index}: Insufficient leave balance. Requested: {leave_days}, Available: {total_balance}")
+                        continue
+                else:
+                    try:
+                        balance = EmployeeLeaveBalance.objects.get(
+                            employee=employee,
+                            leave_policy=leave_policy,
+                            year=year
+                        )
+                        available = balance.get_available_balance()
+                    except EmployeeLeaveBalance.DoesNotExist:
+                        # Create balance record if doesn't exist
+                        balance = EmployeeLeaveBalance.objects.create(
+                            employee=employee,
+                            leave_policy=leave_policy,
+                            year=year,
+                            total_used_days=0,
+                            carry_forward_balance=0
                     )
                     available = balance.get_available_balance()
                 
-                if leave_days > available:
-                    errors.append(f"Row {index}: Insufficient leave balance. Requested: {leave_days}, Available: {available}")
-                    continue
+                    if leave_days > available:
+                        errors.append(f"Row {index}: Insufficient leave balance. Requested: {leave_days}, Available: {available}")
+                        continue
                 
                 # Add to creation list
                 leave_requests_to_create.append(temp_request)
@@ -1635,22 +1638,42 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     leave_request.save(skip_custom_logic=True)
                     
                     # Manually update leave balance
-                    try:
-                        balance = EmployeeLeaveBalance.objects.get(
-                            employee=leave_request.employee,
-                            leave_policy=leave_request.leave_policy,
-                            year=year
-                        )
-                        balance.total_used_days += leave_request.leave_days
-                        balance.save()
-                    except EmployeeLeaveBalance.DoesNotExist:
-                        EmployeeLeaveBalance.objects.create(
-                            employee=leave_request.employee,
-                            leave_policy=leave_request.leave_policy,
-                            year=year,
-                            total_used_days=leave_request.leave_days,
-                            carry_forward_balance=0
-                        )
+                    if leave_request.leave_start_date.year != leave_request.leave_end_date.year:
+                        days_per_year = service_leave_management.get_days_breakdown_for_year_interval()
+                        for key,value in days_per_year.items():
+                            try:
+                                balance_for_prev_year = EmployeeLeaveBalance.objects.get(
+                                    employee = leave_request.employee,
+                                    leave_policy = leave_request.leave_policy,
+                                    year = key
+                                )
+                                balance_for_prev_year.total_used_days += value
+                                balance_for_prev_year.save()
+                            except EmployeeLeaveBalance.DoesNotExist:
+                                EmployeeLeaveBalance.objects.create(
+                                    employee=leave_request.employee,
+                                    leave_policy=leave_request.leave_policy,
+                                    year=key,
+                                    total_used_days=value,
+                                    leave_balance=leave_request.leave_policy.leave_days_per_year - value
+                                )
+                    else:
+                        try:
+                            balance = EmployeeLeaveBalance.objects.get(
+                                employee=leave_request.employee,
+                                leave_policy=leave_request.leave_policy,
+                                year=year
+                            )
+                            balance.total_used_days += leave_request.leave_days
+                            balance.save()
+                        except EmployeeLeaveBalance.DoesNotExist:
+                            EmployeeLeaveBalance.objects.create(
+                                employee=leave_request.employee,
+                                leave_policy=leave_request.leave_policy,
+                                year=year,
+                                total_used_days=leave_request.leave_days,
+                                carry_forward_balance=0
+                            )
                     
                     current_date = leave_request.leave_start_date
                     while current_date <= leave_request.leave_end_date:
@@ -1830,16 +1853,9 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         
         serializer = LeaveRequestSerializer(data=data,context={'request': request})
 
-        all_leave_types = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True).exclude(include_earned_leave=True)
-        for _ in all_leave_types:
-            if not EmployeeLeaveBalance.objects.filter(employee=employee,year=timezone.now().year,leave_policy=_).exists():
-                EmployeeLeaveBalance.objects.create(
-                    employee = employee,
-                    year = timezone.now().year,
-                    leave_policy = _,
-                    total_used_days = 0,
-                    leave_balance = _.leave_days_per_year   
-                )
+        service_leave_management = ServiceLeaveManagementUtils()
+        service_leave_management.create_leave_balance(employee,data['leave_start_date'],leave_policy)
+        service_leave_management.create_leave_balance(employee,data['leave_end_date'],leave_policy)
 
         if serializer.is_valid():
             try:
@@ -2093,7 +2109,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             # Ensure the request belongs to the current employee
             employee = request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
-            
+            service_leave_management = ServiceLeaveManagementUtils()
             
             now = timezone.now()
             cutoff_date = leave_request.leave_start_date - timedelta(days=1)
@@ -2116,10 +2132,24 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 if leave_request.status == 'Approved':
                     leave_policy = leave_request.leave_policy
-                    employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=leave_request.employee,year=timezone.now().year,leave_policy=leave_policy)
-                    employee_leave_balance.total_used_days -= leave_request.leave_days
-                    employee_leave_balance.leave_balance += leave_request.leave_days
-                    employee_leave_balance.save()
+                    if leave_request.leave_start_date.year != leave_request.leave_end_date.year:
+                        days_per_year = service_leave_management.get_days_breakdown_for_year_interval()
+                        for key,value in days_per_year.items():
+                            try:
+                                balance_for_prev_year = EmployeeLeaveBalance.objects.get(
+                                    employee = leave_request.employee,
+                                    leave_policy = leave_policy,
+                                    year = key
+                                )
+                                if balance_for_prev_year.total_used_days >= value:
+                                    balance_for_prev_year.total_used_days -= value
+                                    balance_for_prev_year.save()
+                            except EmployeeLeaveBalance.DoesNotExist:
+                                print(f"Warning: No leave balance record found for {leave_request.employee.employee_id} - {leave_policy.leave_type}")
+                    else:
+                        employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=leave_request.employee,year=leave_request.leave_start_date.year,leave_policy=leave_policy)
+                        employee_leave_balance.total_used_days -= leave_request.leave_days
+                        employee_leave_balance.save()
                 
                 # Get updated data
                 new_data = LeaveRequestSerializer(leave_request,context={'request': request}).data

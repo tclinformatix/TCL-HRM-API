@@ -767,7 +767,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                     
                         # Create users for employees
                         users_to_create = []
-                        company_leave_policies = CompanyLeavePolicy.objects.filter(company=company,is_active=True)
+                        company_leave_policies = CompanyLeavePolicy.objects.filter(company=company,is_active=True).exclude(include_earned_leave=True)
                         for employee in created_employees:
                             if not User.objects.filter(username=employee.employee_id).exists():
                                 user = User(

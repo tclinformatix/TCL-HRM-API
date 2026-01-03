@@ -161,7 +161,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                     user.set_password(f"{pre_fix}@{employee.employee_id}")
                     user.save()
 
-                company_leave_policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True)
+                company_leave_policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True).exclude(include_earned_leave=True)
                 for _ in company_leave_policies:
                     balance = EmployeeLeaveBalance.objects.create(
                         employee = employee,

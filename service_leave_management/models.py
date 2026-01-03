@@ -170,9 +170,11 @@ class LeaveRequest(models.Model):
 
     def clean(self):
         # Validate end date is not before start date
+        service_leave_management = ServiceLeaveManagementUtils()
         if self.leave_end_date < self.leave_start_date:
             raise ValidationError("Leave end date cannot be before start date.")
-        
+        service_leave_management.create_leave_balance(self.employee,self.leave_start_date.year,self.leave_policy)
+        service_leave_management.create_leave_balance(self.employee,self.leave_end_date.year,self.leave_policy)
         working_days = self._calculate_working_days(self.leave_policy.include_holidays)
         if working_days == 0:
             non_working_dates = self._get_non_working_dates_in_range()
@@ -181,10 +183,9 @@ class LeaveRequest(models.Model):
                 f"Your selected date range contains only company holidays or non-working days: {non_working_dates_str}. "
                 f"Please select dates that include at least one working day."
             )
-        
         overlapping_requests = LeaveRequest.objects.filter(
             employee=self.employee,
-            status__in=['Pending', 'Approved'],  # Only consider active leave requests
+            status__in=['Pending', 'Approved'],
         ).exclude(pk=self.pk).filter(
             Q(leave_start_date__lte=self.leave_end_date) &
             Q(leave_end_date__gte=self.leave_start_date)
@@ -195,24 +196,48 @@ class LeaveRequest(models.Model):
         
         # Check if employee has sufficient leave balance
         if hasattr(self, 'employee') and hasattr(self, 'leave_policy'):
-            current_year = timezone.now().year
-            try:
-                balance = EmployeeLeaveBalance.objects.get(
-                    employee=self.employee,
-                    leave_policy=self.leave_policy,
-                    year=current_year
-                )
-                
-                # For new leave requests or status changes to 'Approved'
-                if self.pk is None or (self.status == 'Approved' and 
-                                      LeaveRequest.objects.get(pk=self.pk).status != 'Approved'):
-                    
-                    
-                    if working_days > balance.get_available_balance():
-                        raise ValidationError(f"Insufficient leave balance. Available: {balance.get_available_balance()}, Requested: {working_days}")
-            except EmployeeLeaveBalance.DoesNotExist:
-                # If no balance record exists, we might want to create one or raise an error
-                raise ValidationError("No leave balance record exists for this employee and leave type.")
+            if self.leave_start_date.year != self.leave_end_date.year:
+                days_per_year = self.get_days_breakdown_for_year_interval()
+                total_balance = 0
+                for key,val in days_per_year.items():
+                    try:
+                        balance_for_prev_year = EmployeeLeaveBalance.objects.get(
+                            employee = self.employee,
+                            leave_policy = self.leave_policy,
+                            year = key
+                        )
+                        total_balance += balance_for_prev_year.leave_balance
+                    except EmployeeLeaveBalance.DoesNotExist:
+                        EmployeeLeaveBalance.objects.create(
+                            employee=self.employee,
+                            leave_policy=self.leave_policy,
+                            year=key,
+                            total_used_days=0,
+                            leave_balance=self.leave_policy.leave_days_per_year
+                        )
+                        total_balance += self.leave_policy.leave_days_per_year
+                if self.pk is None or (self.status == 'Approved' and LeaveRequest.objects.get(pk=self.pk).status != 'Approved'):
+                    if working_days > total_balance:
+                        raise ValidationError(f"Insufficient leave balance. Available: {total_balance}, Requested: {working_days}")
+            else:
+                try:
+                    balance = EmployeeLeaveBalance.objects.get(
+                        employee=self.employee,
+                        leave_policy=self.leave_policy,
+                        year=self.leave_start_date.year
+                    )
+                    # For new leave requests or status changes to 'Approved'
+                    if self.pk is None or (self.status == 'Approved' and LeaveRequest.objects.get(pk=self.pk).status != 'Approved'):
+                        if working_days > balance.get_available_balance():
+                            raise ValidationError(f"Insufficient leave balance. Available: {balance.get_available_balance()}, Requested: {working_days}")
+                except EmployeeLeaveBalance.DoesNotExist:
+                    EmployeeLeaveBalance.objects.create(
+                        employee=self.employee,
+                        leave_policy=self.leave_policy,
+                        year=self.leave_start_date.year,
+                        total_used_days=0,
+                        leave_balance=self.leave_policy.leave_days_per_year
+                    )
 
     # In your LeaveRequest model's save method:
     def save(self, *args, **kwargs):
@@ -254,6 +279,15 @@ class LeaveRequest(models.Model):
                 self._create_approval_records()
         else:
             super().save(*args, **kwargs)
+    
+    def get_days_breakdown_for_year_interval(self):
+        """Util function to get breakdown of leave balance days per year"""
+        days_per_year = {}
+        prev_year_days = (31 - self.leave_start_date.day) + 1
+        current_year_days = (self.leave_end_date.day - 1) + 1
+        days_per_year[self.leave_start_date.year] = prev_year_days
+        days_per_year[self.leave_end_date.year] = current_year_days
+        return  days_per_year
 
     def _update_leave_balance(self):
         """Update the employee's leave balance when a leave is approved"""
@@ -261,45 +295,78 @@ class LeaveRequest(models.Model):
         if hasattr(self, '_balance_updated') and self._balance_updated:
             return
             
-        current_year = timezone.now().year
-        try:
-            balance = EmployeeLeaveBalance.objects.get(
-                employee=self.employee,
-                leave_policy=self.leave_policy,
-                year=current_year
-            )
-            balance.total_used_days += self.leave_days
-            balance.save()
-        except EmployeeLeaveBalance.DoesNotExist:
-            # Create a new balance record if one doesn't exist
-            EmployeeLeaveBalance.objects.create(
-                employee=self.employee,
-                leave_policy=self.leave_policy,
-                year=current_year,
-                total_used_days=self.leave_days,
-                leave_balance=self.leave_policy.leave_days_per_year - self.leave_days
-            )
+        if self.leave_end_date.year != self.leave_start_date.year:
+            days_per_year = self.get_days_breakdown_for_year_interval()
+            for key,value in days_per_year.items():
+                try:
+                    balance_for_prev_year = EmployeeLeaveBalance.objects.get(
+                        employee = self.employee,
+                        leave_policy = self.leave_policy,
+                        year = key
+                    )
+                    balance_for_prev_year.total_used_days += value
+                    balance_for_prev_year.save()
+                except EmployeeLeaveBalance.DoesNotExist:
+                    EmployeeLeaveBalance.objects.create(
+                        employee=self.employee,
+                        leave_policy=self.leave_policy,
+                        year=key,
+                        total_used_days=value,
+                        leave_balance=self.leave_policy.leave_days_per_year - value
+                    )
+        else:
+            try:
+                balance = EmployeeLeaveBalance.objects.get(
+                    employee=self.employee,
+                    leave_policy=self.leave_policy,
+                    year=self.leave_start_date.year
+                )
+                balance.total_used_days += self.leave_days
+                balance.save()
+            except EmployeeLeaveBalance.DoesNotExist:
+                # Create a new balance record if one doesn't exist
+                EmployeeLeaveBalance.objects.create(
+                    employee=self.employee,
+                    leave_policy=self.leave_policy,
+                    year=self.leave_start_date.year,
+                    total_used_days=self.leave_days,
+                    leave_balance=self.leave_policy.leave_days_per_year - self.leave_days
+                )
         
         # Mark as updated for this instance
         self._balance_updated = True
 
     def _restore_leave_balance(self):
 
-        current_year = timezone.now().year
-        try:
-            balance = EmployeeLeaveBalance.objects.get(
-                employee=self.employee,
-                leave_policy=self.leave_policy,
-                year=current_year
-            )
-            # Only restore if the balance would not go negative
-            if balance.total_used_days >= self.leave_days:
-                balance.total_used_days -= self.leave_days
-                balance.save()
-            else:
-                pass
-        except EmployeeLeaveBalance.DoesNotExist:
-            print(f"Warning: No leave balance record found for {self.employee.employee_id} - {self.leave_policy.leave_type}")
+        if self.leave_start_date.year != self.leave_end_date.year:
+            days_per_year = self.get_days_breakdown_for_year_interval()
+            for key,value in days_per_year.items():
+                try:
+                    balance_for_prev_year = EmployeeLeaveBalance.objects.get(
+                        employee = self.employee,
+                        leave_policy = self.leave_policy,
+                        year = key
+                    )
+                    if balance_for_prev_year.total_used_days >= value:
+                        balance_for_prev_year.total_used_days -= value
+                        balance_for_prev_year.save()
+                except EmployeeLeaveBalance.DoesNotExist:
+                    print(f"Warning: No leave balance record found for {self.employee.employee_id} - {self.leave_policy.leave_type}")
+        else:
+            try:
+                balance = EmployeeLeaveBalance.objects.get(
+                    employee=self.employee,
+                    leave_policy=self.leave_policy,
+                    year=self.leave_start_date.year
+                )
+                # Only restore if the balance would not go negative
+                if balance.total_used_days >= self.leave_days:
+                    balance.total_used_days -= self.leave_days
+                    balance.save()
+                else:
+                    pass
+            except EmployeeLeaveBalance.DoesNotExist:
+                print(f"Warning: No leave balance record found for {self.employee.employee_id} - {self.leave_policy.leave_type}")
 
     def _update_leave_balance_with_action(self, action='Approved'):
 
@@ -1065,43 +1132,6 @@ class LeaveRequestApproval(models.Model):
                 self.leave_request.status = 'Approved'
                 self.leave_request.save()
 
-    def _check_all_approvals(self):
-        if hasattr(self.leave_request, '_balance_updated') and self.leave_request._balance_updated:
-            if self.leave_request.status != 'Approved':
-                self.leave_request.status = 'Approved'
-                self.leave_request.save(update_fields=['status'])
-            return
-            
-        all_approvals = LeaveRequestApproval.objects.filter(leave_request=self.leave_request)
-        all_approved = all(approval.status == 'Approved' for approval in all_approvals)
-        
-        if all_approved:
-            leave_request = self.leave_request
-            if leave_request.status != 'Approved':
-                leave_request.status = 'Approved'
-                leave_request.save()
-                try:
-                    current_year = timezone.now().year
-                    balance = EmployeeLeaveBalance.objects.get(
-                        employee=leave_request.employee,
-                        leave_policy=leave_request.leave_policy,
-                        year=current_year
-                    )
-                    balance.total_used_days += leave_request.leave_days
-                    balance.save()
-                except EmployeeLeaveBalance.DoesNotExist:
-                    # Create a new balance record if one doesn't exist
-                    EmployeeLeaveBalance.objects.create(
-                        employee=leave_request.employee,
-                        leave_policy=leave_request.leave_policy,
-                        year=current_year,
-                        total_used_days=leave_request.leave_days,
-                        leave_balance=leave_request.leave_policy.leave_days_per_year - leave_request.leave_days
-                    )
-                
-                # Mark the request as having its balance updated
-                leave_request._balance_updated = True
-
     class Meta:
         verbose_name = "Leave Approval"
         verbose_name_plural = "Leave Approvals"
@@ -1168,14 +1198,11 @@ class EmployeeLeaveBalance(models.Model):
             next_year_balance, created = EmployeeLeaveBalance.objects.get_or_create(
                 employee=self.employee,
                 leave_policy=self.leave_policy,
-                year=next_year,
-                defaults={
-                    'carry_forward_balance': carry_forward,
-                    'total_used_days': 0,
-                }
+                year=next_year
             )
             if not created:
                 next_year_balance.carry_forward_balance = carry_forward
+                next_year_balance.total_used_days = 0
                 next_year_balance.save()
             
             return next_year_balance
