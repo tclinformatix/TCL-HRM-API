@@ -6,7 +6,20 @@ from django.db.models import Sum, Count, Avg, Q
 from service_payroll.models import EmployeeLoan, LoanRepayment, LoanType
 from django.db.models.functions import TruncMonth
 from dateutil.relativedelta import relativedelta
-
+import io,os
+from datetime import datetime
+from django.http import HttpResponse
+from django.db.models import Prefetch
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import landscape, A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+from reportlab.pdfgen.canvas import Canvas
+from ..models import PayPeriod,EmployeeBasicInformation
+from attendance.attendance_record_viewset import NumberedCanvas
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 class LoanCalculator:
     """Utility class for loan calculations"""
@@ -330,6 +343,771 @@ class LoanAnalytics:
                 })
 
         return sorted(overdue_loans, key=lambda x: x['days_overdue'], reverse=True)
+        
+    def export_employee_loan_period_details_pdf(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
+    
+        queryset = EmployeeLoan.objects.filter(
+            employee__employee_company_id=company.id
+        ).select_related(
+            'employee__employee_department',
+            'employee__employee_designation',
+            'employee__employee_working_location',
+            'loan_type'
+        ).prefetch_related(
+            Prefetch(
+                'repayments',
+                queryset=LoanRepayment.objects.select_related('pay_period').order_by('repayment_date')
+            )
+        ).order_by('employee__employee_id')
+        
+        if employee_id:
+            queryset = queryset.filter(employee__employee_id=employee_id)
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        if location_id:
+            queryset = queryset.filter(employee__employee_working_location__id=location_id)
+        
+        selected_period = None
+        if pay_period_id:
+            selected_period = PayPeriod.objects.get(id=pay_period_id)
+            
+            # Filter loans that have payments due in the selected period
+            loan_ids_with_payments = []
+            for loan in queryset:
+                if loan.status in ['ACTIVE', 'APPROVED'] and loan.remaining_balance > 0:
+                    repayments = loan.repayments.all()
+                    last_repayment = repayments.last()
+                    next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date
+                    
+                    if selected_period.end_date >= next_start_date:
+                        loan_ids_with_payments.append(loan.id)
+            
+            queryset = queryset.filter(id__in=loan_ids_with_payments)
+        
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(
+            buffer,
+            pagesize=landscape(A4),
+            rightMargin=0.5*inch,
+            leftMargin=0.5*inch,
+            topMargin=0.3*inch,
+            bottomMargin=0.7*inch
+        )
+        
+        styles = getSampleStyleSheet()
+        story = []
+        
+        title_style = ParagraphStyle(
+            'CustomTitle',
+            parent=styles['Heading1'],
+            fontSize=15,
+            spaceAfter=10,
+            alignment=1
+        )
+        
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle',
+            parent=styles['Heading2'],
+            fontSize=12,
+            spaceAfter=10,
+            alignment=1
+        )
+        
+        cell_style = ParagraphStyle(
+            'CellStyle',
+            parent=styles['Normal'],
+            fontSize=7,
+            leading=9,
+            alignment=0,
+            spaceAfter=5
+        )
+        
+        cell_style_center = ParagraphStyle(
+            'CellStyleCenter',
+            parent=styles['Normal'],
+            fontSize=7,
+            leading=9,
+            alignment=1
+        )
+        
+        header_style_center = ParagraphStyle(
+            'HeaderStyleCenter',
+            parent=styles['Normal'],
+            fontSize=8,
+            leading=9,
+            alignment=1,
+            textColor=colors.white
+        )
+        
+        cell_style_right = ParagraphStyle(
+            'CellStyleRight',
+            parent=styles['Normal'],
+            fontSize=7,
+            leading=9,
+            alignment=2
+        )
+        
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=90, height=90)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 90)
+        
+        title = Paragraph(f"{company.name.upper()}<br/>", title_style)
+        
+        filter_text = "Employee Loan Period Details Report"
+        if employee_id:
+            emp = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+            if emp:
+                filter_text += f"<br/>Employee: {emp.employee_full_name()} ({employee_id})"
+        if status_filter:
+            filter_text += f"<br/>Status: {status_filter}"
+        if pay_period_id:
+            filter_text += f"<br/>For the Pay Period: {selected_period.period_name}"
+        
+        sub_heading = Paragraph(filter_text, subtitle_style)
+        
+        nexora_logo = NumberedCanvas.get_nexora_logo()
+        
+        header_table = Table(
+            [[logo, title, nexora_logo]],
+            colWidths=[90, doc.width - 180, 90],
+            rowHeights=90
+        )
+        
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ]))
+        
+        story.append(header_table)
+        story.append(Spacer(1, 5))
+        story.append(sub_heading)
+        story.append(Spacer(1, 15))
+
+        # Summary table for selected pay period
+        if pay_period_id and queryset.exists():
+            story.append(Paragraph("<b>Summary - Loan Deductions for Pay Period</b>", 
+                ParagraphStyle('SummaryTitle', parent=styles['Normal'], fontSize=10, spaceAfter=5, alignment=1)))
+            
+            summary_data = [[
+                Paragraph('<b>S/N</b>', header_style_center),
+                Paragraph('<b>Name (ID)</b>', header_style_center),
+                Paragraph('<b>Designation</b>', header_style_center),
+                Paragraph('<b>Department</b>', header_style_center),
+                Paragraph('<b>Loan Date</b>', header_style_center),
+                Paragraph('<b>Loan Amount</b>', header_style_center),
+                Paragraph('<b>Total Paid</b>', header_style_center),
+                Paragraph('<b>Amount to Adjust</b>', header_style_center),
+            ]]
+            
+            total_adjustment = 0
+            for idx, loan in enumerate(queryset, start=1):
+                employee = loan.employee
+                
+                # Calculate amount to be adjusted in this period
+                repayments = loan.repayments.all()
+                projected_balance = loan.loan_amount
+                for repayment in repayments:
+                    projected_balance -= repayment.principal_amount
+                
+                installment_amt = min(loan.installment_amount, projected_balance)
+                total_adjustment += installment_amt
+                
+                summary_data.append([
+                    Paragraph(str(idx), cell_style_center),
+                    Paragraph(f"{employee.employee_full_name()} ({employee.employee_id})", cell_style),
+                    Paragraph(employee.employee_designation.title if employee.employee_designation else 'N/A', cell_style),
+                    Paragraph(employee.employee_department.name if employee.employee_department else 'N/A', cell_style),
+                    Paragraph(loan.loan_date.strftime('%Y-%m-%d'), cell_style_center),
+                    Paragraph(f"{loan.loan_amount:,.2f}", cell_style_right),
+                    Paragraph(f"{loan.total_paid:,.2f}", cell_style_right),
+                    Paragraph(f"{installment_amt:,.2f}", cell_style_right),
+                ])
+            
+            # Total row
+            summary_data.append([
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('', cell_style),
+                Paragraph('<b>Total:</b>', cell_style_right),
+                Paragraph(f"<b>{total_adjustment:,.2f}</b>", cell_style_right),
+            ])
+            
+            summary_table = Table(summary_data, colWidths=[0.5*inch, 2.0*inch, 1.5*inch, 1.5*inch, 1.0*inch, 1.2*inch, 1.2*inch, 1.2*inch])
+            summary_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('BACKGROUND', (0, -1), (-1, -1), colors.lightgrey),
+            ]))
+            
+            story.append(summary_table)
+            story.append(Spacer(1, 20))
+            story.append(Paragraph('_' * 70, ParagraphStyle('Sep', parent=styles['Normal'], fontSize=8, textColor=colors.grey, alignment=1)))
+            story.append(Spacer(1, 20))
+        
+        # Detailed loan information
+        for loan in queryset:
+            employee = loan.employee
+            
+            loan_header = Paragraph(
+                f"<b>{employee.employee_full_name()} ({employee.employee_id})</b> - "
+                f"{employee.employee_department.name if employee.employee_department else 'N/A'}, "
+                f"{employee.employee_designation.title if employee.employee_designation else 'N/A'}",
+                ParagraphStyle('LoanHeader', parent=styles['Normal'], fontSize=10, textColor=colors.darkblue, spaceAfter=5)
+            )
+            header_wrapper = Table([[loan_header]], colWidths=[10.1*inch])
+            header_wrapper.setStyle(TableStyle([
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+            story.append(header_wrapper)
+            
+            loan_info_data = [[
+                Paragraph('<b>Loan Type</b>', header_style_center),
+                Paragraph('<b>Loan Date</b>', header_style_center),
+                Paragraph('<b>Loan Amount</b>', header_style_center),
+                Paragraph('<b>Interest Rate</b>', header_style_center),
+                Paragraph('<b>Total Paid</b>', header_style_center),
+                Paragraph('<b>Remaining</b>', header_style_center),
+                Paragraph('<b>Status</b>', header_style_center),
+            ]]
+            
+            loan_info_data.append([
+                Paragraph(loan.loan_type.loan_name, cell_style),
+                Paragraph(loan.loan_date.strftime('%Y-%m-%d'), cell_style_center),
+                Paragraph(f"{loan.loan_amount:,.2f}", cell_style_right),
+                Paragraph(f"{loan.interest_rate}%", cell_style_center),
+                Paragraph(f"{loan.total_paid:,.2f}", cell_style_right),
+                Paragraph(f"{loan.remaining_balance:,.2f}", cell_style_right),
+                Paragraph(loan.get_status_display(), cell_style_center),
+            ])
+            
+            loan_info_table = Table(loan_info_data, colWidths=[2.2*inch, 1.2*inch, 1.5*inch, 1.0*inch, 1.5*inch, 1.5*inch, 1.2*inch])
+            loan_info_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
+            
+            story.append(loan_info_table)
+            story.append(Spacer(1, 10))
+            
+            repayments = loan.repayments.all()
+            
+            # Past Repayments
+            if repayments.exists():
+                past_repayments = repayments
+                if pay_period_id:
+                    past_repayments = repayments.filter(pay_period__end_date__lt=selected_period.start_date)
+                
+                if past_repayments.exists():
+                    past_label = Table([[Paragraph("<b>Past Repayments:</b>", cell_style)]], colWidths=[10.1*inch])
+                    past_label.setStyle(TableStyle([
+                        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                    ]))
+                    story.append(past_label)
+                    
+                    repayment_data = [[
+                        Paragraph('<b>S/N</b>', header_style_center),
+                        Paragraph('<b>Pay Period</b>', header_style_center),
+                        Paragraph('<b>Date</b>', header_style_center),
+                        Paragraph('<b>Principal</b>', header_style_center),
+                        Paragraph('<b>Interest</b>', header_style_center),
+                        Paragraph('<b>Amount Paid</b>', header_style_center),
+                        Paragraph('<b>Balance After</b>', header_style_center),
+                    ]]
+                    
+                    running_balance = loan.loan_amount
+                    for idx, repayment in enumerate(past_repayments, start=1):
+                        running_balance -= repayment.principal_amount
+                        repayment_data.append([
+                            Paragraph(str(idx), cell_style_center),
+                            Paragraph(repayment.pay_period.period_name if repayment.pay_period else 'Manual', cell_style),
+                            Paragraph(repayment.repayment_date.strftime('%Y-%m-%d'), cell_style_center),
+                            Paragraph(f"{repayment.principal_amount:,.2f}", cell_style_right),
+                            Paragraph(f"{repayment.interest_amount:,.2f}", cell_style_right),
+                            Paragraph(f"{repayment.amount_paid:,.2f}", cell_style_right),
+                            Paragraph(f"{max(running_balance, 0):,.2f}", cell_style_right),
+                        ])
+                    
+                    repayment_table = Table(repayment_data, colWidths=[0.6*inch, 2.2*inch, 1.3*inch, 1.3*inch, 1.3*inch, 1.7*inch, 1.7*inch])
+                    repayment_table.setStyle(TableStyle([
+                        ('BACKGROUND', (0, 0), (-1, 0), colors.gray),
+                        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                        ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                        ('FONTSIZE', (0, 0), (-1, 0), 8),
+                    ]))
+                    
+                    story.append(repayment_table)
+                    story.append(Spacer(1, 10))
+            
+            # Upcoming/Current Period Payments
+            if loan.status in ['ACTIVE', 'APPROVED'] and loan.remaining_balance > 0:
+                remaining_installments = loan.total_installments - repayments.count()
+                if remaining_installments > 0:
+                    last_repayment = repayments.last()
+                    next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date
+                    
+                    if pay_period_id:
+                        # Wrap label in table to align with upcoming_table
+                        upcoming_label_text = f"<b>To be paid in {selected_period.period_name}:</b>"
+                    else:
+                        upcoming_label_text = "<b>Upcoming Repayments:</b>"
+                    
+                    upcoming_label = Table([[Paragraph(upcoming_label_text, cell_style)]], colWidths=[10.1*inch])
+                    upcoming_label.setStyle(TableStyle([
+                        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                    ]))
+                    story.append(upcoming_label)
+                    
+                    if pay_period_id:
+                        future_pay_periods = PayPeriod.objects.filter(company=company, id=pay_period_id)
+                        projected_balance = loan.loan_amount
+                        for repayment in repayments:
+                            projected_balance -= repayment.principal_amount
+                    else:
+                        future_pay_periods = PayPeriod.objects.filter(
+                            company=company,
+                            end_date__gte=next_start_date
+                        ).order_by('start_date')[:remaining_installments]
+                        projected_balance = loan.remaining_balance
+                    
+                    upcoming_data = [[
+                        Paragraph('<b>S/N</b>', header_style_center),
+                        Paragraph('<b>Pay Period</b>', header_style_center),
+                        Paragraph('<b>Expected Date</b>', header_style_center),
+                        Paragraph('<b>Principal</b>', header_style_center),
+                        Paragraph('<b>Interest</b>', header_style_center),
+                        Paragraph('<b>Expected Amount</b>', header_style_center),
+                        Paragraph('<b>Remaining Balance</b>', header_style_center),
+                    ]]
+                    
+                    payment_counter = 0
+                    for period in future_pay_periods:
+                        installment_amt = min(loan.installment_amount, projected_balance)
+                        
+                        if installment_amt > 0:
+                            payment_counter += 1
+                            monthly_interest_rate = loan.interest_rate / 100 / 12
+                            interest_amount = projected_balance * monthly_interest_rate
+                            principal_amount = installment_amt - interest_amount
+                            
+                            if principal_amount > projected_balance:
+                                principal_amount = projected_balance
+                                interest_amount = installment_amt - principal_amount
+                            
+                            projected_balance -= principal_amount
+                            
+                            upcoming_data.append([
+                                Paragraph(str(payment_counter), cell_style_center),
+                                Paragraph(period.period_name, cell_style),
+                                Paragraph(period.end_date.strftime('%Y-%m-%d'), cell_style_center),
+                                Paragraph(f"{principal_amount:,.2f}", cell_style_right),
+                                Paragraph(f"{interest_amount:,.2f}", cell_style_right),
+                                Paragraph(f"{installment_amt:,.2f}", cell_style_right),
+                                Paragraph(f"{max(projected_balance, 0):,.2f}", cell_style_right),
+                            ])
+                    
+                    if len(upcoming_data) > 1:
+                        upcoming_table = Table(upcoming_data, colWidths=[0.6*inch, 2.2*inch, 1.3*inch, 1.3*inch, 1.3*inch, 1.7*inch, 1.7*inch])
+                        upcoming_table.setStyle(TableStyle([
+                            ('BACKGROUND', (0, 0), (-1, 0), colors.lightblue),
+                            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                            ('FONTSIZE', (0, 0), (-1, 0), 8),
+                        ]))
+                        
+                        story.append(upcoming_table)
+
+            story.append(Spacer(1, 20))
+            story.append(Paragraph('_' * 70, ParagraphStyle('Sep', parent=styles['Normal'], fontSize=8, textColor=colors.grey, alignment=1)))
+            story.append(Spacer(1, 20))
+        
+        doc.build(story, canvasmaker=NumberedCanvas)
+        
+        buffer.seek(0)
+        response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+        filename = f'{company.name}_Loan_Period_Details_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        
+        return response
+
+    def export_employee_loan_period_details_excel(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
+    
+        queryset = EmployeeLoan.objects.filter(
+            employee__employee_company_id=company.id
+        ).select_related(
+            'employee__employee_department',
+            'employee__employee_designation',
+            'employee__employee_working_location',
+            'loan_type'
+        ).prefetch_related(
+            Prefetch(
+                'repayments',
+                queryset=LoanRepayment.objects.select_related('pay_period').order_by('repayment_date')
+            )
+        ).order_by('employee__employee_id')
+        
+        if employee_id:
+            queryset = queryset.filter(employee__employee_id=employee_id)
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        if location_id:
+            queryset = queryset.filter(employee__employee_working_location__id=location_id)
+        
+        selected_period = None
+        if pay_period_id:
+            selected_period = PayPeriod.objects.get(id=pay_period_id)
+            
+            # Filter loans that have payments due in the selected period
+            loan_ids_with_payments = []
+            for loan in queryset:
+                if loan.status in ['ACTIVE', 'APPROVED'] and loan.remaining_balance > 0:
+                    repayments = loan.repayments.all()
+                    last_repayment = repayments.last()
+                    next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date
+                    
+                    if selected_period.end_date >= next_start_date:
+                        loan_ids_with_payments.append(loan.id)
+            
+            queryset = queryset.filter(id__in=loan_ids_with_payments)
+        
+        wb = Workbook()
+        wb.remove(wb.active)
+        
+        header_font = Font(bold=True, color="FFFFFF", size=11)
+        header_fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
+        header_alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+        title_font = Font(bold=True, size=14)
+        title_alignment = Alignment(horizontal="center", vertical="center")
+
+        border = Border(
+            left=Side(style='thin'),
+            right=Side(style='thin'),
+            top=Side(style='thin'),
+            bottom=Side(style='thin')
+        )
+        
+        # Summary sheet for selected pay period
+        if pay_period_id and queryset.exists():
+            ws_summary = wb.create_sheet(title="Summary")
+            
+            ws_summary.merge_cells('A1:H1')
+            ws_summary['A1'] = f"{company.name.upper()} - Loan Deductions Summary"
+            ws_summary['A1'].font = title_font
+            ws_summary['A1'].alignment = title_alignment
+            
+            ws_summary.merge_cells('A2:H2')
+            ws_summary['A2'] = f"For Pay Period: {selected_period.period_name}"
+            ws_summary['A2'].alignment = Alignment(horizontal="center")
+            
+            current_row = 4
+            
+            summary_headers = ['S/N', 'Name (ID)', 'Designation', 'Department', 'Loan Date', 'Loan Amount', 'Total Paid', 'Amount to Adjust']
+            for col, header in enumerate(summary_headers, start=1):
+                cell = ws_summary.cell(row=current_row, column=col, value=header)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = header_alignment
+                cell.border = border
+            current_row += 1
+            
+            total_adjustment = 0
+            for idx, loan in enumerate(queryset, start=1):
+                employee = loan.employee
+                
+                # Calculate amount to be adjusted in this period
+                repayments = loan.repayments.all()
+                projected_balance = loan.loan_amount
+                for repayment in repayments:
+                    projected_balance -= repayment.principal_amount
+                
+                installment_amt = min(loan.installment_amount, projected_balance)
+                total_adjustment += installment_amt
+                
+                summary_data = [
+                    idx,
+                    f"{employee.employee_full_name()} ({employee.employee_id})",
+                    employee.employee_designation.title if employee.employee_designation else 'N/A',
+                    employee.employee_department.name if employee.employee_department else 'N/A',
+                    loan.loan_date.strftime('%Y-%m-%d'),
+                    float(loan.loan_amount),
+                    float(loan.total_paid),
+                    float(installment_amt)
+                ]
+                
+                for col, value in enumerate(summary_data, start=1):
+                    cell = ws_summary.cell(row=current_row, column=col, value=value)
+                    cell.border = border
+                    if col in [6, 7, 8]:
+                        cell.number_format = '#,##0.00'
+                        cell.alignment = Alignment(horizontal="right")
+                    elif col == 1:
+                        cell.alignment = Alignment(horizontal="center")
+                    else:
+                        cell.alignment = Alignment(horizontal="left")
+                current_row += 1
+            
+            # Total row
+            for col in range(1, 7):
+                cell = ws_summary.cell(row=current_row, column=col, value='')
+                cell.border = border
+                cell.fill = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
+            
+            cell = ws_summary.cell(row=current_row, column=7, value='Total:')
+            cell.font = Font(bold=True)
+            cell.border = border
+            cell.fill = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
+            cell.alignment = Alignment(horizontal="right")
+            
+            cell = ws_summary.cell(row=current_row, column=8, value=float(total_adjustment))
+            cell.font = Font(bold=True)
+            cell.border = border
+            cell.fill = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
+            cell.number_format = '#,##0.00'
+            cell.alignment = Alignment(horizontal="right")
+            
+            summary_column_widths = {
+                'A': 8,
+                'B': 30,
+                'C': 20,
+                'D': 20,
+                'E': 15,
+                'F': 15,
+                'G': 15,
+                'H': 18
+            }
+            
+            for col_letter, width in summary_column_widths.items():
+                ws_summary.column_dimensions[col_letter].width = width
+        
+        # Individual employee sheets
+        for loan in queryset:
+            employee = loan.employee
+
+            sheet_name = f"{employee.employee_full_name()}({employee.employee_id})"[:31]
+            ws = wb.create_sheet(title=sheet_name)
+
+            current_row = 1
+
+            ws.merge_cells('A1:G1')
+            ws['A1'] = f"{company.name.upper()} - Employee Loan Period Details"
+            ws['A1'].font = title_font
+            ws['A1'].alignment = title_alignment
+
+            filter_info_sheet = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            filter_info_sheet += f" | Employee: {employee.employee_full_name()} ({employee.employee_id})"
+            if status_filter:
+                filter_info_sheet += f" | Status: {status_filter}"
+            if pay_period_id:
+                filter_info_sheet += f" | For Pay Period: {selected_period.period_name}"
+
+            ws.merge_cells('A2:G2')
+            ws['A2'] = filter_info_sheet
+            ws['A2'].alignment = Alignment(horizontal="center")            
+
+            current_row = 4
+
+            ws.merge_cells(f'A{current_row}:G{current_row}')
+            ws[f'A{current_row}'] = f"{employee.employee_full_name()} ({employee.employee_id}) - {employee.employee_department.name if employee.employee_department else 'N/A'}"
+            ws[f'A{current_row}'].font = Font(bold=True, size=12, color="FFFFFF")
+            ws[f'A{current_row}'].fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
+            ws[f'A{current_row}'].alignment = Alignment(horizontal="center")
+            current_row += 1
+            
+            loan_headers = ['Loan Type', 'Loan Date', 'Loan Amount', 'Interest Rate', 'Total Paid', 'Remaining Balance', 'Status']
+            for col, header in enumerate(loan_headers, start=1):
+                cell = ws.cell(row=current_row, column=col, value=header)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = header_alignment
+                cell.border = border
+            current_row += 1
+
+            loan_data = [
+                loan.loan_type.loan_name,
+                loan.loan_date.strftime('%Y-%m-%d'),
+                float(loan.loan_amount),
+                f"{loan.interest_rate}%",
+                float(loan.total_paid),
+                float(loan.remaining_balance),
+                loan.get_status_display()
+            ]
+
+            for col, value in enumerate(loan_data, start=1):
+                cell = ws.cell(row=current_row, column=col, value=value)
+                cell.border = border
+                if col in [3, 5, 6]:
+                    cell.number_format = '#,##0.00'
+                    cell.alignment = Alignment(horizontal="right")
+                else:
+                    cell.alignment = Alignment(horizontal="center")
+            current_row += 2
+            
+            repayments = loan.repayments.all()
+            
+            # Past Repayments
+            past_repayments = repayments
+            if pay_period_id:
+                past_repayments = repayments.filter(pay_period__end_date__lt=selected_period.start_date)
+            
+            if past_repayments.exists():
+                ws[f'A{current_row}'] = "Past Repayments"
+                ws[f'A{current_row}'].font = Font(bold=True, size=11)
+                current_row += 1
+                
+                repayment_headers = ['S/N', 'Pay Period', 'Repayment Date', 'Principal', 'Interest', 'Amount Paid', 'Balance After']
+                for col, header in enumerate(repayment_headers, start=1):
+                    cell = ws.cell(row=current_row, column=col, value=header)
+                    cell.font = Font(bold=True, color="FFFFFF")
+                    cell.fill = PatternFill(start_color="808080", end_color="808080", fill_type="solid")
+                    cell.alignment = header_alignment
+                    cell.border = border
+                current_row += 1
+
+                running_balance = loan.loan_amount
+                for idx, repayment in enumerate(past_repayments, start=1):
+                    running_balance -= repayment.principal_amount
+                    
+                    repayment_data = [
+                        idx,
+                        repayment.pay_period.period_name if repayment.pay_period else 'Manual',
+                        repayment.repayment_date.strftime('%Y-%m-%d'),
+                        float(repayment.principal_amount),
+                        float(repayment.interest_amount),
+                        float(repayment.amount_paid),
+                        float(max(running_balance, 0))
+                    ]
+                    
+                    for col, value in enumerate(repayment_data, start=1):
+                        cell = ws.cell(row=current_row, column=col, value=value)
+                        cell.border = border
+                        if col in [4, 5, 6, 7]:
+                            cell.number_format = '#,##0.00'
+                            cell.alignment = Alignment(horizontal="right")
+                        else:
+                            cell.alignment = Alignment(horizontal="center")
+                    current_row += 1
+                
+                current_row += 1
+            
+            # Upcoming/Current Period Payments
+            if loan.status in ['ACTIVE', 'APPROVED'] and loan.remaining_balance > 0:
+                remaining_installments = loan.total_installments - repayments.count()
+                if remaining_installments > 0:
+                    last_repayment = repayments.last()
+                    next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date
+                    
+                    if pay_period_id:
+                        ws[f'A{current_row}'] = f"To be paid in {selected_period.period_name}"
+                        future_pay_periods = PayPeriod.objects.filter(company=company, id=pay_period_id)
+                        projected_balance = loan.loan_amount
+                        for repayment in repayments:
+                            projected_balance -= repayment.principal_amount
+                    else:
+                        ws[f'A{current_row}'] = "Upcoming Repayments"
+                        future_pay_periods = PayPeriod.objects.filter(
+                            company=company,
+                            end_date__gte=next_start_date
+                        ).order_by('start_date')[:remaining_installments]
+                        projected_balance = loan.remaining_balance
+                    
+                    ws[f'A{current_row}'].font = Font(bold=True, size=11)
+                    current_row += 1
+                    
+                    upcoming_headers = ['S/N', 'Pay Period', 'Expected Date', 'Principal', 'Interest', 'Expected Amount', 'Remaining Balance']
+                    for col, header in enumerate(upcoming_headers, start=1):
+                        cell = ws.cell(row=current_row, column=col, value=header)
+                        cell.font = Font(bold=True, color="FFFFFF")
+                        cell.fill = PatternFill(start_color="00B0F0", end_color="00B0F0", fill_type="solid")
+                        cell.alignment = header_alignment
+                        cell.border = border
+                    current_row += 1
+                    
+                    payment_counter = 0
+                    for period in future_pay_periods:
+                        installment_amt = min(loan.installment_amount, projected_balance)
+                        
+                        if installment_amt > 0:
+                            payment_counter += 1
+                            monthly_interest_rate = loan.interest_rate / 100 / 12
+                            interest_amount = projected_balance * monthly_interest_rate
+                            principal_amount = installment_amt - interest_amount
+                            
+                            if principal_amount > projected_balance:
+                                principal_amount = projected_balance
+                                interest_amount = installment_amt - principal_amount
+                            
+                            projected_balance -= principal_amount
+                            
+                            upcoming_data = [
+                                payment_counter,
+                                period.period_name,
+                                period.end_date.strftime('%Y-%m-%d'),
+                                float(principal_amount),
+                                float(interest_amount),
+                                float(installment_amt),
+                                float(max(projected_balance, 0))
+                            ]
+                            
+                            for col, value in enumerate(upcoming_data, start=1):
+                                cell = ws.cell(row=current_row, column=col, value=value)
+                                cell.border = border
+                                if col in [4, 5, 6, 7]:
+                                    cell.number_format = '#,##0.00'
+                                    cell.alignment = Alignment(horizontal="right")
+                                else:
+                                    cell.alignment = Alignment(horizontal="center")
+                            current_row += 1
+            
+            column_widths = {
+                'A': 20,
+                'B': 18,
+                'C': 15,
+                'D': 12,
+                'E': 12,
+                'F': 15,
+                'G': 15
+            }
+            
+            for col_letter, width in column_widths.items():
+                ws.column_dimensions[col_letter].width = width
+        
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        
+        buffer.seek(0)
+        response = HttpResponse(
+            buffer.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        filename = f'{company.name}_Loan_Period_Details_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        
+        return response
 
 
 class LoanEligibilityChecker:

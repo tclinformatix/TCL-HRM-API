@@ -705,10 +705,10 @@ class BiotimeService:
                                 if attendance_record.status == 'on leave':
                                     continue
                                 
-                                if attendance_record.status != 'exchanged leave':
-                                    attendance_record.status = status
-                                else:
-                                    attendance_record.status ='exchanged leave'
+                                # if attendance_record.status != 'exchanged leave':
+                                #     attendance_record.status = status
+                                # else:
+                                #     attendance_record.status ='exchanged leave'
                                 # Update fields
                                 attendance_record.check_in_time = check_in_time
                                 attendance_record.check_out_time = check_out_time
@@ -716,7 +716,6 @@ class BiotimeService:
                                 attendance_record.check_out_method = 'biometric' if check_out_time else ''
                                 attendance_record.check_in_location = sorted_punches[0].get('area_alias','Unknown') if len(sorted_punches) > 0 else 'Unknown'
                                 attendance_record.check_out_location = sorted_punches[-1].get('area_alias','Unknown') if check_out_time and len(sorted_punches) > 0 else ''
-                                attendance_record.is_regularized = False
                                 attendance_record.workhours = working_hours
                                 attendance_record.overtime_hours = overtime_hours
                                 attendance_record.late_minutes = late_minutes
@@ -747,7 +746,7 @@ class BiotimeService:
                         self.logger.info(f"{'Created' if created else 'Updated'} attendance for {emp_code}")
 
                     except IntegrityError:
-                        # You can log it here or raise to be caught by Celery for retry
+                        #can log it here or raise to be caught by Celery for retry
                         self.logger.error(f"Race condition could not be resolved for {emp_code} on {attendance_date}")
                         raise
 
@@ -773,8 +772,8 @@ class BiotimeService:
                     ).first()
 
                     if attendance_exists:
-                        if attendance_exists.status == 'on leave':
-                            continue
+                        # if attendance_exists.status == 'on leave':
+                        continue
                     
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
@@ -950,8 +949,6 @@ class BiotimeService:
             standard_shift_duration = (shift_end_datetime - shift_start_datetime).total_seconds() / 3600
             if standard_shift_duration >= 23.5:
                 self.logger.info(f"24-hour shift recognized. Duration: {standard_shift_duration} hours")
-            
-            standard_work_hours = max(0, standard_shift_duration - (break_duration_minutes / 60))
             
             #type of overtime
             employee_company = employee.employee_company
