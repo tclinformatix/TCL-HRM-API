@@ -702,7 +702,7 @@ class BiotimeService:
                                     employee=employee,
                                     date=attendance_date
                                 )
-                                if attendance_record.status == 'on leave':
+                                if attendance_record.status in ['on leave','exchanged leave'] :
                                     continue
                                 
                                 # if attendance_record.status != 'exchanged leave':
@@ -937,6 +937,11 @@ class BiotimeService:
                     return shift_end_datetime,True
             else:
                 # Past date - assume they forgot to checkout, set to shift end
+                end_of_day = timezone.make_aware(
+                    datetime.datetime.combine(attendance_date, datetime.time(23, 59, 59))
+                )
+                if check_in_time and check_in_time > shift_end_datetime and check_in_time <= end_of_day:
+                    return check_in_time, True
                 return shift_end_datetime,True
         except Exception as e:
             self.logger.error(f"Error determining missing checkout time: {str(e)}")
