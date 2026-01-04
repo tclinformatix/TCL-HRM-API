@@ -311,6 +311,7 @@ from service_payroll.views.employee_related.employee_loan import EmployeeLoanVie
 from service_payroll.views.employee_related.my_loan import MyLoanViewSet
 employee_loan_routes = [
     # Reviewer/Admin loan management
+    path('utils/',EmployeeLoanViewSet.as_view({'get':'fetch_utils'}),name='fetch-utils'),
     path('fetch-all/', EmployeeLoanViewSet.as_view({'get': 'fetch_all'}), name='employee-loan-fetch-all'),
     path('pending-for-review/', EmployeeLoanViewSet.as_view({'get': 'pending_for_review'}), name='employee-loan-pending-review'),
     path('<int:pk>/fetch-loan/', EmployeeLoanViewSet.as_view({'get': 'fetch_loan'}), name='employee-loan-fetch'),
@@ -329,6 +330,7 @@ employee_loan_routes = [
     path('upload-bulk-loans/', EmployeeLoanViewSet.as_view({'post': 'upload_bulk_loans'}), name='upload-bulk-loans'),
     path('export-pdf/', EmployeeLoanViewSet.as_view({'get': 'export_loans_pdf'}),name='export-loans-pdf'),
     path('export-excel/', EmployeeLoanViewSet.as_view({'get': 'export_loans_excel'}),name='export-loans-excel'),
+    path('export-employee-loan-periods/',EmployeeLoanViewSet.as_view({'get':'export_employee_loan_period_details'}),name='export-employee-loan-period-details'),
 
     # Employee loan requests (My Loans)
     path('my-loans/', MyLoanViewSet.as_view({'get': 'my_loans'}), name='my-loans'),
