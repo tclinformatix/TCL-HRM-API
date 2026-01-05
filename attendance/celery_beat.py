@@ -76,7 +76,7 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
                     'task': 'attendance.tasks.process_company_attendance',
                     'crontab': schedule,
                     'args': json.dumps([str(company.id)]),
-                    'kwargs': json.dumps({}),
+                    'kwargs': json.dumps({'periodic_task_name': task_name}),
                     'enabled': True,
                     'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
                 }
@@ -98,7 +98,7 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
                     'task': 'attendance.tasks.process_company_attendance',
                     'crontab': end_of_the_day_attendance_schedule,
                     'args': json.dumps([str(company.id)]),
-                    'kwargs': json.dumps({}),
+                    'kwargs': json.dumps({'periodic_task_name': end_of_the_day_task_attendance}),
                     'enabled': True,
                     'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
                 }
@@ -124,7 +124,7 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
                         'task': 'attendance.tasks.process_company_attendance',
                         'crontab': end_of_the_day_attendance_schedule_night_shift,
                         'args': json.dumps([str(company.id)]),
-                        'kwargs': json.dumps({'date': yesterday}),
+                        'kwargs': json.dumps({'date': yesterday,'periodic_task_name': end_of_the_day_task_attendance_night_shift}),
                         'enabled': True,
                         'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
                     }
@@ -179,7 +179,7 @@ def setup_late_check_for_shift(company, workshift, working_days):
                         'task': 'attendance.tasks.process_company_attendance',
                         'crontab': late_schedule,
                         'args': json.dumps([str(company.id)]),
-                        'kwargs': json.dumps({}),
+                        'kwargs': json.dumps({'periodic_task_name': late_task_name}),
                         'enabled': True,
                         'description': f'Check late arrivals for {company.name} - {workshift.name} on {day_name}'
                     }
