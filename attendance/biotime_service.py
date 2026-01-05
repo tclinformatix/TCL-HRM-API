@@ -702,12 +702,12 @@ class BiotimeService:
                                     employee=employee,
                                     date=attendance_date
                                 )
-                                # if attendance_record.status == 'on leave':
-                                #     continue
-                                # if attendance_record.status != 'exchanged leave':
-                                #     attendance_record.status = status
-                                # else:
-                                #     attendance_record.status ='exchanged leave'
+                                if attendance_record.status == 'on leave':
+                                    continue
+                                if attendance_record.status != 'exchanged leave':
+                                    attendance_record.status = status
+                                else:
+                                    attendance_record.status ='exchanged leave'
                                 
                                 # Update fields
                                 attendance_record.check_in_time = check_in_time
@@ -772,8 +772,8 @@ class BiotimeService:
                     ).first()
 
                     if attendance_exists:
-                        # if attendance_exists.status == 'on leave':
-                        continue
+                        if attendance_exists.status == 'on leave':
+                            continue
                     
                     work_schedule = EmployeeWorkSchedule.objects.filter(
                         employee=employee,
