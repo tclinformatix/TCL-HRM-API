@@ -1,5 +1,5 @@
 # attendance/tasks.py
-from celery import shared_task
+from celery import shared_task,current_task
 from celery.utils.log import get_task_logger
 from django.utils import timezone
 from django.db import transaction
@@ -87,13 +87,16 @@ def sync_biotime(company_id, start_date, end_date, location_id, sync_by):
 
 
     
-@shared_task
-def process_company_attendance(company_id: str, date: str = None):
+@shared_task(bind=True) #binds allows us to use self in the shared task methods
+def process_company_attendance(self,company_id: str, date: str = None):
 
     try:
         print(f"RUNNING TASK PROCESS COMPANY ATTENDANCE - COMPANY ID:{company_id}\n\n")
         logger.info(f"Starting attendance processing for company {company_id}")
-        
+        task_name = self.request.shadow #this returns the name of the task which I gave manually during creation
+        workshift_id = task_name.split('_')[0]
+        workshift = WorkShift.objects.get(id=workshift_id)
+        locations = workshift.location.all()
         # Get company
         try:
             company = Company.objects.get(id=company_id)
@@ -113,6 +116,8 @@ def process_company_attendance(company_id: str, date: str = None):
         if not all_locations.exists():
             logger.error(f"No locations found for company {company.name}")
             return {'success': False, 'error': f'No locations found for company {company.name}'}
+        if locations:
+            all_locations = locations
         
         # Use provided date or today
         if not date:

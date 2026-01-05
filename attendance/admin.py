@@ -11,6 +11,7 @@ class AttendanceSettingsAdmin(admin.ModelAdmin):
 @admin.register(WorkShift)
 class WorkShiftAdmin(admin.ModelAdmin):
     list_display = [
+        'pk',
         'name', 
         'start_time', 
         'end_time', 
