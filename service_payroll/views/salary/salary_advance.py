@@ -21,6 +21,7 @@ import io,os
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from manage_permissions.manage_permission_decorators import require_permission
+from ...utils.utils_salary_advance import AdvanceAnalytics
 
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -40,6 +41,25 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             return SalaryAdvance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
                 'employee', 'recovery_start_period', 'approved_by'
             ).all()
+        
+    @require_permission(['salary-advance-management'],['view'])
+    @action(detail=False, methods=['get'])
+    def fetch_utils(self,request):
+        try:
+            informations = {}
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error':'Company Id is required'},status=status.HTTP_400_BAD_REQUEST)
+            try:
+                company = Company.objects.get(pk=company_id)
+            except Company.DoesNotExist:
+                return Response({'error':'Company with this ID does not exists'},status=status.HTTP_400_BAD_REQUEST)
+            payperiods = PayPeriod.objects.filter(company=company).order_by('-pk')
+            informations['payperiods'] = PayPeriodListSerializer(payperiods,many=True).data
+            informations['employees'] = EmployeeBasicInfoSerializer(EmployeeBasicInformation.objects.filter(employee_company=company),many=True).data
+            return Response(informations,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
@@ -1552,6 +1572,88 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             filename = f'{company.name}_Salary_Advances_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            return response
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @require_permission(['salary-advance-management'], ['export'])
+    @action(detail=False, methods=['get'], url_path='export-employee-advance-periods')
+    def export_employee_advance_period_details(self, request):
+        try:
+            # Extract query parameters
+            export_type = request.query_params.get('export_type', 'PDF').upper()
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            status_filter = request.query_params.get('status')
+            location_id = request.query_params.get('location_id')
+            pay_period_id = request.query_params.get('pay_period_id')
+
+            advance_analytics = AdvanceAnalytics()
+
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": f"Company with ID {company_id} not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            valid_statuses = ['PENDING', 'APPROVED', 'PAID', 'RECOVERED', 'REJECTED', 'CANCELLED']
+            if status_filter and status_filter.upper() not in valid_statuses:
+                return Response(
+                    {"error": f"Invalid status. Must be one of: {', '.join(valid_statuses)}"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if pay_period_id:
+                try:
+                    PayPeriod.objects.get(id=pay_period_id, company=company)
+                except PayPeriod.DoesNotExist:
+                    return Response(
+                        {"error": f"Pay period with ID {pay_period_id} not found for this company"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+            
+            if export_type == 'PDF':
+                response = advance_analytics.export_employee_advance_period_details_pdf(
+                    company=company,
+                    employee_id=employee_id,
+                    status_filter=status_filter.upper() if status_filter else None,
+                    location_id=location_id,
+                    pay_period_id=pay_period_id
+                )
+            elif export_type == 'EXCEL':
+                response = advance_analytics.export_employee_advance_period_details_excel(
+                    company=company,
+                    employee_id=employee_id,
+                    status_filter=status_filter.upper() if status_filter else None,
+                    location_id=location_id,
+                    pay_period_id=pay_period_id
+                )
+            else:
+                return Response(
+                    {"error": "export_type must be 'PDF' or 'EXCEL'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Log the action
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='AdvanceAnalytics',
+                record_id=f'period_details_export_{export_type.lower()}_company_{company_id}',
+                changes={'filters': request.query_params.dict()}
+            )
             
             return response
             
