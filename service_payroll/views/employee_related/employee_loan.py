@@ -2021,7 +2021,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['employee-loans-period-details'],['export'])
+    @require_permission(['employee-loans'],['export'])
     @action(detail=False, methods=['get'], url_path='export-employee-loan-periods')
     def export_employee_loan_period_details(self, request):
         try:

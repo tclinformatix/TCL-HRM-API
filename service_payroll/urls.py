@@ -400,6 +400,7 @@ loan_approval_routes = [
 from service_payroll.views.salary.salary_advance import SalaryAdvanceViewSet
 salary_advance_routes = [
     # Basic CRUD operations
+    path('utils/',SalaryAdvanceViewSet.as_view({'get':'fetch_utils'}),name='fetch-utils'),
     path('fetch-all/', SalaryAdvanceViewSet.as_view({'get': 'fetch_all'}), name='salary-advance-fetch-all'),
     path('<int:pk>/fetch-advance/', SalaryAdvanceViewSet.as_view({'get': 'fetch_advance'}),name='salary-advance-fetch'),
     path('fetch-by-employee/', SalaryAdvanceViewSet.as_view({'get': 'fetch_by_employee'}),name='salary-advance-fetch-by-employee'),
@@ -409,6 +410,7 @@ salary_advance_routes = [
     path('salary-table/', SalaryAdvanceViewSet.as_view({'get': 'advance_salary_table'}), name='advance_salary-table'),
     path('export-pdf/', SalaryAdvanceViewSet.as_view({'get': 'export_advances_pdf'}), name='export-advances-pdf'),
     path('export-excel/',SalaryAdvanceViewSet.as_view({'get': 'export_advances_excel'}), name='export-advances-excel'),
+    path('export-periodic-report/',SalaryAdvanceViewSet.as_view({'get':'export_employee_advance_period_details'}),name='export-employee-advance-period-details'),
 
     # Approval workflow operations
     path('<int:pk>/approve/', SalaryAdvanceViewSet.as_view({'post': 'approve_advance'}), name='salary-advance-approve'),
