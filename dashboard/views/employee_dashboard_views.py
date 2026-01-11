@@ -409,6 +409,8 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     (total_present_days / worked_days * 100) 
                     if worked_days > 0 else 0.0
                 )
+                if attendance_rate > 100:
+                    attendance_rate = 100
                 
                 stats_data['current_month_attendance'].update({
                     'attendance_rate': round(attendance_rate, 2),
@@ -447,22 +449,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                 print(salary)
                 
                 stats_data['last_monthly_salary'].update({
-                    # 'amount': float(last_payroll.net_salary),
-                    # 'payment_date': last_payroll.payment_date.strftime('%Y-%m-%d'),
-                    # 'gross_salary': float(last_payroll.gross_salary),
                     'net_salary': salary,
-                    # 'total_deductions': float(last_payroll.total_deductions),
-                    # 'tax_deductions': float(last_payroll.tax_deductions),
-                    # 'payroll_period': (
-                    #     last_payroll.payroll_run.pay_period.period_name 
-                    #     if last_payroll.payroll_run and last_payroll.payroll_run.pay_period 
-                    #     else None
-                    # ),
-                    # 'payroll_run_name': (
-                    #     last_payroll.payroll_run.run_name 
-                    #     if last_payroll.payroll_run 
-                    #     else None
-                    # )
                 })
                     
             except ImportError:
