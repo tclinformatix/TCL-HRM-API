@@ -84,19 +84,15 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             except EmployeeBasicInformation.DoesNotExist:
                 return Response({'error': 'No Employee With this ID found'}, status=status.HTTP_400_BAD_REQUEST)
 
-            # Get only DIRECT managers (can be multiple, but only direct level)
             employee_direct_managers = EmployeeReportingHierarchy.objects.filter(
                 employee=employee, 
                 is_active=True
             )
 
-            # Build direct managers data only
             employee_managers_data = [
                 build_employee_summary(item.manager, item.hierarchy_level) if item.manager else None
                 for item in employee_direct_managers
             ]
-
-            # MODIFIED: Get nested subordinates structure
             employee_reporter_data = get_nested_subordinates(employee)
 
             current_employee_data = build_employee_summary(employee, 0)
