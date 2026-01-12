@@ -56,6 +56,7 @@ class EmployeePersonalInformationAdmin(admin.ModelAdmin):
         'employee_blood_group',
         'employee_date_of_birth',
         'employee_marital_status',
+        'employee_religion'
     )
     search_fields=(
         'employee_id',
