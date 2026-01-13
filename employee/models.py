@@ -187,6 +187,14 @@ class EmployeePersonalInformation(models.Model):
         ('Widower', 'Widower'),
         
     )
+
+    RELIGION_LIST = (
+        ('Islam','Islam'),
+        ('Hinduism','Hinduism'),
+        ('Christian','Christian'),
+        ('Buddhism','Buddhism')
+        
+    )
     
     BLOOD_GROUP_CHOICE_LIST = (
         ('A+', 'A+'),
@@ -206,6 +214,7 @@ class EmployeePersonalInformation(models.Model):
     employee_marital_status = models.CharField(max_length=20, choices=MARITAL_STATUS_CHOICE_LIST, default='Single', null=False, blank=False, verbose_name="Employee Marital Status")
     employee_spouse_name = models.CharField(max_length=100, null=True, blank=True, verbose_name="Employee Spouse Name")
     employee_blood_group = models.CharField(max_length=5, choices=BLOOD_GROUP_CHOICE_LIST, null=True, blank=True, verbose_name="Employee Blood Group")
+    employee_religion = models.CharField(max_length=20, choices=RELIGION_LIST, default='Islam',null=True, blank=True, verbose_name="Employee Religion")
     employee_date_of_birth = models.DateField(null=False, blank=False, verbose_name="Employee Date of Birth")
     
     class Meta:

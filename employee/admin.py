@@ -56,6 +56,7 @@ class EmployeePersonalInformationAdmin(admin.ModelAdmin):
         'employee_blood_group',
         'employee_date_of_birth',
         'employee_marital_status',
+        'employee_religion'
     )
     search_fields=(
         'employee_id',
@@ -65,10 +66,12 @@ class EmployeePersonalInformationAdmin(admin.ModelAdmin):
         'employee_blood_group',
         'employee_date_of_birth',
         'employee_marital_status',
+        'employee_religion'
     )
     list_filter=(
         'employee_blood_group',
         'employee_marital_status',
+        'employee_religion'
     )
     ordering=('employee_id',)
     list_per_page=20

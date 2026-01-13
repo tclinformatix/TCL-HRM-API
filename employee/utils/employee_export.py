@@ -153,6 +153,7 @@ class EmployeeExport:
                 'marital_status': personal_info.employee_marital_status or '',
                 'spouse_name': personal_info.employee_spouse_name or '',
                 'blood_group': personal_info.employee_blood_group or '',
+                'religion':personal_info.employee_religion,
                 'date_of_birth': personal_info.employee_date_of_birth.strftime('%Y-%m-%d') if personal_info.employee_date_of_birth else '',
             })
             record['full_name'] = f"{employee.employee_first_name or ''} {employee.employee_middle_name or ''} {employee.employee_last_name or ''}".replace('  ', ' ').strip()
@@ -165,6 +166,7 @@ class EmployeeExport:
                 'marital_status': '',
                 'spouse_name': '',
                 'blood_group': '',
+                'religion': '',
                 'date_of_birth': '',
             })
             # record['full_name'] = ''
@@ -426,6 +428,7 @@ class EmployeeExport:
             'marital_status': 'Marital Status',
             'spouse_name': 'Spouse Name',
             'blood_group': 'Blood Group',
+            'religion': 'Religion',
             'date_of_birth': 'Date of Birth',
             'personal_contact': 'Phone Number',
             'alternative_contact': 'Alternative Phone',

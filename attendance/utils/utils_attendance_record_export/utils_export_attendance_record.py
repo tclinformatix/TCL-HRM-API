@@ -1156,6 +1156,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             total_late_hours = result['total_late_hours']
             total_worked_hours = result['total_worked_hours']
             total_overtime_hours = result['total_overtime_hours']
+            
             # Create PDF with single page layout
             buffer = io.BytesIO()
             doc = SimpleDocTemplate(
@@ -1173,27 +1174,27 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 'CustomTitle',
                 parent=styles['Heading1'],
                 fontSize=16,
-                spaceAfter=10,
-                alignment=1  # Center text inside its cell
+                spaceAfter=5,
+                alignment=1
             )
 
             subtitle_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading2'],
                 fontSize=12,
-                spaceAfter=10,
-                alignment=1  # Center text inside its cell
+                spaceAfter=5,
+                alignment=1
             )
 
             # Prepare logo
             if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=100, height=100)
+                logo = Image(company.logo.path, width=100, height=80)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)
 
             # Title text
-            title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+            title = Paragraph(f"{company.name.upper()}<br/>", title_style)
             sub_heading = Paragraph(f"Monthly Attendance Report - {employee.employee_full_name()} ({employee.employee_id})", subtitle_style)
 
             nexora_logo = NumberedCanvas.get_nexora_logo()
@@ -1206,9 +1207,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             header_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
-                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
-                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),  # center title
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                 ('TOPPADDING', (0, 0), (-1, -1), 0),
@@ -1216,35 +1217,19 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             ]))
 
             story.append(header_table)
-            story.append(Spacer(1,5))
+            story.append(Spacer(1, 2))
             story.append(sub_heading)
-            story.append(Spacer(1, 5))
+            story.append(Spacer(1, 2))
 
-            
-            # Create a two-column layout for employee info and summary
             left_column_data = [
                 ['Employee ID:', employee.employee_id],
                 ['Name:', employee.employee_full_name()],
-                ['Designation :', employee.employee_designation.title],
+                ['Designation:', employee.employee_designation.title],
                 ['Department:', employee.employee_department.name if employee.employee_department else 'N/A'],
                 ['Location:', location.name],
                 ['Month:', f"{start_date.strftime('%B %Y')}"]
             ]
-            
-            right_column_data = [
-                ['Total Days:', str(total_days)],
-                ['Working Days:', str(working_days_count)],
-                ['Present Days:', str(present_days)],
-                ['Absent Days:', str(absent_days)],
-                ['Late Days:', str(late_days)],
-                ['Holiday:', str(holiday_count)],
-                ['Leave Days:', str(leave_days)],
-                ['Total Hours:', self.format_hours_minutes(total_worked_hours)],
-                ['Late Hours:',  self.format_hours_minutes(total_late_hours)]
-            ]
-            
-            # Create side-by-side tables
-            employee_table = Table(left_column_data, colWidths=[1.2*inch, 2.3*inch])
+            employee_table = Table(left_column_data, colWidths=[1.2*inch, 2.5*inch])
             employee_table.setStyle(TableStyle([
                 ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
                 ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
@@ -1252,113 +1237,153 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ]))
-            
-            summary_table = Table(right_column_data, colWidths=[1.2*inch, 1*inch])
-            summary_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 8),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
-                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ]))
-            
-            # Combine both tables side by side
-            combined_data = [[employee_table, summary_table]]
-            combined_table = Table(combined_data, colWidths=[3.5*inch, 2.2*inch])
-            combined_table.setStyle(TableStyle([
-                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-                ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-            ]))
-            
-            story.append(combined_table)
-            story.append(Spacer(1, 8))
-            
+            employee_table.hAlign = 'CENTER' 
+            story.append(employee_table)
+            story.append(Spacer(1, 2))
+
             daily_style = ParagraphStyle(
                 'CustomTitle',
                 parent=styles['Heading2'],
                 fontSize=11,
-                spaceAfter=10,
+                spaceAfter=8,
                 alignment=1,
                 wordWrap='CJK'
             )
-            
+
             text_style = ParagraphStyle(
                 'TextStyle',
                 parent=styles['Normal'],
-                fontSize=8,
-                alignment=1,  # Center align
-                wordWrap='CJK'
-            )
-
-            # Remarks style for text wrapping
-            remarks_style = ParagraphStyle(
-                'RemarksStyle',
-                parent=styles['Normal'],
                 fontSize=6,
-                alignment=0,  # Left align
+                alignment=1,
                 wordWrap='CJK'
             )
 
-            # Daily Attendance Details - Compact
+            # Daily Attendance Details
             story.append(Paragraph("Daily Attendance Details", daily_style))
-            
-            # Prepare daily data with status-based styling
-            daily_headers = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status', 'Remarks']]
+
+            # Define column widths (without Remarks) - total width matches page
+            col_widths = [0.9*inch, 0.7*inch, 0.9*inch, 0.9*inch, 0.9*inch, 0.9*inch, 1.0*inch]
+            total_table_width = sum(col_widths)
+
+            # Prepare daily data (without Remarks column)
+            daily_headers = [['Date', 'Day', 'Check In', 'Check Out', 'Hours', 'Late Hrs', 'Status']]
             daily_data = daily_headers.copy()
-            
-            
+
             for record in detailed_records:
                 date_obj = datetime.strptime(record['date'], "%Y-%m-%d")
                 daily_data.append([
                     Paragraph(date_obj.strftime("%Y-%m-%d"), text_style),
-                    Paragraph(record['weekday'], text_style), 
-                    Paragraph(record['clock_in'], text_style), 
-                    Paragraph(record['clock_out'], text_style), 
-                    Paragraph(record['total_worked_hours'], text_style), 
+                    Paragraph(record['weekday'], text_style),
+                    Paragraph(record['clock_in'], text_style),
+                    Paragraph(record['clock_out'], text_style),
+                    Paragraph(record['total_worked_hours'], text_style),
                     Paragraph(record['late_hours'], text_style),
                     Paragraph(record['status'].title(), text_style),
-                    Paragraph(record['remarks'], remarks_style)
                 ])
-            
-            daily_table = Table(daily_data, colWidths=[0.6*inch, 0.4*inch, 0.5*inch, 0.5*inch, 0.5*inch, 0.5*inch, 0.6*inch, 2*inch],repeatRows=1)
-            
+
+            daily_table = Table(daily_data, colWidths=col_widths, repeatRows=1)
+
             # Create table style with conditional formatting
             table_style = [
-                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, -1), 6),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
-                ('TOPPADDING', (0, 0), (-1, -1), 2),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (7, 1), (7, -1), 'LEFT'),  # Left align remarks column data rows only
             ]
-            
-            # Add conditional styling for absent and late records
-            for row_idx, record in enumerate(detailed_records, start=1):  # start=1 to skip header
+
+            # Add conditional styling for status
+            for row_idx, record in enumerate(detailed_records, start=1):
                 status_type = record['status'].lower()
                 bg_color = STATUS_COLORS_PDF.get(status_type, colors.white)
                 table_style.extend([
-                    ('BACKGROUND', (2, row_idx), (2, row_idx), bg_color),   # Check In
-                    ('TEXTCOLOR',  (2, row_idx), (2, row_idx), colors.black),
-
-                    ('BACKGROUND', (3, row_idx), (3, row_idx), bg_color),   # Check Out
-                    ('TEXTCOLOR',  (3, row_idx), (3, row_idx), colors.black),
-
-                    ('BACKGROUND', (6, row_idx), (6, row_idx), bg_color),   # Status
-                    ('TEXTCOLOR',  (5, row_idx), (5, row_idx), colors.black),
+                    ('BACKGROUND', (2, row_idx), (2, row_idx), bg_color),
+                    ('TEXTCOLOR', (2, row_idx), (2, row_idx), colors.black),
+                    ('BACKGROUND', (3, row_idx), (3, row_idx), bg_color),
+                    ('TEXTCOLOR', (3, row_idx), (3, row_idx), colors.black),
+                    ('BACKGROUND', (6, row_idx), (6, row_idx), bg_color),
+                    ('TEXTCOLOR', (6, row_idx), (6, row_idx), colors.black),
                 ])
-            
+
             daily_table.setStyle(TableStyle(table_style))
             story.append(daily_table)
-            
-            # self.add_pdf_footer(story)
-            doc.build(story,canvasmaker=NumberedCanvas)
-            
+            story.append(Spacer(1, 10))
+
+            summary_header_style = ParagraphStyle(
+                'SummaryHeader',
+                parent=styles['Normal'],
+                fontSize=7,
+                alignment=1,
+                wordWrap='CJK',
+                textColor=colors.white,
+                fontName='Helvetica-Bold'
+            )
+
+            summary_value_style = ParagraphStyle(
+                'SummaryValue',
+                parent=styles['Normal'],
+                fontSize=6,
+                alignment=1,
+                wordWrap='CJK'
+            )
+
+            # Summary Section at Bottom - same width as main table
+            summary_style = ParagraphStyle(
+                'SummaryTitle',
+                parent=styles['Heading2'],
+                fontSize=11,
+                spaceAfter=5,
+                alignment=1,
+            )
+            story.append(Paragraph("Attendance Summary", summary_style))
+
+            summary_headers = [
+                Paragraph('Total<br/>Days', summary_header_style),
+                Paragraph('Working<br/>Days', summary_header_style),
+                Paragraph('Present', summary_header_style),
+                Paragraph('Absent', summary_header_style),
+                Paragraph('Late', summary_header_style),
+                Paragraph('Holidays', summary_header_style),
+                Paragraph('Leave', summary_header_style),
+                Paragraph('Total<br/>Hours', summary_header_style),
+                Paragraph('Late<br/>Hours', summary_header_style)
+            ]
+            summary_values = [
+                Paragraph(str(total_days), summary_value_style),
+                Paragraph(str(working_days_count), summary_value_style),
+                Paragraph(str(present_days), summary_value_style),
+                Paragraph(str(absent_days), summary_value_style),
+                Paragraph(str(late_days), summary_value_style),
+                Paragraph(str(holiday_count), summary_value_style),
+                Paragraph(str(leave_days), summary_value_style),
+                Paragraph(self.format_hours_minutes(total_worked_hours), summary_value_style),
+                Paragraph(self.format_hours_minutes(total_late_hours), summary_value_style)
+            ]
+
+            # Calculate column widths for summary to match main table width
+            num_summary_cols = len(summary_headers)
+            summary_col_width = total_table_width / num_summary_cols
+
+            summary_data = [summary_headers, summary_values]
+            summary_table = Table(summary_data, colWidths=[summary_col_width] * num_summary_cols)
+            summary_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
+
+            story.append(summary_table)
+
+            doc.build(story, canvasmaker=NumberedCanvas)
+
             # Log the PDF generation
             self.log_action(
                 request=self.request,
@@ -1372,15 +1397,15 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     'location_id': location.id
                 }
             )
-            
+
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
             response['Content-Disposition'] = f'attachment; filename="Monthly_Attendance_{employee.employee_id}_{location.name}_{start_date.strftime("%Y_%B")}.pdf"'
-            
-            return response,status.HTTP_200_OK
-        
+
+            return response, status.HTTP_200_OK
+
         except Exception as e:
-            return {'error':f'Error exporting employee monthly attendance pdf: {str(e)}'},status.HTTP_500_INTERNAL_SERVER_ERROR
+            return {'error': f'Error exporting employee monthly attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
     
     def export_employee_monthly_attendance_excel(self):
         try:

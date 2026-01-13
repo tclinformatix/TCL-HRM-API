@@ -466,6 +466,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             'employee_marital_status',
             'employee_spouse_name',
             'employee_blood_group',
+            'employee_religion',
             'employee_date_of_birth'
         ]
         
@@ -476,7 +477,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             cell.fill = PatternFill(start_color="D3D3D3", end_color="D3D3D3", fill_type="solid")
         
         # Write sample data row
-        sample_data = ['EMP001', 'male', 'John Doe Sr.', 'Jane Doe', 'Single', '', 'A+', '1990-01-15']
+        sample_data = ['EMP001', 'male', 'John Doe Sr.', 'Jane Doe', 'Single', '', 'A+','Islam','1990-01-15']
         for col, value in enumerate(sample_data, 1):
             ws.cell(row=2, column=col, value=value)
         
@@ -485,11 +486,12 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             'Gender Options: male, female, other, prefer_not_to_say',
             'Marital Status Options: Single, Married, Divorced, Widowed, Widower',
             'Blood Group Options (Optional): A+, A-, B+, B-, AB+, AB-, O+, O-',
+            'Religion: Islam',
             'Date Format: YYYY-MM-DD (e.g., 1990-01-15)',
             'Note: employee_spouse_name is optional and can be left empty for non-married status'
         ]
         
-        for idx, instruction in enumerate(instructions, 4):
+        for idx, instruction in enumerate(instructions, 5):
             cell = ws.cell(row=idx, column=1, value=instruction)
             cell.font = Font(italic=True, color="808080")
         
@@ -604,6 +606,11 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                         if blood_group == '':
                             blood_group = None
                         
+                        # Validate religion
+                        religion = str(row.get('employee_religion', '')).strip()
+                        if religion == '':
+                            religion = None
+                        
                         # Validate and parse date of birth
                         date_of_birth = None
                         dob_str = str(row.get('employee_date_of_birth', '')).strip()
@@ -666,6 +673,7 @@ class EmployeePersonalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                             'employee_marital_status': marital_status or 'Single',
                             'employee_spouse_name': spouse_name,
                             'employee_blood_group': blood_group or None,
+                            'employee_religion': religion,
                             'employee_date_of_birth': date_of_birth
                         }
                         
