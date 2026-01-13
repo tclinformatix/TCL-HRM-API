@@ -89,7 +89,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 
                 # Personal Information (Conditional - see instructions)
                 'Gender', 'Fathers Name', 'Mothers Name',
-                'Marital Status', 'Spouse Name', 'Blood Group',
+                'Marital Status', 'Spouse Name', 'Blood Group', 'Religion',
                 'Date of Birth',
                 
                 # Contact Information (Conditional - see instructions)
@@ -154,7 +154,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 
                 # Personal Info
                 'male', 'John Doe Sr.', 'Jane Doe',
-                'Single', '', 'A+',
+                'Single', '', 'A+','Islam',
                 '1990-01-15',
                 
                 # Contact Info
@@ -189,7 +189,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             ws.append(['     - Fathers Name'])
             ws.append(['     - Mothers Name'])
             ws.append(['     - Date of Birth'])
-            ws.append(['   • Other fields (Gender, Marital Status, Spouse Name, Blood Group) are optional'])
+            ws.append(['   • Other fields (Gender, Marital Status, Spouse Name, Blood Group, Religion) are optional'])
             ws.append(['   • You can leave the entire section blank'])
             ws.append([])
             
@@ -226,6 +226,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             ws.append(['   • Gender: male, female, other'])
             ws.append(['   • Marital Status: Single, Married, Divorced, Widowed'])
             ws.append(['   • Blood Group: A+, A-, B+, B-, O+, O-, AB+, AB-'])
+            ws.append(['   • Religion: Islam, Hinduism, Christian, Buddhism'])
             ws.append(['   • Account Type: Salary, Savings, Current'])
             ws.append([])
             ws.append(['Reference Sheets: Use codes from respective reference sheets'])
@@ -298,6 +299,12 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             # Blood Group options
             ws_choices.append(['BLOOD GROUP OPTIONS'])
             for choice in EmployeePersonalInformation.BLOOD_GROUP_CHOICE_LIST:
+                ws_choices.append([choice[0]])
+            ws_choices.append([])
+
+            #Religion Choices
+            ws_choices.append(['RELIGION OPTIONS'])
+            for choice in EmployeePersonalInformation.RELIGION_LIST:
                 ws_choices.append([choice[0]])
             ws_choices.append([])
             
@@ -435,6 +442,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             gender_choices = [choice[0] for choice in EmployeePersonalInformation.GENDER_CHOICE_LIST]
             marital_status_choices = [choice[0] for choice in EmployeePersonalInformation.MARITAL_STATUS_CHOICE_LIST]
             blood_group_choices = [choice[0] for choice in EmployeePersonalInformation.BLOOD_GROUP_CHOICE_LIST]
+            religion_choices = [choice[0] for choice in EmployeePersonalInformation.RELIGION_LIST]
             account_type_choices = [choice[0] for choice in EmployeeBankInformation.ACCOUNT_TYPE]
 
             # Process rows (skip header and sample)
@@ -443,48 +451,49 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                 
                 try:
                     # ========== BASIC INFORMATION (REQUIRED) ==========
-                    employee_id = str(row[1]).strip() if row[1] else None  # was row[0]
-                    employee_first_name = str(row[2]).strip() if row[2] else None  # was row[1]
-                    employee_middle_name = str(row[3]).strip() if row[3] else None  # was row[2]
-                    employee_last_name = str(row[4]).strip() if row[4] else None  # was row[3]
-                    department_code = str(row[5]).strip() if row[5] else None  # was row[4]
-                    designation_code = str(row[6]).strip() if row[6] else None  # was row[5]
-                    appointment_location_code = str(row[7]).strip() if row[7] else None  # was row[6]
-                    working_location_code = str(row[8]).strip() if row[8] else None  # was row[7]
-                    employee_hiring_date = row[9]  # was row[8]
-                    employee_joining_date = row[10]  # was row[9]
+                    employee_id = str(row[1]).strip() if row[1] else None 
+                    employee_first_name = str(row[2]).strip() if row[2] else None  
+                    employee_middle_name = str(row[3]).strip() if row[3] else None  
+                    employee_last_name = str(row[4]).strip() if row[4] else None  
+                    department_code = str(row[5]).strip() if row[5] else None  
+                    designation_code = str(row[6]).strip() if row[6] else None  
+                    appointment_location_code = str(row[7]).strip() if row[7] else None  
+                    working_location_code = str(row[8]).strip() if row[8] else None  
+                    employee_hiring_date = row[9] 
+                    employee_joining_date = row[10]  
 
                     # ========== PERSONAL INFORMATION (OPTIONAL) ==========
-                    gender = str(row[11]).strip().lower() if row[11] else None  # was row[10]
-                    fathers_name = str(row[12]).strip() if row[12] else None  # was row[11]
-                    mothers_name = str(row[13]).strip() if row[13] else None  # was row[12]
-                    marital_status = str(row[14]).strip() if row[14] else None  # was row[13]
-                    spouse_name = str(row[15]).strip() if row[15] else None  # was row[14]
-                    blood_group = str(row[16]).strip() if row[16] else None  # was row[15]
-                    date_of_birth = row[17]  # was row[16]
+                    gender = str(row[11]).strip().lower() if row[11] else None  
+                    fathers_name = str(row[12]).strip() if row[12] else None 
+                    mothers_name = str(row[13]).strip() if row[13] else None  
+                    marital_status = str(row[14]).strip() if row[14] else None  
+                    spouse_name = str(row[15]).strip() if row[15] else None 
+                    blood_group = str(row[16]).strip() if row[16] else None  
+                    religion = str(row[17]).strip() if row[17] else None 
+                    date_of_birth = row[18]  
 
                     # ========== CONTACT INFORMATION (OPTIONAL) ==========
-                    personal_contact = str(row[18]).strip() if row[18] else None  # was row[17]
-                    alternative_contact = str(row[19]).strip() if row[19] else None  # was row[18]
-                    office_contact = str(row[20]).strip() if row[20] else None  # was row[19]
-                    personal_email = str(row[21]).strip() if row[21] else 'hr@tcl-bd.com'  # was row[20]
-                    office_email = str(row[22]).strip() if row[22] else None  # was row[21]
-                    present_address = str(row[23]).strip() if row[23] else None  # was row[22]
-                    permanent_address = str(row[24]).strip() if row[24] else None  # was row[23]
+                    personal_contact = str(row[19]).strip() if row[19] else None  
+                    alternative_contact = str(row[20]).strip() if row[20] else None  
+                    office_contact = str(row[21]).strip() if row[21] else None  
+                    personal_email = str(row[22]).strip() if row[22] else 'hr@tcl-bd.com'  
+                    office_email = str(row[23]).strip() if row[23] else None  
+                    present_address = str(row[24]).strip() if row[24] else None  
+                    permanent_address = str(row[25]).strip() if row[25] else None  
 
                     # ========== BANK INFORMATION (OPTIONAL) ==========
-                    bank_name = str(row[25]).strip() if row[25] else None  # was row[24]
-                    branch_name = str(row[26]).strip() if row[26] else None  # was row[25]
-                    bank_address = str(row[27]).strip() if row[27] else None  # was row[26]
-                    account_holder_name = str(row[28]).strip() if row[28] else None  # was row[27]
-                    account_number = str(row[29]).strip() if row[29] else None  # was row[28]
-                    account_type = str(row[30]).strip() if row[30] else None  # was row[29]
+                    bank_name = str(row[26]).strip() if row[26] else None  
+                    branch_name = str(row[27]).strip() if row[27] else None  
+                    bank_address = str(row[28]).strip() if row[28] else None  
+                    account_holder_name = str(row[29]).strip() if row[29] else None  
+                    account_number = str(row[30]).strip() if row[30] else None  
+                    account_type = str(row[31]).strip() if row[31] else None  
 
                     # ========== SALARY STRUCTURE INFORMATION (OPTIONAL) ========== 
-                    salary_structure_id = str(row[31]).strip() if row[31] else None  # was row[30]
-                    effective_from = row[32]  # was row[31]
-                    custom_base_salary = row[33]  # was row[32]
-                    custom_hourly_rate = row[34]  # was row[33]
+                    salary_structure_id = str(row[32]).strip() if row[32] else None  
+                    effective_from = row[33]  
+                    custom_base_salary = row[34]  
+                    custom_hourly_rate = row[35]
                     
                     # ========== VALIDATE REQUIRED BASIC FIELDS ==========
                     if not all([employee_id, department_code, designation_code, 
@@ -588,6 +597,12 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                                 f"Row {index}: Invalid blood group '{blood_group}'"
                             )
                             continue
+
+                        if religion and religion not in religion_choices:
+                            errors.append(
+                                f"Row {index}: Invalid Religion '{religion}'"
+                            )
+                            continue
                         
                         # Validate required personal fields if any personal info is provided
                         if not all([fathers_name, mothers_name, date_of_birth]):
@@ -614,6 +629,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                             'employee_marital_status': marital_status or 'Single',
                             'employee_spouse_name': spouse_name if marital_status == 'Married' else None,
                             'employee_blood_group': blood_group or None,
+                            'employee_religion':religion,
                             'employee_date_of_birth': dob
                         }
                         if employee_exists:
@@ -820,6 +836,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
                                     'employee_marital_status': info['employee_marital_status'],
                                     'employee_spouse_name': info['employee_spouse_name'],
                                     'employee_blood_group': info['employee_blood_group'],
+                                    'employee_religion': info['employee_religion'],
                                     'employee_date_of_birth': info['employee_date_of_birth']
                                 }
                             )
