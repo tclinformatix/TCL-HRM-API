@@ -370,28 +370,25 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             from business_company.models import Company, CompanyLocation
-            header_data = []
+        
 
             company = Company.objects.get(pk=company_id)
 
-            # Create header table for logo and text alignment
-            header_data = []
-
             if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=120, height=120)  # Slightly smaller for better layout
+                logo = Image(company.logo.path, width=120, height=120) 
             else:
-                logo = Spacer(1, 120)  # Maintain space even without logo
+                logo = Spacer(1, 120)  
 
-            # Create title and subtitle as combined content
+            
             title_content = []
             title_content.append(Paragraph(f"{company.name}", title_style))
             title_content.append(Spacer(1, 5))  # Small space between title and subtitle
             title_content.append(Paragraph(f"Employee List", subtitle_style))
 
-            # Create a 3-column table: logo | small spacer | centered title+subtitle
-            logo_width = 130  # Reduced from 150 to bring content closer
-            spacer_width = (available_width - logo_width) * 0.15  # Reduced from 0.3 to 0.15 for less distance
-            text_width = (available_width - logo_width) * 0.85   # Remaining space for text
+
+            logo_width = 130 
+            spacer_width = (available_width - logo_width) * 0.15  
+            text_width = (available_width - logo_width) * 0.85  
 
             header_table = Table(
                 [[logo, title_content,'']], 
@@ -400,9 +397,9 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
             header_table.setStyle(TableStyle([
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),  # Vertically center content
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),       # Logo left-aligned
-                ('ALIGN', (2, 0), (2, 0), 'LEFT'),     # Text CENTER-aligned in its column (middle position)
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),  
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),       
+                ('ALIGN', (2, 0), (2, 0), 'LEFT'),    
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                 ('TOPPADDING', (0, 0), (-1, -1), 0),
