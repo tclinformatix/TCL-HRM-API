@@ -59,7 +59,7 @@ class EmployeePersonalInformationAdmin(admin.ModelAdmin):
         'employee_religion'
     )
     search_fields=(
-        'employee_id',
+        'employee_id__employee_id',
         'employee_fathers_name',
         'employee_mothers_name',
         'employee_spouse_name',
@@ -94,7 +94,7 @@ class EmployeeContactInformationAdmin(admin.ModelAdmin):
         'employee_present_address',
     )
     search_fields=(
-        'employee_id',
+        'employee_id__employee_id',
         'employee_personal_email',
         'employee_office_email',
         'employee_personal_contact_no',
@@ -126,7 +126,7 @@ class EmployeeEducationalInformationAdmin(admin.ModelAdmin):
         'employee_highest_achieved_degree',
     )
     search_fields=(
-        'employee_id',
+        'employee_id__employee_id',
         'employee_highest_achieved_degree',
     )
     list_filter=(
@@ -148,7 +148,7 @@ class EmployeeEmergencyContactInformationAdmin(admin.ModelAdmin):
         'employee_emergency_contact_address',
     )
     search_fields=(
-        'employee_id',
+        'employee_id__employee_id',
         'employee_emergency_contact_name',
         'employee_emergency_contact_relationship',
         'employee_emergency_contact_no',
@@ -175,8 +175,7 @@ class EmployeeWorkExperienceAdmin(admin.ModelAdmin):
         'employee_previous_organization_leaving_date',
     )
     search_fields=(
-        'employee_id',
-        
+        'employee_id__employee_id',
         'employee_previous_organization_designation',
         'employee_previous_organization_leaving_date',
     )
@@ -193,7 +192,7 @@ class EmployeeNationalityInformationAdmin(admin.ModelAdmin):
         'employee_nationality',
         )
     search_fields = (
-        'employee_id',
+        'employee_id__employee_id',
         'employee_nationality',
         'employee_national_id',
     )
@@ -216,6 +215,7 @@ class EmployeeMedicalHistoryAdmin(admin.ModelAdmin):
         'allergy_history',
     )
     list_filter = (
+        'employee_id__employee_id',
         'asthma_history',
         'diabetes_history',
         'heart_disease_history',
@@ -233,7 +233,7 @@ class EmployeePoliceCaseInformationAdmin(admin.ModelAdmin):
         'police_case_history',
         )
     search_fields = (
-        'employee_id',
+        'employee_id__employee_id',
         'police_case_history',
         )
     list_filter = (
@@ -256,7 +256,7 @@ class EmployeeBankInformationAdmin(admin.ModelAdmin):
         'branch_name',
     )
     search_fields = (
-        'employee_id',
+        'employee_id__employee_id',
         'bank_name',
         'branch_name',
         'account_number',
@@ -287,12 +287,15 @@ class EmployeeWorkScheduleAdmin(admin.ModelAdmin):
         'is_current',
         'created_at'
     ]
+    search_fields = (
+        'employee_id__employee_id',
+    )
 
 
 @admin.register(EmployeeAdditionalDocuments)
 class EmployeeAdditionalDocumentsAdmin(admin.ModelAdmin):
     list_display = ('employee_id', 'get_employee_name', 'document')
-    search_fields = ('employee_id__employee_code', 'employee_id__first_name', 'employee_id__last_name')
+    search_fields = ('employee_id__employee_id', 'employee_id__first_name', 'employee_id__last_name')
 
     def get_employee_name(self, obj):
         return obj.employee_id.employee_full_name()
