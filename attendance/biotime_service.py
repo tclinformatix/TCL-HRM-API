@@ -775,14 +775,13 @@ class BiotimeService:
                         if attendance_exists.status == 'on leave':
                             continue
                     
-                    work_schedule = EmployeeWorkSchedule.objects.filter(
-                        employee=employee,
-                        effective_from__lte=attendance_date,
-                        effective_to__gte=attendance_date,
-                        is_current=True
-                    ).first()
-                    if not work_schedule:
-                        continue
+                    # work_schedule = EmployeeWorkSchedule.objects.filter(
+                    #     employee=employee,
+                    #     effective_from__lte=attendance_date,
+                    #     is_current=True
+                    # ).first()
+                    # if not work_schedule:
+                    #     continue
 
                     on_leave = LeaveRequest.objects.filter(
                         employee=employee,
