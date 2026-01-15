@@ -641,7 +641,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             return False
 
     @transaction.atomic
-    def edit_leave(self,request,current_employee,pk):
+    def edit_leave(self,request,current_employee : EmployeeBasicInformation,pk):
         from ..models import LeaveRequestApproval,CompanyLeaveSignatoryLayer
         try:
             payload = request.data
@@ -681,9 +681,19 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             else:
                 return ({"error": "Invalid approval record"},status.HTTP_400_BAD_REQUEST)
             
+            title = "Leave Dates Adjusted"
+            description = f"Your leave request dates have been adjusted from ({leave_request.leave_start_date} - {leave_request.leave_end_date}) to ({leave_start_date} - {leave_end_date}) by {current_employee.employee_full_name()}({current_employee.employee_id})"
             leave_request.leave_start_date = leave_start_date
             leave_request.leave_end_date = leave_end_date
             leave_request.save()
+            link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
+            notification = notification_service.create_notification(
+                title=title,
+                description=description,
+                link=link,
+                company=approval.leave_request.employee.employee_company
+            )
+            notification_service.send_to_user(notification, approval.leave_request.employee.employee_id)
             return ({'success':'Updated'},status.HTTP_200_OK)
         except Exception as e:
             return ({'error':f'Error in editing leave: {str(e)}'},status.HTTP_400_BAD_REQUEST)
