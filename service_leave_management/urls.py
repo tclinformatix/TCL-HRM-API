@@ -52,12 +52,14 @@ hr_leave_request_routes = [
 leave_approval_routes = [
     path('fetch-all/', LeaveApprovalViewSet.as_view({'get': 'fetch_all'}), name='leave-approval-fetch-all'),
     path('<int:pk>/fetch-approval/', LeaveApprovalViewSet.as_view({'get': 'fetch_approval'}), name='leave-approval-fetch'),
+    path('<int:pk>/can-edit/',LeaveApprovalViewSet.as_view({'get':'can_edit_leave'}),name='can-edit-leave'),
+    path('<int:pk>/edit-leave/',LeaveApprovalViewSet.as_view({'post':'edit_leave'}),name='edit-leave'),
     path('<int:pk>/approve/', LeaveApprovalViewSet.as_view({'post': 'approve'}), name='leave-approval-approve'),
     path('<int:pk>/reject/', LeaveApprovalViewSet.as_view({'post': 'reject'}), name='leave-approval-reject'),
     path('pending-approvals/', LeaveApprovalViewSet.as_view({'get': 'pending_approvals'}), name='leave-approval-pending'),
     path('<int:pk>/cancel-leave-request/', LeaveApprovalViewSet.as_view({'post': 'cancel_leave_request'}), name='cancel-leave-request'),
     path('bulk-approve/',LeaveApprovalViewSet.as_view({'post':'bulk_approve'}),name = 'bulk-approve'),
-    path('bulk-reject/',LeaveApprovalViewSet.as_view({'post':'bulk_reject'}),name='bulk-reject')
+    path('bulk-reject/',LeaveApprovalViewSet.as_view({'post':'bulk_reject'}),name='bulk-reject'),
 ]
 
 # Admin/HR Leave Balance Management routes
