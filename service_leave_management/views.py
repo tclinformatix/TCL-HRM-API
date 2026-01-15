@@ -812,6 +812,40 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.data)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
+    @require_permission(['leave-approval'],['approve'])
+    @action(detail=True, methods=['get'])
+    def can_edit_leave(self, request, pk=None):
+        """Can edit leave during signatory approval"""
+        try:
+            try:
+                current_employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({"error": "Employee profile not found for Approver"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            service_leave_management = ServiceLeaveManagementUtils()
+            can_edit = service_leave_management.can_edit(current_employee,pk)
+            return Response({'success':can_edit},status=status.HTTP_200_OK)
+                    
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['leave-approval'],['approve'])
+    @action(detail=True, methods=['post'])
+    def edit_leave(self, request, pk=None):
+        """Edit leave for signatories and others"""
+        try:
+            try:
+                current_employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                return Response({"error": "Employee profile not found for Approver"}, status=status.HTTP_400_BAD_REQUEST)
+            
+            service_leave_management = ServiceLeaveManagementUtils()
+            resp,stats = service_leave_management.edit_leave(request,current_employee,pk)
+            return Response(resp,stats)
+                    
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     @require_permission(['leave-approval'],['approve'])
     @action(detail=True, methods=['post'])

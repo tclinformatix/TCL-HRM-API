@@ -615,6 +615,78 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 carry_forward_balance = 0
             )
 
+    def can_edit(self,current_employee,pk):
+        from ..models import LeaveRequestApproval
+        try:
+            approval = LeaveRequestApproval.objects.select_related('leave_request').get(pk=pk)
+            if approval.leave_request.status in ['Approved','Rejected','Cancelled']:
+                return False
+            if approval.line_manager:
+                if approval.line_manager != current_employee:
+                    return False
+            elif approval.department_lead:
+                if approval.department_lead != current_employee:
+                    return False
+                if not approval._can_user_act_now():
+                    return False
+            elif approval.signatory_layer:
+                if approval.signatory_employee != current_employee:
+                    return False
+                if not approval._can_user_act_now():
+                    return False
+            else:
+                return False
+            return True
+        except Exception as e:
+            return False
+
+    @transaction.atomic
+    def edit_leave(self,request,current_employee,pk):
+        from ..models import LeaveRequestApproval,CompanyLeaveSignatoryLayer
+        try:
+            payload = request.data
+
+            leave_start_date = datetime.strptime(payload.get('leave_start_date'), "%Y-%m-%d").date()
+            leave_end_date = datetime.strptime(payload.get('leave_end_date'), "%Y-%m-%d").date()
+
+            approval = LeaveRequestApproval.objects.select_related('leave_request').get(pk=pk)
+            leave_request = approval.leave_request
+            user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
+            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
+
+            if leave_start_date > leave_end_date:
+                return ({'error':f'Leave start date cannot be greater than leave end date'},status.HTTP_400_BAD_REQUEST)
+
+            if approval.leave_request.status in ['Approved','Rejected','Cancelled'] and not is_highest_in_any:
+                return ({'error':f"Leave Request already {approval.leave_request.status}. Cannot edit now"},status.HTTP_400_BAD_REQUEST)
+            
+            if approval.line_manager:
+                if approval.line_manager != current_employee:
+                    return ({"error": "You cannot edit now"},status.HTTP_403_FORBIDDEN)
+                
+            elif approval.department_lead:
+                if approval.department_lead != current_employee:
+                    return ({"error": "You cannot edit now"},status.HTTP_403_FORBIDDEN)
+            
+                if not approval._can_user_act_now():
+                    return ({"error": "You cannot edit now"},status.HTTP_400_BAD_REQUEST)
+
+
+            elif approval.signatory_layer:
+                if approval.signatory_employee != current_employee:
+                    return ({"error": "You cannot edit now"},status.HTTP_403_FORBIDDEN)
+                
+                if not approval._can_user_act_now():
+                    return ({"error": "You cannot edit now"},status.HTTP_400_BAD_REQUEST)
+            else:
+                return ({"error": "Invalid approval record"},status.HTTP_400_BAD_REQUEST)
+            
+            leave_request.leave_start_date = leave_start_date
+            leave_request.leave_end_date = leave_end_date
+            leave_request.save()
+            return ({'success':'Updated'},status.HTTP_200_OK)
+        except Exception as e:
+            return ({'error':f'Error in editing leave: {str(e)}'},status.HTTP_400_BAD_REQUEST)
 
 
 
