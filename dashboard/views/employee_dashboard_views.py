@@ -325,6 +325,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             # 1. Calculate Leave Balance Remaining (This Year)
             try:
                 from service_leave_management.models import EmployeeLeaveBalance
+                from service_leave_management.utils.utils_service_leavel_management import ServiceLeaveManagementUtils
                 
                 # Get all leave balances for current year
                 leave_balances = EmployeeLeaveBalance.objects.filter(
@@ -333,6 +334,7 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     leave_policy__is_active=True,
                     leave_policy__is_special_leave=False
                 ).select_related('leave_policy')
+                service_leave_management_utils = ServiceLeaveManagementUtils()
 
                 if len(leave_balances)>0:
                 
@@ -340,6 +342,12 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                     leave_details = []
                     
                     for balance in leave_balances:
+                        if balance.leave_policy.include_earned_leave:
+                            if service_leave_management_utils.employee_earned_leave_eligibility(employee):
+                                available_balance = balance.get_available_balance()
+                                total_remaining_balance += available_balance
+                            else:
+                                continue
                         available_balance = balance.get_available_balance()
                         total_remaining_balance += available_balance
                         
