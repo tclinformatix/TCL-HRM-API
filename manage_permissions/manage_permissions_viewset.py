@@ -236,7 +236,6 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             ).order_by('feature__name', 'permission_name')
         
         serializer = PermissionSerializer(permissions, many=True)
-        self.log_action('READ', changes={'count': permissions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @require_permission(['restricted'],['view'])
@@ -246,7 +245,6 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             permission = Permission.objects.get(pk=pk)
             serializer = PermissionSerializer(permission)
-            self.log_action('READ', permission)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Permission.DoesNotExist:
             return Response({'error': 'Permission not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -315,11 +313,6 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             feature = Feature.objects.get(id=feature_id)
             permissions = Permission.objects.filter(feature=feature, is_active=True)
             serializer = PermissionSerializer(permissions, many=True)
-            self.log_action('read', changes={
-                'feature_id': feature_id,
-                'count': permissions.count(),
-                'operation': 'fetch_by_feature'
-            })
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Feature.DoesNotExist:
             return Response({'error': 'Feature not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -332,11 +325,6 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             company = Company.objects.get(id=company_id)
             permissions = Permission.objects.filter(company=company, is_active=True)
             serializer = PermissionSerializer(permissions, many=True)
-            self.log_action('read', changes={
-                'company_id': company_id,
-                'count': permissions.count(),
-                'operation': 'fetch_by_company'
-            })
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Company.DoesNotExist:
             return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -358,7 +346,6 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
         """Retrieves all roles."""
         roles = Role.objects.filter(is_active=True).order_by('-pk','name')
         serializer = RoleSerializer(roles, many=True)
-        self.log_action('READ', changes={'count': roles.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @require_permission(['restricted'],['view'])
@@ -368,7 +355,6 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             role = Role.objects.get(pk=pk)
             serializer = RoleSerializer(role)
-            self.log_action('read', role)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -537,14 +523,6 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
                     'company': companies_lookup[perm_id]
                 })
             
-            # Log the operation
-            self.log_action('read', changes={
-                'role_id': pk,
-                'role_name': role_data['name'],
-                'permissions_count': len(permissions_response),
-                'operation': 'get_permissions_highly_optimized'
-            })
-            
             return Response({
                 'role': role_data,
                 'permissions': permissions_response,
@@ -577,7 +555,6 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         """Retrieves all role permissions."""
         role_permissions = RolePermission.objects.all().order_by('role__name')
         serializer = RolePermissionSerializer(role_permissions, many=True)
-        self.log_action('read', changes={'count': role_permissions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @require_permission(['role-permissions'],['create'])
@@ -937,7 +914,6 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         """Retrieves all user roles."""
         user_roles = UserRole.objects.filter().order_by('-pk','user__username')
         serializer = UserRoleSerializer(user_roles, many=True)
-        self.log_action('read', changes={'count': user_roles.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @require_permission(['employee-role-assign'],['view'])
@@ -954,11 +930,6 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
         )
         
         serializer = UserRoleSerializer(user_roles, many=True)
-        self.log_action('read', changes={
-            'user_id': user_id,
-            'count': user_roles.count(),
-            'operation': 'fetch_user_roles'
-        })
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @require_permission(['employee-role-assign'],['update'])
@@ -1109,7 +1080,6 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         """Retrieves all user permissions."""
         user_permissions = UserPermission.objects.filter(is_active=True).order_by('user__username')
         serializer = UserPermissionSerializer(user_permissions, many=True)
-        self.log_action('read', changes={'count': user_permissions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @require_permission(['employee-permissions'],['create'])
@@ -1458,11 +1428,6 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         )
         
         serializer = UserPermissionSerializer(user_permissions, many=True)
-        self.log_action('read', changes={
-            'user_id': user_id,
-            'count': user_permissions.count(),
-            'operation': 'fetch_user_permissions'
-        })
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
@@ -1502,18 +1467,7 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                 user = HRMUser.objects.get(employee_profile_employee_id=user_id)
             except:
                 user = HRMUser.objects.get(username = user_id)
-            print(f"User: {user}")
-            if user.is_superuser:
-
-                self.log_action('read', changes={
-                'user_id': user_id,
-                'feature_name': feature_name,
-                'action_name': action_name,
-                'company_id': company_id,
-                'has_permission': True,
-                'operation': 'check_permission_hierarchical'
-                })
-                
+            if user.is_superuser:           
                 return Response({
                     'user': user.username,
                     'feature': feature_name,
@@ -1527,15 +1481,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             has_permission, details = permission_util._check_user_permission_with_hierarchy(
                 user, feature_name, action_name, company_id
             )
-            
-            self.log_action('read', changes={
-                'user_id': user_id,
-                'feature_name': feature_name,
-                'action_name': action_name,
-                'company_id': company_id,
-                'has_permission': has_permission,
-                'operation': 'check_permission_hierarchical'
-            })
             
             return Response({
                 'user': user.username,
@@ -1560,11 +1505,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             permission_utils = PermissionCheckUtils()
             permissions = permission_utils._get_all_user_permissions_with_hierarchy(user)
-            self.log_action('read', changes={
-                'user_id': user_id,
-                'total_permissions': len(permissions),
-                'operation': 'get_all_user_permissions_hierarchical'
-            })
             
             return Response({
                 'user': user.username,
@@ -1584,10 +1524,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                 return Response({'error':'User ID is required'},status=status.HTTP_400_BAD_REQUEST)
             
             company_id_list,location_id_list = PrivateUserData._get_user_company_and_location_by_username(user_id,True)
-            self.log_action('read', changes={
-                'user_id': HRMUser.objects.filter(username=user_id).first(),
-                'operation': 'get_user_company_and_locations'
-            })
             
             return Response({
                 'company_ids':company_id_list,
@@ -1639,12 +1575,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
                         'has_permission': has_permission,
                         'details': details
                     })
-            
-            self.log_action('read', changes={
-                'user_id': user_id,
-                'checks_count': len(checks),
-                'operation': 'bulk_check_hierarchical'
-            })
             
             return Response({
                 'user': user.username,
@@ -1730,15 +1660,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             # Convert set back to list for the hierarchy function
             features_list = list(feature_names)
 
-            # Log the operation for audit purposes
-            self.log_action('READ', changes={
-                'user_id': user_id,
-                'username': user.username,
-                'features_count': len(features_list),
-                'is_superuser': user.is_superuser,
-                'operation': 'get_feature_permissions'
-            })
-
             return Response({
                 'feature_permissions': self.get_feature_hierarchy(features_name=features_list),
                 'user_info': {
@@ -1780,7 +1701,6 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         ).select_related('role').prefetch_related('companies', 'locations').order_by('role__name')
 
         serializer = RoleExtentededPermissionSerializer(role_extended_permissions, many=True)
-        self.log_action('READ', changes={'count': role_extended_permissions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @require_permission(['restricted'],['view'])
@@ -1793,7 +1713,6 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             ).prefetch_related('companies', 'locations').get(pk=pk)
             
             serializer = RoleExtentededPermissionSerializer(role_extended_permission)
-            self.log_action('READ', role_extended_permission)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except RoleExtentededPermission.DoesNotExist:
             return Response({'error': 'Role Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -1876,11 +1795,6 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             ).select_related('role').prefetch_related('companies', 'locations')
             
             serializer = RoleExtentededPermissionSerializer(role_extended_permissions, many=True)
-            self.log_action('READ', changes={
-                'role_id': role_id,
-                'count': role_extended_permissions.count(),
-                'operation': 'fetch_by_role'
-            })
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -2189,7 +2103,6 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         ).select_related('user').prefetch_related('companies', 'locations').order_by('user__username')
 
         serializer = UserExtentededPermissionSerializer(user_extended_permissions, many=True)
-        self.log_action('READ', changes={'count': user_extended_permissions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @require_permission(['restricted'],['view'])
@@ -2202,7 +2115,6 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             ).prefetch_related('companies', 'locations').get(pk=pk)
             
             serializer = UserExtentededPermissionSerializer(user_extended_permission)
-            self.log_action('read', user_extended_permission)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except UserExtentededPermission.DoesNotExist:
             return Response({'error': 'User Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -2292,11 +2204,6 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             ).select_related('user').prefetch_related('companies', 'locations')
             
             serializer = UserExtentededPermissionSerializer(user_extended_permissions, many=True)
-            self.log_action('read', changes={
-                'user_id': user_id,
-                'count': user_extended_permissions.count(),
-                'operation': 'fetch_by_user'
-            })
             return Response(serializer.data, status=status.HTTP_200_OK)
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
