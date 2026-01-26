@@ -5,11 +5,13 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from authentication.utils.service_auth import ServiceAuthMixin
 from .authentication import ServiceAuthentication
-from .serializers import CompanySerializer, CompanyLocationSerializer, EmployeeSerializer
+from .serializers import CompanySerializer, CompanyLocationSerializer, EmployeeSerializer,CompanyImageSerializer
 from business_company.models import Company, CompanyLocation
 from employee.models import EmployeeBasicInformation
 from rest_framework.permissions import AllowAny
+from notification.utils.service import notification_service
 import logging
+
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +35,6 @@ class CompanySyncView(BaseSyncView):
     
     def get(self, request):
         try:
-            print("Hitting here")
             companies = Company.objects.all()
             serializer = CompanySerializer(companies, many=True)
             
@@ -51,6 +52,33 @@ class CompanySyncView(BaseSyncView):
             return Response({
                 'success': False,
                 'error': 'Failed to fetch companies'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+class CompanyImageView(BaseSyncView):
+    """
+    GET: Returns all companies Or filtered company image.
+    """
+    def get(self, request):
+        try:
+            company_reference_id = request.query_params.get('company_reference_id',None)
+            companies = Company.objects.all()
+            if company_reference_id:
+                companies  =companies.filter(id=company_reference_id)
+
+            serializer = CompanyImageSerializer(companies, many=True)
+            logger.info(f"Company Image/Logo request successful. Count: {companies.count()}")
+            return Response({
+                'success': True,
+                'data': serializer.data,
+                'count': companies.count(),
+                'entity_type': 'company'
+            })
+        
+        except Exception as e:
+            logger.error(f"Company Image/Logo request failed: {str(e)}", exc_info=True)
+            return Response({
+                'success': False,
+                'error': 'Failed to fetch companies Image/Logo'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 class LocationSyncView(BaseSyncView):
@@ -119,3 +147,29 @@ class HealthCheckView(APIView):
             'status': 'healthy',
             'service': 'HRM Sync API'
         })
+    
+class NotificationView(BaseSyncView):
+    """
+    Sends notifications to user.
+    This allows ERP to send notifications to HRM Users
+    """
+    def post(self,request):
+        
+        try:
+            employee_id = request.data.get('employee_id')
+            company_id = request.data.get('company_id')
+            link = request.data.get('link',None)
+            title = request.data.get('title')
+            description = request.data.get('description')
+            link = notification_service.generate_link(link) if link else ''        
+            notification = notification_service.create_notification(
+                title=title,
+                description=description,
+                link=link,
+                company=Company.objects.get(id=company_id)
+            )
+            notification_service.send_to_user(notification,employee_id)
+            return Response({'success':'Notification Sent'},status=status.HTTP_200_OK)
+        
+        except Exception:
+            return Response({'error':'Notification could not be send'},status=status.HTTP_400_BAD_REQUEST)

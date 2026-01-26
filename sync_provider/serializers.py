@@ -31,6 +31,39 @@ class CompanySerializer(serializers.ModelSerializer):
             'updated_at',
         ]
 
+class CompanyImageSerializer(serializers.ModelSerializer):
+    """
+    Serialize Company Image data for sync
+    """
+    logo_url = serializers.SerializerMethodField()
+    big_logo_url = serializers.SerializerMethodField()
+    small_logo_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Company
+        fields = ['logo_url','big_logo_url','small_logo_url']
+
+    def get_logo_url(self,obj):
+        request = self.context.get('request')
+        if obj.logo and request:
+            return request.build_absolute_uri(obj.logo.url)
+        else:
+            return None
+        
+    def get_big_logo_url(self,obj):
+        request = self.context.get('request')
+        if obj.big_logo and request:
+            return request.build_absolute_uri(obj.big_logo.url)
+        else:
+            return None
+
+    def get_small_logo_url(self,obj):
+        request = self.context.get('request')
+        if obj.small_logo and request:
+            return request.build_absolute_uri(obj.small_logo.url)
+        else:
+            return None
+
 
 class CompanyLocationSerializer(serializers.ModelSerializer):
     """
