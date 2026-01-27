@@ -2388,8 +2388,25 @@ class BulkLoanActionSerializer(serializers.Serializer):
             raise serializers.ValidationError(f"Invalid loan IDs: {list(invalid_ids)}")
         
         return value
+    
+class SalaryAdvanceSettingsSerializer(serializers.ModelSerializer):
 
+    class Meta:
+        model = SalaryAdvanceSettings
+        fields = '__all__'
 
+    def validate(self, data):
+        company = data.get('company')
+
+        qs = SalaryAdvanceSettings.objects.filter(company=company)
+        if self.instance:
+            qs = qs.exclude(id=self.instance.id)
+
+        if qs.exists():
+            raise ValidationError("Salary Advance settings for this company already exist.")
+
+        return data
+    
 class SalaryAdvanceSerializer(serializers.ModelSerializer):
     """Serializer for SalaryAdvance model with validation"""
 
@@ -2397,6 +2414,8 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     employee_full_name = serializers.SerializerMethodField(read_only=True)
     approved_by_name = serializers.CharField(source='approved_by.employee_first_name', read_only=True)
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
+    approvals = serializers.SerializerMethodField()
+    employee_details = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
@@ -2405,7 +2424,8 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'advance_amount', 'advance_date', 'recovery_start_period', 'recovery_period_name',
             'recovery_installments', 'installment_amount', 'total_recovered',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
-            'approved_at', 'reason', 'remarks', 'created_at', 'updated_at'
+            'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
+            'approvals','employee_details'
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
@@ -2457,6 +2477,181 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
 
     #     return data
 
+    def get_employee_details(self,obj):
+        if obj.employee:
+            employee = obj.employee
+            return {
+                'employee_id':employee.employee_id,
+                'employee_full_name':employee.employee_full_name(),
+                'company_name':employee.employee_company.name,
+                'designation':employee.employee_designation.title,
+                'department':employee.employee_department.name
+            }
+
+    def to_internal_value(self, data):
+        request = self.context.get('request')
+        if not request.data.get('employee'):
+            if request and request.user.is_authenticated:
+                try:
+                    employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                    data = data.copy()
+                    data['employee'] = employee.pk
+                except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.ValidationError({'employee': 'No employee matching query'})
+        else:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
+                data = data.copy()
+                data['employee'] = employee.pk
+            except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.Validation
+        return super().to_internal_value(data)
+
+
+    def get_approvals(self, obj):
+        approval_layers = []
+        
+        all_approval_layers = obj.approval_layers.all().order_by('layer_order', 'pk')
+        
+        # Group by layer_order and layer_type
+        processed_layers = set()
+        
+        for approval_layer in all_approval_layers:
+            layer_key = (approval_layer.layer_order, approval_layer.layer_type)
+            
+            if layer_key in processed_layers:
+                continue
+            
+            processed_layers.add(layer_key)
+            
+            if approval_layer.layer_type == 'LINE_MANAGER':
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='LINE_MANAGER'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for lm_layer in same_level_layers:
+                    if lm_layer.line_manager_lead:
+                        signatories.append({
+                            'employee_id': lm_layer.line_manager_lead.employee_id,
+                            'employee_name': lm_layer.line_manager_lead.employee_full_name(),
+                            'designation': lm_layer.line_manager_lead.employee_designation.title if lm_layer.line_manager_lead.employee_designation else None,
+                        })
+                    
+                    if lm_layer.status in ['Approved', 'Rejected']:
+                        layer_status = lm_layer.status
+                        comments = lm_layer.comments
+                        action_date = lm_layer.updated_at
+                        if lm_layer.action_by:
+                            action_by_data = {
+                                'employee_id': lm_layer.action_by.employee_id,
+                                'employee_name': lm_layer.action_by.employee_full_name(),
+                                'designation': lm_layer.action_by.employee_designation.title if lm_layer.action_by.employee_designation else None,
+                            }
+                
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Line Manager',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Line Manager Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            elif approval_layer.layer_type == 'DEPARTMENT_HEAD':
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='DEPARTMENT_HEAD'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for dh_layer in same_level_layers:
+                    if dh_layer.department_lead:
+                        signatories.append({
+                            'employee_id': dh_layer.department_lead.employee_id,
+                            'employee_name': dh_layer.department_lead.employee_full_name(),
+                            'designation': dh_layer.department_lead.employee_designation.title if dh_layer.department_lead.employee_designation else None,
+                        })
+                    
+                    if dh_layer.status in ['Approved', 'Rejected']:
+                        layer_status = dh_layer.status
+                        comments = dh_layer.comments
+                        action_date = dh_layer.updated_at
+                        if dh_layer.action_by:
+                            action_by_data = {
+                                'employee_id': dh_layer.action_by.employee_id,
+                                'employee_name': dh_layer.action_by.employee_full_name(),
+                                'designation': dh_layer.action_by.employee_designation.title if dh_layer.action_by.employee_designation else None,
+                            }
+                
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Department Head',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Department Head Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            else:  # SIGNATORY
+                if not approval_layer.signatory:
+                    continue
+                    
+                signatories = []
+                all_layer_signatories = approval_layer.signatory.signatory.all()
+                
+                for signatory_employee in all_layer_signatories:
+                    signatories.append({
+                        'employee_id': signatory_employee.employee_id,
+                        'employee_name': signatory_employee.employee_full_name(),
+                        'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                    })
+                
+                action_by_data = None
+                if approval_layer.action_by:
+                    action_by_data = {
+                        'employee_id': approval_layer.action_by.employee_id,
+                        'employee_name': approval_layer.action_by.employee_full_name(),
+                        'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                    }
+                
+                approval_layers.append({
+                    'layer_type': 'Signatory',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_number': approval_layer.signatory.signatory_layer,
+                    'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': approval_layer.status,
+                    'action_by': action_by_data,
+                    'comments': approval_layer.comments,
+                    'action_date': approval_layer.updated_at,
+                })
+        
+        return approval_layers
 
 class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     """Simplified serializer for list views"""
@@ -2464,19 +2659,198 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_name = serializers.SerializerMethodField(read_only=True)
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
+    approvals = serializers.SerializerMethodField()
+    employee_details = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
         fields = [
             'id', 'employee_id', 'employee_name', 'advance_amount',
             'advance_date', 'recovery_period_name', 'recovery_installments',
-            'total_recovered', 'remaining_balance', 'status', 'created_at'
+            'total_recovered', 'remaining_balance', 'status', 'created_at',
+            'approvals','employee_details','reason','remarks'
         ]
 
     def get_employee_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
             return obj.employee.employee_full_name()
+        
+    def get_employee_details(self,obj):
+        if obj.employee:
+            employee = obj.employee
+            return {
+                'employee_id':employee.employee_id,
+                'employee_full_name':employee.employee_full_name(),
+                'company_name':employee.employee_company.name,
+                'designation':employee.employee_designation.title,
+                'department':employee.employee_department.name
+            }
+
+    def to_internal_value(self, data):
+        request = self.context.get('request')
+        if not request.data.get('employee'):
+            if request and request.user.is_authenticated:
+                try:
+                    employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                    data = data.copy()
+                    data['employee'] = employee.pk
+                except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.ValidationError({'employee': 'No employee matching query'})
+        else:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
+                data = data.copy()
+                data['employee'] = employee.pk
+            except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.Validation
+        return super().to_internal_value(data)
+
+
+    def get_approvals(self, obj):
+        approval_layers = []
+        
+        all_approval_layers = obj.approval_layers.all().order_by('layer_order', 'pk')
+        
+        # Group by layer_order and layer_type
+        processed_layers = set()
+        
+        for approval_layer in all_approval_layers:
+            layer_key = (approval_layer.layer_order, approval_layer.layer_type)
+            
+            if layer_key in processed_layers:
+                continue
+            
+            processed_layers.add(layer_key)
+            
+            if approval_layer.layer_type == 'LINE_MANAGER':
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='LINE_MANAGER'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for lm_layer in same_level_layers:
+                    if lm_layer.line_manager_lead:
+                        signatories.append({
+                            'employee_id': lm_layer.line_manager_lead.employee_id,
+                            'employee_name': lm_layer.line_manager_lead.employee_full_name(),
+                            'designation': lm_layer.line_manager_lead.employee_designation.title if lm_layer.line_manager_lead.employee_designation else None,
+                        })
+                    
+                    if lm_layer.status in ['Approved', 'Rejected']:
+                        layer_status = lm_layer.status
+                        comments = lm_layer.comments
+                        action_date = lm_layer.updated_at
+                        if lm_layer.action_by:
+                            action_by_data = {
+                                'employee_id': lm_layer.action_by.employee_id,
+                                'employee_name': lm_layer.action_by.employee_full_name(),
+                                'designation': lm_layer.action_by.employee_designation.title if lm_layer.action_by.employee_designation else None,
+                            }
+                
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Line Manager',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Line Manager Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            elif approval_layer.layer_type == 'DEPARTMENT_HEAD':
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='DEPARTMENT_HEAD'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for dh_layer in same_level_layers:
+                    if dh_layer.department_lead:
+                        signatories.append({
+                            'employee_id': dh_layer.department_lead.employee_id,
+                            'employee_name': dh_layer.department_lead.employee_full_name(),
+                            'designation': dh_layer.department_lead.employee_designation.title if dh_layer.department_lead.employee_designation else None,
+                        })
+                    
+                    if dh_layer.status in ['Approved', 'Rejected']:
+                        layer_status = dh_layer.status
+                        comments = dh_layer.comments
+                        action_date = dh_layer.updated_at
+                        if dh_layer.action_by:
+                            action_by_data = {
+                                'employee_id': dh_layer.action_by.employee_id,
+                                'employee_name': dh_layer.action_by.employee_full_name(),
+                                'designation': dh_layer.action_by.employee_designation.title if dh_layer.action_by.employee_designation else None,
+                            }
+                
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Department Head',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Department Head Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            else:  # SIGNATORY
+                if not approval_layer.signatory:
+                    continue
+                    
+                signatories = []
+                all_layer_signatories = approval_layer.signatory.signatory.all()
+                
+                for signatory_employee in all_layer_signatories:
+                    signatories.append({
+                        'employee_id': signatory_employee.employee_id,
+                        'employee_name': signatory_employee.employee_full_name(),
+                        'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                    })
+                
+                action_by_data = None
+                if approval_layer.action_by:
+                    action_by_data = {
+                        'employee_id': approval_layer.action_by.employee_id,
+                        'employee_name': approval_layer.action_by.employee_full_name(),
+                        'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                    }
+                
+                approval_layers.append({
+                    'layer_type': 'Signatory',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_number': approval_layer.signatory.signatory_layer,
+                    'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': approval_layer.status,
+                    'action_by': action_by_data,
+                    'comments': approval_layer.comments,
+                    'action_date': approval_layer.updated_at,
+                })
+        
+        return approval_layers
 
 
 class SalaryAdvanceApprovalSerializer(serializers.ModelSerializer):
@@ -2527,7 +2901,7 @@ class SalaryAdvanceApprovalSerializer(serializers.ModelSerializer):
             validated_data['approved_at'] = timezone.now()
 
         return super().update(instance, validated_data)
-
+    
 
 class SalaryAdvanceRecoverySerializer(serializers.ModelSerializer):
     """Serializer for salary advance recovery operations"""
@@ -3159,3 +3533,297 @@ class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     def get_action_by(self,obj):
         if obj.action_by:
             return f"{obj.action_by.employee_id} - {obj.action_by.employee_full_name()}"
+        
+class SalaryAdvanceSignatoryLayerSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    signatory_details = serializers.SerializerMethodField()
+    signatory_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = SalaryAdvanceSignatoryLayer
+        fields = ['id', 'company', 'company_name', 'signatory_layer', 
+                 'signatory', 'signatory_details', 'signatory_count', 
+                 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+    
+    def get_signatory_details(self, obj):
+        return [
+            {
+                'employee_id': emp.employee_id,
+                'name': emp.employee_full_name(),
+                'designation': emp.employee_designation.title if emp.employee_designation else None
+            }
+            for emp in obj.signatory.all()
+        ]
+    
+    def get_signatory_count(self, obj):
+        return obj.signatory.count()
+    
+    def validate(self, attrs):
+        """Validate before save - check layer uniqueness"""
+        company = attrs.get('company')
+        signatory_layer = attrs.get('signatory_layer')
+        
+        instance = self.instance
+        
+        if SalaryAdvanceSignatoryLayer.objects.filter(
+            company=company,
+            signatory_layer=signatory_layer
+        ).exclude(pk=instance.pk if instance else None).exists():
+            raise serializers.ValidationError({
+                'signatory_layer': f"A signatory layer with number {signatory_layer} already exists for this company."
+            })
+        
+        existing_layers = SalaryAdvanceSignatoryLayer.objects.filter(
+            company=company
+        ).exclude(pk=instance.pk if instance else None).order_by('signatory_layer')
+
+        if existing_layers.exists():
+            existing_layer_numbers = list(existing_layers.values_list('signatory_layer', flat=True))
+            
+            # If this is not the first layer, check sequential order
+            if signatory_layer != 1:
+                expected_layer = max(existing_layer_numbers) + 1
+                if signatory_layer != expected_layer and signatory_layer not in existing_layer_numbers:
+                    raise serializers.ValidationError({
+                        'signatory_layer': f"Signatory layer must be sequential. Expected layer {expected_layer}, but got {signatory_layer}."
+                    })
+        
+        return attrs
+    
+    def validate_employees_not_in_other_layers(self, employees):
+        """Validate that employees are not in other layers"""
+        for employee in employees:
+            existing_layers = SalaryAdvanceSignatoryLayer.objects.filter(
+                company=self.company,
+                signatory=employee
+            ).exclude(pk=self.pk)
+            
+            if existing_layers.exists():
+                from django.core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Employee {employee} is already assigned to another signatory layer for this company."
+                )
+
+class SalaryAdvanceSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source='salary_advance.employee.employee_company.name', read_only=True)
+    signatory_layer_number = serializers.SerializerMethodField()
+    signatory_details = serializers.SerializerMethodField()
+    line_manager_details = serializers.SerializerMethodField()
+    department_head_details = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='salary_advance.status', read_only=True)
+    action_by = serializers.SerializerMethodField()
+    salary_advance_details = serializers.SerializerMethodField()
+    approvals = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = SalaryAdvanceSignatoryApprovalLayer
+        fields = ['id', 'salary_advance',
+                 'company_name', 'signatory', 'signatory_layer_number', 'salary_advance_details',
+                 'layer_type', 'layer_order',
+                 'signatory_details', 'line_manager_details', 'department_head_details',
+                 'approvals', 'status', 'status_display', 'comments', 'action_by',
+                 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_signatory_layer_number(self, obj):
+        if obj.signatory:
+            return obj.signatory.signatory_layer
+        return None
+
+    def get_salary_advance_details(self, obj):
+        return {
+            "employee_id": obj.salary_advance.employee.employee_id,
+            "employee_full_name": obj.salary_advance.employee.employee_full_name(),
+            "advance_amount": obj.salary_advance.advance_amount,
+            "advance_date": obj.salary_advance.advance_date,
+            "total_recovered": obj.salary_advance.total_recovered,
+            "remaining_balance": obj.salary_advance.remaining_balance,
+            "reason": obj.salary_advance.reason,
+            "remarks": obj.salary_advance.remarks,
+            "final_status": obj.salary_advance.status
+        }
+    
+    def get_signatory_details(self, obj):
+        if obj.layer_type == 'SIGNATORY' and obj.signatory:
+            return [
+                {
+                    'employee_id': emp.employee_id,
+                    'name': emp.employee_full_name(),
+                    'designation': emp.employee_designation.title if emp.employee_designation else None
+                }
+                for emp in obj.signatory.signatory.all()
+            ]
+        return []
+    
+    def get_line_manager_details(self, obj):
+        if obj.layer_type == 'LINE_MANAGER' and obj.line_manager_lead:
+            return {
+                'employee_id': obj.line_manager_lead.employee_id,
+                'name': obj.line_manager_lead.employee_full_name(),
+                'designation': obj.line_manager_lead.employee_designation.title if obj.line_manager_lead.employee_designation else None
+            }
+        return None
+    
+    def get_department_head_details(self, obj):
+        if obj.layer_type == 'DEPARTMENT_HEAD' and obj.department_lead:
+            return {
+                'employee_id': obj.department_lead.employee_id,
+                'name': obj.department_lead.employee_full_name(),
+                'designation': obj.department_lead.employee_designation.title if obj.department_lead.employee_designation else None
+            }
+        return None
+    
+    def get_action_by(self, obj):
+        if obj.action_by:
+            return f"{obj.action_by.employee_id} - {obj.action_by.employee_full_name()}"
+        return None
+        
+    def get_approvals(self, obj):
+        """Get detailed approval information with all signatories in each layer"""
+        approval_layers = []
+        
+        all_approval_layers = obj.salary_advance.approval_layers.all().order_by('layer_order', 'pk')
+        
+        # Group by layer_order and layer_type
+        processed_layers = set()
+        
+        for approval_layer in all_approval_layers:
+            layer_key = (approval_layer.layer_order, approval_layer.layer_type)
+            
+            if layer_key in processed_layers:
+                continue
+            
+            processed_layers.add(layer_key)
+            
+            if approval_layer.layer_type == 'LINE_MANAGER':
+                # Get all line managers at this layer
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='LINE_MANAGER'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for lm_layer in same_level_layers:
+                    if lm_layer.line_manager_lead:
+                        signatories.append({
+                            'employee_id': lm_layer.line_manager_lead.employee_id,
+                            'employee_name': lm_layer.line_manager_lead.employee_full_name(),
+                            'designation': lm_layer.line_manager_lead.employee_designation.title if lm_layer.line_manager_lead.employee_designation else None,
+                        })
+                    
+                    if lm_layer.status in ['Approved', 'Rejected']:
+                        layer_status = lm_layer.status
+                        comments = lm_layer.comments
+                        action_date = lm_layer.updated_at
+                        if lm_layer.action_by:
+                            action_by_data = {
+                                'employee_id': lm_layer.action_by.employee_id,
+                                'employee_name': lm_layer.action_by.employee_full_name(),
+                                'designation': lm_layer.action_by.employee_designation.title if lm_layer.action_by.employee_designation else None,
+                            }
+                
+                # Check if all are bypassed
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Line Manager',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Line Manager Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            elif approval_layer.layer_type == 'DEPARTMENT_HEAD':
+                # Get all department heads at this layer
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='DEPARTMENT_HEAD'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for dh_layer in same_level_layers:
+                    if dh_layer.department_lead:
+                        signatories.append({
+                            'employee_id': dh_layer.department_lead.employee_id,
+                            'employee_name': dh_layer.department_lead.employee_full_name(),
+                            'designation': dh_layer.department_lead.employee_designation.title if dh_layer.department_lead.employee_designation else None,
+                        })
+                    
+                    if dh_layer.status in ['Approved', 'Rejected']:
+                        layer_status = dh_layer.status
+                        comments = dh_layer.comments
+                        action_date = dh_layer.updated_at
+                        if dh_layer.action_by:
+                            action_by_data = {
+                                'employee_id': dh_layer.action_by.employee_id,
+                                'employee_name': dh_layer.action_by.employee_full_name(),
+                                'designation': dh_layer.action_by.employee_designation.title if dh_layer.action_by.employee_designation else None,
+                            }
+                
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Department Head',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Department Head Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            else:  # SIGNATORY
+                if not approval_layer.signatory:
+                    continue
+                    
+                signatories = []
+                all_layer_signatories = approval_layer.signatory.signatory.all()
+                
+                for signatory_employee in all_layer_signatories:
+                    signatories.append({
+                        'employee_id': signatory_employee.employee_id,
+                        'employee_name': signatory_employee.employee_full_name(),
+                        'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                    })
+                
+                action_by_data = None
+                if approval_layer.action_by:
+                    action_by_data = {
+                        'employee_id': approval_layer.action_by.employee_id,
+                        'employee_name': approval_layer.action_by.employee_full_name(),
+                        'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                    }
+                
+                approval_layers.append({
+                    'layer_type': 'Signatory',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_number': approval_layer.signatory.signatory_layer,
+                    'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': approval_layer.status,
+                    'action_by': action_by_data,
+                    'comments': approval_layer.comments,
+                    'action_date': approval_layer.updated_at,
+                })
+        
+        return approval_layers

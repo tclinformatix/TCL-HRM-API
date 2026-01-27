@@ -21,8 +21,8 @@ import io,os
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from manage_permissions.manage_permission_decorators import require_permission
-from ...utils.utils_salary_advance import AdvanceAnalytics
-
+from ....utils.utils_salary_advance.utils_salary_advance_creation_workflow import SalaryAdvanceUtils
+from ....utils.utils_salary_advance.utils_salary_advance import AdvanceAnalytics
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -118,234 +118,75 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['restricted'],['view'])
-    @action(detail=False, methods=['get'])
-    def fetch_by_employee(self, request):
-        """Fetch salary advances for a specific employee"""
-        employee_id = request.query_params.get('employee_id')
-        if not employee_id:
-            return Response(
-                {"error": "employee_id parameter is required"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        try:
-            employee = get_object_or_404(EmployeeBasicInformation, employee_id=employee_id)
-            queryset = self.get_queryset(request).filter(employee=employee)
-            serializer = SalaryAdvanceListSerializer(queryset, many=True)
-
-            # Log the read action
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='SalaryAdvance',
-                record_id=f'employee_{employee_id}'
-            )
-
-            return Response(serializer.data)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
     @require_permission(['salary-advance-management'],['create'])
     @action(detail=False, methods=['post'])
     def create_advance(self, request):
         """Create a new salary advance"""
-        serializer = SalaryAdvanceSerializer(data=request.data)
+        try:
+            salary_advance_util = SalaryAdvanceUtils(request)
+            with transaction.atomic():
+                create_data = salary_advance_util.create_salary_advance_request()
+                if 'error' in create_data or 'id' not in create_data:
+                    return Response(create_data, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='CREATE',
+                    model_name='SalaryAdvance',
+                    record_id=str(create_data['id'])
+                )
 
-        if serializer.is_valid():
-            try:
-                with transaction.atomic():
-                    # Additional validation before creating
-                    employee = serializer.validated_data['employee']
-                    advance_amount = serializer.validated_data['advance_amount']
-
-                    # Check if employee has any pending advances
-                    pending_advances = SalaryAdvance.objects.filter(
-                        employee=employee,
-                        status__in=['PENDING', 'APPROVED', 'PAID']
-                    ).exists()
-
-                    if pending_advances:
-                        return Response(
-                            {
-                                "error": "Employee has pending salary advances. Complete existing advances before requesting new ones."},
-                            status=status.HTTP_400_BAD_REQUEST
-                        )
-
-                    advance = serializer.save()
-
-                    # Log the create action
-                    self.log_action(
-                        request=request,
-                        action='CREATE',
-                        model_name='SalaryAdvance',
-                        record_id=str(advance.id),
-                        changes=serializer.data
-                    )
-
-                    return Response(serializer.data, status=status.HTTP_201_CREATED)
-            except Exception as e:
-                return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                return Response(create_data, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['salary-advance-management'],['update'])
     @action(detail=True, methods=['put'])
     def update_advance(self, request, pk=None):
         """Update a salary advance"""
         try:
-            advance = get_object_or_404(SalaryAdvance, pk=pk)
-
-            # Check if advance can be updated
-            if advance.status != 'PENDING':
-                return Response(
-                    {"error": f"Cannot update advance with status '{advance.status}'"},
-                    status=status.HTTP_400_BAD_REQUEST
+            
+            salary_advance_util = SalaryAdvanceUtils(request)
+            with transaction.atomic():
+                update_data = salary_advance_util.update_salary_advance_request(pk)
+                if 'error' in update_data or 'id' not in update_data:
+                    return Response(update_data, status=status.HTTP_400_BAD_REQUEST)
+                
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='SalaryAdvance',
+                    record_id=str(update_data['id']),  
                 )
 
-            # Get old data for change tracking
-            old_data = SalaryAdvanceSerializer(advance).data
 
-            serializer = SalaryAdvanceSerializer(advance, data=request.data, partial=True)
-            if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
-
-                    # Get new data and compare for changes
-                    new_data = serializer.data
-                    changes = self._get_changes(old_data, new_data)
-
-                    # Log the update action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='SalaryAdvance',
-                        record_id=str(pk),
-                        changes=changes
-                    )
-
-                    return Response(serializer.data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            return Response(update_data,status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
     @require_permission(['salary-advance-management'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_advance(self, request, pk=None):
-        """Delete a salary advance (only if pending)"""
+        """Delete a salary advance"""
         try:
-            advance = get_object_or_404(SalaryAdvance, pk=pk)
-
+            salary_advance_util = SalaryAdvanceUtils(request)
             # Only allow deletion of pending advances
-            if advance.status != 'PENDING':
-                return Response(
-                    {
-                        "error": f"Cannot delete advance with status '{advance.status}'. Only pending advances can be deleted."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            # Get data for logging before deleting
-            advance_data = SalaryAdvanceSerializer(advance).data
-
             with transaction.atomic():
-                advance.delete()
-
-                # Log the delete action
+                
+                deleted_data = salary_advance_util.delete_salary_advance_request(pk)
+                if 'error' in deleted_data or 'id' not in deleted_data:
+                    return Response(deleted_data, status=status.HTTP_400_BAD_REQUEST)
                 self.log_action(
                     request=request,
                     action='DELETE',
                     model_name='SalaryAdvance',
-                    record_id=str(pk),
-                    changes=advance_data
+                    record_id=str(deleted_data['id']),  
                 )
-
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
-    @require_permission(['salary-advance-management'],['approve'])
-    @action(detail=True, methods=['post'])
-    def approve_advance(self, request, pk=None):
-        """Approve a salary advance"""
-        try:
-            advance = get_object_or_404(SalaryAdvance, pk=pk)
-
-            # Check if advance can be approved
-            if advance.status != 'PENDING':
-                return Response(
-                    {"error": f"Cannot approve advance with status '{advance.status}'"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            # Prepare approval data
-            approval_data = request.data.copy()
-            approval_data['status'] = 'APPROVED'
-
-            old_data = SalaryAdvanceSerializer(advance).data
-
-            serializer = SalaryAdvanceApprovalSerializer(advance, data=approval_data, partial=True)
-            if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
-
-                    new_data = SalaryAdvanceSerializer(advance).data
-                    changes = self._get_changes(old_data, new_data)
-
-                    # Log the approval action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='SalaryAdvance',
-                        record_id=str(pk),
-                        changes=changes
-                    )
-
-                    return Response(SalaryAdvanceSerializer(advance).data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
-    @require_permission(['salary-advance-management'],['reject'])
-    @action(detail=True, methods=['post'])
-    def reject_advance(self, request, pk=None):
-        """Reject a salary advance"""
-        try:
-            advance = get_object_or_404(SalaryAdvance, pk=pk)
-
-            # Check if advance can be rejected
-            if advance.status != 'PENDING':
-                return Response(
-                    {"error": f"Cannot reject advance with status '{advance.status}'"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            # Prepare rejection data
-            rejection_data = request.data.copy()
-            rejection_data['status'] = 'REJECTED'
-
-            old_data = SalaryAdvanceSerializer(advance).data
-
-            serializer = SalaryAdvanceApprovalSerializer(advance, data=rejection_data, partial=True)
-            if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
-
-                    new_data = SalaryAdvanceSerializer(advance).data
-                    changes = self._get_changes(old_data, new_data)
-
-                    # Log the rejection action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='SalaryAdvance',
-                        record_id=str(pk),
-                        changes=changes
-                    )
-
-                    return Response(SalaryAdvanceSerializer(advance).data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        
 
     @require_permission(['salary-advance-management'],['update'])
     @action(detail=True, methods=['post'])
@@ -1580,7 +1421,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": str(e)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-        
+
     @require_permission(['salary-advance-management'], ['export'])
     @action(detail=False, methods=['get'], url_path='export-employee-advance-periods')
     def export_employee_advance_period_details(self, request):
