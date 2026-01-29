@@ -65,7 +65,7 @@ class CompanyImageView(BaseSyncView):
             if company_reference_id:
                 companies  =companies.filter(id=company_reference_id)
 
-            serializer = CompanyImageSerializer(companies, many=True)
+            serializer = CompanyImageSerializer(companies, many=True,context={'request':request})
             logger.info(f"Company Image/Logo request successful. Count: {companies.count()}")
             return Response({
                 'success': True,
