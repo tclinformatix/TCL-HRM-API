@@ -31,6 +31,39 @@ class CompanySerializer(serializers.ModelSerializer):
             'updated_at',
         ]
 
+class CompanyImageSerializer(serializers.ModelSerializer):
+    """
+    Serialize Company Image data for sync
+    """
+    logo_url = serializers.SerializerMethodField()
+    big_logo_url = serializers.SerializerMethodField()
+    small_logo_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Company
+        fields = ['logo_url','big_logo_url','small_logo_url']
+
+    def get_logo_url(self,obj):
+        request = self.context.get('request')
+        if obj.logo and request:
+            return request.build_absolute_uri(obj.logo.url)
+        else:
+            return None
+        
+    def get_big_logo_url(self,obj):
+        request = self.context.get('request')
+        if obj.big_logo and request:
+            return request.build_absolute_uri(obj.big_logo.url)
+        else:
+            return None
+
+    def get_small_logo_url(self,obj):
+        request = self.context.get('request')
+        if obj.small_logo and request:
+            return request.build_absolute_uri(obj.small_logo.url)
+        else:
+            return None
+
 
 class CompanyLocationSerializer(serializers.ModelSerializer):
     """
@@ -73,6 +106,24 @@ class EmployeeSerializer(serializers.ModelSerializer):
         source='employee_working_location.id', 
         allow_null=True
     )
+
+    employee_department_id = serializers.IntegerField(
+        source='employee_department.id',
+        allow_null=True
+    )
+    employee_department_name = serializers.CharField(
+        source='employee_department.name',
+        allow_null=True
+    )
+
+    employee_designation_id = serializers.IntegerField(
+        source='employee_designation.id',
+        allow_null=True
+    )
+    employee_designation_title = serializers.CharField(
+        source='employee_designation.title',
+        allow_null=True
+    )
     
     class Meta:
         model = EmployeeBasicInformation
@@ -89,6 +140,10 @@ class EmployeeSerializer(serializers.ModelSerializer):
             'working_location_id',
             'employee_hiring_date',
             'employee_joining_date',
+            'employee_department_id',
+            'employee_department_name',
+            'employee_designation_id',
+            'employee_designation_title'
         ]
     
     def get_employee_full_name(self, obj):
