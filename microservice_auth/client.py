@@ -273,6 +273,7 @@ class ServiceClient:
                 logger.debug(
                     f"Service request: {method} {url} (attempt {attempt + 1}/{self.retry_count})"
                 )
+                print(f"URL: {url}")
                 
                 response = requests.request(
                     method=method,
@@ -282,7 +283,6 @@ class ServiceClient:
                     params=params,
                     timeout=self.timeout
                 )
-                
                 duration_ms = int((time.time() - start_time) * 1000)
                 
                 # Log successful request
@@ -436,6 +436,9 @@ class ServiceClient:
         **kwargs
     ) -> Dict[str, Any]:
         """Make POST request"""
+        print(f"POSR METHIOD ENDPOINT: {endpoint}")
+        print(f"Data in post: {data}")
+        print(f"KWARGS: {kwargs}")
         return self.request('POST', endpoint, data=data, headers=headers,
                           user_token=user_token, **kwargs)
     

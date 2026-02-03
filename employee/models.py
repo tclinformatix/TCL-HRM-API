@@ -4,6 +4,7 @@ from business_company.models import *
 from attendance.models import WorkShift
 import datetime
 from multiselectfield import MultiSelectField
+from microservice_auth.webhooks import WebhookSender
 
 # Create your models here.
 def getEmployeePicturePath(instance, filename):
@@ -169,6 +170,42 @@ class EmployeeBasicInformation(models.Model):
 
     def __str__(self):
         return self.employee_id    
+    
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            old = EmployeeBasicInformation.objects.only(
+                'employee_designation',
+                'employee_department'
+            ).get(pk=self.pk)
+
+            if (
+                old.employee_designation.id != self.employee_designation.id
+                or old.employee_department.id != self.employee_department.id
+            ):
+                self._on_department_or_designation_change(self.employee_id,self.employee_designation.id,self.employee_designation.title,
+                                                          self.employee_department.id,self.employee_department.name)
+
+        super().save(*args, **kwargs)
+
+    def _on_department_or_designation_change(self,employee_id,new_designation_id,new_designation_title,
+                                             new_department_id,new_department_name):
+        
+        try:
+            payload = {
+                'employee_id': employee_id,
+                'new_designation_id': new_designation_id,
+                'new_designation_title': new_designation_title,
+                'new_department_id': new_department_id,
+                'new_department_name': new_department_name
+            }
+            WebhookSender.send(
+                target_service='erp',
+                event_type='employee.created',
+                data=payload
+            )
+
+        except Exception as e:
+            raise
 
 class EmployeePersonalInformation(models.Model):
     

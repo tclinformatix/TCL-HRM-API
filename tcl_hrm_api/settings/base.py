@@ -191,3 +191,5 @@ FIREBASE_CONFIG = {
     "auth_provider_x509_cert_url": os.environ.get('AUTH_PROVIDER_X509_CERT_URL'),
     "client_x509_cert_url": os.environ.get('CLIENT_X509_CERT_URL', '')
 }
+
+SERVICE_NAME = 'hrm'
