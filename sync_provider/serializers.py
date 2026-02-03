@@ -30,6 +30,15 @@ class CompanySerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         ]
+    
+    def to_representation(self, instance):
+        """Convert instance to JSON-serializable representation"""
+        representation = super().to_representation(instance)
+        # Convert Country field to string if present
+        if 'country' in representation and representation['country'] is not None:
+            representation['country'] = str(representation['country'])
+            
+        return representation
 
 class CompanyImageSerializer(serializers.ModelSerializer):
     """

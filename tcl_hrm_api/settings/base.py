@@ -5,6 +5,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from datetime import timedelta
 from celery.schedules import crontab
+from microservice_auth.config import get_default_settings
 
 # Load environment variables
 load_dotenv()
@@ -60,6 +61,7 @@ INSTALLED_APPS = [
     'core_hr',
     'salary_appraisal',
     'sync_provider',
+    'microservice_auth',
 ]
 
 # Service Authentication

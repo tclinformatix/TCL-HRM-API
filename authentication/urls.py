@@ -3,7 +3,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 
 from .views import (
     SignupView,
-    VerifyEmailView,
+    VerifyEmailView,ServiceHealthCheck,
     LoginView,ResendVerificationView,LogoutView,PasswordResetRequestView,PasswordResetConfirmView,
     AuthenticatedUser
 )
@@ -33,4 +33,7 @@ urlpatterns = [
 
     # Service token validation
     path('service/validate-token/', TokenValidationView.as_view(), name='service-validate-token'),
+
+    # HRM Service Health check
+    path('health/',view=ServiceHealthCheck.as_view({'get':'health'}),name='service-health-check'),
 ]
