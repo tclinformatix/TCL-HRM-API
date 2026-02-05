@@ -119,6 +119,34 @@ class SalaryAdvanceUtils:
         except Exception as e:
             return {'error': f'Error updating salary advance: {str(e)}'}
         
+    def can_update_salary_advance_in_signatory(self,salary_advance_pk):
+        try:
+            if self.can_approve_or_reject(salary_advance_pk) or self.can_override():
+                return True
+            return False
+        
+        except SalaryAdvance.DoesNotExist:
+            return {'error': 'Salary Advance not found'}
+        except Exception as e:
+            return {'error': f'Error checking if salary advance can be updated in signatory layers: {str(e)}'}
+        
+    def update_salary_advance_request_in_signatory(self, salary_advance_pk):
+        try:
+            if not (self.can_approve_or_reject(salary_advance_pk) or self.can_override()):
+                return {'error':'You cannot edit now'}
+            data = self.request.data
+            instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
+            serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
+            if serializer.is_valid():
+                serializer.save()
+                return dict(serializer.data)  
+            else:
+                return {'error': serializer.errors}      
+        except SalaryAdvance.DoesNotExist:
+            return {'error': 'Salary Advance not found'}
+        except Exception as e:
+            return {'error': f'Error updating salary advance: {str(e)}'}
+        
     def delete_salary_advance_request(self,salary_advance_pk):
         try:
             instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
