@@ -47,16 +47,11 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_utils(self,request):
         try:
             informations = {}
-            company_id = request.query_params.get('company_id')
-            if not company_id:
-                return Response({'error':'Company Id is required'},status=status.HTTP_400_BAD_REQUEST)
-            try:
-                company = Company.objects.get(pk=company_id)
-            except Company.DoesNotExist:
-                return Response({'error':'Company with this ID does not exists'},status=status.HTTP_400_BAD_REQUEST)
-            payperiods = PayPeriod.objects.filter(company=company).order_by('-pk')
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            payperiods = PayPeriod.objects.filter(company__in=companies).order_by('-pk')
+            informations['companies'] = CompanyListSerializer(companies,many=True).data
             informations['payperiods'] = PayPeriodListSerializer(payperiods,many=True).data
-            informations['employees'] = EmployeeBasicInfoSerializer(EmployeeBasicInformation.objects.filter(employee_company=company),many=True).data
+            informations['employees'] = EmployeeBasicInfoSerializer(EmployeeBasicInformation.objects.filter(employee_company__in=companies),many=True).data
             return Response(informations,status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
