@@ -59,7 +59,6 @@ class SalaryAdvanceSettingsViewset(AuditLogMixin,viewsets.ViewSet):
                 create_data = salary_advance_settings_utils.create_salary_advance_settings()
                 if 'error' in create_data or 'id' not in create_data:
                     return Response(create_data, status=status.HTTP_400_BAD_REQUEST)
-                
                 self.log_action(
                     request=request,
                     action='CREATE',
