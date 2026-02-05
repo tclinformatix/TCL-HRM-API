@@ -105,6 +105,6 @@ class SalaryAdvanceSettingsViewset(AuditLogMixin,viewsets.ViewSet):
                     model_name='SalaryAdvanceSettings',
                     record_id=str(deleted_data['id']),  
                 )
-                return Response(status=status.HTTP_204_NO_CONTENT)
+                return Response({'success':'deleted successfully'},status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({'error': f'Error deleting salary advance settings: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
