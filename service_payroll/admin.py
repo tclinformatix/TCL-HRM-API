@@ -723,6 +723,7 @@ class OvertimeRecordAdmin(admin.ModelAdmin):
 @admin.register(SalaryAdvanceSettings)
 class SalaryAdvanceSettingsAdmin(admin.ModelAdmin):
     list_display = (
+        'pk',
         'company',
         'allow_line_manager_first_signatory',
         'allow_department_head_first_signatory',
