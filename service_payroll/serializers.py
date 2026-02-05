@@ -3581,6 +3581,7 @@ class SalaryAdvanceSignatoryLayerSerializer(serializers.ModelSerializer):
         if existing_layers.exists():
             existing_layer_numbers = list(existing_layers.values_list('signatory_layer', flat=True))
             
+            # If this is not the first layer, check sequential order
             if signatory_layer != 1:
                 expected_layer = max(existing_layer_numbers) + 1
                 if signatory_layer != expected_layer and signatory_layer not in existing_layer_numbers:
@@ -3603,21 +3604,6 @@ class SalaryAdvanceSignatoryLayerSerializer(serializers.ModelSerializer):
                 raise ValidationError(
                     f"Employee {employee} is already assigned to another signatory layer for this company."
                 )
-            
-    def validate_signatory(self, employees):
-        company = self.initial_data.get('company')
-        instance = self.instance
-
-        qs = SalaryAdvanceSignatoryLayer.objects.filter(company=company)
-        if instance:
-            qs = qs.exclude(pk=instance.pk)
-
-        for employee in employees:
-            if qs.filter(signatory=employee).exists():
-                raise serializers.ValidationError(
-                    f"Employee {employee.employee_id} is already assigned to another signatory layer."
-                )
-        return employees
 
 class SalaryAdvanceSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='salary_advance.employee.employee_company.name', read_only=True)

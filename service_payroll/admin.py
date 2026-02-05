@@ -740,6 +740,7 @@ class SalaryAdvanceSettingsAdmin(admin.ModelAdmin):
 @admin.register(SalaryAdvanceSignatoryLayer)
 class SalaryAdvanceSignatoryLayerAdmin(admin.ModelAdmin):
     list_display = (
+        'pk',
         'company',
         'signatory_layer',
         'signatory_count',
@@ -760,6 +761,7 @@ class SalaryAdvanceApprovalLayerInline(admin.TabularInline):
     extra = 0
     can_delete = False
     readonly_fields = (
+        'pk',
         'layer_type',
         'layer_order',
         'status',
@@ -818,7 +820,7 @@ class SalaryAdvanceSignatoryApprovalLayerAdmin(admin.ModelAdmin):
         return "-"
     get_approver.short_description = "Approver(s)"
 
-    
+
 @admin.register(SalaryAdvance)
 class SalaryAdvanceAdmin(admin.ModelAdmin):
     list_display = (
