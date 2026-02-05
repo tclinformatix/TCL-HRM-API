@@ -852,6 +852,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
 @admin.register(PayPeriod)
 class PayPeriodAdmin(admin.ModelAdmin):
     list_display = [
+        'pk',
         'period_name',
         'company', 
         'start_date',
