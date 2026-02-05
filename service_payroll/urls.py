@@ -563,8 +563,9 @@ loan_settings=[
 
 from service_payroll.views.loan.loan_requests.loan_signatory_viewset import LoanSignatoryLayerViewset
 loan_signatory_layer = [
-    path('fetch/',LoanSignatoryLayerViewset.as_view({'fetch_utils'}),name='fetch-utils'),
-    path('fetch-'),
+    path('fetch-utils/',LoanSignatoryLayerViewset.as_view({'fetch_utils'}),name='fetch-utils'),
+    path('fetch-all/',LoanSignatoryLayerViewset.as_view({'get_all_signatory_layers'}),name='get-all-signatory-layers'),
+    path('<int:pk>/fetch/',LoanSignatoryLayerViewset.as_view({'get_individual_signatory_layer'}),name='get-individual-signatory-layer'),
     path('create/',LoanSignatoryLayerViewset.as_view({'create_loan_signatory_layer'}),name='create-loan-signatory-layer'),
     path('<int:pk>/update/',LoanSignatoryLayerViewset.as_view({'update_loan_signatory_layer'}),name='update-loan-signatory-layer'),
     path('<int:pk>/delete/',LoanSignatoryLayerViewset.as_view({'delete_loan_signatory_layer'}),name='delete-loan-signatory-layer'), 

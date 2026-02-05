@@ -202,7 +202,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 request=self.request,
                 action='EXPORT',
                 model_name='EmployeeLoan',
-                record_id=f'excel_export_company_{self.request.query_params.get('company_id')}',
+                record_id=f"excel_export_company_{self.request.query_params.get('company_id')}",
                 changes={'filters': self.request.query_params.dict()}
             )
             return response
@@ -223,7 +223,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 request=self.request,
                 action='EXPORT',
                 model_name='EmployeeLoan',
-                record_id=f'excel_export_company_{self.request.query_params.get('company_id')}',
+                record_id=f"excel_export_company_{self.request.query_params.get('company_id')}",
                 changes={'filters': self.request.query_params.dict()}
             )
             return response
