@@ -2462,6 +2462,13 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Cannot set recovery for a closed or finalized pay period.")
 
         return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        employee = data.get('employee')
+        if SalaryAdvance.objects.filter(employee=employee,status='PENDING').exists():
+            raise serializers.ValidationError('Pending Advance already exists')
+        return data
 
     # def validate(self, data):
     #     """Cross-field validation"""

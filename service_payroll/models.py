@@ -1047,6 +1047,9 @@ class SalaryAdvance(models.Model):
             
             return existing_layers.first()
         
+        if SalaryAdvanceSignatoryLayer.is_employee_in_highest_layer(employee, company):
+            return {'success': 'All layer created'}
+        
         try:
             settings = SalaryAdvanceSettings.objects.get(company=company)
         except SalaryAdvanceSettings.DoesNotExist:
