@@ -780,6 +780,7 @@ class SalaryAdvanceApprovalLayerInline(admin.TabularInline):
 @admin.register(SalaryAdvanceSignatoryApprovalLayer)
 class SalaryAdvanceSignatoryApprovalLayerAdmin(admin.ModelAdmin):
     list_display = (
+        'pk',
         'salary_advance',
         'layer_type',
         'layer_order',
@@ -824,6 +825,7 @@ class SalaryAdvanceSignatoryApprovalLayerAdmin(admin.ModelAdmin):
 @admin.register(SalaryAdvance)
 class SalaryAdvanceAdmin(admin.ModelAdmin):
     list_display = (
+        'pk',
         'employee',
         'advance_amount',
         'installment_amount',
