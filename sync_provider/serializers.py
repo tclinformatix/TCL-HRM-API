@@ -30,6 +30,15 @@ class CompanySerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         ]
+    
+    def to_representation(self, instance):
+        """Convert instance to JSON-serializable representation"""
+        representation = super().to_representation(instance)
+        # Convert Country field to string if present
+        if 'country' in representation and representation['country'] is not None:
+            representation['country'] = str(representation['country'])
+            
+        return representation
 
 class CompanyImageSerializer(serializers.ModelSerializer):
     """
@@ -106,6 +115,24 @@ class EmployeeSerializer(serializers.ModelSerializer):
         source='employee_working_location.id', 
         allow_null=True
     )
+
+    employee_department_id = serializers.IntegerField(
+        source='employee_department.id',
+        allow_null=True
+    )
+    employee_department_name = serializers.CharField(
+        source='employee_department.name',
+        allow_null=True
+    )
+
+    employee_designation_id = serializers.IntegerField(
+        source='employee_designation.id',
+        allow_null=True
+    )
+    employee_designation_title = serializers.CharField(
+        source='employee_designation.title',
+        allow_null=True
+    )
     
     class Meta:
         model = EmployeeBasicInformation
@@ -122,6 +149,10 @@ class EmployeeSerializer(serializers.ModelSerializer):
             'working_location_id',
             'employee_hiring_date',
             'employee_joining_date',
+            'employee_department_id',
+            'employee_department_name',
+            'employee_designation_id',
+            'employee_designation_title'
         ]
     
     def get_employee_full_name(self, obj):

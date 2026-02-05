@@ -5,6 +5,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from datetime import timedelta
 from celery.schedules import crontab
+from microservice_auth.config import get_default_settings
 
 # Load environment variables
 load_dotenv()
@@ -60,6 +61,7 @@ INSTALLED_APPS = [
     'core_hr',
     'salary_appraisal',
     'sync_provider',
+    'microservice_auth',
 ]
 
 # Service Authentication
@@ -189,3 +191,5 @@ FIREBASE_CONFIG = {
     "auth_provider_x509_cert_url": os.environ.get('AUTH_PROVIDER_X509_CERT_URL'),
     "client_x509_cert_url": os.environ.get('CLIENT_X509_CERT_URL', '')
 }
+
+SERVICE_NAME = 'hrm'

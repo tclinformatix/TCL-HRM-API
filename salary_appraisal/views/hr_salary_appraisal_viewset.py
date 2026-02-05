@@ -352,11 +352,11 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 # Validate effective date
                 today = datetime.now().date()
-                if effective_from < today:
-                    return Response(
-                        {'error': f"Effective from date cannot be in the past. Must be {today} or later."}, 
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
+                # if effective_from < today:
+                #     return Response(
+                #         {'error': f"Effective from date cannot be in the past. Must be {today} or later."}, 
+                #         status=status.HTTP_400_BAD_REQUEST
+                #     )
                 
                 # Create SalaryAppraisal instance
                 salary_appraisal = SalaryAppraisal.objects.create(
@@ -380,8 +380,8 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
                 salary_appraisal.save()
                 
                 # Apply or schedule the appraisal
-                if effective_from == today:
-                    # Apply immediately if effective today
+                if effective_from <= today:
+                    # Apply immediately if effective today or less
                     task = apply_salary_appraisal.delay(salary_appraisal.id)
                     
                     self.log_action(

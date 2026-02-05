@@ -3318,7 +3318,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
         leave = {}
         if obj:
-            all_leave_categories = CompanyLeavePolicy.objects.filter(company=obj.employee.employee_company,is_active=True)
+            all_leave_categories = CompanyLeavePolicy.objects.filter(company=obj.employee.employee_company)
             for _ in all_leave_categories:
                 if _.leave_type not in leave:
                     leave[_.leave_type] = 0
