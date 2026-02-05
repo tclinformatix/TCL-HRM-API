@@ -24,7 +24,7 @@ from utils.services.email.automated_email_service import AutomatedEmailService
 from system_manager.utils import PrivateUserData
 from utils.crud_logging import log_crud_operation
 from business_company.utils_audit import AuditLogMixin
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
@@ -1219,3 +1219,10 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
                 'timestamp': timezone.now().isoformat()
             }
         )
+
+class ServiceHealthCheck(viewsets.ViewSet):
+    permission_classes=[AllowAny]
+    
+    @action(detail=False,methods=['GET'])
+    def health(self,request):
+        return Response(status=status.HTTP_200_OK)
