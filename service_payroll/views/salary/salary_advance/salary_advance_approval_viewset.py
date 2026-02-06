@@ -85,7 +85,7 @@ class SalaryAdvanceApprovalViewset(AuditLogMixin,viewsets.ViewSet):
             if can_approve_or_reject:
                 return Response({'success':'true'},status=status.HTTP_200_OK)
             else:
-                return Response({'success':'false'},status=status.HTTP_400_BAD_REQUEST)
+                return Response({'success':'false'},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': f'Error processing can approve or can reject: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
@@ -171,7 +171,7 @@ class SalaryAdvanceApprovalViewset(AuditLogMixin,viewsets.ViewSet):
                 if result:
                     return Response({'success':'true'},status=status.HTTP_200_OK)
                 else:
-                    return Response({'error':'false'},status=status.HTTP_400_BAD_REQUEST)
+                    return Response({'error':'false'},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': f'Error checking if salary advance can be updated in signatory layer: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
         

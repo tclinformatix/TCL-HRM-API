@@ -1,7 +1,8 @@
 from employee.models import (EmployeeBasicInformation)
 from rest_framework.response import Response
 from rest_framework import status
-from ...serializers import (SalaryAdvanceSerializer,SalaryAdvanceSignatoryApprovalLayerSerializer,PayPeriodSerializer)
+from ...serializers import (SalaryAdvanceSerializer,SalaryAdvanceSignatoryApprovalLayerSerializer,PayPeriodSerializer,
+                            SalaryAdvanceUpdateSerializer)
 from ...models import (SalaryAdvance,SalaryAdvanceSignatoryApprovalLayer,SalaryAdvanceSignatoryLayer,
                        AdvanceRecovery,PayPeriod)
 from notification.utils.service import notification_service
@@ -10,6 +11,7 @@ from business_company.models import CompanyLocation,Company
 from business_company.serializers import CompanySerializer,CompanyLocationSerializer
 from employee.serializers import EmployeeBasicInformationSerializer
 from django.db.models import Q
+from django.utils import timezone
 
 class SalaryAdvanceUtils:
 
@@ -21,8 +23,12 @@ class SalaryAdvanceUtils:
     
     def fetch_employee_utils(self):
         try:
-            companies= PrivateUserData._get_user_company_and_location(self.request)[0]
-            pay_periods = PayPeriod.objects.filter(company__in=companies)
+            companies = PrivateUserData._get_user_company_and_location(self.request)[0]
+            today = timezone.now().date()
+            pay_periods = PayPeriod.objects.filter(
+                company__in=companies,
+                end_date__gte=today
+            ).order_by('start_date')
 
 
             data = {
@@ -136,7 +142,7 @@ class SalaryAdvanceUtils:
                 return {'error':'You cannot edit now'}
             data = self.request.data
             instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
-            serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
+            serializer = SalaryAdvanceUpdateSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
             if serializer.is_valid():
                 serializer.save()
                 return dict(serializer.data)  

@@ -1062,33 +1062,41 @@ class SalaryAdvance(models.Model):
         if settings and settings.allow_line_manager_first_signatory:
             line_managers = self._get_line_managers(employee)
             if line_managers:
-                for manager in line_managers:
-                    approval_layers_to_create.append(
-                        SalaryAdvanceSignatoryApprovalLayer(
-                            salary_advance=self,
-                            line_manager_lead=manager,
-                            layer_type='LINE_MANAGER',
-                            layer_order=layer_order,
-                            status='Pending'
+                requester_is_line_manager = any(
+                    manager.pk == employee.pk for manager in line_managers
+                )
+                if not requester_is_line_manager:
+                    for manager in line_managers:
+                        approval_layers_to_create.append(
+                            SalaryAdvanceSignatoryApprovalLayer(
+                                salary_advance=self,
+                                line_manager_lead=manager,
+                                layer_type='LINE_MANAGER',
+                                layer_order=layer_order,
+                                status='Pending'
+                            )
                         )
-                    )
-                layer_order += 1
+                    layer_order += 1
         
         # Step 2: Department Head Layer
         if settings and settings.allow_department_head_first_signatory:
             department_heads = self._get_department_heads(employee)
             if department_heads:
-                for head in department_heads:
-                    approval_layers_to_create.append(
-                        SalaryAdvanceSignatoryApprovalLayer(
-                            salary_advance=self,
-                            department_lead=head,
-                            layer_type='DEPARTMENT_HEAD',
-                            layer_order=layer_order,
-                            status='Pending'
+                requester_is_department_head = any(
+                    head.pk == employee.pk for head in department_heads
+                )
+                if not requester_is_department_head:
+                    for head in department_heads:
+                        approval_layers_to_create.append(
+                            SalaryAdvanceSignatoryApprovalLayer(
+                                salary_advance=self,
+                                department_lead=head,
+                                layer_type='DEPARTMENT_HEAD',
+                                layer_order=layer_order,
+                                status='Pending'
+                            )
                         )
-                    )
-                layer_order += 1 
+                    layer_order += 1 
         
         # Step 3: Signatory Layers
         requester_layers = SalaryAdvanceSignatoryLayer.get_employee_signatory_layers(employee, company)
