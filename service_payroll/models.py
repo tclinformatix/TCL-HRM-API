@@ -824,7 +824,17 @@ class BonusRecord(models.Model):
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.bonus_type.bonus_name} - {self.get_bonus_amount()}"
+    
+class LoanSettings(models.Model):
 
+    company = models.ForeignKey(Company,on_delete=models.CASCADE)
+    allow_line_manager_first_signatory = models.BooleanField(default=False)
+    allow_department_head_first_signatory = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    class Meta:
+        verbose_name = 'Loan Settings'
 
 class LoanType(models.Model):
     """Types of loans that can be given to employees"""
@@ -946,6 +956,170 @@ class EmployeeLoan(models.Model):
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.loan_type.loan_name} - {self.loan_amount}"
+    
+    def get_current_pending_approval_layer(self):
+        return self.approval_layers.filter(
+            status='Pending'
+        ).order_by('layer_order', 'pk').first()
+    
+    def get_next_approval_layer(self, current_layer):
+        if not current_layer:
+            return None
+        
+        next_layers = self.approval_layers.filter(
+            layer_order__gt=current_layer.layer_order,
+            status='Pending'
+        ).order_by('layer_order', 'pk')
+        
+        return next_layers.first()
+        
+    def get_or_create_current_approval_layer(self):
+    
+        company = self.employee.employee_company
+        employee = self.employee
+        
+        existing_layers = self.loan_approval_layers.order_by('layer_order')
+        
+        if existing_layers.exists():
+            pending_layer = existing_layers.filter(status='Pending').first()
+            if pending_layer:
+                return pending_layer
+            
+            all_approved_or_bypassed = not existing_layers.filter(status='Pending').exists()
+            has_rejected = existing_layers.filter(status='Rejected').exists()
+            
+            if has_rejected:
+                return {'error': 'Request has been rejected'}
+            
+            if all_approved_or_bypassed:
+                return {'success': 'All layer created'}
+            
+            return existing_layers.first()
+        
+        try:
+            settings = LoanSettings.objects.get(company=company)
+        except LoanSettings.DoesNotExist:
+            settings = None
+        
+        layer_order = 1 
+        approval_layers_to_create = []
+        
+        # Step 1: Line Manager Layer
+        if settings and settings.allow_line_manager_first_signatory:
+            line_managers = self._get_line_managers(employee)
+            if line_managers:
+                for manager in line_managers:
+                    approval_layers_to_create.append(
+                        LoanSignatoryApprovalLayer(
+                            loan=self,
+                            line_manager_lead=manager,
+                            layer_type='LINE_MANAGER',
+                            layer_order=layer_order,
+                            status='Pending'
+                        )
+                    )
+                layer_order += 1
+        
+        # Step 2: Department Head Layer
+        if settings and settings.allow_department_head_first_signatory:
+            department_heads = self._get_department_heads(employee)
+            if department_heads:
+                for head in department_heads:
+                    approval_layers_to_create.append(
+                        LoanSignatoryApprovalLayer(
+                            loan=self,
+                            department_lead=head,
+                            layer_type='DEPARTMENT_HEAD',
+                            layer_order=layer_order,
+                            status='Pending'
+                        )
+                    )
+                layer_order += 1 
+        
+        # Step 3: Signatory Layers
+        requester_layers = LoanSignatoryLayer.get_employee_signatory_layers(employee, company)
+        
+        if requester_layers.exists():
+            requester_layer_number = requester_layers.first().signatory_layer
+            if LoanSignatoryLayer.is_employee_in_highest_layer(employee, company):
+                if not approval_layers_to_create:
+                    return {'success': 'All layer created'}
+                starting_layer_number = None
+            else:
+                starting_layer_number = requester_layer_number + 1
+        else:
+            starting_layer_number = 1
+        
+        if starting_layer_number is not None:
+            all_signatory_layers = LoanSignatoryLayer.objects.filter(
+                company=company,
+                signatory_layer__gte=starting_layer_number
+            ).order_by('signatory_layer')
+            
+            for signatory_layer in all_signatory_layers:
+                approval_layers_to_create.append(
+                    LoanSignatoryApprovalLayer(
+                        loan=self,
+                        signatory=signatory_layer,
+                        layer_type='SIGNATORY',
+                        layer_order=layer_order,
+                        status='Pending'
+                    )
+                )
+                layer_order += 1
+        
+        if not approval_layers_to_create:
+            return {'success': 'All layer created'}
+        
+        LoanSignatoryApprovalLayer.objects.bulk_create(approval_layers_to_create)
+        
+        return self.loan_approval_layers.filter(status='Pending').order_by('layer_order', 'pk').first()
+    
+    def _get_line_managers(self, employee):
+        from employee.models import EmployeeReportingHierarchy
+        
+        line_manager_relations = EmployeeReportingHierarchy.objects.filter(
+            employee=employee,
+            is_active=True,
+            manager__isnull=False
+        ).select_related('manager').order_by('hierarchy_level')
+        
+        if not line_manager_relations.exists():
+            return None
+        
+        line_managers = [relation.manager for relation in line_manager_relations]
+        line_managers = [manager for manager in line_managers if (manager != employee and manager.employee_status == 'Active')]
+        
+        return line_managers if line_managers else None
+    
+    def _get_department_heads(self, employee):
+        from django.db.models import Max
+        
+        if not employee.employee_department:
+            return None
+        
+        department_employees = EmployeeBasicInformation.objects.filter(
+            employee_status = 'Active',
+            employee_department=employee.employee_department,
+            employee_designation__isnull=False
+        ).select_related('employee_designation')
+        
+        if not department_employees.exists():
+            return None
+        
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
+        
+        if highest_weight is None:
+            return None
+        
+        department_heads = list(department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
+        ).exclude(pk=employee.pk))
+        
+        return department_heads if department_heads else None
     
 class SalaryAdvanceSettings(models.Model):
 
@@ -2141,4 +2315,244 @@ class SalaryAdvanceSignatoryApprovalLayer(models.Model):
             salary_advance_actions__action_by=None
         ).distinct().order_by(
             'salary_advance_actions__layer_order'
+        )
+    
+class LoanSignatoryLayer(models.Model):
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='employee_loan_signatory_layers')
+    signatory_layer = models.IntegerField(default=1)
+    signatory = models.ManyToManyField(EmployeeBasicInformation)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def clean(self):
+        super().clean()
+
+        if (self.signatory_layer < 0):
+            raise ValidationError(
+                "Signatory layer must be more than 0"
+            )
+        
+        if LoanSignatoryLayer.objects.filter(
+            company=self.company,
+            signatory_layer=self.signatory_layer
+        ).exclude(pk=self.pk).exists():
+            raise ValidationError(
+                f"A signatory layer with number {self.signatory_layer} already exists for this company."
+            )
+        
+        existing_layers = LoanSignatoryLayer.objects.filter(
+            company=self.company
+        ).exclude(pk=self.pk).order_by('signatory_layer')
+
+        if existing_layers.exists():
+            existing_layer_numbers = list(existing_layers.values_list('signatory_layer', flat=True))
+            
+            # If this is not the first layer, check sequential order
+            if self.signatory_layer != 1:
+                expected_layer = max(existing_layer_numbers) + 1
+                if self.signatory_layer != expected_layer and self.signatory_layer not in existing_layer_numbers:
+                    raise ValidationError(
+                        f"Signatory layer must be sequential. Expected layer {expected_layer}, but got {self.signatory_layer}."
+                    )
+        
+        if self.pk:
+            current_employees = self.signatory.all()
+            for employee in current_employees:
+                existing_layers = LoanSignatoryLayer.objects.filter(
+                    company=self.company,
+                    signatory=employee
+                ).exclude(pk=self.pk)
+                
+                if existing_layers.exists():
+                    raise ValidationError(
+                        f"Employee {employee} is already assigned to another signatory layer for this company."
+                    )
+                
+    def validate_employees_not_in_other_layers(self, employees):
+
+        for employee in employees:
+            existing_layers = LoanSignatoryLayer.objects.filter(
+                company=self.company,
+                signatory=employee
+            ).exclude(pk=self.pk)
+            
+            if existing_layers.exists():
+                raise ValidationError(
+                    f"Employee {employee} is already assigned to another signatory layer for this company."
+                )
+    
+    def add_signatories(self, *employees):
+
+        self.validate_employees_not_in_other_layers(employees)
+        self.signatory.add(*employees)
+        
+    def set_signatories(self, employees):
+
+        self.validate_employees_not_in_other_layers(employees)
+        self.signatory.set(employees)
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.company.name} - Layer {self.signatory_layer}"
+
+    def _get_lowest_layer(self):
+        lowest_layer = LoanSignatoryLayer.objects.filter(company=self.company).order_by('signatory_layer').first()
+        return lowest_layer
+    
+    def _get_highest_layer(self):
+        highest_layer = LoanSignatoryLayer.objects.filter(company=self.company).order_by('-signatory_layer').first()
+        return highest_layer
+
+    @staticmethod
+    def get_employee_signatory_layers(employee, company):
+        return LoanSignatoryLayer.objects.filter(company=company,signatory__in=[employee])
+    
+    @staticmethod
+    def is_employee_in_highest_layer(employee, company):
+        highest_layer = LoanSignatoryLayer.objects.filter(company=company).order_by('-signatory_layer').first()
+        if highest_layer:
+            return highest_layer.signatory.filter(employee_id=employee.employee_id).exists()
+        return False
+
+    class Meta:
+        verbose_name = "Loan Signatory Layer"
+        verbose_name_plural = "Loan Signatory Layers"
+        ordering = ['company', 'signatory_layer']
+
+class LoanSignatoryApprovalLayer(models.Model):
+
+    APPROVAL_STATUS_CHOICES = [
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+        ('Bypassed','Bypassed')
+    ]
+
+    LAYER_TYPE_CHOICES = [
+        ('LINE_MANAGER', 'Line Manager'),
+        ('DEPARTMENT_HEAD', 'Department Head'),
+        ('SIGNATORY', 'Signatory'),
+    ]
+
+    loan = models.ForeignKey(EmployeeLoan, on_delete=models.CASCADE, related_name='loan_approval_layers')
+    signatory = models.ForeignKey(LoanSignatoryLayer, on_delete=models.CASCADE, null=True, blank=True)
+    line_manager_lead = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='loan_line_manager_approval_layers')
+    department_lead = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='loan_department_lead_approval_layers')
+    
+    layer_type = models.CharField(max_length=20, choices=LAYER_TYPE_CHOICES, default='SIGNATORY')
+    layer_order = models.IntegerField(default=0)
+    
+    status = models.CharField(max_length=50, default='Pending', choices=APPROVAL_STATUS_CHOICES)
+    comments = models.JSONField(default=dict, blank=True, help_text="Store method-specific fields as JSON")
+
+    action_by = models.ForeignKey(EmployeeBasicInformation, null=True, blank=True, on_delete=models.DO_NOTHING, related_name='loan_actions')
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        if self.layer_type == 'LINE_MANAGER':
+            return f"Approval Layer for {self.loan.employee.employee_full_name()}({self.loan.employee.employee_id}) - Line Manager: {self.line_manager_lead}"
+        elif self.layer_type == 'DEPARTMENT_HEAD':
+            return f"Approval Layer for {self.loan.employee.employee_full_name()}({self.loan.employee.employee_id}) - Dept Head: {self.department_lead}"
+        return f"Approval Layer for {self.loan.employee.employee_full_name()}({self.loan.employee.employee_id}) - {self.signatory}"
+    
+    @staticmethod
+    def get_current_approval_layer(loan):
+        return LoanSignatoryApprovalLayer.objects.filter(
+            loan=loan, 
+            status='Pending'
+        ).order_by('layer_order', 'pk').first()
+    
+    @staticmethod
+    def get_current_approval_layer_people(loan):
+        current_layers = LoanSignatoryApprovalLayer.objects.filter(
+            loan=loan, 
+            status='Pending'
+        ).order_by('layer_order', 'pk')
+        
+        if not current_layers.exists():
+            return EmployeeBasicInformation.objects.none()
+        
+        first_layer = current_layers.first()
+        current_order = first_layer.layer_order
+        current_type = first_layer.layer_type
+        
+        same_level_layers = current_layers.filter(layer_order=current_order, layer_type=current_type)
+        
+        if current_type == 'LINE_MANAGER':
+            employee_ids = same_level_layers.exclude(
+                line_manager_lead__isnull=True
+            ).values_list('line_manager_lead', flat=True)
+            return EmployeeBasicInformation.objects.filter(pk__in=employee_ids)
+        elif current_type == 'DEPARTMENT_HEAD':
+            employee_ids = same_level_layers.exclude(
+                department_lead__isnull=True
+            ).values_list('department_lead', flat=True)
+            return EmployeeBasicInformation.objects.filter(pk__in=employee_ids)
+        else:
+            if first_layer.signatory:
+                return first_layer.signatory.signatory.all()
+            return EmployeeBasicInformation.objects.none()
+    
+    @staticmethod
+    def can_approve_or_reject(employee, loan):
+        current_layers = LoanSignatoryApprovalLayer.objects.filter(
+            loan=loan, 
+            status='Pending'
+        ).order_by('layer_order', 'pk')
+        
+        if not current_layers.exists():
+            return False
+        
+        first_layer = current_layers.first()
+        current_order = first_layer.layer_order
+        current_type = first_layer.layer_type
+        
+        if employee == loan.employee:
+            return False
+        
+        same_level_layers = current_layers.filter(layer_order=current_order, layer_type=current_type)
+        
+        if current_type == 'LINE_MANAGER':
+            return same_level_layers.filter(line_manager_lead=employee).exists()
+        elif current_type == 'DEPARTMENT_HEAD':
+            return same_level_layers.filter(department_lead=employee).exists()
+        else:
+            for layer in same_level_layers:
+                if layer.signatory and layer.signatory.signatory.filter(pk=employee.pk).exists():
+                    return True
+            return False
+    
+    def is_previous_layer_approved(self):
+        if self.layer_order == 0:
+            return True
+        
+        previous_layers = LoanSignatoryApprovalLayer.objects.filter(
+            loan=self.loan,
+            layer_order__lt=self.layer_order
+        )
+        
+        if not previous_layers.exists():
+            return True
+        
+        max_previous_order = previous_layers.aggregate(models.Max('layer_order'))['layer_order__max']
+        previous_same_level = previous_layers.filter(layer_order=max_previous_order)
+        
+        return previous_same_level.filter(status='Approved').exists() or \
+               not previous_same_level.filter(status='Pending').exists()
+        
+    @staticmethod
+    def get_all_action_taken_employees(loan):
+        return EmployeeBasicInformation.objects.filter(
+            loan_actions__loan=loan
+        ).exclude(
+            loan_actions__action_by=None
+        ).distinct().order_by(
+            'loan_actions__layer_order'
         )
