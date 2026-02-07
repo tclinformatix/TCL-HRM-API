@@ -1,7 +1,8 @@
 from employee.models import (EmployeeBasicInformation)
 from rest_framework.response import Response
 from rest_framework import status
-from ...serializers import (EmployeeLoanSerializer,LoanSignatoryApprovalLayerSerializer,PayPeriodSerializer)
+from ...serializers import (EmployeeLoanSerializer,LoanSignatoryApprovalLayerSerializer,PayPeriodSerializer,
+                            EmployeeLoanUpdateSerializer)
 from ...models import (EmployeeLoan,LoanSignatoryApprovalLayer,LoanSignatoryLayer,
                        PayPeriod,LoanType)
 from notification.utils.service import notification_service
@@ -194,6 +195,34 @@ class LoanUtils:
                 return False
         except Exception as e:
             return Response({'error': f'Error fetching requests of signatories: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    def can_update_loan_in_signatory(self,loan_id):
+        try:
+            if self.can_approve_or_reject(loan_id) or self.can_override():
+                return True
+            return False
+        
+        except EmployeeLoan.DoesNotExist:
+            return {'error': 'Loan not found'}
+        except Exception as e:
+            return {'error': f'Error checking if loan can be updated in signatory layers: {str(e)}'}
+        
+    def update_loan_in_signatory(self, loan_pk):
+        try:
+            if not (self.can_approve_or_reject(loan_pk) or self.can_override()):
+                return {'error':'You cannot edit now'}
+            data = self.request.data
+            instance = EmployeeLoan.objects.get(pk=loan_pk)
+            serializer = EmployeeLoanUpdateSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
+            if serializer.is_valid():
+                serializer.save()
+                return dict(serializer.data)  
+            else:
+                return {'error': serializer.errors}      
+        except EmployeeLoan.DoesNotExist:
+            return {'error': 'Employee Loan not found'}
+        except Exception as e:
+            return {'error': f'Error updating employee loan: {str(e)}'}
     
     
     def create_request_to_signatory(self, loan_id):

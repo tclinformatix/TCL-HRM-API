@@ -2106,6 +2106,245 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
         
         return approval_layers
 
+
+class EmployeeLoanUpdateSerializer(serializers.ModelSerializer):
+    """Serializer for EmployeeLoan model"""
+    
+    employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
+    loan_type_name = serializers.CharField(source='loan_type.loan_name', read_only=True)
+    approvals = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = EmployeeLoan
+        fields = [
+            'id', 'employee', 'employee_name', 'loan_type', 'loan_type_name',
+            'loan_amount', 'interest_rate', 'loan_date', 'repayment_start_date',
+            'total_installments', 'installment_amount', 'total_paid',
+            'remaining_balance', 'status', 'approved_by', 'approved_at',
+            'remarks', 'created_at', 'updated_at',
+            'approvals'
+        ]
+        read_only_fields = [
+            'id','employee','remaining_balance', 'approved_at', 'created_at', 'updated_at',
+            'employee_name', 'loan_type','loan_type_name','total_paid','status'
+        ]
+    
+    def validate_loan_amount(self, value):
+        """Validate loan amount against loan type maximum"""
+        loan_type_id = self.initial_data.get('loan_type')
+        if loan_type_id:
+            try:
+                loan_type = LoanType.objects.get(id=loan_type_id)
+                if value > loan_type.max_loan_amount:
+                    raise serializers.ValidationError(
+                        f"Loan amount cannot exceed maximum limit of {loan_type.max_loan_amount} "
+                        f"for {loan_type.loan_name}."
+                    )
+            except LoanType.DoesNotExist:
+                raise serializers.ValidationError("Invalid loan type.")
+        return value
+    
+    def validate_interest_rate(self, value):
+        """Validate interest rate"""
+        if value < 0 or value > 100:
+            raise serializers.ValidationError("Interest rate must be between 0 and 100.")
+        return value
+    
+    def validate_total_installments(self, value):
+        """Validate total installments against loan type maximum"""
+        loan_type_id = self.initial_data.get('loan_type')
+        if loan_type_id:
+            try:
+                loan_type = LoanType.objects.get(id=loan_type_id)
+                if value > loan_type.max_repayment_period_months:
+                    raise serializers.ValidationError(
+                        f"Total installments cannot exceed {loan_type.max_repayment_period_months} "
+                        f"months for {loan_type.loan_name}."
+                    )
+            except LoanType.DoesNotExist:
+                raise serializers.ValidationError("Invalid loan type.")
+        return value
+    
+    def validate(self, data):
+        """Cross-field validation"""
+        loan_date = data.get('loan_date')
+        repayment_start_date = data.get('repayment_start_date')
+        
+        if loan_date and repayment_start_date:
+            if repayment_start_date < loan_date:
+                raise serializers.ValidationError(
+                    "Repayment start date cannot be before loan date."
+                )
+        
+        # Calculate installment amount if loan_amount and total_installments are provided
+        loan_amount = data.get('loan_amount')
+        total_installments = data.get('total_installments')
+        interest_rate = Decimal(str(data.get('interest_rate', 0)))
+        
+        if loan_amount and total_installments:
+            # Simple calculation: (loan_amount + interest) / installments
+            total_with_interest = loan_amount * (1 + (interest_rate / 100))
+            data['installment_amount'] = total_with_interest / total_installments
+        
+        return data
+    
+    def to_representation(self, instance):
+        """Override to show computed amount in responses"""
+        data = super().to_representation(instance)
+        
+        if instance.interest_rate and instance.interest_rate > 0:
+            data['interest_rate'] = instance.interest_rate
+        else:
+            data['interest_rate'] = instance.loan_type.interest_rate
+            
+        return data
+
+    def get_approvals(self, obj):
+        approval_layers = []
+        
+        all_approval_layers = obj.loan_approval_layers.all().order_by('layer_order', 'pk')
+        
+        # Group by layer_order and layer_type
+        processed_layers = set()
+        
+        for approval_layer in all_approval_layers:
+            layer_key = (approval_layer.layer_order, approval_layer.layer_type)
+            
+            if layer_key in processed_layers:
+                continue
+            
+            processed_layers.add(layer_key)
+            
+            if approval_layer.layer_type == 'LINE_MANAGER':
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='LINE_MANAGER'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for lm_layer in same_level_layers:
+                    if lm_layer.line_manager_lead:
+                        signatories.append({
+                            'employee_id': lm_layer.line_manager_lead.employee_id,
+                            'employee_name': lm_layer.line_manager_lead.employee_full_name(),
+                            'designation': lm_layer.line_manager_lead.employee_designation.title if lm_layer.line_manager_lead.employee_designation else None,
+                        })
+                    
+                    if lm_layer.status in ['Approved', 'Rejected']:
+                        layer_status = lm_layer.status
+                        comments = lm_layer.comments
+                        action_date = lm_layer.updated_at
+                        if lm_layer.action_by:
+                            action_by_data = {
+                                'employee_id': lm_layer.action_by.employee_id,
+                                'employee_name': lm_layer.action_by.employee_full_name(),
+                                'designation': lm_layer.action_by.employee_designation.title if lm_layer.action_by.employee_designation else None,
+                            }
+                
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Line Manager',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Line Manager Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            elif approval_layer.layer_type == 'DEPARTMENT_HEAD':
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='DEPARTMENT_HEAD'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for dh_layer in same_level_layers:
+                    if dh_layer.department_lead:
+                        signatories.append({
+                            'employee_id': dh_layer.department_lead.employee_id,
+                            'employee_name': dh_layer.department_lead.employee_full_name(),
+                            'designation': dh_layer.department_lead.employee_designation.title if dh_layer.department_lead.employee_designation else None,
+                        })
+                    
+                    if dh_layer.status in ['Approved', 'Rejected']:
+                        layer_status = dh_layer.status
+                        comments = dh_layer.comments
+                        action_date = dh_layer.updated_at
+                        if dh_layer.action_by:
+                            action_by_data = {
+                                'employee_id': dh_layer.action_by.employee_id,
+                                'employee_name': dh_layer.action_by.employee_full_name(),
+                                'designation': dh_layer.action_by.employee_designation.title if dh_layer.action_by.employee_designation else None,
+                            }
+                
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Department Head',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Department Head Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            else:  # SIGNATORY
+                if not approval_layer.signatory:
+                    continue
+                    
+                signatories = []
+                all_layer_signatories = approval_layer.signatory.signatory.all()
+                
+                for signatory_employee in all_layer_signatories:
+                    signatories.append({
+                        'employee_id': signatory_employee.employee_id,
+                        'employee_name': signatory_employee.employee_full_name(),
+                        'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                    })
+                
+                action_by_data = None
+                if approval_layer.action_by:
+                    action_by_data = {
+                        'employee_id': approval_layer.action_by.employee_id,
+                        'employee_name': approval_layer.action_by.employee_full_name(),
+                        'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                    }
+                
+                approval_layers.append({
+                    'layer_type': 'Signatory',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_number': approval_layer.signatory.signatory_layer,
+                    'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': approval_layer.status,
+                    'action_by': action_by_data,
+                    'comments': approval_layer.comments,
+                    'action_date': approval_layer.updated_at,
+                })
+        
+        return approval_layers
+    
+
 class LoanRepaymentSerializer(serializers.ModelSerializer):
     """Serializer for LoanRepayment model"""
     

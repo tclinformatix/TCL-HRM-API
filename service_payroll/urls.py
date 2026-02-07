@@ -577,6 +577,8 @@ from service_payroll.views.loan.loan_requests.loan_approval_viewset import LoanA
 loan_approval = [
     path('fetch-signatory-requests/',LoanApprovalViewset.as_view({'fetch_signatory_requests'}),name='fetch-signatory-requests'),
     path('<int:pk>/fetch/',LoanApprovalViewset.as_view({'fetch_request'}),name='fetch-request'),
+    path('<int:pk>/can-update/',LoanApprovalViewset.as_view({'can_update'}),name='can-update'),
+    path('<>int:pk>/update-in-signatory/',LoanApprovalViewset.as_view({'update_loan_in_signatory'}),name='update-loan-in-signatory'),
     path('can-override/',LoanApprovalViewset.as_view({'fetch_can_override'}),name='fetch-can-override'),
     path('<int:pk>/can-approve-reject/',LoanApprovalViewset.as_view({'can_approve_or_reject'}),name='can-approve-or-reject'),
     path('<int:pk>/approve/',LoanApprovalViewset.as_view({'approve'}),name='approve'),

@@ -85,7 +85,7 @@ class LoanApprovalViewset(AuditLogMixin,viewsets.ViewSet):
             if can_approve_or_reject:
                 return Response({'success':'true'},status=status.HTTP_200_OK)
             else:
-                return Response({'success':'false'},status=status.HTTP_400_BAD_REQUEST)
+                return Response({'success':'false'},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': f'Error processing can approve or can reject: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
     
@@ -154,3 +154,42 @@ class LoanApprovalViewset(AuditLogMixin,viewsets.ViewSet):
                     return Response({'error':f'Override failed'},status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'Error overriding loan: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['loan-approval'],['update'])
+    @action(detail=True,methods=['get'])
+    def can_update(self,request,pk=None):
+        try:
+            loan_utils = LoanUtils(request)
+            with transaction.atomic():
+                result = loan_utils.can_update_loan_in_signatory(pk)
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='LoanApprovalLayer',
+                    record_id=str(pk)
+                )
+                if result:
+                    return Response({'success':'true'},status=status.HTTP_200_OK)
+                else:
+                    return Response({'error':'false'},status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error checking if loan can be updated in signatory layer: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['loan-approval'],['update'])
+    @action(detail=True,methods=['put'])
+    def update_loan_in_signatory(self,request,pk=None):
+        try:
+            loan_utils = LoanUtils(request)
+            with transaction.atomic():
+                result = loan_utils.update_loan_in_signatory(pk)
+                if 'error' in result or 'id' not in result:
+                    return Response(result, status=status.HTTP_400_BAD_REQUEST)
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EmployeeLoanApprovalLayer',
+                    record_id=str(pk)
+                )
+                return Response(result,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error checking if employee loan can be updated in signatory layer: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
