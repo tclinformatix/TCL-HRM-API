@@ -142,6 +142,9 @@ class SalaryAdvanceUtils:
                 return {'error':'You cannot edit now'}
             data = self.request.data
             instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
+
+            if instance.status in ['APPROVED']:
+                return {'error':'Already Approved. Cannot edit now'}
             serializer = SalaryAdvanceUpdateSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
             if serializer.is_valid():
                 serializer.save()
