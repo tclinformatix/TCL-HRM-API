@@ -2,7 +2,7 @@ from employee.models import (EmployeeBasicInformation)
 from rest_framework.response import Response
 from rest_framework import status
 from ...serializers import (EmployeeLoanSerializer,LoanSignatoryApprovalLayerSerializer,PayPeriodSerializer,
-                            EmployeeLoanUpdateSerializer)
+                            EmployeeLoanUpdateSerializer,LoanTypeSerializer)
 from ...models import (EmployeeLoan,LoanSignatoryApprovalLayer,LoanSignatoryLayer,
                        PayPeriod,LoanType)
 from notification.utils.service import notification_service
@@ -57,11 +57,13 @@ class LoanUtils:
             company = Company.objects.filter(pk__in=companies_pk)
             employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
             locations = CompanyLocation.objects.filter(company__in=companies)
+            loan_types = LoanType.objects.filter(company__in=companies)
 
             data = {
                 'companies':CompanySerializer(company,many=True).data,
                 'locations':CompanyLocationSerializer(locations,many=True).data,
-                'employees':EmployeeBasicInformationSerializer(employee,many=True).data
+                'employees':EmployeeBasicInformationSerializer(employee,many=True).data,
+                'loan_types':LoanTypeSerializer(loan_types,many=True).data
             }
             return data
 
