@@ -842,7 +842,6 @@ class SalaryAdvanceAdmin(admin.ModelAdmin):
     )
     search_fields = (
         'employee__employee_id',
-        'employee__employee_full_name',
     )
     ordering = ('-advance_date',)
 
