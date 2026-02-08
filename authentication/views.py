@@ -28,6 +28,10 @@ from rest_framework.permissions import IsAuthenticated,AllowAny
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
+from django.views.decorators.cache import cache_page
+from django.views.decorators.vary import vary_on_headers
+from django.utils.decorators import method_decorator
+
 User=get_user_model()
 
 class SignupView(views.APIView):
@@ -1042,6 +1046,8 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
 
+    @method_decorator(vary_on_headers("Authorization"))
+    @method_decorator(cache_page(60 * 15))
     @action(detail=False,methods=['GET'])
     def get_user_details(self,request):
 

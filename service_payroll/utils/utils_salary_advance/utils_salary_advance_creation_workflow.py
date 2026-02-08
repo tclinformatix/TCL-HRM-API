@@ -276,7 +276,7 @@ class SalaryAdvanceUtils:
                 if salary_advance.status == 'REJECTED':
                     return Response({'error': f'Already rejected, you may approve it'}, status=status.HTTP_400_BAD_REQUEST)
                 else:
-                    link = notification_service.generate_link(f'salary-advance/employee-salary-advance-request?id={salary_advance.pk}')
+                    link = notification_service.generate_link(f'employees/employee-salary-advance-request?id={salary_advance.pk}')
                     notification = notification_service.create_notification(
                         title=f"Salary Advance Rejected",
                         description=f"Your salary advance of amount {salary_advance.advance_amount} has been rejected.",
@@ -418,7 +418,7 @@ class SalaryAdvanceUtils:
             salary_advance_reject.salary_advance.save()
 
             # Notify user
-            link = notification_service.generate_link(f'salary-advance/employee-salary-advance-request?id={salary_advance_reject.salary_advance.pk}') 
+            link = notification_service.generate_link(f'employees/employee-salary-advance-request?id={salary_advance_reject.salary_advance.pk}') 
 
             notification = notification_service.create_notification(
                 title=f"Salary Advance Rejected",
@@ -442,7 +442,7 @@ class SalaryAdvanceUtils:
                     layer.status = 'Bypassed'
                     layer.save()
 
-            link = notification_service.generate_link(f'salary-advance/employee-salary-advance-request?id={salary_advance.pk}')
+            link = notification_service.generate_link(f'employees/employee-salary-advance-request?id={salary_advance.pk}')
             notification = notification_service.create_notification(
                 title=f"Salary Advance Approved",
                 description=f"Your salary advance of amount {salary_advance.advance_amount} has been approved.",
