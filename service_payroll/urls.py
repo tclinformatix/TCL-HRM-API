@@ -557,6 +557,7 @@ tax_routes=[
 
 from service_payroll.views.loan.loan_requests.loan_settings_viewset import LoanSettingsViewset
 loan_settings=[
+    path('fetch/utils/',LoanSettingsViewset.as_view({'get':'fetch_utils'}),name='fetch-utils'),
     path('fetch/',LoanSettingsViewset.as_view({'get':'fetch_loan_settings'}),name='fetch-loan-settings'),
     path('create/',LoanSettingsViewset.as_view({'post':'create_loan_settings'}),name='create-loan-settings'),
     path('<int:pk>/update/',LoanSettingsViewset.as_view({'patch':'update_salary_advance_settings'}),name='update-salary-advance-settings'),

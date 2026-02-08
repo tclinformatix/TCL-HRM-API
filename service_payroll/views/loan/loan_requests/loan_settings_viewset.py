@@ -14,6 +14,25 @@ class LoanSettingsViewset(AuditLogMixin,viewsets.ViewSet):
 
     @require_permission(['loan-settings'],['view'])
     @action(detail=False,methods=['get'])
+    def fetch_utils(self,request):
+        try:
+            loan_settings_utils = LoanSettingsUtils(request)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='LoanSettings',
+                record_id='ALL',
+            )
+            fetch_utils = loan_settings_utils.fetch_utils()
+            if 'error' in fetch_utils:
+                return Response(fetch_utils, status=status.HTTP_400_BAD_REQUEST)
+            return Response(fetch_utils, status=status.HTTP_200_OK)
+        
+        except Exception as e:
+            return Response({'error': f'Error fetching loan settings utils: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-settings'],['view'])
+    @action(detail=False,methods=['get'])
     def fetch_loan_settings(self,request):
         try:
             loan_settings_utils = LoanSettingsUtils(request)
