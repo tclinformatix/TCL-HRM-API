@@ -282,7 +282,7 @@ class LoanUtils:
                 if loan.status == 'REJECTED':
                     return Response({'error': f'Already rejected, you may approve it'}, status=status.HTTP_400_BAD_REQUEST)
                 else:
-                    link = notification_service.generate_link(f'?id={loan.pk}')
+                    link = notification_service.generate_link(f'employees/employee-loan-request?id={loan.pk}')
                     notification = notification_service.create_notification(
                         title=f"Loan Request Rejected",
                         description=f"Your loan amount og {loan.loan_amount} has been rejected.",
@@ -424,7 +424,7 @@ class LoanUtils:
             loan_reject.loan.save()
 
             # Notify user
-            link = notification_service.generate_link(f'?id={loan_reject.loan.pk}') 
+            link = notification_service.generate_link(f'employees/employee-loan-request?id={loan_reject.loan.pk}') 
 
             notification = notification_service.create_notification(
                 title=f"Loan Requested Rejected",
@@ -448,7 +448,7 @@ class LoanUtils:
                     layer.status = 'Bypassed'
                     layer.save()
 
-            link = notification_service.generate_link(f'?id={loan.pk}')
+            link = notification_service.generate_link(f'employees/employee-loan-request?id={loan.pk}')
             notification = notification_service.create_notification(
                 title=f"Loan Resquest Approved",
                 description=f"Your loan request of amount {loan.loan_amount} has been approved.",
@@ -466,7 +466,7 @@ class LoanUtils:
         if not current_layer:
             return
         
-        link = notification_service.generate_link(f'?id={current_layer.pk}')
+        link = notification_service.generate_link(f'loan/loan-approval?id={current_layer.pk}')
         
         for person in current_approval_layer_people:
             title = f"Approval Required for Loan Request"
