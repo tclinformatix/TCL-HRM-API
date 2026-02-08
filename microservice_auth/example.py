@@ -396,7 +396,7 @@ python manage.py migrate service_comm
 
 # 2. Register services (run on each service, or once with all URLs)
 
-# On ERP:
+# On HRM:
 python manage.py service_registry register erp "Enterprise Resource Planning" https://erp.company.com
 python manage.py service_registry register hrm "Human Resource Management" https://hrm.company.com
 python manage.py service_registry register inventory "Inventory Management" https://inventory.company.com

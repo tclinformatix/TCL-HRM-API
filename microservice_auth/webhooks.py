@@ -114,7 +114,7 @@ class WebhookSender:
         target_service: str,
         event_type: str,
         data: Dict[str, Any],
-        endpoint: str = '/api/webhook/',
+        endpoint: str = '/api/auth/webhook/',
         async_send: bool = True,
         retry_count: int = 3
     ) -> bool:
@@ -175,7 +175,6 @@ class WebhookSender:
         try:
             client = ServiceClient(target_service, retry_count=retry_count)
             response = client.post(endpoint, data=payload)
-            
             logger.info(
                 f"Webhook sent: {payload['event_type']} -> {target_service}",
                 extra={

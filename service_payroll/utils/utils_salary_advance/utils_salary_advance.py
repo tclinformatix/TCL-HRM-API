@@ -11,7 +11,7 @@ from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
-from ..models import SalaryAdvance, AdvanceRecovery,PayPeriod,EmployeeBasicInformation
+from ...models import SalaryAdvance, AdvanceRecovery,PayPeriod,EmployeeBasicInformation
 from attendance.attendance_record_viewset import NumberedCanvas
 
 class AdvanceAnalytics:

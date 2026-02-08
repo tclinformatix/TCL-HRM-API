@@ -87,7 +87,6 @@ class ServiceRegistry:
         # Try cache first
         cache_key = f"{cls.CACHE_PREFIX_SERVICE}{service_name}"
         service = cache.get(cache_key)
-        
         if service is None:
             try:
                 service = Service.objects.get(name=service_name)

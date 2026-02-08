@@ -720,44 +720,179 @@ class OvertimeRecordAdmin(admin.ModelAdmin):
         })
     )
 
+@admin.register(SalaryAdvanceSettings)
+class SalaryAdvanceSettingsAdmin(admin.ModelAdmin):
+    list_display = (
+        'pk',
+        'company',
+        'allow_line_manager_first_signatory',
+        'allow_department_head_first_signatory',
+        'created_at',
+        'updated_at',
+    )
+    list_filter = (
+        'allow_line_manager_first_signatory',
+        'allow_department_head_first_signatory',
+        'company',
+    )
+    search_fields = ('company__name',)
+    readonly_fields = ('created_at', 'updated_at')
+
+@admin.register(SalaryAdvanceSignatoryLayer)
+class SalaryAdvanceSignatoryLayerAdmin(admin.ModelAdmin):
+    list_display = (
+        'pk',
+        'company',
+        'signatory_layer',
+        'signatory_count',
+        'created_at',
+    )
+    list_filter = ('company',)
+    search_fields = ('company__name',)
+    filter_horizontal = ('signatory',)
+    ordering = ('company', 'signatory_layer')
+    readonly_fields = ('created_at', 'updated_at')
+
+    def signatory_count(self, obj):
+        return obj.signatory.count()
+    signatory_count.short_description = "No. of Signatories"
+
+class SalaryAdvanceApprovalLayerInline(admin.TabularInline):
+    model = SalaryAdvanceSignatoryApprovalLayer
+    extra = 0
+    can_delete = False
+    readonly_fields = (
+        'pk',
+        'layer_type',
+        'layer_order',
+        'status',
+        'signatory',
+        'line_manager_lead',
+        'department_lead',
+        'action_by',
+        'created_at',
+        'updated_at',
+    )
+    ordering = ('layer_order', 'pk')
+
+    def has_add_permission(self, request, obj=None):
+        return False
+    
+@admin.register(SalaryAdvanceSignatoryApprovalLayer)
+class SalaryAdvanceSignatoryApprovalLayerAdmin(admin.ModelAdmin):
+    list_display = (
+        'pk',
+        'salary_advance',
+        'layer_type',
+        'layer_order',
+        'status',
+        'get_approver',
+        'action_by',
+        'created_at',
+    )
+    list_filter = (
+        'layer_type',
+        'status',
+    )
+    search_fields = (
+        'salary_advance__employee__employee_id',
+        'salary_advance__employee__employee_full_name',
+    )
+    ordering = ('salary_advance', 'layer_order', 'pk')
+    readonly_fields = (
+        'salary_advance',
+        'signatory',
+        'line_manager_lead',
+        'department_lead',
+        'layer_type',
+        'layer_order',
+        'created_at',
+        'updated_at',
+    )
+
+    def get_approver(self, obj):
+        if obj.layer_type == 'LINE_MANAGER':
+            return obj.line_manager_lead
+        if obj.layer_type == 'DEPARTMENT_HEAD':
+            return obj.department_lead
+        if obj.signatory:
+            return ", ".join(
+                obj.signatory.signatory.values_list('employee_id', flat=True)
+            )
+        return "-"
+    get_approver.short_description = "Approver(s)"
+
 
 @admin.register(SalaryAdvance)
 class SalaryAdvanceAdmin(admin.ModelAdmin):
-    list_display = [
-        'employee', 'advance_amount', 'advance_date', 'recovery_installments',
-        'installment_amount', 'total_recovered', 'remaining_balance', 'status'
-    ]
-    list_filter = ['status', 'advance_date', 'recovery_start_period', 'created_at']
-    search_fields = [
-        'employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name'
-    ]
-    # readonly_fields = ['installment_amount', 'remaining_balance', 'created_at', 'updated_at']
-    readonly_fields = ['created_at', 'updated_at']
-    date_hierarchy = 'advance_date'
-    list_per_page = 50
+    list_display = (
+        'pk',
+        'employee',
+        'advance_amount',
+        'installment_amount',
+        'remaining_balance',
+        'status',
+        'advance_date',
+        'approved_by',
+    )
+    list_filter = (
+        'status',
+        'advance_date',
+        'employee__employee_company',
+    )
+    search_fields = (
+        'employee__employee_id',
+    )
+    ordering = ('-advance_date',)
+
+    readonly_fields = (
+        'installment_amount',
+        'remaining_balance',
+        'total_recovered',
+        'approved_at',
+        'created_at',
+        'updated_at',
+    )
 
     fieldsets = (
-        ('Basic Information', {
-            'fields': ('employee', 'advance_amount', 'advance_date')
-        }),
-        ('Recovery Details', {
-            'fields': (
-                'recovery_start_period', 'recovery_installments',
-                'installment_amount', 'total_recovered', 'remaining_balance'
+        ("Employee & Amount", {
+            "fields": (
+                'employee',
+                'advance_amount',
+                'advance_date',
             )
         }),
-        ('Approval', {
-            'fields': ('status', 'approved_by', 'approved_at')
+        ("Recovery Details", {
+            "fields": (
+                'recovery_start_period',
+                'recovery_installments',
+                'installment_amount',
+                'total_recovered',
+                'remaining_balance',
+            )
         }),
-        ('Notes', {
-            'fields': ('reason', 'remarks'),
-            'classes': ('collapse',)
+        ("Approval", {
+            "fields": (
+                'status',
+                'approved_by',
+                'approved_at',
+            )
         }),
-        ('Timestamps', {
-            'fields': ('created_at', 'updated_at'),
-            'classes': ('collapse',)
-        })
+        ("Additional Info", {
+            "fields": (
+                'reason',
+                'remarks',
+            )
+        }),
+        ("System Fields", {
+            "fields": (
+                'created_at',
+                'updated_at',
+            )
+        }),
     )
+
+    inlines = [SalaryAdvanceApprovalLayerInline]
 
 @admin.register(PayrollSettings)
 class PayrollSettingsAdmin(admin.ModelAdmin):
@@ -852,6 +987,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
 @admin.register(PayPeriod)
 class PayPeriodAdmin(admin.ModelAdmin):
     list_display = [
+        'pk',
         'period_name',
         'company', 
         'start_date',
