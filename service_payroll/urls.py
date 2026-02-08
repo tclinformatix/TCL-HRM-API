@@ -600,6 +600,7 @@ employee_loan = [
 
 from service_payroll.views.loan.loan_requests.loan_viewset import LoanViewSet
 loan = [
+    path('utils/',LoanViewSet.as_view({'get':'fetch_loan_utils'}),name='fetch-loan-utils'),
     path('fetch/',LoanViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('<int:pk>/fetch/',LoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
     path('create/',EmployeeLoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),

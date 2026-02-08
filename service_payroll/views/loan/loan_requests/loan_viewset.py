@@ -67,6 +67,22 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         )
 
         return Response(serializer.data)
+    
+    @require_permission(['loan-management'],['view'])
+    @action(detail=False,methods=['get'])
+    def fetch_loan_utils(self,request):
+        try:
+            utils = LoanUtils(request)
+            # Log the read action
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeLoan',
+                record_id='all'
+            )
+            return Response(utils.fetch_utils(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':'Error fetching loan utils in loan management'},status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['loan-management'],['view'])
     @action(detail=True, methods=['get'])
