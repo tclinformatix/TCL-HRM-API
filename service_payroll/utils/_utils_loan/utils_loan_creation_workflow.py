@@ -40,8 +40,11 @@ class LoanUtils:
         try:
             companies= PrivateUserData._get_user_company_and_location(self.request)[0]
             pay_periods = PayPeriod.objects.filter(company__in=companies)
+            loan_types = LoanType.objects.filter(company__in=companies)
+
             data = {
-                'pay_periods':PayPeriodSerializer(pay_periods,many=True).data
+                'pay_periods':PayPeriodSerializer(pay_periods,many=True).data,
+                'loan_types':LoanTypeSerializer(loan_types,many=True).data
             }
             return data
 
