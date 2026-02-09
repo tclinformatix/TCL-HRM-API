@@ -1545,24 +1545,24 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         """
         Checks multiple permissions for a user at once with hierarchical support.
         Expected payload: {
-            "user_id": "uuid",
+            "user_name": "admin" OR "TCL10104",
             "checks": [
                 {"feature_name": "feature1", "action_name": "view", "company_id": "uuid"},
                 {"feature_name": "feature2", "action_name": "create"}
             ]
         }
         """
-        user_id = request.data.get('user_id')
+        user_name = request.data.get('user_name')
         checks = request.data.get('checks', [])
         
-        if not user_id or not checks:
+        if not user_name or not checks:
             return Response({
-                'error': 'user_id and checks array are required'
+                'error': 'user_name and checks array are required'
             }, status=status.HTTP_400_BAD_REQUEST)
         
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(pk=user_id)
+            user = HRMUser.objects.get(username=user_name)
             permission_util = PermissionCheckUtils()
             results = []
             for check in checks:
