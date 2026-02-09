@@ -1538,8 +1538,9 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         except Exception as e:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
-    @require_permission(['restricted'],['view'])
-    @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check')
+    @method_decorator(vary_on_headers("Authorization"))
+    @method_decorator(cache_page(60 * 15))
+    @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check',permission_classes=[AllowAny])
     def bulk_permission_check(self, request):
         """
         Checks multiple permissions for a user at once with hierarchical support.
