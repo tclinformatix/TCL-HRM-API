@@ -313,3 +313,12 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": str(e)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
+    @require_permission(['loan-management'],['export'])
+    @action(detail=True,methods=['get'])
+    def export_loan_signatory_details(self,request,pk=None):
+        try:
+            loan_utils = LoanUtils(request)
+            return loan_utils.export_loan_signatory_details(pk)
+        except Exception as e:
+            return Response({'error': f'Error exporting loan signatory details: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)

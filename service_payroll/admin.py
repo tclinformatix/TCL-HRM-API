@@ -1844,7 +1844,7 @@ class EmployeeLoanAdmin(admin.ModelAdmin):
     """Admin configuration for EmployeeLoan model"""
 
     list_display = [
-        'employee', 'loan_type', 'loan_amount', 'remaining_balance',
+        'pk','employee', 'loan_type', 'loan_amount', 'remaining_balance',
         'status', 'loan_date', 'progress_bar', 'total_repayments'
     ]
     list_filter = [
@@ -2231,3 +2231,106 @@ class TaxDetailsAdmin(admin.ModelAdmin):
 @admin.register(AdvanceRecovery)
 class AdvanceRecoveryAdmin(admin.ModelAdmin):
     list_display = ('advance','pay_period','amount_recovered')
+
+
+@admin.register(LoanSettings)
+class LoanSettingsAdmin(admin.ModelAdmin):
+    list_display = (
+        'pk',
+        'company',
+        'allow_line_manager_first_signatory',
+        'allow_department_head_first_signatory',
+        'created_at',
+        'updated_at',
+    )
+    list_filter = (
+        'allow_line_manager_first_signatory',
+        'allow_department_head_first_signatory',
+        'company',
+    )
+    search_fields = ('company__name',)
+    readonly_fields = ('created_at', 'updated_at')
+
+@admin.register(LoanSignatoryLayer)
+class LoanSignatoryLayerAdmin(admin.ModelAdmin):
+    list_display = (
+        'pk',
+        'company',
+        'signatory_layer',
+        'signatory_count',
+        'created_at',
+    )
+    list_filter = ('company',)
+    search_fields = ('company__name',)
+    filter_horizontal = ('signatory',)
+    ordering = ('company', 'signatory_layer')
+    readonly_fields = ('created_at', 'updated_at')
+
+    def signatory_count(self, obj):
+        return obj.signatory.count()
+    signatory_count.short_description = "No. of Signatories"
+
+class LoanApprovalLayerInline(admin.TabularInline):
+    model = LoanSignatoryApprovalLayer
+    extra = 0
+    can_delete = False
+    readonly_fields = (
+        'pk',
+        'layer_type',
+        'layer_order',
+        'status',
+        'signatory',
+        'line_manager_lead',
+        'department_lead',
+        'action_by',
+        'created_at',
+        'updated_at',
+    )
+    ordering = ('layer_order', 'pk')
+
+    def has_add_permission(self, request, obj=None):
+        return False
+    
+@admin.register(LoanSignatoryApprovalLayer)
+class LoanSignatoryApprovalLayerAdmin(admin.ModelAdmin):
+    list_display = (
+        'pk',
+        'loan',
+        'layer_type',
+        'layer_order',
+        'status',
+        'get_approver',
+        'action_by',
+        'created_at',
+    )
+    list_filter = (
+        'layer_type',
+        'status',
+    )
+    search_fields = (
+        'loan__employee__employee_id',
+        'loan__employee__employee_full_name',
+    )
+    ordering = ('loan', 'layer_order', 'pk')
+    readonly_fields = (
+        'loan',
+        'signatory',
+        'line_manager_lead',
+        'department_lead',
+        'layer_type',
+        'layer_order',
+        'created_at',
+        'updated_at',
+    )
+
+    def get_approver(self, obj):
+        if obj.layer_type == 'LINE_MANAGER':
+            return obj.line_manager_lead
+        if obj.layer_type == 'DEPARTMENT_HEAD':
+            return obj.department_lead
+        if obj.signatory:
+            return ", ".join(
+                obj.signatory.signatory.values_list('employee_id', flat=True)
+            )
+        return "-"
+    get_approver.short_description = "Approver(s)"

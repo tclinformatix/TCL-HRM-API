@@ -1430,5 +1430,236 @@ class LoanUtils:
         except Exception:
             raise
 
+    def export_loan_signatory_details(self,loan_pk):
+
+        try:
+            loan = EmployeeLoan.objects.select_related('employee','employee__employee_company','employee__employee_designation',
+                                                                  'employee__employee_department').get(pk=loan_pk)
+            company = Company.objects.get(pk=loan.employee.employee_company.pk)
+            return self.generate_loan_signatory_pdf(loan,company)
+
+        except Exception as e:
+            return Response({'error': f'Error fetching loan signatory details: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    def generate_loan_signatory_pdf(self, loan: EmployeeLoan, company: Company):
+    
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(
+            buffer,
+            pagesize=A4,
+            rightMargin=0.5 * inch,
+            leftMargin=0.5 * inch,
+            topMargin=0.3 * inch,
+            bottomMargin=0.7 * inch
+        )
+
+        styles = getSampleStyleSheet()
+        story = []
+
+        title_style = ParagraphStyle(
+            'CustomTitle', parent=styles['Heading1'],
+            fontSize=15, spaceAfter=10, alignment=1
+        )
+        subtitle_style = ParagraphStyle(
+            'CustomSubtitle', parent=styles['Heading2'],
+            fontSize=12, spaceAfter=10, alignment=1
+        )
+        cell_style = ParagraphStyle(
+            'CellStyle', parent=styles['Normal'],
+            fontSize=7, leading=9, alignment=0
+        )
+        cell_style_center = ParagraphStyle(
+            'CellStyleCenter', parent=styles['Normal'],
+            fontSize=7, leading=9, alignment=1
+        )
+        cell_style_right = ParagraphStyle(
+            'CellStyleRight', parent=styles['Normal'],
+            fontSize=7, leading=9, alignment=2
+        )
+        header_style = ParagraphStyle(
+            'HeaderStyle', parent=styles['Normal'],
+            fontSize=7, leading=9, alignment=1, textColor=colors.white
+        )
+        approval_name_style = ParagraphStyle(
+            'ApprovalName', parent=styles['Normal'],
+            fontSize=9, leading=11, alignment=1, fontName='Helvetica-Bold'
+        )
+        approval_detail_style = ParagraphStyle(
+            'ApprovalDetail', parent=styles['Normal'],
+            fontSize=7, leading=9, alignment=1, textColor=colors.grey
+        )
+        approval_date_style = ParagraphStyle(
+            'ApprovalDate', parent=styles['Normal'],
+            fontSize=7, leading=9, alignment=1, textColor=colors.black
+        )
+
+        # ── Header ──
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=70, height=70)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 70)
+
+        company_title = Paragraph(f"{company.name.upper()}", title_style)
+        nexora_logo = NumberedCanvas.get_nexora_logo()
+
+        header_table = Table(
+            [[logo, company_title, nexora_logo]],
+            colWidths=[70, doc.width - 140, 70],
+            rowHeights=70
+        )
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ]))
+        story.append(header_table)
+        story.append(Spacer(1, 5))
+
+        # ── Title ──
+        employee = loan.employee
+        emp_name = employee.employee_full_name()
+        emp_id = employee.employee_id
+        story.append(Paragraph(f"Employee Loan for {emp_name} ({emp_id})", subtitle_style))
+        story.append(Spacer(1, 15))
+
+        # ── Advance Details Table (portrait-friendly widths) ──
+        detail_headers = [
+            Paragraph('<b>Loan Date</b>', header_style),
+            Paragraph('<b>Loan Amt</b>', header_style),
+            Paragraph('<b>Installments</b>', header_style),
+            Paragraph('<b>Inst. Amt</b>', header_style),
+            Paragraph('<b>Recovered</b>', header_style),
+            Paragraph('<b>Remaining</b>', header_style),
+            Paragraph('<b>Status</b>', header_style),
+        ]
+        detail_values = [
+            Paragraph(loan.loan_date.strftime('%Y-%m-%d'), cell_style_center),
+            Paragraph(f"{loan.loan_amount:,.2f}", cell_style_right),
+            Paragraph(str(loan.total_installments), cell_style_center),
+            Paragraph(f"{loan.installment_amount:,.2f}", cell_style_right),
+            Paragraph(f"{loan.total_paid:,.2f}", cell_style_right),
+            Paragraph(f"{loan.remaining_balance:,.2f}", cell_style_right),
+            Paragraph(loan.get_status_display(), cell_style_center),
+        ]
+
+        col_w = doc.width / 7
+        detail_table = Table(
+            [detail_headers, detail_values],
+            colWidths=[col_w] * 7
+        )
+        detail_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ]))
+        story.append(detail_table)
+        story.append(Spacer(1, 25))
+
+        # ── Approval Section (only approved layers) ──
+        all_approval_layers = loan.loan_approval_layers.all().order_by('layer_order', 'pk')
+
+        approved_blocks = []
+        processed_layers = set()
+
+        for layer in all_approval_layers:
+            layer_key = (layer.layer_order, layer.layer_type)
+            if layer_key in processed_layers:
+                continue
+            processed_layers.add(layer_key)
+
+            if layer.layer_type in ('LINE_MANAGER', 'DEPARTMENT_HEAD'):
+                same_level = all_approval_layers.filter(
+                    layer_order=layer.layer_order,
+                    layer_type=layer.layer_type
+                )
+                for sl in same_level:
+                    if sl.status == 'Approved' and sl.action_by:
+                        action_by = sl.action_by
+                        approved_blocks.append({
+                            'name': action_by.employee_full_name(),
+                            'designation': action_by.employee_designation.title if action_by.employee_designation else '',
+                            'department': action_by.employee_department.name if action_by.employee_department else '',
+                            'action_date': sl.updated_at,
+                        })
+            else:
+                if layer.status == 'Approved' and layer.action_by:
+                    action_by = layer.action_by
+                    approved_blocks.append({
+                        'name': action_by.employee_full_name(),
+                        'designation': action_by.employee_designation.title if action_by.employee_designation else '',
+                        'department': action_by.employee_department.name if action_by.employee_department else '',
+                        'action_date': layer.updated_at,
+                    })
+
+        if approved_blocks:
+            story.append(Paragraph("<b>Approved By</b>", ParagraphStyle(
+                'ApprovedByTitle', parent=styles['Normal'], fontSize=11, spaceAfter=10, alignment=0
+            )))
+            story.append(Spacer(1, 5))
+
+            cards_per_row = 3
+            card_width = doc.width / cards_per_row
+
+            rows_of_cards = [
+                approved_blocks[i:i + cards_per_row]
+                for i in range(0, len(approved_blocks), cards_per_row)
+            ]
+
+            for row_blocks in rows_of_cards:
+                row_cells = []
+                for block in row_blocks:
+                    action_date_str = ''
+                    if block['action_date']:
+                        action_date_str = block['action_date'].strftime('%Y-%m-%d %H:%M')
+
+                    desg_dept = ', '.join(filter(None, [block['designation'], block['department']]))
+                    line = '—' * 18
+
+                    inner = Table([
+                        [Paragraph(block['name'], approval_name_style)],
+                        [Paragraph(desg_dept, approval_detail_style)],
+                        [Paragraph(line, approval_detail_style)],
+                        [Paragraph(action_date_str, approval_date_style)],
+                    ], colWidths=[card_width - 10])
+
+                    inner.setStyle(TableStyle([
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                        ('TOPPADDING', (0, 0), (-1, -1), 2),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 4),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                    ]))
+                    row_cells.append(inner)
+
+                while len(row_cells) < cards_per_row:
+                    row_cells.append(Paragraph('', cell_style))
+
+                approval_row_table = Table(
+                    [row_cells],
+                    colWidths=[card_width] * cards_per_row
+                )
+                approval_row_table.setStyle(TableStyle([
+                    ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ]))
+                story.append(approval_row_table)
+                story.append(Spacer(1, 10))
+
+        # ── Build PDF ──
+        doc.build(story, canvasmaker=NumberedCanvas)
+        buffer.seek(0)
+
+        response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="Employee_Loan_Signatory_Details_{employee.employee_id}_{timezone.now().strftime("%d/%m/%Y %I:%M:%S %p")}"'
+        return response
+
 
     
