@@ -492,12 +492,12 @@ class SalaryAdvanceUtils:
         except Exception as e:
             return Response({'error': f'Error fetching advance signatory details: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
         
-    def generate_salary_advance_pdf(self,advance, company):
-        
+    def generate_salary_advance_pdf(self, advance, company):
+    
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
             buffer,
-            pagesize=landscape(A4),
+            pagesize=A4,
             rightMargin=0.5 * inch,
             leftMargin=0.5 * inch,
             topMargin=0.3 * inch,
@@ -517,19 +517,19 @@ class SalaryAdvanceUtils:
         )
         cell_style = ParagraphStyle(
             'CellStyle', parent=styles['Normal'],
-            fontSize=8, leading=10, alignment=0
+            fontSize=7, leading=9, alignment=0
         )
         cell_style_center = ParagraphStyle(
             'CellStyleCenter', parent=styles['Normal'],
-            fontSize=8, leading=10, alignment=1
+            fontSize=7, leading=9, alignment=1
         )
         cell_style_right = ParagraphStyle(
             'CellStyleRight', parent=styles['Normal'],
-            fontSize=8, leading=10, alignment=2
+            fontSize=7, leading=9, alignment=2
         )
         header_style = ParagraphStyle(
             'HeaderStyle', parent=styles['Normal'],
-            fontSize=8, leading=10, alignment=1, textColor=colors.white
+            fontSize=7, leading=9, alignment=1, textColor=colors.white
         )
         approval_name_style = ParagraphStyle(
             'ApprovalName', parent=styles['Normal'],
@@ -544,20 +544,20 @@ class SalaryAdvanceUtils:
             fontSize=7, leading=9, alignment=1, textColor=colors.black
         )
 
-        # ── Header: company logo (left), company name (center), nexora logo (right) ──
+        # ── Header ──
         if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=90, height=90)
+            logo = Image(company.logo.path, width=70, height=70)
             logo.hAlign = 'LEFT'
         else:
-            logo = Spacer(1, 90)
+            logo = Spacer(1, 70)
 
         company_title = Paragraph(f"{company.name.upper()}", title_style)
         nexora_logo = NumberedCanvas.get_nexora_logo()
 
         header_table = Table(
             [[logo, company_title, nexora_logo]],
-            colWidths=[90, doc.width - 180, 90],
-            rowHeights=90
+            colWidths=[70, doc.width - 140, 70],
+            rowHeights=70
         )
         header_table.setStyle(TableStyle([
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -577,13 +577,13 @@ class SalaryAdvanceUtils:
         story.append(Paragraph(f"Salary Advance for {emp_name} ({emp_id})", subtitle_style))
         story.append(Spacer(1, 15))
 
-        # ── Advance Details Table ──
+        # ── Advance Details Table (portrait-friendly widths) ──
         detail_headers = [
             Paragraph('<b>Advance Date</b>', header_style),
-            Paragraph('<b>Advance Amount</b>', header_style),
+            Paragraph('<b>Advance Amt</b>', header_style),
             Paragraph('<b>Installments</b>', header_style),
-            Paragraph('<b>Installment Amt</b>', header_style),
-            Paragraph('<b>Total Recovered</b>', header_style),
+            Paragraph('<b>Inst. Amt</b>', header_style),
+            Paragraph('<b>Recovered</b>', header_style),
             Paragraph('<b>Remaining</b>', header_style),
             Paragraph('<b>Status</b>', header_style),
         ]
@@ -597,9 +597,10 @@ class SalaryAdvanceUtils:
             Paragraph(advance.get_status_display(), cell_style_center),
         ]
 
+        col_w = doc.width / 7
         detail_table = Table(
             [detail_headers, detail_values],
-            colWidths=[1.4 * inch, 1.5 * inch, 1.1 * inch, 1.4 * inch, 1.5 * inch, 1.4 * inch, 1.3 * inch]
+            colWidths=[col_w] * 7
         )
         detail_table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
@@ -637,7 +638,7 @@ class SalaryAdvanceUtils:
                             'department': action_by.employee_department.name if action_by.employee_department else '',
                             'action_date': sl.updated_at,
                         })
-            else:  # SIGNATORY
+            else:
                 if layer.status == 'Approved' and layer.action_by:
                     action_by = layer.action_by
                     approved_blocks.append({
@@ -653,9 +654,8 @@ class SalaryAdvanceUtils:
             )))
             story.append(Spacer(1, 5))
 
-            # Build approval cards side by side (max 4 per row)
-            cards_per_row = 4
-            card_width = (doc.width) / cards_per_row
+            cards_per_row = 3
+            card_width = doc.width / cards_per_row
 
             rows_of_cards = [
                 approved_blocks[i:i + cards_per_row]
@@ -670,7 +670,7 @@ class SalaryAdvanceUtils:
                         action_date_str = block['action_date'].strftime('%Y-%m-%d %H:%M')
 
                     desg_dept = ', '.join(filter(None, [block['designation'], block['department']]))
-                    line = '—' * 22
+                    line = '—' * 18
 
                     inner = Table([
                         [Paragraph(block['name'], approval_name_style)],
@@ -689,7 +689,6 @@ class SalaryAdvanceUtils:
                     ]))
                     row_cells.append(inner)
 
-                # Pad if fewer than cards_per_row
                 while len(row_cells) < cards_per_row:
                     row_cells.append(Paragraph('', cell_style))
 
