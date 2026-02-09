@@ -605,9 +605,9 @@ loan = [
     path('utils/',LoanViewSet.as_view({'get':'fetch_loan_utils'}),name='fetch-loan-utils'),
     path('fetch/',LoanViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('<int:pk>/fetch/',LoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
-    path('create/',EmployeeLoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
-    path('<int:pk>/update/',EmployeeLoanViewSet.as_view({'put':'update_loan'}),name='update-loan'),
-    path('<int:pk>/delete/',EmployeeLoanViewSet.as_view({'delete':'delete_loan'}),name='delete_loan'),
+    path('create/',LoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
+    path('<int:pk>/update/',LoanViewSet.as_view({'put':'update_loan'}),name='update-loan'),
+    path('<int:pk>/delete/',LoanViewSet.as_view({'delete':'delete_loan'}),name='delete_loan'),
 
     path('download-template/', LoanViewSet.as_view({'get': 'download_loan_template'}), name='download-loan-template'),
     path('upload-bulk-loans/', LoanViewSet.as_view({'post': 'upload_bulk_loans'}), name='upload-bulk-loans'),
