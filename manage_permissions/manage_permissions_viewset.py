@@ -1538,30 +1538,31 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         except Exception as e:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
-    @require_permission(['restricted'],['view'])
-    @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check')
+    @method_decorator(vary_on_headers("Authorization"))
+    @method_decorator(cache_page(60 * 15))
+    @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check',permission_classes=[AllowAny])
     def bulk_permission_check(self, request):
         """
         Checks multiple permissions for a user at once with hierarchical support.
         Expected payload: {
-            "user_id": "uuid",
+            "user_name": "admin" OR "TCL10104",
             "checks": [
                 {"feature_name": "feature1", "action_name": "view", "company_id": "uuid"},
                 {"feature_name": "feature2", "action_name": "create"}
             ]
         }
         """
-        user_id = request.data.get('user_id')
+        user_name = request.data.get('user_name')
         checks = request.data.get('checks', [])
         
-        if not user_id or not checks:
+        if not user_name or not checks:
             return Response({
-                'error': 'user_id and checks array are required'
+                'error': 'user_name and checks array are required'
             }, status=status.HTTP_400_BAD_REQUEST)
         
         try:
             from authentication.models import HRMUser
-            user = HRMUser.objects.get(pk=user_id)
+            user = HRMUser.objects.get(username=user_name)
             permission_util = PermissionCheckUtils()
             results = []
             for check in checks:

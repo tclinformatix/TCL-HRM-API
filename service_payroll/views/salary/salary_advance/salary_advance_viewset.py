@@ -1502,3 +1502,12 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": str(e)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        
+    @require_permission(['salary-advance-management'],['export'])
+    @action(detail=True,methods=['get'])
+    def export_salary_advance_signatory_details(self,request,pk=None):
+        try:
+            salary_advance_utils = SalaryAdvanceUtils(request)
+            return salary_advance_utils.export_advance_signatory_details(pk)
+        except Exception as e:
+            return Response({'error': f'Error exporting salary advance signatory details: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
