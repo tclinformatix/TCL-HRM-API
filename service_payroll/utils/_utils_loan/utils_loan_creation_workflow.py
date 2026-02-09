@@ -218,6 +218,9 @@ class LoanUtils:
                 return {'error':'You cannot edit now'}
             data = self.request.data
             instance = EmployeeLoan.objects.get(pk=loan_pk)
+
+            if instance.status in ['APPROVED','REJECTED']:
+                return {'error':f'Already {instance.status}. Cannot edit now'}
             serializer = EmployeeLoanUpdateSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
             if serializer.is_valid():
                 serializer.save()

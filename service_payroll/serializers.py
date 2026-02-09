@@ -1947,6 +1947,11 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
             # Simple calculation: (loan_amount + interest) / installments
             total_with_interest = loan_amount * (1 + (interest_rate / 100))
             data['installment_amount'] = total_with_interest / total_installments
+
+        if not self.instance:
+            employee = data.get('employee')
+            if EmployeeLoan.objects.filter(employee=employee, status='PENDING').exists():
+                raise serializers.ValidationError('Pending Employee Loan already exists')
         
         return data
     
@@ -2185,6 +2190,11 @@ class EmployeeLoanUpdateSerializer(serializers.ModelSerializer):
             # Simple calculation: (loan_amount + interest) / installments
             total_with_interest = loan_amount * (1 + (interest_rate / 100))
             data['installment_amount'] = total_with_interest / total_installments
+
+        if not self.instance:
+            employee = data.get('employee')
+            if EmployeeLoan.objects.filter(employee=employee, status='PENDING').exists():
+                raise serializers.ValidationError('Pending Employee Loan already exists')
         
         return data
     
