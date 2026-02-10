@@ -9,6 +9,7 @@ from .utils.utils_workhours import get_working_hours_per_month
 from datetime import datetime
 from business_company.models import CompanyLocation
 from django.db.models import Q
+from django.db import transaction
 # Create your models here.
 
 class PayrollSettings(models.Model):
@@ -972,7 +973,8 @@ class EmployeeLoan(models.Model):
         ).order_by('layer_order', 'pk')
         
         return next_layers.first()
-        
+    
+    @transaction.atomic  
     def get_or_create_current_approval_layer(self):
     
         company = self.employee.employee_company
@@ -1006,15 +1008,17 @@ class EmployeeLoan(models.Model):
         
         layer_order = 1 
         approval_layers_to_create = []
+
+        line_managers = self._get_line_managers(employee)
+        department_heads = self._get_department_heads(employee)
+        requester_is_line_manager = any(manager.pk == employee.pk for manager in line_managers) if line_managers else True
+        requester_is_department_head = any(head.pk == employee.pk for head in department_heads) if department_heads else True
+        requester_in_signatory_layer = SalaryAdvanceSignatoryLayer.get_employee_signatory_layers(employee, company).exists()
         
         # Step 1: Line Manager Layer
         if settings and settings.allow_line_manager_first_signatory:
-            line_managers = self._get_line_managers(employee)
             if line_managers:
-                requester_is_line_manager = any(
-                    manager.pk == employee.pk for manager in line_managers
-                )
-                if not requester_is_line_manager:
+                if not requester_is_line_manager and not requester_is_department_head and not requester_in_signatory_layer:
                     for manager in line_managers:
                         approval_layers_to_create.append(
                             LoanSignatoryApprovalLayer(
@@ -1029,12 +1033,8 @@ class EmployeeLoan(models.Model):
         
         # Step 2: Department Head Layer
         if settings and settings.allow_department_head_first_signatory:
-            department_heads = self._get_department_heads(employee)
             if department_heads:
-                requester_is_department_head = any(
-                    head.pk == employee.pk for head in department_heads
-                )
-                if not requester_is_department_head:
+                if not requester_is_department_head and not requester_in_signatory_layer:
                     for head in department_heads:
                         approval_layers_to_create.append(
                             LoanSignatoryApprovalLayer(
@@ -1068,6 +1068,8 @@ class EmployeeLoan(models.Model):
             ).order_by('signatory_layer')
             
             for signatory_layer in all_signatory_layers:
+                if requester_in_signatory_layer and signatory_layer.signatory_layer <= requester_layer_number:
+                    continue
                 approval_layers_to_create.append(
                     LoanSignatoryApprovalLayer(
                         loan=self,
@@ -1208,7 +1210,8 @@ class SalaryAdvance(models.Model):
         ).order_by('layer_order', 'pk')
         
         return next_layers.first()
-        
+
+    @transaction.atomic    
     def get_or_create_current_approval_layer(self):
     
         company = self.employee.employee_company
@@ -1242,15 +1245,17 @@ class SalaryAdvance(models.Model):
         
         layer_order = 1 
         approval_layers_to_create = []
+
+        line_managers = self._get_line_managers(employee)
+        department_heads = self._get_department_heads(employee)
+        requester_is_line_manager = any(manager.pk == employee.pk for manager in line_managers) if line_managers else True
+        requester_is_department_head = any(head.pk == employee.pk for head in department_heads) if department_heads else True
+        requester_in_signatory_layer = SalaryAdvanceSignatoryLayer.get_employee_signatory_layers(employee, company).exists()
         
         # Step 1: Line Manager Layer
         if settings and settings.allow_line_manager_first_signatory:
-            line_managers = self._get_line_managers(employee)
             if line_managers:
-                requester_is_line_manager = any(
-                    manager.pk == employee.pk for manager in line_managers
-                )
-                if not requester_is_line_manager:
+                if not requester_is_line_manager and not requester_is_department_head and not requester_in_signatory_layer:
                     for manager in line_managers:
                         approval_layers_to_create.append(
                             SalaryAdvanceSignatoryApprovalLayer(
@@ -1265,12 +1270,8 @@ class SalaryAdvance(models.Model):
         
         # Step 2: Department Head Layer
         if settings and settings.allow_department_head_first_signatory:
-            department_heads = self._get_department_heads(employee)
             if department_heads:
-                requester_is_department_head = any(
-                    head.pk == employee.pk for head in department_heads
-                )
-                if not requester_is_department_head:
+                if not requester_is_department_head and not requester_in_signatory_layer:
                     for head in department_heads:
                         approval_layers_to_create.append(
                             SalaryAdvanceSignatoryApprovalLayer(
@@ -1304,6 +1305,8 @@ class SalaryAdvance(models.Model):
             ).order_by('signatory_layer')
             
             for signatory_layer in all_signatory_layers:
+                if requester_in_signatory_layer and signatory_layer.signatory_layer <= requester_layer_number:
+                    continue
                 approval_layers_to_create.append(
                     SalaryAdvanceSignatoryApprovalLayer(
                         salary_advance=self,
