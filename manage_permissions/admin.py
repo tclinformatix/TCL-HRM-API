@@ -9,6 +9,24 @@ from .models import (
     RolePermission, UserRole, UserPermission, RoleExtentededPermission,
     UserExtentededPermission
 )
+from django import forms
+
+class PermissionAdminForm(forms.ModelForm):
+    class Meta:
+        model = Permission
+        fields = '__all__'
+
+    def clean_actions(self):
+        actions = self.cleaned_data.get('actions')
+        if actions and actions.count() > 1:
+            raise forms.ValidationError("Only one action can be selected.")
+        return actions
+
+    def clean_company(self):
+        companies = self.cleaned_data.get('company')
+        if companies and companies.count() > 1:
+            raise forms.ValidationError("Only one company can be selected.")
+        return companies
 
 @admin.register(Feature)
 class FeatureAdmin(admin.ModelAdmin):
@@ -82,6 +100,8 @@ class ActionAdmin(admin.ModelAdmin):
 
 @admin.register(Permission)
 class PermissionAdmin(admin.ModelAdmin):
+    form = PermissionAdminForm
+    
     list_display = ['pk', 'get_permission_name', 'feature', 'get_actions_display', 'get_companies_display', 'get_auto_generated_status', 'is_active', 'created_at']
     list_filter = ['is_active', 'feature', 'actions', 'company', 'created_at']
     search_fields = ['permission_name', 'feature__name', 'description', 'company__name']
@@ -89,11 +109,7 @@ class PermissionAdmin(admin.ModelAdmin):
     filter_horizontal = ['actions', 'company']
     ordering = ['feature__name', 'permission_name']
     list_editable = ['is_active']
-    
     fieldsets = (
-        ('Basic Information', {
-            'fields': ('permission_name', 'description')
-        }),
         ('Permission Definition', {
             'fields': ('feature', 'actions'),
             'description': 'Define what feature and actions this permission covers.'
