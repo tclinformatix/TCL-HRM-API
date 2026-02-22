@@ -20,6 +20,7 @@ from ..models import PayPeriod,EmployeeBasicInformation
 from attendance.attendance_record_viewset import NumberedCanvas
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from django.utils.timezone import localtime, now
 
 class LoanCalculator:
     """Utility class for loan calculations"""
@@ -749,7 +750,7 @@ class LoanAnalytics:
         
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-        filename = f'{company.name}_Loan_Period_Details_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+        filename = f'{company.name}_Loan_Period_Details_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.pdf'
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         return response
@@ -918,7 +919,7 @@ class LoanAnalytics:
             ws['A1'].font = title_font
             ws['A1'].alignment = title_alignment
 
-            filter_info_sheet = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            filter_info_sheet = f"Generated: {localtime(now()).strftime('%Y-%m-%d %H:%M:%S')}"
             filter_info_sheet += f" | Employee: {employee.employee_full_name()} ({employee.employee_id})"
             if status_filter:
                 filter_info_sheet += f" | Status: {status_filter}"
@@ -1104,7 +1105,7 @@ class LoanAnalytics:
             buffer.getvalue(),
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         )
-        filename = f'{company.name}_Loan_Period_Details_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+        filename = f'{company.name}_Loan_Period_Details_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.xlsx'
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         return response

@@ -23,6 +23,7 @@ from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils.utils_salary_advance.utils_salary_advance_creation_workflow import SalaryAdvanceUtils
 from ....utils.utils_salary_advance.utils_salary_advance import AdvanceAnalytics
+from django.utils.timezone import localtime, now
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1000,7 +1001,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-            filename = f'{company.name}_Salary_advances_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+            filename = f'{company.name}_Salary_advances_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.pdf'
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             return response
@@ -1101,7 +1102,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             ws['A1'].alignment = title_alignment
             
             # Filter info
-            filter_info = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            filter_info = f"Generated: {localtime(now()).strftime('%Y-%m-%d %H:%M:%S')}"
             if employee_id:
                 emp = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
                 if emp:
@@ -1410,7 +1411,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 buffer.getvalue(),
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
-            filename = f'{company.name}_Salary_Advances_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+            filename = f'{company.name}_Salary_Advances_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.xlsx'
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             return response
