@@ -27,7 +27,7 @@ from django.db import transaction
 from django.db.models import Sum
 from decimal import Decimal
 from django.utils import timezone
-
+from django.utils.timezone import localtime, now
 class LoanUtils:
 
     def __init__(self,request):
@@ -600,7 +600,7 @@ class LoanUtils:
             response = HttpResponse(
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
-            response['Content-Disposition'] = f'attachment; filename=Employee_Loan_Template_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+            response['Content-Disposition'] = f'attachment; filename=Employee_Loan_Template_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.xlsx'
             
             wb.save(response)
             return response
@@ -1187,7 +1187,7 @@ class LoanUtils:
             
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-            filename = f'{company.name}_Employee_Loans_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+            filename = f'{company.name}_Employee_Loans_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.pdf'
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             return response
@@ -1272,7 +1272,7 @@ class LoanUtils:
             ws['A1'].font = title_font
             ws['A1'].alignment = title_alignment
             
-            filter_info = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            filter_info = f"Generated: {localtime(now()).strftime('%Y-%m-%d %H:%M:%S')}"
             if employee_id:
                 emp = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
                 if emp:
@@ -1422,7 +1422,7 @@ class LoanUtils:
                 buffer.getvalue(),
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
-            filename = f'{company.name}_Employee_Loans_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+            filename = f'{company.name}_Employee_Loans_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.xlsx'
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             return response
