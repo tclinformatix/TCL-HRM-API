@@ -360,6 +360,25 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
+    def fetch_employee_special_leave_eligiblity(self, request):
+        try:
+
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({'error':'Employee Id is required'},status=status.HTTP_400_BAD_REQUEST)
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            
+            service_leave_management = ServiceLeaveManagementUtils()
+            if service_leave_management.has_no_regular_leave_balance(employee):
+                return Response({'is_eligible':True},status=status.HTTP_200_OK)
+            else:
+                return Response({'is_eligible':False},status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @require_permission(['hr-leave-requests'],['view'])
+    @action(detail=False, methods=['get'])
     def fetch_employee_earned_leave_eligiblity(self, request):
         try:
 
@@ -464,7 +483,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                 if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,company_leave_policy):
                     return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
             elif company_leave_policy.is_special_leave:
-                if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+                if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(employee):
                     return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
             
             service_leave_management.create_leave_balance(employee,data['leave_start_date'],company_leave_policy)
@@ -593,7 +612,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
                     if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
                 elif leave_policy.is_special_leave:
-                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee):
                         return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
             
             if leave_request.status != 'Pending':
@@ -1572,7 +1591,7 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                         errors.append(f"Row {index}: Earned Leave cannot be applied, as employee is not yet eligible: {employee_id}")
                         continue
                 elif leave_policy.is_special_leave:
-                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(employee):
                         errors.append(f"Row {index}: Special Leave cannot be applied, as other leave types are available for: {employee_id}")
                         continue
                 
@@ -1782,6 +1801,25 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @require_permission(['employee-leave'],['view'])
     @action(detail=False, methods=['get'])
+    def fetch_employee_special_leave_eligiblity(self, request):
+        try:
+
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({'error':'Employee Id is required'},status=status.HTTP_400_BAD_REQUEST)
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            
+            service_leave_management = ServiceLeaveManagementUtils()
+            if service_leave_management.has_no_regular_leave_balance(employee):
+                return Response({'is_eligible':True},status=status.HTTP_200_OK)
+            else:
+                return Response({'is_eligible':False},status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    
+    @require_permission(['employee-leave'],['view'])
+    @action(detail=False, methods=['get'])
     def fetch_employee_earned_leave_eligiblity(self, request):
         try:
 
@@ -1882,7 +1920,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,leave_policy):
                 return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
         elif leave_policy.is_special_leave:
-            if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+            if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(employee):
                 return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
         
         serializer = LeaveRequestSerializer(data=data,context={'request': request})
@@ -2097,7 +2135,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
                 elif leave_policy.is_special_leave:
-                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance():
+                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee):
                         return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
             
             serializer = LeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': request})

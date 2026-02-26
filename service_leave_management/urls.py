@@ -39,6 +39,7 @@ signatory_routes = [
 # Admin/HR Leave Request Management routes
 hr_leave_request_routes = [
     path('fetch-all/', HRLeaveRequestViewSet.as_view({'get': 'fetch_all'}), name='hr-leave-request-fetch-all'),
+    path('fetch-employee-special-leave-eligibility/',HRLeaveRequestViewSet.as_view({'get':'fetch_employee_special_leave_eligiblity'}),name='fetch-employee-special-leave-eligiblity'),
     path('fetch-employee-earned-leave-eligibility/',HRLeaveRequestViewSet.as_view({'get':'fetch_employee_earned_leave_eligiblity'}),name='fetch-employee-earned-leave-eligibility'),
     path('<int:pk>/fetch-request/', HRLeaveRequestViewSet.as_view({'get': 'fetch_request'}), name='hr-leave-request-fetch'),
     path('create/', HRLeaveRequestViewSet.as_view({'post': 'create_request'}), name='hr-leave-request-create'),
@@ -78,6 +79,7 @@ leave_balance_routes = [
 # Employee Leave Self-Service routes
 employee_leave_routes = [
     path('my-requests/', EmployeeLeaveViewSet.as_view({'get': 'my_leave_requests'}), name='employee-leave-my-requests'),
+    path('fetch-special-leave-eligiblity/',EmployeeLeaveViewSet.as_view({'get':'fetch_employee_special_leave_eligiblity'}),name='fetch-employee-special-leave-eligiblity'),
     path('fetch-earned-leave-eligiblity/',EmployeeLeaveViewSet.as_view({'get':'fetch_employee_earned_leave_eligiblity'}),name='fetch-employee-earned-leave-eligiblity'),
     path('<int:pk>/request/', EmployeeLeaveViewSet.as_view({'get': 'fetch_request'}), name='employee-leave-fetch-request'),
     path('create-request/', EmployeeLeaveViewSet.as_view({'post': 'create_request'}), name='employee-leave-create-request'),
