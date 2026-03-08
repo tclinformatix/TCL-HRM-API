@@ -99,11 +99,18 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             leave_balance_dict={}
             employee_leave_balances = EmployeeLeaveBalance.objects.filter(employee=employee, year=current_year)
             for leave_balance in employee_leave_balances:
-                leave_balance_dict[leave_balance.leave_policy.leave_type] = {
-                    'total_allocated': leave_balance.leave_policy.leave_days_per_year,
-                    'used_leave': leave_balance.total_used_days,
-                    'remaining_leave': ((leave_balance.leave_policy.leave_days_per_year or 0) - (leave_balance.total_used_days or 0))
-                }
+                if leave_balance.leave_policy.include_earned_leave:
+                    leave_balance_dict[leave_balance.leave_policy.leave_type] = {
+                        'total_allocated': leave_balance.leave_balance,
+                        'used_leave': leave_balance.total_used_days,
+                        'remaining_leave': ((leave_balance.leave_balance or 0) - (leave_balance.total_used_days or 0))
+                    }
+                else:
+                    leave_balance_dict[leave_balance.leave_policy.leave_type] = {
+                        'total_allocated': leave_balance.leave_policy.leave_days_per_year,
+                        'used_leave': leave_balance.total_used_days,
+                        'remaining_leave': ((leave_balance.leave_policy.leave_days_per_year or 0) - (leave_balance.total_used_days or 0))
+                    }
             return leave_balance_dict
         except EmployeeLeaveBalance.DoesNotExist:
             leave_policies=CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True)
