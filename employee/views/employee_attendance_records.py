@@ -495,7 +495,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             try:
                 logo_path = employee.employee_company.logo.path
                 if os.path.exists(logo_path):
-                    company_logo = Image(logo_path, width=60, height=40)
+                    company_logo = Image(logo_path, width=80, height=120)
                     company_logo.hAlign = 'LEFT'
                     company_logo_cell = company_logo
             except Exception:
