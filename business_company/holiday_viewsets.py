@@ -73,7 +73,7 @@ class HolidayViewset(viewsets.ModelViewSet):
         """
         List holidays with optional filtering
         """
-        queryset = self.filter_queryset(self.get_queryset(request))
+        queryset = self.filter_queryset(self.get_queryset(request).order_by('-created_at'))
         
         # Filter by company
         company_id = request.query_params.get('company')
