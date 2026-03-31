@@ -7,8 +7,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-from system_manager.utils import PrivateUserData
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.private_user_data import PrivateUserData
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from datetime import datetime
 from django.http import HttpResponse
 from django.conf import settings

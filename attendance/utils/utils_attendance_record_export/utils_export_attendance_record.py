@@ -12,14 +12,14 @@ from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image,KeepTogether
 from reportlab.lib.enums import TA_CENTER
 from io import BytesIO
-from .utils_numbered_canvas import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from service_leave_management.audit_utils import AuditLogMixin
 from django.http import HttpResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from django.utils import timezone
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 STATUS_COLORS_PDF = {
     'present':        colors.Color(198/255, 239/255, 206/255),   # Light green

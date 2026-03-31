@@ -12,7 +12,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
 from ...models import SalaryAdvance, AdvanceRecovery,PayPeriod,EmployeeBasicInformation
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from django.utils.timezone import localtime, now
 class AdvanceAnalytics:
     

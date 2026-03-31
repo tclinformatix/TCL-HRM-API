@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
 
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, letter
 from reportlab.lib.units import inch, cm, mm

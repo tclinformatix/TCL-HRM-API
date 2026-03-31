@@ -1,5 +1,4 @@
 import os
-from reportlab.lib.units import inch
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Image
 from django.conf import settings

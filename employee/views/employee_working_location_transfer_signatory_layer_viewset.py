@@ -6,7 +6,7 @@ from rest_framework.decorators import action
 from django.db import transaction
 from ..utils.employee_working_location_transfer_signatory_layer_utils import EmployeeWorkingLocationTransferSignatoryLayerUtils
 from rest_framework.response import Response
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 
 class EmployeeWorkingLocationTransferSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):

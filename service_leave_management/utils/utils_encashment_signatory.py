@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from ..serializers import EncashmentSignatoryLayerSerializer
 from django.utils import timezone
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 class EncashmentSignatoryUtils:
 

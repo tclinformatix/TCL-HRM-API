@@ -33,7 +33,7 @@ from ..serializers import (
 from ..audit_utils import AuditLogMixin
 import json,os
 from business_company.models import Company
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from authentication.models import HRMUser
 from django.http import HttpResponse
 import csv

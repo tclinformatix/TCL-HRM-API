@@ -7,7 +7,7 @@ from rest_framework.response import Response
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from django.http import HttpResponse
 from openpyxl import Workbook,load_workbook
 import io

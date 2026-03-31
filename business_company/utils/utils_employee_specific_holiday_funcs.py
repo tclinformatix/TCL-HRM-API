@@ -1,6 +1,6 @@
 from employee.models import EmployeeSpecificHoliday
 from employee.serializers import EmployeeSpecificHolidaySerializer
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeBasicInformationSerializer
 from business_company.models import Company,CompanyLocation,CompanyDepartment,Designation

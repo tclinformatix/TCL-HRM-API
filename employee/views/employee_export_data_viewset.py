@@ -30,7 +30,7 @@ from reportlab.platypus import Image, Spacer
 import os
 from manage_permissions.manage_permission_decorators import require_permission
 from employee.utils.employee_export import EmployeeExport
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 
 logger = logging.getLogger(__name__)
 

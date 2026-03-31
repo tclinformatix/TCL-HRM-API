@@ -1,6 +1,6 @@
 from audit.models import CRUDLog
 from django.utils import timezone
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 class AuditLogMixin:
     """

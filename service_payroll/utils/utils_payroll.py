@@ -3541,7 +3541,7 @@ class PayrollRunExportUtils:
     def _export_tax_report_pdf(self, data, filename_base, include_zero_tax=False):
         """Export tax report as PDF focused on tax details only"""
         
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
             buffer, 
@@ -4407,7 +4407,7 @@ class PayrollRunExportUtils:
     def _export_comparison_pdf(self, data, filename_base):
         """Export comparison report as PDF - shows changes FROM base TO comparison runs"""
         
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         export_settings = data.get('export_settings', {})
         base_run = data['comparison_analysis']['base_run']
         comparisons = data['comparison_analysis']['comparisons']
@@ -4689,7 +4689,7 @@ class PayrollRunExportUtils:
     @staticmethod
     def _export_pdf(data, filename_base, totals_data=None):
         
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         buffer = io.BytesIO()
         
         # Use A3 landscape for more space
@@ -6781,7 +6781,7 @@ class PayrollRunExportUtils:
     def _export_location_pdf(data, filename_base, totals_data):
         """Export location-wise report as PDF with professional formatting"""
         
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         
         buffer = io.BytesIO()
         page_size = landscape(legal)
@@ -7429,7 +7429,7 @@ class PayrollRunExportUtils:
     def _export_main_report_pdf(comprehensive_data, filename_base):
         """Export comprehensive main report as PDF with separate pages for bank and cash disbursements"""
 
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         export_settings = comprehensive_data.get('export_settings', {})
         
         # Categorize employees by payment method

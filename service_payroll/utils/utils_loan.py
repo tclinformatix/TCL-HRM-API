@@ -17,7 +17,7 @@ from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
 from reportlab.pdfgen.canvas import Canvas
 from ..models import PayPeriod,EmployeeBasicInformation
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from django.utils.timezone import localtime, now

@@ -6,12 +6,12 @@ from ...serializers import (EmployeeLoanSerializer,LoanSignatoryApprovalLayerSer
 from ...models import (EmployeeLoan,LoanSignatoryApprovalLayer,LoanSignatoryLayer,
                        PayPeriod,LoanType)
 from notification.utils.service import notification_service
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import CompanyLocation,Company
 from business_company.serializers import CompanySerializer,CompanyLocationSerializer
 from employee.serializers import EmployeeBasicInformationSerializer
 from django.db.models import Q
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import inch
 from reportlab.lib import colors

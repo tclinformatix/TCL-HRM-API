@@ -4,7 +4,7 @@ from rest_framework.decorators import action
 from service_leave_management.audit_utils import AuditLogMixin
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from notification.utils.service import notification_service
 import os,json
 from django.db.models import Q,Max

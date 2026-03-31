@@ -9,7 +9,7 @@ from ..serializers import EncashmentRequestSerializer
 from django.utils import timezone
 from .utils_encashment_funcs import EncashmentUtils
 from django.db.models import Sum, Count
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 class EncashmentHRUtils:
 

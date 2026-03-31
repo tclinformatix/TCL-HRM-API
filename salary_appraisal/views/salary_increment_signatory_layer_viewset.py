@@ -9,7 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from service_leave_management.audit_utils import AuditLogMixin
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeBasicInformationSerializer
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from ..models import (SalaryIncrementSignatoryLayer)
 from ..serializer import (SalaryIncrementSignatoryLayerSerializer)
 from business_company.models import Company

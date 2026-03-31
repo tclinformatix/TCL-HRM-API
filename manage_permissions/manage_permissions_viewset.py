@@ -18,7 +18,7 @@ from .serializers import (
     UserPermissionSerializer, UserExtentededPermissionSerializer, RoleExtentededPermissionSerializer
 )
 from business_company.models import Company, CompanyLocation
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
 from .utils.util_hierarchical_permissions import HierarchicalPermissionMixin
 from .utils.util_audit_log import AuditLogMixin

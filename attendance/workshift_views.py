@@ -12,7 +12,7 @@ from audit.models import CRUDLog
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from employee.serializers import EmployeeBasicInformationSerializer,EmployeeWorkScheduleSerializer
 import datetime
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from .signals import disable_company_attendance_schedule,disable_company_auto_lock_schedule
 from manage_permissions.manage_permission_decorators import require_permission
 

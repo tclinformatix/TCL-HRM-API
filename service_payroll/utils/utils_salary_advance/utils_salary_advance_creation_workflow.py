@@ -6,7 +6,7 @@ from ...serializers import (SalaryAdvanceSerializer,SalaryAdvanceSignatoryApprov
 from ...models import (SalaryAdvance,SalaryAdvanceSignatoryApprovalLayer,SalaryAdvanceSignatoryLayer,
                        PayPeriod)
 from notification.utils.service import notification_service
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import CompanyLocation,Company
 from business_company.serializers import CompanySerializer,CompanyLocationSerializer
 from employee.serializers import EmployeeBasicInformationSerializer
@@ -19,7 +19,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from django.http import HttpResponse
 
 class SalaryAdvanceUtils:
