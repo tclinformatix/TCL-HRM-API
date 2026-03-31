@@ -64,7 +64,9 @@ class Action(models.Model):
         ('location-permission','Location Permission'),
         ('audit-view','Audit View'),
         ('account_code_edit','Account Code Edit'),
-        ('audit-view-model','Audit View Model')
+        ('audit-view-model','Audit View Model'),
+        ('submit','Submit'),
+        ('resubmit','Resubmit')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
