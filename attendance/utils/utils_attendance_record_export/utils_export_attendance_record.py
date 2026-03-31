@@ -457,7 +457,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         try:
                             regularization_request = attendance_record.attendance_regularization_request
                             if regularization_request and regularization_request.reviewed_by:
-                                approver_name = regularization_request.reviewed_by.get_full_name() or regularization_request.reviewed_by.username
+                                approver_name = regularization_request.reviewed_by.username
                                 reason = regularization_request.reason or ""
                                 remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
                         except AttendanceRegularizationRequest.DoesNotExist:
@@ -1034,7 +1034,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         try:
                             regularization_request = attendance_record.attendance_regularization_request
                             if regularization_request and regularization_request.reviewed_by:
-                                approver_name = regularization_request.reviewed_by.get_full_name() or regularization_request.reviewed_by.username
+                                approver_name = regularization_request.reviewed_by.username
                                 reason = regularization_request.reason or ""
                                 remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
                         except AttendanceRegularizationRequest.DoesNotExist:
@@ -1102,6 +1102,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 
                 detailed_records.append(record_data)
                 current_date += timedelta(days=1)
+            print("herer1")
             total_days = (end_date - start_date).days + 1
             present_days = attendance_records.filter(status='present').count()
             half_days = attendance_records.filter(status='half day').count()
@@ -1112,7 +1113,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             total_present = present_days + late_days + half_days + leave_days
             attendance_percentage = (total_present / working_days_count * 100) if working_days_count > 0 else 0
-
+            
             return {
                 'detailed_records':detailed_records,
                 'employee':employee,
@@ -1196,9 +1197,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             # Title text
             title = Paragraph(f"{company.name.upper()}<br/>", title_style)
             sub_heading = Paragraph(f"Monthly Attendance Report - {employee.employee_full_name()} ({employee.employee_id})", subtitle_style)
-
+    
             nexora_logo = NumberedCanvas.get_nexora_logo()
-
+            
             header_table = Table(
                 [[logo, title, nexora_logo]],
                 colWidths=[90, doc.width - 180, 90],
@@ -1401,7 +1402,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
             response['Content-Disposition'] = f'attachment; filename="Monthly_Attendance_{employee.employee_id}_{location.name}_{start_date.strftime("%Y_%B")}.pdf"'
-
+            
             return response, status.HTTP_200_OK
 
         except Exception as e:
