@@ -1,0 +1,17 @@
+{
+	"folders": [
+		{
+			"name": "TCL HRM API",
+			"path": "."
+		},
+		{
+			"name": "TCL ERP API",
+			"path": "../TCL ERP API"
+		},
+		{
+			"name": "TCL AGENTIC AI",
+			"path": "../TCL AGENTIC AI"
+		}
+	],
+	"settings": {}
+}
