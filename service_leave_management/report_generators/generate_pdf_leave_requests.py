@@ -1,36 +1,28 @@
 import os,io
 import traceback
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple, Any
-from django.http import HttpResponse, Http404
+from typing import List, Optional
+from django.http import HttpResponse
 from django.conf import settings
-from django.db import transaction
 from django.contrib.auth import get_user_model
-from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
-
-from system_manager.utils.numbered_canvas import NumberedCanvas
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, letter
-from reportlab.lib.units import inch, cm, mm
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import inch
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT, TA_JUSTIFY
+from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, 
-    PageBreak, Frame, NextPageTemplate, PageTemplate, Image,Flowable,
+    Image,Flowable,
     KeepTogether
 )
 from reportlab.pdfgen import canvas
-from reportlab.lib.utils import ImageReader
-
 from ..models import (
-    LeaveRequest, LeaveRequestApproval, CompanyLeaveSignatoryLayer
+    LeaveRequest, LeaveRequestApproval
 )
 from ..utils.utils_service_leavel_management import ServiceLeaveManagementUtils
-
-from employee.models import EmployeeBasicInformation,EmployeeContactInformation,Designation,CompanyDepartment
+from employee.models import EmployeeBasicInformation,EmployeeContactInformation
 from business_company.models import Company
-from audit.models import CRUDLog
 from audit.utils import AuditLogMixin
 from django.utils.timezone import localtime, now
 User=get_user_model()

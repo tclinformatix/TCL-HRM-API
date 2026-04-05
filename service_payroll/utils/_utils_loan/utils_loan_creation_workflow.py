@@ -1175,7 +1175,7 @@ class LoanUtils:
             
             story.append(data_table)
             
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
             self.log_action(
                 request=self.request,
@@ -1654,7 +1654,7 @@ class LoanUtils:
                 story.append(Spacer(1, 10))
 
         # ── Build PDF ──
-        doc.build(story, canvasmaker=NumberedCanvas)
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         buffer.seek(0)
 
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')

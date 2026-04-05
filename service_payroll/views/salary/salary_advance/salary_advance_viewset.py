@@ -988,7 +988,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     story.append(Spacer(1, 15))
 
             # Build PDF
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
             
             # Log the export action
             self.log_action(
@@ -1434,7 +1434,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             location_id = request.query_params.get('location_id')
             pay_period_id = request.query_params.get('pay_period_id')
 
-            advance_analytics = AdvanceAnalytics()
+            advance_analytics = AdvanceAnalytics(request)
 
             if not company_id:
                 return Response(

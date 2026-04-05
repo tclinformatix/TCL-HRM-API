@@ -705,7 +705,7 @@ class SalaryAdvanceUtils:
                 story.append(Spacer(1, 10))
 
         # ── Build PDF ──
-        doc.build(story, canvasmaker=NumberedCanvas)
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         buffer.seek(0)
 
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')

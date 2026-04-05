@@ -454,7 +454,7 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
             elements.append(data_table)
         
         # Build PDF with NumberedCanvas
-        doc.build(elements, canvasmaker=NumberedCanvas)
+        doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         buffer.seek(0)
         return buffer
     

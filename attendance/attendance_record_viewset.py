@@ -5429,7 +5429,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 elements.append(PageBreak())
                 
             # Build PDF
-            doc.build(elements,canvasmaker=NumberedCanvas)
+            doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
             
             # Create response
             buffer.seek(0)
@@ -5951,7 +5951,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
 
             # Build PDF
-            doc.build(elements, canvasmaker=NumberedCanvas)
+            doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
             
             # Get PDF from buffer
             pdf = buffer.getvalue()

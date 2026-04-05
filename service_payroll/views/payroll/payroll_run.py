@@ -1380,7 +1380,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if export_format == 'excel':
                 return PayrollRunExportUtils._export_excel(excel_export_data,export_data, filename_base,totals_data,location_wise_summary=True)
             elif export_format == 'pdf':
-                return PayrollRunExportUtils._export_pdf(pdf_export_data, filename_base,totals_data)
+                return PayrollRunExportUtils._export_pdf(request,pdf_export_data, filename_base,totals_data)
             
         except Exception as e:
             # Log export failure
@@ -2076,7 +2076,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if export_format == 'excel':
                 return PayrollRunExportUtils._export_main_report_excel(comprehensive_data, filename_base)
             elif export_format == 'pdf':
-                return PayrollRunExportUtils._export_main_report_pdf(comprehensive_data, filename_base)
+                return PayrollRunExportUtils._export_main_report_pdf(request,comprehensive_data, filename_base)
             
         except Exception as e:
             # Log failure
@@ -2530,6 +2530,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                 elif export_format == 'pdf':
                     return PayrollRunExportUtils._export_location_pdf(
+                        request,
                         location_summaries_list, 
                         filename_base, 
                         company_totals
@@ -3116,7 +3117,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'company': company.name,
                 'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}'
             }
-            payroll_export = PayrollRunExportUtils()
+            payroll_export = PayrollRunExportUtils(request = request)
             # Handle export formats if requested
             if export_format in ['excel', 'pdf']:
                 return payroll_export._export_tax_report(response_data, export_format, company.name,list(name_of_locations),system_generated,include_zero_tax)
@@ -3601,7 +3602,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Handle export formats if requested
             if export_format in ['excel', 'pdf']:
-                payroll_export = PayrollRunExportUtils()
+                payroll_export = PayrollRunExportUtils(request=request)
                 return payroll_export._export_comparison_report(response_data, export_format, company.name, system_generated)
             
             # Log successful analysis
@@ -3759,19 +3760,6 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         'amount': value
                     })
                 return items
-            
-            def calculate_json_field_total(json_field):
-                """Calculate total from JSONField"""
-                if not json_field:
-                    return Decimal('0.00')
-                
-                total = Decimal('0.00')
-                for value in json_field.values():
-                    try:
-                        total += Decimal(str(value))
-                    except (ValueError, TypeError):
-                        continue
-                return total
             
             def get_attendance_data(record):
                 """Extract attendance data from payroll record"""
@@ -4072,7 +4060,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 elements.append(net_table)
                 
                 # Build PDF
-                doc.build(elements,canvasmaker=NumberedCanvas)
+                doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
                 
                 buffer.seek(0)
                 return buffer.getvalue()
@@ -4977,7 +4965,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 elements.append(net_table)
                 
                 # Build PDF
-                doc.build(elements,canvasmaker=NumberedCanvas)
+                doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
                 
                 buffer.seek(0)
                 return buffer.getvalue()
@@ -5898,7 +5886,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 add_employee_statement_to_pdf(elements, context, is_last)
             
             # Build the PDF
-            doc.build(elements,canvasmaker=NumberedCanvas)
+            doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
             buffer.seek(0)
             
             # Create response

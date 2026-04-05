@@ -260,7 +260,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             location_id = request.query_params.get('location_id')
             pay_period_id = request.query_params.get('pay_period_id')
             
-            loan_analytics = LoanAnalytics()
+            loan_analytics = LoanAnalytics(request=request)
 
             if not company_id:
                 return Response(

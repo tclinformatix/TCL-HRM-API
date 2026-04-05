@@ -169,6 +169,9 @@ class LoanCalculator:
 class LoanAnalytics:
     """Analytics and reporting utilities for loans"""
 
+    def __init__(self,request):
+        self.request = request
+
     @staticmethod
     def get_loan_portfolio_summary(company_id: Optional[int] = None) -> Dict:
         """Get comprehensive loan portfolio summary"""
@@ -746,7 +749,7 @@ class LoanAnalytics:
             story.append(Paragraph('_' * 70, ParagraphStyle('Sep', parent=styles['Normal'], fontSize=8, textColor=colors.grey, alignment=1)))
             story.append(Spacer(1, 20))
         
-        doc.build(story, canvasmaker=NumberedCanvas)
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')

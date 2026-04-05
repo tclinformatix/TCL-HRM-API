@@ -355,7 +355,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 story.append(Paragraph("Notes", styles['Heading2']))
                 story.append(Paragraph(attendance_record.notes, styles['Normal']))
             # self.add_pdf_footer(story)
-            doc.build(story,canvasmaker=NumberedCanvas)    
+            doc.build(story,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))    
             
             # Log the PDF generation
             self.log_action(
@@ -733,7 +733,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             story.append(daily_table)
 
             # self.add_pdf_footer(story)
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             # Log the PDF generation
             self.log_action(
                 request=self.request,
@@ -1383,7 +1383,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             story.append(summary_table)
 
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
 
             # Log the PDF generation
             self.log_action(
@@ -2216,7 +2216,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             # Keep summary together and add to main elements
             elements.append(KeepTogether(summary_elements))
-            doc.build(elements,canvasmaker=NumberedCanvas)
+            doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
             buffer.seek(0)
             pdf_data = buffer.getvalue()
@@ -3021,7 +3021,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             story.append(summary_table)
             
             # Build PDF
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
             # Create HTTP response
             buffer.seek(0)
@@ -3639,7 +3639,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             elements.append(attendance_table)
             
             # Build PDF
-            doc.build(elements, canvasmaker=NumberedCanvas)
+            doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
             # Create HTTP response
             buffer.seek(0)

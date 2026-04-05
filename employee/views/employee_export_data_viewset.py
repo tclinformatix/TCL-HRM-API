@@ -544,7 +544,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             story.append(table)
             
             # Build PDF
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
             
             buffer.seek(0)
             

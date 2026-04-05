@@ -15,6 +15,9 @@ from ...models import SalaryAdvance, AdvanceRecovery,PayPeriod,EmployeeBasicInfo
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from django.utils.timezone import localtime, now
 class AdvanceAnalytics:
+
+    def __init__(self,request):
+        self.request = request
     
     def export_employee_advance_period_details_pdf(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
         
@@ -413,7 +416,7 @@ class AdvanceAnalytics:
             story.append(Paragraph('_' * 70, ParagraphStyle('Sep', parent=styles['Normal'], fontSize=8, textColor=colors.grey, alignment=1)))
             story.append(Spacer(1, 20))
         
-        doc.build(story, canvasmaker=NumberedCanvas)
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
