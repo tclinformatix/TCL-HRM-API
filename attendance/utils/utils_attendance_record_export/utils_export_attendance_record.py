@@ -2083,7 +2083,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     continue
                 late_hours = (record.late_minutes or 0)/60 if record else 0
                 total_employees += 1
-                status_display = record.status
+                status_display = (record.status or '').capitalize()
                 status_key = status_display.lower()
                 status_counters[status_key] = status_counters.get(status_key,0)+1
                 location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else '-'
@@ -2150,10 +2150,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             ]
             
             # Apply red color for late status rows
-            for row_idx, row_data in enumerate(table_data, start=1):  # Start from 1 since headers are at 0
-                if len(row_data) > 10:  # Make sure status column exists
-                    attendance_status = row_data[10]  # Status is at index 10
-                    # Make Check In (col 5), Check Out (col 6), and Status (col 10) yellow with white text
+            for row_idx, row_data in enumerate(table_data, start=1):  
+                if len(row_data) > 10:  
+                    attendance_status = (row_data[10] or '').lower()  
                     table_style.extend([
                         ('BACKGROUND', (5, row_idx), (5, row_idx), STATUS_COLORS_PDF[attendance_status]),
                         ('TEXTCOLOR',  (5, row_idx), (5, row_idx), colors.black),
@@ -2235,7 +2234,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             return response,status.HTTP_200_OK
         
         except Exception as e:
-            return {'error':f'Error exporting company daily attendance pdf'}, status.HTTP_500_INTERNAL_SERVER_ERROR
+            return {'error':f'Error exporting company daily attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
     
     def export_company_monthly_attendance(self):
         try:
@@ -2928,7 +2927,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             col_widths, minimum_widths = calculate_column_widths(employee_data, wrapped_headers)
             
             # Ensure table fits within page width
-            max_table_width = 9.8 * inch
+            max_table_width = doc.width
             current_width = sum(col_widths)
             
             if current_width > max_table_width:
@@ -2987,6 +2986,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             ]
             
             data_table.setStyle(TableStyle(table_style))
+            data_table.hAlign = 'LEFT'
             story.append(data_table)
             
             # Add summary statistics
@@ -3698,6 +3698,13 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             result.append(emp)
 
         return result
+    
+    def filter_employee_for_date_range(self, start_date, end_date, employee_queryset):
+        return employee_queryset.filter(
+            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gte=start_date),
+            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gte=start_date),
+            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gte=start_date),
+        )
     
     def format_hours_minutes(self, decimal_hours):
 

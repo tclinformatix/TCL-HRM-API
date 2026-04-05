@@ -4951,6 +4951,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             company_id = request.query_params.get('company_id')
             location_id = request.query_params.get('location_id')    # Optional
             department_id = request.query_params.get('department_id') # Optional
+            export_utils = ExportAttendanceRecordUtils(request)
             
             # Validate required parameters
             if not all([start_date_str, end_date_str, company_id]):
@@ -5044,6 +5045,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
             
             employee_queryset = employee_queryset.order_by('employee_id')
+            employee_queryset = export_utils.filter_employee_for_date_range(start_date,end_date,employee_queryset)
             
             if not employee_queryset.exists():
                 return Response(
