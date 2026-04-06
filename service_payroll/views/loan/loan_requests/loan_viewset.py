@@ -38,11 +38,16 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
         # Apply filters
         status_filter = request.query_params.get('status','')
+        loan_type_id = request.query_params.get('loan_type_id')
         employee_id = request.query_params.get('employee_id')
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
+        company_id = request.query_params.get('company_id')
 
         queryset = self.get_queryset(request,status_filter)
+
+        if company_id:
+            queryset = queryset.filter(employee__employee_company__id=company_id)
 
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)
@@ -53,8 +58,11 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         if end_date:
             queryset = queryset.filter(loan_date__lte=end_date)
 
+        if loan_type_id:
+            queryset = queryset.filter(loan_type__id=loan_type_id)
+
         # Order by most recent first
-        queryset = queryset.order_by('-loan_date', '-created_at')
+        queryset = queryset.order_by('-created_at')
 
         serializer = EmployeeLoanSerializer(queryset, many=True)
 
@@ -322,3 +330,29 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return loan_utils.export_loan_signatory_details(pk)
         except Exception as e:
             return Response({'error': f'Error exporting loan signatory details: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['loan-management'], ['view'])
+    @action(detail=True, methods=['get'])
+    def get_loan_periodic_breakdown(self, request, pk=None):
+        try:
+            pay_period_id = request.query_params.get('pay_period_id', None)
+            if pay_period_id:
+                pay_period_id = int(pay_period_id)
+
+            loan_analytics = LoanAnalytics(request)
+            data = loan_analytics.get_single_loan_periodic_breakdown(
+                loan_id=pk,
+                pay_period_id=pay_period_id
+            )
+
+            if data is None:
+                return Response(
+                    {'error': 'Loan or pay period not found.'},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f'Error fetching loan periodic breakdown: {str(e)}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
