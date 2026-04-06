@@ -4977,14 +4977,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Limit date range for PDF processing
-            date_diff = (end_date - start_date).days
-            if date_diff > 60:
-                return Response(
-                    {"detail": "Date range cannot exceed 60 days for PDF reports."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
             # Verify company exists
             try:
                 company = Company.objects.get(id=company_id)
