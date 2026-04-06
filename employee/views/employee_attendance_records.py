@@ -330,12 +330,19 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
 
         data = []
         for record in records:
+            local_check_in = self.to_local_time(record.check_in_time)
+            local_check_out = self.to_local_time(record.check_out_time)
+            if local_check_in and local_check_out:
+                work_duration = local_check_out - local_check_in
+                work_hours = round(work_duration.total_seconds() / 3600, 1)
+            else:
+                work_hours = 0
             data.append({
                 'Date': record.date.strftime('%d/%m/%y'),
                 'Status': status_choices.get(record.status, record.status).replace('_', ' ').title(),
-                'Check In': record.check_in_time.strftime('%H:%M') if record.check_in_time else '-',
-                'Check Out': record.check_out_time.strftime('%H:%M') if record.check_out_time else '-',
-                'Work Hrs': record.workhours or '-',
+                'Check In': local_check_in.strftime('%H:%M:%S') if local_check_in else '-',
+                'Check Out': local_check_out.strftime('%H:%M:%S') if local_check_out else '-',
+                'Work Hrs': work_hours or '-',
                 'OT Hrs': record.overtime_hours or '-',
                 'Method In': method_choices.get(record.check_in_method, record.check_in_method or '-'),
                 'Method Out': method_choices.get(record.check_out_method, record.check_out_method or '-'),
@@ -602,12 +609,19 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             method_choices = dict(AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
 
             for record in records:
+                local_check_in = self.to_local_time(record.check_in_time)
+                local_check_out = self.to_local_time(record.check_out_time)
+                if local_check_in and local_check_out:
+                    work_duration = local_check_out - local_check_in
+                    work_hours = round(work_duration.total_seconds() / 3600, 1)
+                else:
+                    work_hours = 0
                 table_data.append([
                     Paragraph(record.date.strftime('%d/%m/%y'), cell_style),
                     Paragraph(status_choices.get(record.status, record.status).replace('_', ' ').title(), cell_style),
-                    Paragraph(record.check_in_time.strftime('%H:%M') if record.check_in_time else '-', cell_style),
-                    Paragraph(record.check_out_time.strftime('%H:%M') if record.check_out_time else '-', cell_style),
-                    Paragraph(str(record.workhours or '-'), cell_style),
+                    Paragraph(local_check_in.strftime('%H:%M:%S') if local_check_in else '-', cell_style),
+                    Paragraph(local_check_out.strftime('%H:%M:%S') if local_check_out else '-', cell_style),
+                    Paragraph(str(work_hours or '-'), cell_style),
                     Paragraph(str(record.overtime_hours or '-'), cell_style),
                     Paragraph(method_choices.get(record.check_in_method, record.check_in_method or '-'), cell_style),
                     Paragraph(method_choices.get(record.check_out_method, record.check_out_method or '-'), cell_style),
@@ -640,3 +654,19 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename}.pdf"'
         return response
+    
+    def to_local_time(self,dt):
+        if not dt:
+            return None
+        
+        if isinstance(dt, datetime):
+            return timezone.localtime(dt)
+        
+        if isinstance(dt, str):
+            try:
+                dt = datetime.fromisoformat(dt) 
+                return timezone.localtime(dt)
+            except Exception:
+                return None
+        
+        return None
