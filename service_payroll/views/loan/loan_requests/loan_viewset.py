@@ -11,6 +11,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils._utils_loan.utils_loan_creation_workflow import LoanUtils
 from ....utils.utils_loan import LoanAnalytics
+from system_manager.utils.pagination import Pagination
 
 
 class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -63,8 +64,10 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
         # Order by most recent first
         queryset = queryset.order_by('-created_at')
-
-        serializer = EmployeeLoanSerializer(queryset, many=True)
+        paginator = Pagination()
+        page = paginator.paginate_queryset(queryset, self.request)
+        serializer = EmployeeLoanSerializer(page, many=True)
+        data = paginator.get_paginated_response(serializer.data)
 
         # Log the read action
         self.log_action(
@@ -74,7 +77,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             record_id='all'
         )
 
-        return Response(serializer.data)
+        return Response(data)
     
     @require_permission(['loan-management'],['view'])
     @action(detail=False,methods=['get'])
