@@ -347,9 +347,131 @@ class LoanAnalytics:
                 })
 
         return sorted(overdue_loans, key=lambda x: x['days_overdue'], reverse=True)
-        
-    def export_employee_loan_period_details_pdf(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
     
+    def get_single_loan_periodic_breakdown(self, loan_id, pay_period_id=None):
+        try:
+            loan = EmployeeLoan.objects.select_related(
+                'employee__employee_department',
+                'employee__employee_designation',
+                'loan_type'
+            ).prefetch_related(
+                Prefetch(
+                    'repayments',
+                    queryset=LoanRepayment.objects.select_related('pay_period').order_by('repayment_date')
+                )
+            ).get(id=loan_id)
+        except EmployeeLoan.DoesNotExist:
+            return None, None
+
+        selected_period = None
+        if pay_period_id:
+            try:
+                selected_period = PayPeriod.objects.get(id=pay_period_id)
+            except PayPeriod.DoesNotExist:
+                return None, None
+
+        employee = loan.employee
+        repayments = loan.repayments.all()
+
+        loan_info = {
+            'loan_id': loan.id,
+            'loan_type': loan.loan_type.loan_name,
+            'loan_date': loan.loan_date.strftime('%Y-%m-%d'),
+            'loan_amount': float(loan.loan_amount),
+            'interest_rate': float(loan.interest_rate),
+            'total_installments': loan.total_installments,
+            'installment_amount': float(loan.installment_amount),
+            'total_paid': float(loan.total_paid),
+            'remaining_balance': float(loan.remaining_balance),
+            'status': loan.get_status_display(),
+            'employee': {
+                'id': employee.employee_id,
+                'name': employee.employee_full_name(),
+                'department': employee.employee_department.name if employee.employee_department else None,
+                'designation': employee.employee_designation.title if employee.employee_designation else None,
+            }
+        }
+
+        # --- Past Repayments ---
+        past_repayments_qs = repayments
+        if selected_period:
+            past_repayments_qs = repayments.filter(
+                pay_period__end_date__lt=selected_period.start_date
+            )
+
+        running_balance = loan.loan_amount
+        past_repayments = []
+        for idx, repayment in enumerate(past_repayments_qs, start=1):
+            running_balance -= repayment.principal_amount
+            past_repayments.append({
+                'sn': idx,
+                'pay_period': repayment.pay_period.period_name if repayment.pay_period else 'Manual',
+                'repayment_date': repayment.repayment_date.strftime('%Y-%m-%d'),
+                'principal_amount': float(repayment.principal_amount),
+                'interest_amount': float(repayment.interest_amount),
+                'amount_paid': float(repayment.amount_paid),
+                'balance_after': float(max(running_balance, 0)),
+            })
+
+        # --- Upcoming / Current Period Payments ---
+        upcoming_payments = []
+        if loan.status in ['ACTIVE', 'APPROVED'] and loan.remaining_balance > 0:
+            remaining_installments = loan.total_installments - repayments.count()
+
+            if remaining_installments > 0:
+                last_repayment = repayments.last()
+                next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date
+
+                if selected_period:
+                    future_pay_periods = PayPeriod.objects.filter(
+                        company=loan.employee.employee_company,
+                        id=pay_period_id
+                    )
+                    projected_balance = loan.loan_amount
+                    for repayment in repayments:
+                        projected_balance -= repayment.principal_amount
+                else:
+                    future_pay_periods = PayPeriod.objects.filter(
+                        company=loan.employee.employee_company,
+                        end_date__gte=next_start_date
+                    ).order_by('start_date')[:remaining_installments]
+                    projected_balance = loan.remaining_balance
+
+                payment_counter = 0
+                for period in future_pay_periods:
+                    installment_amt = min(loan.installment_amount, projected_balance)
+
+                    if installment_amt > 0:
+                        payment_counter += 1
+                        monthly_interest_rate = loan.interest_rate / 100 / 12
+                        interest_amount = projected_balance * monthly_interest_rate
+                        principal_amount = installment_amt - interest_amount
+
+                        if principal_amount > projected_balance:
+                            principal_amount = projected_balance
+                            interest_amount = installment_amt - principal_amount
+
+                        projected_balance -= principal_amount
+
+                        upcoming_payments.append({
+                            'sn': payment_counter,
+                            'pay_period': period.period_name,
+                            'expected_date': period.end_date.strftime('%Y-%m-%d'),
+                            'principal_amount': float(principal_amount),
+                            'interest_amount': float(interest_amount),
+                            'expected_amount': float(installment_amt),
+                            'remaining_balance': float(max(projected_balance, 0)),
+                        })
+
+        return {
+            'loan_info': loan_info,
+            'past_repayments': past_repayments,
+            'upcoming_payments': upcoming_payments,
+            'selected_period': selected_period.period_name if selected_period else None,
+        }
+    
+    def get_loan_periodic_breakdown(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
+
         queryset = EmployeeLoan.objects.filter(
             employee__employee_company_id=company.id
         ).select_related(
@@ -363,30 +485,37 @@ class LoanAnalytics:
                 queryset=LoanRepayment.objects.select_related('pay_period').order_by('repayment_date')
             )
         ).order_by('employee__employee_id')
-        
+
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)
         if status_filter:
             queryset = queryset.filter(status=status_filter)
         if location_id:
             queryset = queryset.filter(employee__employee_working_location__id=location_id)
-        
+
         selected_period = None
         if pay_period_id:
             selected_period = PayPeriod.objects.get(id=pay_period_id)
-            
-            # Filter loans that have payments due in the selected period
+
             loan_ids_with_payments = []
             for loan in queryset:
                 if loan.status in ['ACTIVE', 'APPROVED'] and loan.remaining_balance > 0:
                     repayments = loan.repayments.all()
                     last_repayment = repayments.last()
                     next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date
-                    
+
                     if selected_period.end_date >= next_start_date:
                         loan_ids_with_payments.append(loan.id)
-            
+
             queryset = queryset.filter(id__in=loan_ids_with_payments)
+
+        return queryset, selected_period
+        
+    def export_employee_loan_period_details_pdf(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
+    
+        queryset, selected_period = self.get_loan_periodic_breakdown(
+            company, employee_id, status_filter, location_id, pay_period_id
+        )
         
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -760,43 +889,9 @@ class LoanAnalytics:
 
     def export_employee_loan_period_details_excel(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
     
-        queryset = EmployeeLoan.objects.filter(
-            employee__employee_company_id=company.id
-        ).select_related(
-            'employee__employee_department',
-            'employee__employee_designation',
-            'employee__employee_working_location',
-            'loan_type'
-        ).prefetch_related(
-            Prefetch(
-                'repayments',
-                queryset=LoanRepayment.objects.select_related('pay_period').order_by('repayment_date')
-            )
-        ).order_by('employee__employee_id')
-        
-        if employee_id:
-            queryset = queryset.filter(employee__employee_id=employee_id)
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
-        if location_id:
-            queryset = queryset.filter(employee__employee_working_location__id=location_id)
-        
-        selected_period = None
-        if pay_period_id:
-            selected_period = PayPeriod.objects.get(id=pay_period_id)
-            
-            # Filter loans that have payments due in the selected period
-            loan_ids_with_payments = []
-            for loan in queryset:
-                if loan.status in ['ACTIVE', 'APPROVED'] and loan.remaining_balance > 0:
-                    repayments = loan.repayments.all()
-                    last_repayment = repayments.last()
-                    next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date
-                    
-                    if selected_period.end_date >= next_start_date:
-                        loan_ids_with_payments.append(loan.id)
-            
-            queryset = queryset.filter(id__in=loan_ids_with_payments)
+        queryset, selected_period = self.get_loan_periodic_breakdown(
+            company, employee_id, status_filter, location_id, pay_period_id
+        )
         
         wb = Workbook()
         wb.remove(wb.active)
