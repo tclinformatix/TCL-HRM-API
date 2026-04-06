@@ -1873,13 +1873,14 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
     
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
+    company_id = serializers.CharField(source='employee.employee_company.id',read_only=True)
     loan_type_name = serializers.CharField(source='loan_type.loan_name', read_only=True)
     approvals = serializers.SerializerMethodField()
     
     class Meta:
         model = EmployeeLoan
         fields = [
-            'id', 'employee', 'employee_name', 'loan_type', 'loan_type_name',
+            'id', 'employee', 'employee_name', 'company_id','loan_type', 'loan_type_name',
             'loan_amount', 'interest_rate', 'loan_date', 'repayment_start_date',
             'total_installments', 'installment_amount', 'total_paid',
             'remaining_balance', 'status', 'approved_by', 'approved_at',
