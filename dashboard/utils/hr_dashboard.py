@@ -113,6 +113,11 @@ class HrDashboard:
             mapped_status = status_mapping.get(record.status)
             local_check_in = self.to_local_time(record.check_in_time)
             local_check_out = self.to_local_time(record.check_out_time)
+            if local_check_in and local_check_out:
+                work_duration = local_check_out - local_check_in
+                work_hours = work_duration.total_seconds() / 3600
+            else:
+                work_hours = 0
             if mapped_status:
                 employee_info = {
                     'employee_id': record.employee.employee_id,
@@ -123,7 +128,7 @@ class HrDashboard:
                     'attendance_date': record.date.strftime('%Y-%m-%d'),
                     'check_in_time': local_check_in.strftime('%H:%M:%S') if local_check_in else None,
                     'check_out_time': local_check_out.strftime('%H:%M:%S') if local_check_out else None,
-                    'work_hours': float(record.workhours) if record.workhours else 0,
+                    'work_hours': work_hours,
                     'overtime_hours': float(record.overtime_hours) if record.overtime_hours else 0
                 }
                 employee_details[mapped_status].append(employee_info)
