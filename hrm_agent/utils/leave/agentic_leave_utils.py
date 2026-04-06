@@ -12,8 +12,18 @@ class AgenticLeaveUtils:
             username = self.request.user.username
             year = self.request.data.get('year')
             employee = EmployeeBasicInformation.objects.get(employee_id=username)
-            return ServiceLeaveManagementUtils.calculate_leave_balance_for_year(year,employee)
+            employee_leave_balance = ServiceLeaveManagementUtils.calculate_leave_balance_for_year(year,employee)
+            result = {
+                "success": True,
+                "data":employee_leave_balance,
+                "meta": {
+                    "frontend_url": "https://your-frontend.com/leave-balance"
+                }
+            }
+            return result
         except EmployeeBasicInformation.DoesNotExist:
             raise
         except Exception:
             raise
+
+    
