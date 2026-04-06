@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     'salary_appraisal',
     'sync_provider',
     'microservice_auth',
+    'hrm_agent'
 ]
 
 # Service Authentication
