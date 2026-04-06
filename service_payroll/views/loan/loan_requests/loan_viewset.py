@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils._utils_loan.utils_loan_creation_workflow import LoanUtils
 from ....utils.utils_loan import LoanAnalytics
@@ -260,7 +260,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             location_id = request.query_params.get('location_id')
             pay_period_id = request.query_params.get('pay_period_id')
             
-            loan_analytics = LoanAnalytics()
+            loan_analytics = LoanAnalytics(request=request)
 
             if not company_id:
                 return Response(

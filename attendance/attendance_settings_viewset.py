@@ -10,7 +10,7 @@ from .serializers import AttendanceSettingsSerializer
 from rest_framework.permissions import IsAuthenticated
 from decimal import Decimal
 from business_company.models import Company
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from .celery_beat import disable_company_attendance_schedule
 from manage_permissions.manage_permission_decorators import require_permission
 

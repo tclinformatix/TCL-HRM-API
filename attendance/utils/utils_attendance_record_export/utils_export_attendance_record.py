@@ -12,14 +12,14 @@ from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image,KeepTogether
 from reportlab.lib.enums import TA_CENTER
 from io import BytesIO
-from .utils_numbered_canvas import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from service_leave_management.audit_utils import AuditLogMixin
 from django.http import HttpResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from django.utils import timezone
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 STATUS_COLORS_PDF = {
     'present':        colors.Color(198/255, 239/255, 206/255),   # Light green
@@ -355,7 +355,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 story.append(Paragraph("Notes", styles['Heading2']))
                 story.append(Paragraph(attendance_record.notes, styles['Normal']))
             # self.add_pdf_footer(story)
-            doc.build(story,canvasmaker=NumberedCanvas)    
+            doc.build(story,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))    
             
             # Log the PDF generation
             self.log_action(
@@ -457,7 +457,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         try:
                             regularization_request = attendance_record.attendance_regularization_request
                             if regularization_request and regularization_request.reviewed_by:
-                                approver_name = regularization_request.reviewed_by.get_full_name() or regularization_request.reviewed_by.username
+                                approver_name = regularization_request.reviewed_by.username
                                 reason = regularization_request.reason or ""
                                 remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
                         except AttendanceRegularizationRequest.DoesNotExist:
@@ -733,7 +733,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             story.append(daily_table)
 
             # self.add_pdf_footer(story)
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             # Log the PDF generation
             self.log_action(
                 request=self.request,
@@ -1034,7 +1034,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         try:
                             regularization_request = attendance_record.attendance_regularization_request
                             if regularization_request and regularization_request.reviewed_by:
-                                approver_name = regularization_request.reviewed_by.get_full_name() or regularization_request.reviewed_by.username
+                                approver_name = regularization_request.reviewed_by.username
                                 reason = regularization_request.reason or ""
                                 remarks_parts.append(f"Regularized By {approver_name} {reason}".strip())
                         except AttendanceRegularizationRequest.DoesNotExist:
@@ -1102,6 +1102,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 
                 detailed_records.append(record_data)
                 current_date += timedelta(days=1)
+            print("herer1")
             total_days = (end_date - start_date).days + 1
             present_days = attendance_records.filter(status='present').count()
             half_days = attendance_records.filter(status='half day').count()
@@ -1112,7 +1113,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             total_present = present_days + late_days + half_days + leave_days
             attendance_percentage = (total_present / working_days_count * 100) if working_days_count > 0 else 0
-
+            
             return {
                 'detailed_records':detailed_records,
                 'employee':employee,
@@ -1196,9 +1197,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             # Title text
             title = Paragraph(f"{company.name.upper()}<br/>", title_style)
             sub_heading = Paragraph(f"Monthly Attendance Report - {employee.employee_full_name()} ({employee.employee_id})", subtitle_style)
-
+    
             nexora_logo = NumberedCanvas.get_nexora_logo()
-
+            
             header_table = Table(
                 [[logo, title, nexora_logo]],
                 colWidths=[90, doc.width - 180, 90],
@@ -1382,7 +1383,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             story.append(summary_table)
 
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
 
             # Log the PDF generation
             self.log_action(
@@ -1401,7 +1402,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
             response['Content-Disposition'] = f'attachment; filename="Monthly_Attendance_{employee.employee_id}_{location.name}_{start_date.strftime("%Y_%B")}.pdf"'
-
+            
             return response, status.HTTP_200_OK
 
         except Exception as e:
@@ -2082,7 +2083,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     continue
                 late_hours = (record.late_minutes or 0)/60 if record else 0
                 total_employees += 1
-                status_display = record.status
+                status_display = (record.status or '').capitalize()
                 status_key = status_display.lower()
                 status_counters[status_key] = status_counters.get(status_key,0)+1
                 location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else '-'
@@ -2149,10 +2150,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             ]
             
             # Apply red color for late status rows
-            for row_idx, row_data in enumerate(table_data, start=1):  # Start from 1 since headers are at 0
-                if len(row_data) > 10:  # Make sure status column exists
-                    attendance_status = row_data[10]  # Status is at index 10
-                    # Make Check In (col 5), Check Out (col 6), and Status (col 10) yellow with white text
+            for row_idx, row_data in enumerate(table_data, start=1):  
+                if len(row_data) > 10:  
+                    attendance_status = (row_data[10] or '').lower()  
                     table_style.extend([
                         ('BACKGROUND', (5, row_idx), (5, row_idx), STATUS_COLORS_PDF[attendance_status]),
                         ('TEXTCOLOR',  (5, row_idx), (5, row_idx), colors.black),
@@ -2215,7 +2215,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             # Keep summary together and add to main elements
             elements.append(KeepTogether(summary_elements))
-            doc.build(elements,canvasmaker=NumberedCanvas)
+            doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
             buffer.seek(0)
             pdf_data = buffer.getvalue()
@@ -2234,7 +2234,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             return response,status.HTTP_200_OK
         
         except Exception as e:
-            return {'error':f'Error exporting company daily attendance pdf'}, status.HTTP_500_INTERNAL_SERVER_ERROR
+            return {'error':f'Error exporting company daily attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
     
     def export_company_monthly_attendance(self):
         try:
@@ -2927,7 +2927,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             col_widths, minimum_widths = calculate_column_widths(employee_data, wrapped_headers)
             
             # Ensure table fits within page width
-            max_table_width = 9.8 * inch
+            max_table_width = doc.width
             current_width = sum(col_widths)
             
             if current_width > max_table_width:
@@ -2986,6 +2986,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             ]
             
             data_table.setStyle(TableStyle(table_style))
+            data_table.hAlign = 'LEFT'
             story.append(data_table)
             
             # Add summary statistics
@@ -3020,7 +3021,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             story.append(summary_table)
             
             # Build PDF
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
             # Create HTTP response
             buffer.seek(0)
@@ -3638,7 +3639,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             elements.append(attendance_table)
             
             # Build PDF
-            doc.build(elements, canvasmaker=NumberedCanvas)
+            doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
             # Create HTTP response
             buffer.seek(0)
@@ -3697,6 +3698,13 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             result.append(emp)
 
         return result
+    
+    def filter_employee_for_date_range(self, start_date, end_date, employee_queryset):
+        return employee_queryset.filter(
+            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gte=start_date),
+            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gte=start_date),
+            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gte=start_date),
+        )
     
     def format_hours_minutes(self, decimal_hours):
 

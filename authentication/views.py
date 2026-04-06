@@ -21,7 +21,7 @@ from .serializers import PasswordResetRequestSerializer, SignupSerializer, Login
 from .models import VerificationCode, AuthenticationLog
 from employee.models import EmployeeContactInformation
 from utils.services.email.automated_email_service import AutomatedEmailService
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from utils.crud_logging import log_crud_operation
 from business_company.utils_audit import AuditLogMixin
 from rest_framework.permissions import IsAuthenticated,AllowAny

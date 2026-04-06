@@ -8,7 +8,7 @@ import json
 import inspect
 
 from audit.models import CRUDLog
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 
 def log_crud_operation(request=None, user=None, action=None, model_name=None, record_id=None, changes=None):

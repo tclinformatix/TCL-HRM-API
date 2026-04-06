@@ -30,7 +30,7 @@ from .serializers import (
 from .report_generators.generate_pdf_leave_requests import LeaveRequestPDFGenerator
 from .report_generators.generate_leave_summary import LeaveSummaryPDFGenerator
 from .audit_utils import AuditLogMixin
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from notification.utils.service import notification_service
 import os,io
 from datetime import datetime

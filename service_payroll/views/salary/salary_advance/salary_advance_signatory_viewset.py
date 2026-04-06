@@ -6,7 +6,7 @@ from rest_framework.decorators import action
 from django.db import transaction
 from ....utils.utils_salary_advance.utils_salary_advance_signatory_layer import SalaryAdvanceSignatoryLayerUtils
 from rest_framework.response import Response
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 
 class SalaryAdvanceSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):

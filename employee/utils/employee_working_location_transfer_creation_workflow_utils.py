@@ -10,7 +10,7 @@ from notification.utils.service import notification_service
 from django_celery_beat.models import PeriodicTask, ClockedSchedule
 import json
 from django.utils import timezone
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from datetime import datetime, time
 from business_company.models import CompanyLocation,Company
 from employee.tasks import update_employee_working_location

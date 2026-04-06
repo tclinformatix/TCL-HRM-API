@@ -7,8 +7,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-from system_manager.utils import PrivateUserData
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.private_user_data import PrivateUserData
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from datetime import datetime
 from django.http import HttpResponse
 from django.conf import settings
@@ -988,7 +988,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     story.append(Spacer(1, 15))
 
             # Build PDF
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
             
             # Log the export action
             self.log_action(
@@ -1434,7 +1434,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             location_id = request.query_params.get('location_id')
             pay_period_id = request.query_params.get('pay_period_id')
 
-            advance_analytics = AdvanceAnalytics()
+            advance_analytics = AdvanceAnalytics(request)
 
             if not company_id:
                 return Response(

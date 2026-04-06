@@ -11,7 +11,7 @@ from calendar import monthrange
 from attendance.models import AttendanceRecord,AttendanceRegularizationRequest
 from business_company.models import Company, CompanyLocation
 from employee.models import EmployeeBasicInformation,InvestmentSignatoryApproval,EmployeeWorkingLocationTransferSignatoryApprovalLayer
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from service_leave_management.models import LeaveRequestApproval,EncashmentSignatoryApprovalLayer
 import os
 from manage_permissions.models import Permission

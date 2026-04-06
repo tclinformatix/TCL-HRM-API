@@ -11,7 +11,7 @@ from business_company.models import Company,CompanyLocation
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from .attendance_lock import AttendanceLock
 from notification.utils.service import notification_service
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 logger = get_task_logger(__name__)
 

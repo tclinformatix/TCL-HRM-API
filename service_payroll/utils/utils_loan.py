@@ -17,7 +17,7 @@ from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
 from reportlab.pdfgen.canvas import Canvas
 from ..models import PayPeriod,EmployeeBasicInformation
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from django.utils.timezone import localtime, now
@@ -168,6 +168,9 @@ class LoanCalculator:
 
 class LoanAnalytics:
     """Analytics and reporting utilities for loans"""
+
+    def __init__(self,request):
+        self.request = request
 
     @staticmethod
     def get_loan_portfolio_summary(company_id: Optional[int] = None) -> Dict:
@@ -746,7 +749,7 @@ class LoanAnalytics:
             story.append(Paragraph('_' * 70, ParagraphStyle('Sep', parent=styles['Normal'], fontSize=8, textColor=colors.grey, alignment=1)))
             story.append(Spacer(1, 20))
         
-        doc.build(story, canvasmaker=NumberedCanvas)
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')

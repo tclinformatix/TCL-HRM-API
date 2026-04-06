@@ -5,7 +5,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from service_leave_management.audit_utils import AuditLogMixin
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from notification.utils.service import notification_service
 import os
 from employee.models import EmployeeBasicInformation

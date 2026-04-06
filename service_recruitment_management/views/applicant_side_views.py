@@ -15,7 +15,7 @@ from ..models import *
 from ..serializers import FileUploadAnswersSerializer, JobPostingListSerializer,JobPostingDetailSerializer,JobDefaultQuestionAnswerApplicantSerializer,JobDefaultQuestionAnswerApplicantReadSerializer, JobSpecificQuestionnaireResponseCreateSerializer, JobSpecificQuestionnaireResponseSerializer, QuestionResponseSerializer
 
 from audit.utils import AuditLogMixin
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 
 class ApplicantJobViewSets(AuditLogMixin,viewsets.ViewSet):
     """

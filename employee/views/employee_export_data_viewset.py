@@ -30,7 +30,7 @@ from reportlab.platypus import Image, Spacer
 import os
 from manage_permissions.manage_permission_decorators import require_permission
 from employee.utils.employee_export import EmployeeExport
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 
 logger = logging.getLogger(__name__)
 
@@ -544,7 +544,7 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
             story.append(table)
             
             # Build PDF
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
             
             buffer.seek(0)
             

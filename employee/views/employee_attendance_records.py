@@ -19,7 +19,7 @@ from reportlab.lib.units import inch
 import csv
 from attendance.models import AttendanceSettings
 from manage_permissions.manage_permission_decorators import require_permission
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from reportlab.platypus import Image
 from reportlab.lib.enums import TA_LEFT
 
@@ -634,7 +634,7 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             ]))
             story.append(records_table)
 
-        doc.build(story, canvasmaker=NumberedCanvas)
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         buffer.seek(0)
 
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')

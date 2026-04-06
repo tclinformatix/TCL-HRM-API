@@ -3517,6 +3517,9 @@ class PayrollIntegrationUtils:
         
 class PayrollRunExportUtils:
 
+    def __init__(self,request):
+        self.request = request
+
     def _export_tax_report(self, data, export_format, company_name,name_of_locations,system_generated=False,include_zero_tax=False):
         try:
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
@@ -3541,7 +3544,7 @@ class PayrollRunExportUtils:
     def _export_tax_report_pdf(self, data, filename_base, include_zero_tax=False):
         """Export tax report as PDF focused on tax details only"""
         
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
             buffer, 
@@ -3838,7 +3841,7 @@ class PayrollRunExportUtils:
         
         # Build PDF
         try:
-            doc.build(elements,canvasmaker=NumberedCanvas)
+            doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         except Exception as e:
             print(f"PDF build failed: {e}")
             import traceback
@@ -4407,7 +4410,7 @@ class PayrollRunExportUtils:
     def _export_comparison_pdf(self, data, filename_base):
         """Export comparison report as PDF - shows changes FROM base TO comparison runs"""
         
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         export_settings = data.get('export_settings', {})
         base_run = data['comparison_analysis']['base_run']
         comparisons = data['comparison_analysis']['comparisons']
@@ -4672,7 +4675,7 @@ class PayrollRunExportUtils:
         
         # Build PDF
         try:
-            doc.build(elements, canvasmaker=NumberedCanvas)
+            doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         except Exception as e:
             print(f"Comparison PDF build failed: {e}")
             import traceback
@@ -4687,9 +4690,9 @@ class PayrollRunExportUtils:
         return response
     
     @staticmethod
-    def _export_pdf(data, filename_base, totals_data=None):
+    def _export_pdf(request,data, filename_base, totals_data=None):
         
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         buffer = io.BytesIO()
         
         # Use A3 landscape for more space
@@ -5797,7 +5800,7 @@ class PayrollRunExportUtils:
             elements.append(PageBreak())
         
         try:
-            doc.build(elements,canvasmaker=NumberedCanvas)
+            doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -6778,10 +6781,10 @@ class PayrollRunExportUtils:
         return response
 
     @staticmethod
-    def _export_location_pdf(data, filename_base, totals_data):
+    def _export_location_pdf(request,data, filename_base, totals_data):
         """Export location-wise report as PDF with professional formatting"""
         
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         
         buffer = io.BytesIO()
         page_size = landscape(legal)
@@ -7074,7 +7077,7 @@ class PayrollRunExportUtils:
         
         # Build PDF
         try:
-            doc.build(elements, canvasmaker=NumberedCanvas)
+            doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
         except Exception as e:
             print(f"Location PDF build failed: {e}")
             import traceback
@@ -7426,10 +7429,10 @@ class PayrollRunExportUtils:
         return response
     
     @staticmethod
-    def _export_main_report_pdf(comprehensive_data, filename_base):
+    def _export_main_report_pdf(request,comprehensive_data, filename_base):
         """Export comprehensive main report as PDF with separate pages for bank and cash disbursements"""
 
-        from service_payroll.views.payroll.payroll_run import NumberedCanvas
+        from system_manager.utils.numbered_canvas import NumberedCanvas
         export_settings = comprehensive_data.get('export_settings', {})
         
         # Categorize employees by payment method
@@ -7828,7 +7831,7 @@ class PayrollRunExportUtils:
         
         # Build PDF
         try:
-            doc.build(elements, canvasmaker=NumberedCanvas)
+            doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
         except Exception as e:
             print(f"Main report PDF build failed: {e}")
             return None

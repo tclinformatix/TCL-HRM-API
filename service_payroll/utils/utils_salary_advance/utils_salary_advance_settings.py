@@ -1,4 +1,4 @@
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import Company
 from business_company.serializers import CompanySerializer
 from ...serializers import SalaryAdvanceSettingsSerializer

@@ -6,12 +6,12 @@ from ...serializers import (EmployeeLoanSerializer,LoanSignatoryApprovalLayerSer
 from ...models import (EmployeeLoan,LoanSignatoryApprovalLayer,LoanSignatoryLayer,
                        PayPeriod,LoanType)
 from notification.utils.service import notification_service
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import CompanyLocation,Company
 from business_company.serializers import CompanySerializer,CompanyLocationSerializer
 from employee.serializers import EmployeeBasicInformationSerializer
 from django.db.models import Q
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import inch
 from reportlab.lib import colors
@@ -1175,7 +1175,7 @@ class LoanUtils:
             
             story.append(data_table)
             
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
             self.log_action(
                 request=self.request,
@@ -1654,7 +1654,7 @@ class LoanUtils:
                 story.append(Spacer(1, 10))
 
         # ── Build PDF ──
-        doc.build(story, canvasmaker=NumberedCanvas)
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         buffer.seek(0)
 
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
