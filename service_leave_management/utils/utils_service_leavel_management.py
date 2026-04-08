@@ -9,14 +9,29 @@ from ..audit_utils import AuditLogMixin
 from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 from datetime import datetime
 from django.utils.timezone import now
+from datetime import timedelta,time
+import os 
 
 class ServiceLeaveManagementUtils(AuditLogMixin):
 
-    def employee_request_leave(self,request,leave_policy_id: str,leave_start_date: str,leave_end_date: str,leave_reason: str,employee_id: str,documents=None):
+    def fetch_employee_leave_requests(self,request,employee_id):
+        """Returns the latest 20 leave requests"""
+        try:
+            from ..models import LeaveRequest
+            from ..serializers import LeaveRequestSerializer
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            queryset = LeaveRequest.objects.filter(employee=employee).order_by('-created_at')[:20]
+            serializer = LeaveRequestSerializer(queryset, many=True,context={'request': request})
+            return serializer.data
+        except Exception:
+            raise
+    
+    @transaction.atomic
+    def employee_requested_leave(self,request,leave_policy_id: str,leave_start_date: str,leave_end_date: str,leave_reason: str,employee_id: str,documents=None):
         from ..models import CompanyLeavePolicy,LeaveRequestDocuments, LeaveRequestApproval, CompanyLeaveSignatoryLayer
         from ..serializers import LeaveRequestSerializer,LeaveRequestDetailSerializer
+        """Create leave request when employee want to create a request on his own"""
         try:
-            # <QueryDict: {'leave_policy': ['1'], 'leave_start_date': ['2026-04-08'], 'leave_end_date': ['2026-04-08'], 'leave_reason': ['123123123'], 'employee': ['TCL10105']}>
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             current_date = now().date()
             leave_start_date = datetime.strptime(leave_start_date, "%Y-%m-%d").date()
@@ -50,141 +65,139 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             service_leave_management.create_leave_balance(employee,leave_start_date.year,leave_policy)
             service_leave_management.create_leave_balance(employee,leave_end_date.year,leave_policy)
 
-            with transaction.atomic():
-                if serializer.is_valid():
+            if serializer.is_valid():
+                try:
+                    leave_request = serializer.save()  
+                    if documents:                  
+                        for doc in documents:
+                            LeaveRequestDocuments.objects.create(
+                                leave_request = leave_request,
+                                document = doc
+                            )
                     try:
-                        leave_request = serializer.save()  
-                        if documents:                  
-                            documents = documents
-                            for doc in documents:
-                                LeaveRequestDocuments.objects.create(
-                                    leave_request = leave_request,
-                                    document = doc
-                                )
-                        try:
-                            logged_in_user = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
-                        except:
-                            logged_in_user  = None
-                            
-                        leave_request.created_by = logged_in_user
-                        leave_request.save()
-                        link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
-                        employee_title = "Leave Request Submitted"
-                        employee_notification = notification_service.create_notification(
-                            title=employee_title,
-                            link=link,
-                            description=f"Your {leave_request.leave_policy.leave_type} leave request for {leave_request.leave_days} days has been submitted and is pending approval.",
-                            company=employee.employee_company  
-                        )
-                        notification_service.send_to_user(employee_notification, employee.employee_id)
+                        logged_in_user = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                    except:
+                        logged_in_user  = None
                         
-                        # Send notifications to relevant approvers
-                        employee_location = leave_request.employee.employee_working_location
+                    leave_request.created_by = logged_in_user
+                    leave_request.save()
+                    link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
+                    employee_title = "Leave Request Submitted"
+                    employee_notification = notification_service.create_notification(
+                        title=employee_title,
+                        link=link,
+                        description=f"Your {leave_request.leave_policy.leave_type} leave request for {leave_request.leave_days} days has been submitted and is pending approval.",
+                        company=employee.employee_company  
+                    )
+                    notification_service.send_to_user(employee_notification, employee.employee_id)
+                    
+                    # Send notifications to relevant approvers
+                    employee_location = leave_request.employee.employee_working_location
 
-                        pending_line_mgr_approvals = LeaveRequestApproval.objects.filter(
-                            leave_request=leave_request,
-                            line_manager__isnull=False,
-                            status='Pending'
-                        )
-                        if pending_line_mgr_approvals.exists():
-                            # Notify line managers first
-                            title = "New Leave Request for Approval"
-                            for approval in pending_line_mgr_approvals:
-                                description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as Line Manager."
-                                
-                                link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
-                                
-                                notification = notification_service.create_notification(
-                                    title=title,
-                                    link=link,
-                                    description=description,
-                                    company=employee.employee_company
-                                )
-                                
-                                notification_service.send_to_user(notification, approval.line_manager.employee_id)
+                    pending_line_mgr_approvals = LeaveRequestApproval.objects.filter(
+                        leave_request=leave_request,
+                        line_manager__isnull=False,
+                        status='Pending'
+                    )
+                    if pending_line_mgr_approvals.exists():
+                        # Notify line managers first
+                        title = "New Leave Request for Approval"
+                        for approval in pending_line_mgr_approvals:
+                            description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as Line Manager."
+                            
+                            link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
+                            
+                            notification = notification_service.create_notification(
+                                title=title,
+                                link=link,
+                                description=description,
+                                company=employee.employee_company
+                            )
+                            
+                            notification_service.send_to_user(notification, approval.line_manager.employee_id)
 
-                        # If no line managers, check department heads
-                        elif LeaveRequestApproval.objects.filter(
+                    # If no line managers, check department heads
+                    elif LeaveRequestApproval.objects.filter(
+                        leave_request=leave_request,
+                        department_lead__isnull=False,
+                        status='Pending'
+                    ).exists():
+                        pending_dept_approvals = LeaveRequestApproval.objects.filter(
                             leave_request=leave_request,
                             department_lead__isnull=False,
                             status='Pending'
-                        ).exists():
-                            pending_dept_approvals = LeaveRequestApproval.objects.filter(
-                                leave_request=leave_request,
-                                department_lead__isnull=False,
-                                status='Pending'
+                        )
+                        
+                        title = "New Leave Request for Approval"
+                        for approval in pending_dept_approvals:
+                            description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as Department Head."
+                            
+                            link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
+                            
+                            notification = notification_service.create_notification(
+                                title=title,
+                                link=link,
+                                description=description,
+                                company=employee.employee_company
                             )
                             
-                            title = "New Leave Request for Approval"
-                            for approval in pending_dept_approvals:
-                                description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as Department Head."
-                                
-                                link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
-                                
-                                notification = notification_service.create_notification(
-                                    title=title,
-                                    link=link,
-                                    description=description,
-                                    company=employee.employee_company
-                                )
-                                
-                                notification_service.send_to_user(notification, approval.department_lead.employee_id)
+                            notification_service.send_to_user(notification, approval.department_lead.employee_id)
 
-                        # If neither line manager nor dept head, notify first signatory layer
-                        else:
-                            first_approval = LeaveRequestApproval.objects.filter(
-                                leave_request=leave_request,
-                                signatory_layer__isnull=False,
-                                status='Pending'
-                            ).order_by('signatory_layer__signatory_layer').first()
+                    # If neither line manager nor dept head, notify first signatory layer
+                    else:
+                        first_approval = LeaveRequestApproval.objects.filter(
+                            leave_request=leave_request,
+                            signatory_layer__isnull=False,
+                            status='Pending'
+                        ).order_by('signatory_layer__signatory_layer').first()
 
-                            if first_approval:
-                                # Get the layer number of the first approval
-                                first_layer_num = first_approval.signatory_layer.signatory_layer
-                                
-                                # Get ALL signatories in this first layer
+                        if first_approval:
+                            # Get the layer number of the first approval
+                            first_layer_num = first_approval.signatory_layer.signatory_layer
+                            
+                            # Get ALL signatories in this first layer
+                            first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
+                                company_leave_policy=leave_request.leave_policy,
+                                signatory_location=employee_location,
+                                signatory_layer=first_layer_num
+                            ).prefetch_related('signatories')
+
+                            if not first_layer_signatories.exists():
                                 first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
                                     company_leave_policy=leave_request.leave_policy,
-                                    signatory_location=employee_location,
+                                    signatory_location__isnull=True,
                                     signatory_layer=first_layer_num
                                 ).prefetch_related('signatories')
 
-                                if not first_layer_signatories.exists():
-                                    first_layer_signatories = CompanyLeaveSignatoryLayer.objects.filter(
-                                        company_leave_policy=leave_request.leave_policy,
-                                        signatory_location__isnull=True,
-                                        signatory_layer=first_layer_num
-                                    ).prefetch_related('signatories')
-
-                                # Get all approvals for this layer
-                                created_approvals = LeaveRequestApproval.objects.filter(
-                                    leave_request=leave_request,
-                                    signatory_layer__in=first_layer_signatories,
-                                    status='Pending'
+                            # Get all approvals for this layer
+                            created_approvals = LeaveRequestApproval.objects.filter(
+                                leave_request=leave_request,
+                                signatory_layer__in=first_layer_signatories,
+                                status='Pending'
+                            )
+                            
+                            signatory_title = "New Leave Request for Approval"
+                            for approval in created_approvals:
+                                layer = approval.signatory_layer
+                                signatory_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval at layer {first_layer_num}."
+                                
+                                signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
+                                    
+                                signatory_notification = notification_service.create_notification(
+                                    title=signatory_title,
+                                    link=signatory_link,
+                                    description=signatory_description,
+                                    company=employee.employee_company
                                 )
                                 
-                                signatory_title = "New Leave Request for Approval"
-                                for approval in created_approvals:
-                                    layer = approval.signatory_layer
-                                    signatory_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval at layer {first_layer_num}."
-                                    
-                                    signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
-                                        
-                                    signatory_notification = notification_service.create_notification(
-                                        title=signatory_title,
-                                        link=signatory_link,
-                                        description=signatory_description,
-                                        company=employee.employee_company
-                                    )
-                                    
-                                    if approval.signatory_employee and approval.signatory_employee != leave_request.employee:
-                                        notification_service.send_to_user(signatory_notification, approval.signatory_employee.employee_id)
-                                    elif layer.signatory_department:
-                                        department_employees = layer.signatory_department.employees.all()
-                                        for dept_employee in department_employees:
-                                            notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
-                    except Exception as e:
-                        return False, f"error: {str(e)}"
+                                if approval.signatory_employee and approval.signatory_employee != leave_request.employee:
+                                    notification_service.send_to_user(signatory_notification, approval.signatory_employee.employee_id)
+                                elif layer.signatory_department:
+                                    department_employees = layer.signatory_department.employees.all()
+                                    for dept_employee in department_employees:
+                                        notification_service.send_to_user(signatory_notification, dept_employee.employee_id)
+                except Exception as e:
+                    return False, f"error: {str(e)}"
             
             data = {
                 'leave_request_pk':leave_request.pk,
@@ -196,6 +209,132 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         except Exception:
             raise
 
+    @transaction.atomic
+    def employee_update_requested_leave(self,request,leave_request_pk,leave_policy_id,leave_start_date,leave_end_date,leave_reason,removed_docs=[],documents=[]):
+        try:
+            from ..models import LeaveRequest, LeaveRequestApproval,CompanyLeavePolicy,LeaveRequestDocuments
+            from ..serializers import LeaveRequestSerializer
+            employee = request.user.employee_profile
+            leave_request = get_object_or_404(LeaveRequest, pk=leave_request_pk, employee=employee)
+            try:
+                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except:
+                logged_in_user  = None
+            leave_request.created_by = logged_in_user
+            leave_request.save()
+
+            if leave_request.status != 'Pending':
+                return False, f"Cannot update leave request with status '{leave_request.status}'. You may delete the request and apply for new one."
+            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
+                return False, f"Cannot update leave request now, as already approved by signatory layers. You may delete the request and apply for new one."
+            
+            old_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
+            current_date = now().date()
+            leave_start_date = datetime.strptime(leave_start_date, "%Y-%m-%d").date()
+            if leave_start_date != leave_request.leave_start_date:
+                if leave_start_date < current_date:
+                    if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(leave_policy_id):
+                        return False,"You cannot take previous days leave"
+                    
+            leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
+            if leave_request.leave_policy != leave_policy:
+                if not leave_policy.is_active:
+                    return False, "Leave Policy no longer active"
+                
+                if leave_policy.include_earned_leave:
+                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
+                        return False, "You are not eligible for this leave policy"
+                elif leave_policy.is_special_leave:
+                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee):
+                        return False, "Cannot take special leave, as other leave is available"
+            data_body = {
+                "leave_policy": leave_policy_id,
+                "leave_start_date": leave_start_date,
+                "leave_end_date": leave_end_date,
+                "leave_reason": leave_reason,
+                "employee": employee.employee_id
+            }
+            serializer = LeaveRequestSerializer(leave_request, data=data_body, partial=True,context={'request': request})
+            if serializer.is_valid():
+                serializer.save()
+                for doc in removed_docs:
+                    file = LeaveRequestDocuments.objects.get(pk=doc)
+                    path = file.document.path
+                    if os.path.isfile(path):
+                        os.remove(path)
+                    file.delete()
+                for doc in documents:
+                    LeaveRequestDocuments.objects.create(
+                        leave_request=leave_request,
+                        document=doc
+                    )
+                new_data = serializer.data
+                changes = self._get_changes(old_data, new_data)
+            
+            data = {
+                'changes':changes,
+                'data':serializer.data
+            }
+            return True, data
+        except Exception:
+            raise
+    
+    @transaction.atomic
+    def employee_cancel_requested_leave(self,request,leave_request_pk):
+        try:
+            from ..models import LeaveRequest,EmployeeLeaveBalance,LeaveRequestDocuments
+            from ..serializers import LeaveRequestSerializer
+            employee = request.user.employee_profile
+            leave_request = get_object_or_404(LeaveRequest, pk=leave_request_pk, employee=employee)
+            service_leave_management = ServiceLeaveManagementUtils()
+
+            cutoff_date = leave_request.leave_start_date - timedelta(days=1)
+            cutoff_datetime = timezone.make_aware(
+                datetime.combine(cutoff_date, time(23, 59, 59))
+            )
+            if timezone.now() > cutoff_datetime and not leave_request.leave_policy.allow_previous_date:
+                return False, f"Cannot cancel leave request. Cancellation is only allowed until 11:59 PM on {cutoff_date.strftime('%d %B %Y')}"
+            old_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
+
+            if leave_request.status == 'Approved':
+                leave_policy = leave_request.leave_policy
+                if leave_request.leave_start_date.year != leave_request.leave_end_date.year:
+                    days_per_year = service_leave_management.get_days_breakdown_for_year_interval()
+                    for key,value in days_per_year.items():
+                        try:
+                            balance_for_prev_year = EmployeeLeaveBalance.objects.get(
+                                employee = leave_request.employee,
+                                leave_policy = leave_policy,
+                                year = key
+                            )
+                            if balance_for_prev_year.total_used_days >= value:
+                                balance_for_prev_year.total_used_days -= value
+                                balance_for_prev_year.save()
+                        except EmployeeLeaveBalance.DoesNotExist:
+                            print(f"Warning: No leave balance record found for {leave_request.employee.employee_id} - {leave_policy.leave_type}")
+                else:
+                    employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=leave_request.employee,year=leave_request.leave_start_date.year,leave_policy=leave_policy)
+                    employee_leave_balance.total_used_days -= leave_request.leave_days
+                    employee_leave_balance.save()
+            new_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
+            changes = self._get_changes(old_data, new_data)
+
+            docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
+            for doc in docs:
+                path = doc.document.path
+                if os.path.isfile(path):
+                    os.remove(path)
+                doc.delete()
+
+            leave_request.delete()
+            data = {
+                'changes':changes,
+                'data':"Cancelled Successfully"
+            }
+            return True, data
+        except Exception:
+            raise
+    
     def _get_all_layer_statuses(self, leave_request):
         from service_leave_management.models import LeaveRequestApproval
 
@@ -315,6 +454,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         leave_policies=CompanyLeavePolicy.objects.filter(company=company,is_active=True)
         for policy in leave_policies:
             leave_policy_dict[policy.leave_type] = {
+                'leave_type_pk':policy.pk,
                 'leave_type':policy.leave_type,
                 'leave_days_per_year': policy.leave_days_per_year,
                 'max_carry_forward_days': policy.max_carry_forward_days,

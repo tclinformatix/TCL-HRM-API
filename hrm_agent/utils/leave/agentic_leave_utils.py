@@ -58,4 +58,133 @@ class AgenticLeaveUtils:
         except Exception as e:
             logger.exception(f"Unexpected error fetching company leave policies: {str(e)}")
             raise
-    
+
+    def fetch_employee_leave_requests(self):
+        try:
+            employee_id = self.request.user.username
+            data = self.leave_mangement.fetch_employee_leave_requests(self.request,employee_id)
+            result = {
+                "success":False,
+                "data":data,
+                "meta":{
+                    "frontend_url": f"{self.common_utils.get_client_domain()}/leave-management/employee-leave"
+                }
+            }
+            return result
+        except Exception as e:
+            logger.exception(f"Unexpected error fetching employee leave request: {str(e)}")
+            raise
+
+    def employee_leave_request(self):
+        """Create leave requests when employee wants to create a leave requests on his own"""
+        try:
+            leave_policy_id = self.request.data.get('leave_policy_id')
+            leave_start_date = self.request.data.get('leave_start_date')
+            leave_end_date = self.request.data.get('leave_end_date')
+            leave_reason = self.request.data.get('leave_reason')
+            employee_id = self.request.user.username
+            documents = self.request.FILES.get("documents",None)
+            leave_created,data = self.leave_mangement.employee_requested_leave(self.request,
+                                                                             leave_policy_id,
+                                                                             leave_start_date,
+                                                                             leave_end_date,
+                                                                             leave_reason,
+                                                                             employee_id,
+                                                                             documents)
+            
+            if leave_created:
+                data.pop('leave_request_pk', None)
+                data.pop('changes', None)
+
+                result = {
+                    "success": True,
+                    "data": data,
+                    "meta":{
+                        "frontend_url": f"{self.common_utils.get_client_domain()}/leave-management/employee-leave"
+                    }
+                }
+            else:
+                result = {
+                    "success":False,
+                    "data":data,
+                    "meta":{
+                        "frontend_url": f"{self.common_utils.get_client_domain()}/leave-management/employee-leave"
+                    }
+                }
+            
+            return result
+        except Exception as e:
+            logger.exception(f"Unexpected error creating leave: {str(e)}")
+            raise
+
+    def update_employee_leave_request(self):
+        """Updates leave request for employee when he himself updates it"""
+        try:
+            leave_request_id = self.request.data.get('leave_request_id')
+            leave_request_policy_id = self.request.data.get('leave_policy_id')
+            leave_start_date = self.request.data.get('leave_start_date')
+            leave_end_date = self.request.data.get('leave_end_date')
+            leave_reason = self.request.data.get('leave_reason')
+            removed_docs = self.request.data.get('removed_docs', [])
+            documents = self.request.FILES.getlist('documents',[])
+            updated, data = self.leave_mangement.employee_update_requested_leave(
+                self.request,
+                leave_request_id,
+                leave_request_policy_id,
+                leave_start_date,
+                leave_end_date,
+                leave_reason,
+                removed_docs,
+                documents
+            )
+            if updated:
+                data.pop('changes',None)
+                result = {
+                    'success':True,
+                    'data':data['data'],
+                    "meta":{
+                        "frontend_url": f"{self.common_utils.get_client_domain()}/leave-management/employee-leave"
+                    }
+                }
+            else:
+                result = {
+                    "success":False,
+                    "data":data,
+                    "meta":{
+                        "frontend_url": f"{self.common_utils.get_client_domain()}/leave-management/employee-leave"
+                    }
+                }
+            return result
+        except Exception as e:
+            logger.exception(f"Unexpected error updating leave: {str(e)}")
+            raise
+
+    def cancel_employee_leave_request(self):
+        """Cancel leave request by employee himself"""
+        try:
+            leave_request_id = self.request.data.get('leave_request_id')
+            deleted,data = self.leave_mangement.employee_cancel_requested_leave(
+                self.request,
+                leave_request_id
+            )
+            if deleted:
+                data.pop('changes',None)
+                result = {
+                    'success':True,
+                    'data':data['data'],
+                    "meta":{
+                        "frontend_url": f"{self.common_utils.get_client_domain()}/leave-management/employee-leave"
+                    }
+                }
+            else:
+                result = {
+                    'success':False,
+                    'data':data['data'],
+                    "meta":{
+                        "frontend_url": f"{self.common_utils.get_client_domain()}/leave-management/employee-leave"
+                    }
+                }
+            return result
+        except Exception as e:
+            logger.exception(f"Unexpected error cancelling leave: {str(e)}")
+            raise

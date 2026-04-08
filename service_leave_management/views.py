@@ -1912,7 +1912,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
             documents = request.FILES.get("documents")
 
             service_leave_management = ServiceLeaveManagementUtils()
-            created_leave,data = service_leave_management.employee_request_leave(
+            created_leave,data = service_leave_management.employee_requested_leave(
                 request,
                 leave_policy,
                 leave_start_date,
@@ -1935,6 +1935,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error':str(e)},status=status.HTTP_400_BAD_REQUEST)
     
+    @transaction.atomic
     @require_permission(['employee-leave'],['update'])
     @action(detail=True, methods=['put'])
     def update_request(self, request, pk=None):
@@ -1942,89 +1943,42 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             # Ensure the request belongs to the current employee
             employee = request.user.employee_profile
-            leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
-            try:
-                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
-            except:
-                logged_in_user  = None
-                
-            leave_request.created_by = logged_in_user
-            leave_request.save()
-            
-            # Only allow updates to pending requests
-            if leave_request.status != 'Pending':
-                return Response(
-                    {"error": f"Cannot update leave request with status '{leave_request.status}'. You may delete the request and apply for new one."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
-                return Response(
-                    {"error": f"Cannot update leave request now, as already approved by signatory layers. You may delete the request and apply for new one."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Get old data for change tracking
-            old_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
-            
             # Add employee ID to the request data
             data = request.data.copy()
             data['employee'] = employee.employee_id
+            service_leave_management = ServiceLeaveManagementUtils()
 
-
-            current_date = timezone.now().date()
+            leave_request_policy_id = data.get('leave_policy')
             leave_start_date = data.get('leave_start_date')
-            leave_start_date = datetime.strptime(leave_start_date, "%Y-%m-%d").date()
-            if leave_start_date != leave_request.leave_start_date:
-                if leave_start_date < current_date:
-                    if not ServiceLeaveManagementUtils.check_previous_date_leave_eligibility(data.get('leave_policy')):
-                        return Response({'error':"You cannot take previous days leave"},status=status.HTTP_400_BAD_REQUEST)
+            leave_end_date = data.get('leave_end_date')
+            leave_reason = data.get('leave_reason')
+            removed_docs = request.data.getlist('removed_docs',[])
+            documents = request.FILES.getlist('documents',[])
+            updated, data = service_leave_management.employee_update_requested_leave(
+                request,
+                pk,
+                leave_request_policy_id,
+                leave_start_date,
+                leave_end_date,
+                leave_reason,
+                removed_docs,
+                documents
+            )
+            if not updated:
+                return Response({'error':data},status=status.HTTP_400_BAD_REQUEST)
+
+            changes = data['changes']
+            data = data['data']   
+            # Log the update action
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='LeaveRequest',
+                record_id=pk,
+                changes=changes
+            )
             
-            leave_policy_id = data.get('leave_policy')
-            leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
-            if leave_request.leave_policy != leave_policy:
-                if not leave_policy.is_active:
-                    return Response({'error':'Leave Policy no longer active'},status=status.HTTP_400_BAD_REQUEST)
-                
-                if leave_policy.include_earned_leave:
-                    if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
-                        return Response({'error':'You are not eligible for this leave policy'},status=status.HTTP_400_BAD_REQUEST)
-                elif leave_policy.is_special_leave:
-                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee):
-                        return Response({'error':'Cannot take special leave, as other leave is available'},status=status.HTTP_400_BAD_REQUEST)
-            
-            serializer = LeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': request})
-            if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
-                    removed_docs = request.data.getlist('removed_docs',[])
-                    for doc in removed_docs:
-                        file = LeaveRequestDocuments.objects.get(pk=doc)
-                        path = file.document.path
-                        if os.path.isfile(path):
-                            os.remove(path)
-                        file.delete()
-                    documents = request.FILES.getlist('documents')
-                    for doc in documents:
-                        LeaveRequestDocuments.objects.create(
-                            leave_request=leave_request,
-                            document=doc
-                        )
-                    # Get new data and compare for changes
-                    new_data = serializer.data
-                    changes = self._get_changes(old_data, new_data)
-                    
-                    # Log the update action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='LeaveRequest',
-                        record_id=pk,
-                        changes=changes
-                    )
-                    
-                    return Response(serializer.data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            return Response(data)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
@@ -2033,74 +1987,24 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
     def cancel_request(self, request, pk=None):
         """Cancel a leave request (only allowed if still pending)"""
         try:
-            # Ensure the request belongs to the current employee
-            employee = request.user.employee_profile
-            leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
+
             service_leave_management = ServiceLeaveManagementUtils()
+            deleted,data = service_leave_management.employee_cancel_requested_leave(request,pk)
+            if not deleted:
+                return Response({'error':data},status=status.HTTP_400_BAD_REQUEST)
             
-            now = timezone.now()
-            cutoff_date = leave_request.leave_start_date - timedelta(days=1)
-            cutoff_datetime = timezone.make_aware(
-                datetime.combine(cutoff_date, time(23, 59, 59))
+            changes = data['changes']
+                
+            # Log the update action
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='LeaveRequest',
+                record_id=pk,
+                changes=changes
             )
-            
-            
-            if now > cutoff_datetime and not leave_request.leave_policy.allow_previous_date:
-                return Response(
-                    {"error": f"Cannot cancel leave request. Cancellation is only allowed until 11:59 PM on {cutoff_date.strftime('%d %B %Y')}"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Get old data for change tracking
-            old_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
-            
-            with transaction.atomic():
-                # Update request status
-
-                if leave_request.status == 'Approved':
-                    leave_policy = leave_request.leave_policy
-                    if leave_request.leave_start_date.year != leave_request.leave_end_date.year:
-                        days_per_year = service_leave_management.get_days_breakdown_for_year_interval()
-                        for key,value in days_per_year.items():
-                            try:
-                                balance_for_prev_year = EmployeeLeaveBalance.objects.get(
-                                    employee = leave_request.employee,
-                                    leave_policy = leave_policy,
-                                    year = key
-                                )
-                                if balance_for_prev_year.total_used_days >= value:
-                                    balance_for_prev_year.total_used_days -= value
-                                    balance_for_prev_year.save()
-                            except EmployeeLeaveBalance.DoesNotExist:
-                                print(f"Warning: No leave balance record found for {leave_request.employee.employee_id} - {leave_policy.leave_type}")
-                    else:
-                        employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=leave_request.employee,year=leave_request.leave_start_date.year,leave_policy=leave_policy)
-                        employee_leave_balance.total_used_days -= leave_request.leave_days
-                        employee_leave_balance.save()
                 
-                # Get updated data
-                new_data = LeaveRequestSerializer(leave_request,context={'request': request}).data
-                changes = self._get_changes(old_data, new_data)
-
-                docs = LeaveRequestDocuments.objects.filter(leave_request=leave_request)
-                for doc in docs:
-                    path = doc.document.path
-                    if os.path.isfile(path):
-                        os.remove(path)
-                    doc.delete()
-
-                leave_request.delete()
-                
-                # Log the update action
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='LeaveRequest',
-                    record_id=pk,
-                    changes=changes
-                )
-                
-                return Response({"message": "Leave request cancelled successfully"})
+            return Response({"message": "Leave request cancelled successfully"})
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
