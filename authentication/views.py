@@ -1222,7 +1222,7 @@ class CookieTokenRefreshView(views.APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
-        cfg = settings.JWT_COOKIE
+        cfg = settings.JWT_COOKIE_DEFAULTS
         refresh_token = request.COOKIES.get(cfg['REFRESH_TOKEN_NAME'])
         
         if not refresh_token:

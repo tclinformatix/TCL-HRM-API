@@ -1,5 +1,6 @@
 from tcl_hrm_api.settings.base import *
 from tcl_hrm_api.settings.base import _as_list
+from tcl_hrm_api.settings.base import JWT_COOKIE_DEFAULTS
 
 # Debug mode
 DEBUG = True
@@ -25,13 +26,10 @@ DATABASES = {
         }
     }
 
+
 JWT_COOKIE = {
-    'ACCESS_TOKEN_NAME': 'access_token',
-    'REFRESH_TOKEN_NAME': 'refresh_token',
-    'ACCESS_MAX_AGE': 60 * 60 * 24 * 60,   
-    'REFRESH_MAX_AGE': 60 * 60 * 24 * 90, 
-    'HTTPONLY': True,
-    'SECURE': False,       
+    **JWT_COOKIE_DEFAULTS,
+    'SECURE': False,
     'SAMESITE': 'Lax',
 }
 

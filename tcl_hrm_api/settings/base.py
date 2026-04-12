@@ -29,7 +29,17 @@ def _as_list(env_value: str | None):
 
 # Secret key for Django backend
 SECRET_KEY = os.environ.get('SECRET_KEY')
-    
+
+JWT_COOKIE_DEFAULTS = {
+    'ACCESS_TOKEN_NAME': 'access_token',
+    'REFRESH_TOKEN_NAME': 'refresh_token',
+    'ACCESS_MAX_AGE': 60 * 60 * 24 * 60,
+    'REFRESH_MAX_AGE': 60 * 60 * 24 * 90,
+    'HTTPONLY': True,
+    'PATH': '/',
+    'DOMAIN': None,
+}
+
 # Application definition
 INSTALLED_APPS = [
     'django.contrib.admin',
