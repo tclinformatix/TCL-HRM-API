@@ -13,6 +13,8 @@ def set_jwt_cookies(response, access_token, refresh_token):
         secure=cfg['SECURE'],
         samesite=cfg['SAMESITE'],
         max_age=cfg['ACCESS_MAX_AGE'],
+        path=cfg['PATH'], 
+        domain=cfg['DOMAIN'],
     )
     response.set_cookie(
         key=cfg['REFRESH_TOKEN_NAME'],
@@ -21,11 +23,24 @@ def set_jwt_cookies(response, access_token, refresh_token):
         secure=cfg['SECURE'],
         samesite=cfg['SAMESITE'],
         max_age=cfg['REFRESH_MAX_AGE'],
+        path=cfg['PATH'],   
+        domain=cfg['DOMAIN'], 
     )
     return response
 
 def delete_jwt_cookies(response):
-    cfg = get_cookie_settings()
-    response.delete_cookie(cfg['ACCESS_TOKEN_NAME'])
-    response.delete_cookie(cfg['REFRESH_TOKEN_NAME'])
+    cfg = settings.JWT_COOKIE
+    
+    response.delete_cookie(
+        key=cfg['ACCESS_TOKEN_NAME'],
+        path=cfg['PATH'],
+        domain=cfg['DOMAIN'],
+        samesite=cfg['SAMESITE'],
+    )
+    response.delete_cookie(
+        key=cfg['REFRESH_TOKEN_NAME'],
+        path=cfg['PATH'],
+        domain=cfg['DOMAIN'],
+        samesite=cfg['SAMESITE'],
+    )
     return response

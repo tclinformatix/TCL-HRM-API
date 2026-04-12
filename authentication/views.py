@@ -16,7 +16,7 @@ from django.utils import timezone
 from django.core.cache import cache
 from datetime import timedelta
 from rest_framework import viewsets
-from tcl_hrm_api.settings import base as settings
+from django.conf import settings
 from .serializers import PasswordResetRequestSerializer, SignupSerializer, LoginSerializer, VerifyEmailSerializer, UserSerializer,PasswordResetConfirmSerializer
 from .models import VerificationCode, AuthenticationLog
 from employee.models import EmployeeContactInformation
@@ -29,7 +29,7 @@ from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
 from django.views.decorators.cache import cache_page
-from django.views.decorators.vary import vary_on_headers
+from django.views.decorators.vary import vary_on_cookie
 from django.utils.decorators import method_decorator
 from .utils.cookie_utils import set_jwt_cookies, delete_jwt_cookies
 
@@ -1031,8 +1031,6 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
 
-    @method_decorator(vary_on_headers("Authorization"))
-    @method_decorator(cache_page(60 * 15))
     @action(detail=False,methods=['GET'])
     def get_user_details(self,request):
 
