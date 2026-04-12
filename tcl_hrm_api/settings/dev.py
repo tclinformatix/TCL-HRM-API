@@ -25,6 +25,16 @@ DATABASES = {
         }
     }
 
+JWT_COOKIE = {
+    'ACCESS_TOKEN_NAME': 'access_token',
+    'REFRESH_TOKEN_NAME': 'refresh_token',
+    'ACCESS_MAX_AGE': 60 * 60 * 24 * 60,   
+    'REFRESH_MAX_AGE': 60 * 60 * 24 * 90, 
+    'HTTPONLY': True,
+    'SECURE': False,       
+    'SAMESITE': 'Lax',
+}
+
 # JWT configuration for development
 SIMPLE_JWT = {
         'ACCESS_TOKEN_LIFETIME': timedelta(days=60),

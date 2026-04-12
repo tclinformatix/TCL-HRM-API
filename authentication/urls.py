@@ -5,7 +5,8 @@ from .views import (
     SignupView,
     VerifyEmailView,ServiceHealthCheck,
     LoginView,ResendVerificationView,LogoutView,PasswordResetRequestView,PasswordResetConfirmView,
-    AuthenticatedUser
+    AuthenticatedUser,
+    CookieTokenRefreshView
 )
 from .utils.service_auth import TokenValidationView
 
@@ -16,7 +17,7 @@ urlpatterns = [
     path('signup/', SignupView.as_view(), name='signup'),
     path('login/', LoginView.as_view(), name='login'),
     path('logout/', LogoutView.as_view(), name='logout'),
-    path('token/refresh/', TokenRefreshView.as_view(), name='token-refresh'),
+    path('token/refresh/', CookieTokenRefreshView.as_view(), name='token-refresh'),
 
     # Email verification
     path('verify-email/', VerifyEmailView.as_view(), name='verify_email'),

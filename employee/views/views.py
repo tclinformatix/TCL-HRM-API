@@ -90,6 +90,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
+    @require_permission(['employee-list'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all_employees(self, request):
         """Fetch all employees"""

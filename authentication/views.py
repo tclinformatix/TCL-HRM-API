@@ -31,6 +31,7 @@ from notification.utils.service import notification_service
 from django.views.decorators.cache import cache_page
 from django.views.decorators.vary import vary_on_headers
 from django.utils.decorators import method_decorator
+from .utils.cookie_utils import set_jwt_cookies, delete_jwt_cookies
 
 User=get_user_model()
 
@@ -229,7 +230,7 @@ class VerifyEmailView(views.APIView):
     
     This endpoint verifies a user's email address using a verification code
     sent during signup. After successful verification, the user is marked
-    as verified and JWT tokens are returned.
+    as verified and JWT is stored in cookies.
     
     Endpoint: POST /api/auth/verify-email/
     
@@ -269,7 +270,7 @@ class VerifyEmailView(views.APIView):
         3. Validate verification code (not expired, not used)
         4. Mark user as verified
         5. Log verification action
-        6. Return JWT tokens for immediate login
+        6. Store JWT tokens in cookies for immediate login
         """
         serializer = VerifyEmailSerializer(data=request.data)
         if serializer.is_valid():
@@ -335,14 +336,11 @@ class VerifyEmailView(views.APIView):
             
             # Generate tokens
             refresh = RefreshToken.for_user(user)
-            
-            return Response({
-                'refresh': str(refresh),
-                'access': str(refresh.access_token),
+            response = Response({
                 'message': 'Email verified successfully.'
             }, status=status.HTTP_200_OK)
-        
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        return set_jwt_cookies(response, str(refresh.access_token), str(refresh))
 
 
 class ResendVerificationView(views.APIView):
@@ -440,7 +438,7 @@ class LoginView(views.APIView):
     Handles user authentication and login.
     
     This endpoint authenticates users using their employee ID/email and password.
-    Successful authentication returns JWT tokens for API access.
+    Successful authentication returns user data and stores token in cookies.
     
     Endpoint: POST /api/auth/login/
     
@@ -453,8 +451,6 @@ class LoginView(views.APIView):
     Response Format:
     Success (200):
     {
-        "refresh": "jwt_refresh_token",
-        "access": "jwt_access_token",
         "user": {
             "id": "uuid",
             "username": "string",
@@ -489,7 +485,8 @@ class LoginView(views.APIView):
         4. Authenticate with password
         5. Update last login
         6. Log authentication
-        7. Return tokens and user data
+        7. Return user data.
+        8. Set JWT in cookies
         """
         serializer = LoginSerializer(data=request.data)
         if serializer.is_valid():
@@ -569,15 +566,12 @@ class LoginView(views.APIView):
             
             # Generate tokens
             refresh = RefreshToken.for_user(user)
-            
-            return Response({
-                'refresh': str(refresh),
-                'access': str(refresh.access_token),
+            response = Response({
                 'user': UserSerializer(user).data,
                 'super_user': user.is_superuser
             }, status=status.HTTP_200_OK)
         
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        return set_jwt_cookies(response, str(refresh.access_token), str(refresh))
     
     def _send_verification_code(self, user):
         """
@@ -1000,22 +994,13 @@ class LogoutView(views.APIView):
         """
         try:
             # Get the refresh token
-            refresh_token = request.data.get('refresh')
-            if not refresh_token:
-                return Response({
-                    'error': 'Refresh token is required'
-                }, status=status.HTTP_400_BAD_REQUEST)
-            
-            # Blacklist the token
-            token = RefreshToken(refresh_token)
-            token.blacklist()
-            
-            # Log the logout
+            refresh_token = request.COOKIES.get(settings.JWT_COOKIE['REFRESH_TOKEN_NAME'])
+            if refresh_token:
+                RefreshToken(refresh_token).blacklist()
+
             self._log_authentication(request.user, 'LOGOUT')
-            
-            return Response({
-                'message': 'Logout successful'
-            }, status=status.HTTP_200_OK)
+            response = Response({'message': 'Logout successful'}, status=status.HTTP_200_OK)
+            return delete_jwt_cookies(response)
             
         except Exception as e:
             return Response({
@@ -1232,3 +1217,20 @@ class ServiceHealthCheck(viewsets.ViewSet):
     @action(detail=False,methods=['GET'])
     def health(self,request):
         return Response(status=status.HTTP_200_OK)
+    
+class CookieTokenRefreshView(views.APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        cfg = settings.JWT_COOKIE
+        refresh_token = request.COOKIES.get(cfg['REFRESH_TOKEN_NAME'])
+        
+        if not refresh_token:
+            return Response({'error': 'Refresh token not found'}, status=status.HTTP_401_UNAUTHORIZED)
+        
+        try:
+            refresh = RefreshToken(refresh_token)
+            response = Response({'message': 'Token refreshed'}, status=status.HTTP_200_OK)
+            return set_jwt_cookies(response, str(refresh.access_token), str(refresh))
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_401_UNAUTHORIZED)
