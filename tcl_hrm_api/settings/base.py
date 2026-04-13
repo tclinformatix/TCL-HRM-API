@@ -33,12 +33,11 @@ SECRET_KEY = os.environ.get('SECRET_KEY')
 JWT_COOKIE_DEFAULTS = {
     'ACCESS_TOKEN_NAME': 'access_token',
     'REFRESH_TOKEN_NAME': 'refresh_token',
-    'ACCESS_MAX_AGE': 60 * 15,
+    'ACCESS_MAX_AGE': 60 * 60 * 24 * 60,
     'REFRESH_MAX_AGE': 60 * 60 * 24 * 90,
     'HTTPONLY': True,
     'PATH': '/',
     'DOMAIN': None,
-    'SAMESITE': 'Lax',
 }
 
 # Application definition
@@ -98,8 +97,11 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'tcl_hrm_api.urls'
 
-CORS_ALLOW_ALL_ORIGINS = True
 CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Custom-Header"]
+CORS_ALLOWED_ORIGINS = [
+    'http://localhost:3000',
+    'http://localhost:4000',
+]
 
 # CORS Configuration
 CORS_ALLOW_CREDENTIALS = True
