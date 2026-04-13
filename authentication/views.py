@@ -1,13 +1,7 @@
-import jwt
-import hashlib
-import hmac
-import time
 import os
 import random
 import string
-import time
-from functools import wraps
-from rest_framework.decorators import action,api_view,permission_classes
+from rest_framework.decorators import action
 from rest_framework import status, views, permissions
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -334,7 +328,8 @@ class VerifyEmailView(views.APIView):
             # Generate tokens
             refresh = RefreshToken.for_user(user)
             response = Response({
-                'message': 'Email verified successfully.'
+                'message': 'Email verified successfully.',
+                'access_token': str(refresh.access_token)
             }, status=status.HTTP_200_OK)
 
         return set_jwt_cookies(response, str(refresh.access_token), str(refresh))
@@ -565,7 +560,8 @@ class LoginView(views.APIView):
             refresh = RefreshToken.for_user(user)
             response = Response({
                 'user': UserSerializer(user).data,
-                'super_user': user.is_superuser
+                'super_user': user.is_superuser,
+                'access_token':str(refresh.access_token)
             }, status=status.HTTP_200_OK)
         
         return set_jwt_cookies(response, str(refresh.access_token), str(refresh))

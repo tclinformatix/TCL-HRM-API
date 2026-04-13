@@ -33,11 +33,12 @@ SECRET_KEY = os.environ.get('SECRET_KEY')
 JWT_COOKIE_DEFAULTS = {
     'ACCESS_TOKEN_NAME': 'access_token',
     'REFRESH_TOKEN_NAME': 'refresh_token',
-    'ACCESS_MAX_AGE': 60 * 60 * 24 * 60,
+    'ACCESS_MAX_AGE': 60 * 15,
     'REFRESH_MAX_AGE': 60 * 60 * 24 * 90,
     'HTTPONLY': True,
     'PATH': '/',
     'DOMAIN': None,
+    'SAMESITE': 'Lax',
 }
 
 # Application definition
