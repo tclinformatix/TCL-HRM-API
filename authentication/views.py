@@ -329,8 +329,8 @@ class VerifyEmailView(views.APIView):
             refresh = RefreshToken.for_user(user)
             response = Response({
                 'message': 'Email verified successfully.',
-                'access_token': str(refresh.access_token),
-                'refresh_token': str(refresh)
+                'access': str(refresh.access_token),
+                'refresh': str(refresh)
             }, status=status.HTTP_200_OK)
 
         return set_jwt_cookies(response, str(refresh.access_token), str(refresh))
@@ -562,8 +562,8 @@ class LoginView(views.APIView):
             response = Response({
                 'user': UserSerializer(user).data,
                 'super_user': user.is_superuser,
-                'access_token':str(refresh.access_token),
-                'refresh_token': str(refresh)
+                'access':str(refresh.access_token),
+                'refresh': str(refresh)
             }, status=status.HTTP_200_OK)
         
         return set_jwt_cookies(response, str(refresh.access_token), str(refresh))
