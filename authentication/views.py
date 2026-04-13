@@ -28,9 +28,6 @@ from rest_framework.permissions import IsAuthenticated,AllowAny
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
-from django.views.decorators.cache import cache_page
-from django.views.decorators.vary import vary_on_cookie
-from django.utils.decorators import method_decorator
 from .utils.cookie_utils import set_jwt_cookies, delete_jwt_cookies
 
 User=get_user_model()

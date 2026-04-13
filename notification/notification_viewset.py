@@ -14,9 +14,6 @@ from .serializers import (
 from .utils.service import notification_service
 import logging
 from manage_permissions.manage_permission_decorators import require_permission
-from django.views.decorators.cache import cache_page
-from django.views.decorators.vary import vary_on_cookie
-from django.utils.decorators import method_decorator
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +78,6 @@ class NotificationViewSet(viewsets.ViewSet):
         serializer = NotificationSerializer(notifications,many=True)
         return Response(serializer.data,status=status.HTTP_200_OK)
     
-    @method_decorator(cache_page(60 * 15))
-    @method_decorator(vary_on_cookie)
     @action(detail=False,methods=['GET'],url_name='fetch-user-notifications',url_path='fetch-user-notifications')
     def fetch_user_notifications(self,request):
 
@@ -91,8 +86,6 @@ class NotificationViewSet(viewsets.ViewSet):
         serializer = UserNotificationSerializer(notification,many=True)
         return Response(serializer.data,status=status.HTTP_200_OK)
     
-    @method_decorator(cache_page(60 * 15))
-    @method_decorator(vary_on_cookie)
     @action(detail=False,methods=['GET'],url_name='fetch-user-unread-notifications',url_path='fetch-user-unread-notifications')
     def fetch_user_unread_notification(self,request):
 
