@@ -27,7 +27,7 @@ from ..serializers import (
     EmployeeMedicalHistorySerializer,
     EmployeePoliceCaseInformationSerializer,
     EmployeeBankInformationSerializer,
-    EmployeeDetailSerializer,EmployeeAdditionalDocumentsSerializer,
+    EmployeeDetailSerializer,
     EmployeeEmergencyContactInformationSerializer
 )
 from ..audit_utils import AuditLogMixin
@@ -43,6 +43,7 @@ from django.utils import timezone
 User=get_user_model()
 from manage_permissions.manage_permission_decorators import require_permission
 from employee.utils.employee_utils import EmployeeUtils
+from system_manager.utils.pagination import Pagination
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -88,6 +89,38 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         )
         
         return Response(serializer.data)
+    
+    @require_permission(['employee-list'],['view'])
+    @action(detail=False, methods=['get'])
+    def fetch_all_employees(self, request):
+        """Fetch all employees"""
+        queryset = self.get_queryset(request)
+        company_id = request.query_params.get('company_id')
+
+        if not company_id:
+            return Response({'error':'Company Id is required'},status=status.HTTP_400_BAD_REQUEST)
+        
+        if company_id:
+            try:
+                company = Company.objects.get(pk=company_id)
+                queryset = queryset.filter(employee_company=company).order_by('employee_id')
+            except:
+                queryset = queryset.order_by('employee_id')
+                pass
+
+        paginator = Pagination()
+        page = paginator.paginate_queryset(queryset, self.request)
+        serializer = EmployeeBasicInformationSerializer(page, many=True,context={'request': request})
+        data = paginator.get_paginated_response(serializer.data)
+        
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='EmployeeBasicInformation',
+            record_id='all'
+        )
+        
+        return Response({'data':data},status=status.HTTP_200_OK)
     
     @require_permission(['employee-list'],['view'])
     @action(detail=True, methods=['get'])
