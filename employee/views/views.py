@@ -36,7 +36,6 @@ from business_company.models import Company
 from system_manager.utils.private_user_data import PrivateUserData
 from authentication.models import HRMUser
 from django.http import HttpResponse
-import csv
 import pandas as pd
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
 from django.utils import timezone
@@ -44,6 +43,7 @@ User=get_user_model()
 from manage_permissions.manage_permission_decorators import require_permission
 from employee.utils.employee_utils import EmployeeUtils
 from system_manager.utils.pagination import Pagination
+from django.db.models import Q
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -92,10 +92,27 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     
     @require_permission(['employee-list'],['view'])
     @action(detail=False, methods=['get'])
+    def utils(self,request):
+        try:
+            data = {}
+            statues = dict(EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST)
+            data['status'] = statues
+            return Response(data,status=status.HTTP_200_OK)
+        except Exception:
+            return Response({'error':'Error fetching utils for employee list'},status=status.HTTP_400_BAD_REQUEST)
+    
+    @require_permission(['employee-list'],['view'])
+    @action(detail=False, methods=['get'])
     def fetch_all_employees(self, request):
         """Fetch all employees"""
         queryset = self.get_queryset(request)
         company_id = request.query_params.get('company_id')
+
+        _status = request.query_params.get('status')
+        location_id = request.query_params.get('location_id')
+        department_id = request.query_params.get('department_id')
+        designation_id = request.query_params.get('designation_id')
+        search = request.query_params.get('search')
 
         if not company_id:
             return Response({'error':'Company Id is required'},status=status.HTTP_400_BAD_REQUEST)
@@ -107,6 +124,24 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             except:
                 queryset = queryset.order_by('employee_id')
                 pass
+        
+        if _status:
+            queryset = queryset.filter(employee_status=_status)
+        if location_id:
+            queryset = queryset.filter(employee_working_location__id=location_id)
+        if department_id:
+            queryset = queryset.filter(employee_department__id=department_id)
+        if designation_id:
+            queryset = queryset.filter(employee_designation__id=designation_id)
+        if search:
+            queryset = queryset.filter(Q(employee_first_name__icontains = search)|
+                                       Q(employee_id__icontains = search)|
+                                       Q(employee_middle_name__icontains = search)|
+                                       Q(employee_last_name__icontains = search)|
+                                       Q(employee_working_location__name__icontains = search)|
+                                       Q(employee_department__name__icontains = search)|
+                                       Q(employee_designation__title__icontains = search)|
+                                       Q(employee_status__icontains=search))
 
         paginator = Pagination()
         page = paginator.paginate_queryset(queryset, self.request)
