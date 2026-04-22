@@ -7,7 +7,8 @@ db.sqlite3
 media
 
 # Backup files # 
-*.bak 
+*.bak
+.claude
 
 # If you are using PyCharm # 
 # User-specific stuff
