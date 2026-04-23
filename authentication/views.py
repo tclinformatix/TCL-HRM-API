@@ -22,10 +22,7 @@ from rest_framework.permissions import IsAuthenticated,AllowAny
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
-<<<<<<< HEAD
 from .utils.cookie_utils import set_jwt_cookies, delete_jwt_cookies
-=======
->>>>>>> f010db7dfdd931b568386a883fccb436b1b41894
 
 User=get_user_model()
 
