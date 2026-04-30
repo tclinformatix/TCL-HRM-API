@@ -212,7 +212,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     ) &
                     (
                         Q(employee_resigned_date__isnull=True) |
-                        Q(employee_resigned_date__gt=pay_period.start_date,employee_resigned_date__lt=pay_period.end_date)
+                        Q(employee_resigned_date__gte=pay_period.start_date)
                     ) &
                     (
                         Q(employee_retired_date__isnull=True) |
