@@ -1049,6 +1049,7 @@ class PayrollUtils:
                     )
                 else:
                     tax_data = {'monthly_tax': Decimal('0.00'), 'monthly_remaining_tax': Decimal('0.00'), 'line_items': []}
+                    original_tax_dict = {}
 
                 # Update payroll record with both original and paid amounts
                 payroll_record.allowances = allowances_dict
