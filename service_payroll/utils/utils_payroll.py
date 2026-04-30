@@ -446,7 +446,7 @@ class PayrollUtils:
                 employee = payroll_record.employee
                 payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
 
-                if payroll_run.skip_loan_for_employee and employee in payroll_run.skip_loan_for_employees:
+                if payroll_run.skip_loan_for_employee and payroll_run.skip_loan_for_employees.filter(pk=employee.pk).exists():
                     skip_loan = True
 
                 original_loan_references = {}
@@ -1049,7 +1049,6 @@ class PayrollUtils:
                     )
                 else:
                     tax_data = {'monthly_tax': Decimal('0.00'), 'monthly_remaining_tax': Decimal('0.00'), 'line_items': []}
-                    original_tax_dict = {}
 
                 # Update payroll record with both original and paid amounts
                 payroll_record.allowances = allowances_dict
