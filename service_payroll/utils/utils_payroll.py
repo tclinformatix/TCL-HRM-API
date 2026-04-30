@@ -436,7 +436,7 @@ class PayrollUtils:
                 skip_loan = False
                     
                 payroll_record = get_object_or_404(PayrollRecord, pk=pk)
-                base_salary = payroll_record.base_salary
+                base_salary = Decimal(str(record_data['base_salary'])) if record_data.get('base_salary') is not None else payroll_record.base_salary
 
                 if payroll_record.payroll_run.status not in ['DRAFT','CALCULATED','FINALIZED']:
                     return Response({"error": "You cannot update payroll records as already approved"}, status=status.HTTP_400_BAD_REQUEST)
@@ -640,6 +640,9 @@ class PayrollUtils:
                 
                 total_allowances += remaining_tax
                 monthly_gross_salary = monthly_salary + total_allowances
+
+                if 'gross_salary' in record_data and record_data['gross_salary'] is not None:
+                    monthly_gross_salary = Decimal(str(record_data['gross_salary']))
 
                 print(f"Monthly Gross Salary: {monthly_gross_salary}")
 
@@ -1057,6 +1060,7 @@ class PayrollUtils:
                     payroll_record.remaining_amount_after_company_tax_policy = remaining_tax_dict
                     payroll_record.tax_deductions = tax_deductions_dict
                 
+                payroll_record.base_salary = base_salary
                 payroll_record.total_allowances = Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
                 payroll_record.gross_salary = max(0, Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
                 
