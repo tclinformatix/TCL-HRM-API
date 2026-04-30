@@ -50,10 +50,12 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             informations = {}
             companies,locations = PrivateUserData._get_user_company_and_location(request)
             today = timezone.now().date()
-            payperiods = PayPeriod.objects.filter(
-                company__in=companies,
-                end_date__gte=today
-            ).order_by('start_date')
+            payperiods = PayPeriod.objects.filter(company__in=companies).order_by('start_date')
+
+            # PayPeriod.objects.filter(
+            #     company__in=companies,
+            #     end_date__gte=today
+            # ).order_by('start_date')
             informations['companies'] = CompanyListSerializer(companies,many=True).data
             informations['payperiods'] = PayPeriodListSerializer(payperiods,many=True).data
             informations['employees'] = EmployeeBasicInfoSerializer(EmployeeBasicInformation.objects.filter(employee_company__in=companies),many=True).data
