@@ -1737,7 +1737,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             # Company Information Section
             row = 1
-            columns_count = 12 
+            columns_count = 13 
             ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
             cell = ws[f'A{row}']
             cell.value = f"DAILY ATTENDANCE REPORT - {company.name.upper()}"
@@ -1750,7 +1750,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ['Company:', company.name, 'Date:', target_date.strftime('%Y-%m-%d (%A)')],
                 ['Location:', location.name if location else 'All Locations'],
                 ['Department:', department.name if department else 'All Departments', 'Status Filter:', status_filter.upper() if status_filter else 'All Statuses'],
-                ['Total Employees:', len(employee_queryset), 'Filtered Results:', len(filtered_employees) if status_filter else 'N/A'],
+                ['Total Employees:', len(attendance_records), 'Filtered Results:', len(filtered_employees) if status_filter else 'N/A'],
                 ['Total Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Late Days Count:', late_days_count]
             ]
             
@@ -1765,7 +1765,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             # Headers (removed Regular Hours and Remarks)
             headers = [
                 'SL no.', 'Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
-                'Check In', 'Check Out', 'Work Hours', 'Overtime', 'Late Hours', 'Status'
+                'Check In', 'Check Out', 'Work Hours', 'Overtime', 'Late Hours', 'Status', 'Remarks'
             ]
             
             for col, header in enumerate(headers, 1):
@@ -1802,7 +1802,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     record.employee.employee_full_name(),
                     record.employee.employee_department.name if record.employee.employee_department else '-',
                     record.employee.employee_designation.title if record.employee.employee_designation else '-',
-                    record.employee.employee_working_location.name if record.employee.employee_working_location else '-'
+                    record.employee.employee_working_location.name if record.employee.employee_working_location else '-',
                 ]
                 
                 # Get status info (using employee-specific holiday status)
@@ -1838,7 +1838,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         self.format_hours_minutes(record.workhours) if record.workhours else "0 hrs 0 mints",
                         self.format_hours_minutes(record.overtime_hours) if record.overtime_hours else "0 hrs 0 mints",
                         self.format_hours_minutes(employee_late_hours) if employee_late_hours else "0 hrs 0 mints",
-                        status_display  # Status
+                        status_display,  # Status
+                        record.manually_attendance_notes if record.manually_attendance_notes else '-'
                     ])
                 else:
                     # No attendance record - count appropriately
@@ -1851,7 +1852,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         '0 hrs 0 mints',          # Work Hours
                         '0 hrs 0 mints',          # Overtime
                         '0 hrs 0 mints',          # Late Hours
-                        'no record'   # Status
+                        'no record',   # Status
+                        '-' 
                     ])
                 
                 # Add employee data to sheet with row coloring for absent/late
@@ -1966,6 +1968,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             total_late_hours = result['total_late_hours']
             late_days_count = result['late_days_count']
             attendance_records = result['attendance_records']
+
             # Create PDF
             buffer = BytesIO()
             doc = SimpleDocTemplate(
@@ -1976,7 +1979,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 topMargin=0.3*inch,
                 bottomMargin=0.7*inch
             )
-            
+
             elements = []
             styles = getSampleStyleSheet()
 
@@ -1984,9 +1987,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 'CustomTitle',
                 parent=styles['Heading1'],
                 fontSize=18,
-                spaceBefore=0, 
+                spaceBefore=0,
                 spaceAfter=5,
-                alignment=1  # Center text inside its cell
+                alignment=1
             )
 
             subtitle_style = ParagraphStyle(
@@ -1995,7 +1998,37 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 fontSize=15,
                 spaceBefore=1,
                 spaceAfter=2,
-                alignment=1  # Center text inside its cell
+                alignment=1
+            )
+
+            # Text styles
+            wrapped_text_style = ParagraphStyle(
+                'WrappedText',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=8,
+                alignment=0,  # Left - for location & remarks
+                wordWrap='CJK'
+            )
+
+            center_text_style = ParagraphStyle(
+                'CenterText',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=8,
+                alignment=1,  # Center - for all other columns
+                wordWrap='CJK'
+            )
+
+            header_text_style = ParagraphStyle(
+                'HeaderText',
+                parent=styles['Normal'],
+                fontSize=8,
+                leading=9,
+                alignment=1,
+                wordWrap='CJK',
+                textColor=colors.white,
+                fontName='Helvetica-Bold'
             )
 
             # Prepare logo
@@ -2007,194 +2040,206 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             nexora_logo = NumberedCanvas.get_nexora_logo()
 
-            # Title text
-            title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+            # Title
+            title = Paragraph(f"{company.name.upper()}<br/>", title_style)
             sub_heading = Paragraph("DAILY ATTENDANCE REPORT", subtitle_style)
 
             header_table = Table(
                 [[logo, title, nexora_logo]],
                 colWidths=[90, doc.width - 180, 90],
-                rowHeights=90 
+                rowHeights=90
             )
-
             header_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
-                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
-                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),  # center title
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-                ('TOPPADDING', (0, 0), (-1, -1), 0),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, 0), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
             ]))
 
             elements.append(header_table)
-            elements.append(Spacer(1,5))
+            elements.append(Spacer(1, 5))
             elements.append(sub_heading)
             elements.append(Spacer(1, 5))
-            
-            
+
             # Company info
             info_data = [
                 ['Date', ':', target_date.strftime('%Y-%m-%d (%A)')],
                 ['Location', ':', location.name if location else 'All Locations'],
                 ['Status Applied', ':', status_filter.upper() if status_filter else 'All Statuses'],
-                ['Total Employees', ':', str(len(employee_queryset))]
+                ['Total Employees', ':', str(len(attendance_records))]
             ]
-            
-            
+
             info_table = Table(info_data, colWidths=[1.2*inch, None, 4.8*inch])
             info_table.setStyle(TableStyle([
                 ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                 ('FONTSIZE', (0, 0), (-1, -1), 10),
-                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),  # labels bold
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),  # labels right-aligned
-                ('ALIGN', (1, 0), (1, -1), 'LEFT'),   # values left-aligned
-                ('ALIGN', (1, 0), (1, -1), 'CENTER'), #Colons
+                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, -1), 'LEFT'),
+                ('ALIGN', (1, 0), (1, -1), 'CENTER'),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-                ('LEFTPADDING', (0,0), (-1,-1), 0),
-                ('RIGHTPADDING', (0,0), (-1,-1), 4),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
             ]))
-
-            info_table.hAlign = 'LEFT' 
+            info_table.hAlign = 'LEFT'
             elements.append(info_table)
             elements.append(Spacer(1, 20))
-            
-            # Headers
-            headers = ['SL No.', 'Employee ID', 'Employee Name', 'Designation', 'Location',
-                    'Check In', 'Check Out', 'Work Hours', 'Late Hours', 'Overtime', 'Status']
-            
-            # Process employees and build table data with conditional formatting
+
+            # Headers wrapped in Paragraph
+            headers = [Paragraph(h, header_text_style) for h in [
+                'SL', 'Emp. ID', 'Employee Name', 'Designation', 'Location',
+                'Check In', 'Check Out', 'Work Hrs', 'Late Hrs', 'Overtime', 'Status', 'Remarks'
+            ]]
+
+            # Process employees
             total_employees = 0
-            status_counters = {s: 0 for s in ['present','absent','late','half day','on leave','exchanged leave','no record']}
+            status_counters = {s: 0 for s in ['present', 'absent', 'late', 'half day', 'on leave', 'exchanged leave', 'no record']}
             table_data = []
-                
-            wrapped_text_style = ParagraphStyle(
-                'WrappedText',
-                parent=styles['Normal'],
-                fontSize=7,
-                leading=8,  # Line spacing
-                alignment=0,  # Left alignment
-                wordWrap='CJK'  # Enables word wrapping
-            )
 
             for idx, record in enumerate(attendance_records, start=1):
                 if not record:
                     continue
-                late_hours = (record.late_minutes or 0)/60 if record else 0
+
+                late_hours = (record.late_minutes or 0) / 60 if record else 0
                 total_employees += 1
                 status_display = (record.status or '').capitalize()
                 status_key = status_display.lower()
-                status_counters[status_key] = status_counters.get(status_key,0)+1
+                status_counters[status_key] = status_counters.get(status_key, 0) + 1
+
                 location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else '-'
-                location_paragraph = Paragraph(location_name, wrapped_text_style)
-                
+
                 row_data = [
-                    str(idx),
-                    record.employee.employee_id,
-                    record.employee.employee_full_name(),
-                    record.employee.employee_designation.title if record.employee.employee_designation else '-',
-                    location_paragraph
+                    Paragraph(str(idx), center_text_style),
+                    Paragraph(record.employee.employee_id or '-', center_text_style),
+                    Paragraph(record.employee.employee_full_name() or '-', center_text_style),
+                    Paragraph(record.employee.employee_designation.title if record.employee.employee_designation else '-', center_text_style),
+                    Paragraph(location_name, wrapped_text_style),
                 ]
-                
+
                 if record:
                     check_in = record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if record.check_in_time else '--:--:--'
                     check_out = record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if record.check_out_time else '--:--:--'
-                    
+
                     row_data.extend([
-                        check_in,
-                        check_out,
-                        self.format_hours_minutes(record.workhours) if record.workhours else "0 hrs 0 mints",
-                        self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
-                        self.format_hours_minutes(record.overtime_hours) if record.overtime_hours else "0 hrs 0 mints",
-                        status_display
+                        Paragraph(check_in, center_text_style),
+                        Paragraph(check_out, center_text_style),
+                        Paragraph(self.format_hours_minutes(record.workhours) if record.workhours else "0 hrs 0 mints", center_text_style),
+                        Paragraph(self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints", center_text_style),
+                        Paragraph(self.format_hours_minutes(record.overtime_hours) if record.overtime_hours else "0 hrs 0 mints", center_text_style),
+                        Paragraph(status_display, center_text_style),
+                        Paragraph(record.manually_attendance_notes if record.manually_attendance_notes else '-', wrapped_text_style),
                     ])
-                    
                 else:
-                    row_data.extend(['--:--:--','--:--:--','0.00','0.00','0.00',status_display])
-                
+                    row_data.extend([
+                        Paragraph('--:--:--', center_text_style),
+                        Paragraph('--:--:--', center_text_style),
+                        Paragraph('0.00', center_text_style),
+                        Paragraph('0.00', center_text_style),
+                        Paragraph('0.00', center_text_style),
+                        Paragraph(status_display, center_text_style),
+                        Paragraph('-', wrapped_text_style),
+                    ])
+
                 table_data.append(row_data)
-            
+
             # Column widths
-            col_widths = [0.4*inch,0.8*inch,1.6*inch,1.6*inch,1.9*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.8*inch]
-            
-            # Create table with repeating headers
+            col_widths = [
+                0.25*inch,   # SL
+                0.75*inch,   # Emp. ID
+                1.6*inch,    # Employee Name
+                1.5*inch,    # Designation
+                1.3*inch,    # Location
+                0.7*inch,    # Check In
+                0.7*inch,    # Check Out
+                0.8*inch,    # Work Hrs
+                0.7*inch,    # Late Hrs
+                0.7*inch,    # Overtime
+                0.75*inch,   # Status
+                1.15*inch,   # Remarks
+            ]
+
+            # Create table
             table = Table([headers] + table_data, colWidths=col_widths, repeatRows=1)
-            
-            # Base table style - clean white background with black text
+
             table_style = [
                 # Header styling
-                ('BACKGROUND',(0,0),(-1,0),colors.green),
-                ('TEXTCOLOR',(0,0),(-1,0),colors.white),
-                ('ALIGN',(0,0),(-1,-1),'CENTER'),
-                ('FONTNAME',(0,0),(-1,0),'Helvetica-Bold'),
-                ('FONTSIZE',(0,0),(-1,0),8),
-                ('BOTTOMPADDING',(0,0),(-1,0),12),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0,0),(-1,0), 8),
+                ('TOPPADDING', (0, 1), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 1), (-1, -1), 3),
+                ('LEFTPADDING', (0, 0), (-1, -1), 2),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 2),
                 
+
                 # Data rows styling
-                ('FONTNAME',(0,1),(-1,-1),'Helvetica'),
-                ('FONTSIZE',(0,1),(-1,-1),7),
-                ('BACKGROUND',(0,1),(-1,-1),colors.white),
-                ('TEXTCOLOR',(0,1),(-1,-1),colors.black),
-                
-                # Specific alignment for location column (index 4)
-                ('VALIGN',(4,1),(4,-1),'TOP'),  # Only location column gets TOP alignment
-                ('ALIGN',(4,1),(4,-1),'LEFT'),   # Left align location text
-                
-                # Keep other columns center-aligned
-                ('VALIGN',(0,1),(3,-1),'MIDDLE'),  # Columns 0-3
-                ('VALIGN',(5,1),(-1,-1),'MIDDLE'), # Columns 5 onwards
-                
+                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -1), 6),
+                ('BACKGROUND', (0, 1), (-1, -1), colors.white),
+                ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
+
+                # Location column (index 4)
+                ('VALIGN', (4, 1), (4, -1), 'TOP'),
+                ('ALIGN', (4, 1), (4, -1), 'LEFT'),
+
+                # Remarks column (index 11)
+                ('VALIGN', (11, 1), (11, -1), 'TOP'),
+                ('ALIGN', (11, 1), (11, -1), 'LEFT'),
+
+                # All other data columns
+                ('VALIGN', (0, 1), (3, -1), 'MIDDLE'),
+                ('VALIGN', (5, 1), (10, -1), 'MIDDLE'),
+
                 # Grid
-                ('GRID',(0,0),(-1,-1),1,colors.black),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ]
-            
-            # Apply red color for late status rows
-            for row_idx, row_data in enumerate(table_data, start=1):  
-                if len(row_data) > 10:  
-                    attendance_status = (row_data[10] or '').lower()  
+
+            # Status color per row
+            for row_idx, row_data in enumerate(table_data, start=1):
+                if len(row_data) > 10:
+                    attendance_status = (row_data[10].text or '').lower()
+                    color = STATUS_COLORS_PDF.get(attendance_status, colors.white)
                     table_style.extend([
-                        ('BACKGROUND', (5, row_idx), (5, row_idx), STATUS_COLORS_PDF[attendance_status]),
+                        ('BACKGROUND', (5, row_idx), (5, row_idx), color),
                         ('TEXTCOLOR',  (5, row_idx), (5, row_idx), colors.black),
-
-                        ('BACKGROUND', (6, row_idx), (6, row_idx), STATUS_COLORS_PDF[attendance_status]),
+                        ('BACKGROUND', (6, row_idx), (6, row_idx), color),
                         ('TEXTCOLOR',  (6, row_idx), (6, row_idx), colors.black),
-
-                        ('BACKGROUND', (10, row_idx), (10, row_idx), STATUS_COLORS_PDF[attendance_status]),
+                        ('BACKGROUND', (10, row_idx), (10, row_idx), color),
                         ('TEXTCOLOR',  (10, row_idx), (10, row_idx), colors.black),
                     ])
 
-            
             table.setStyle(TableStyle(table_style))
             elements.append(table)
-            
-            # Add spacing before summary
             elements.append(Spacer(1, 10))
-            
-            # Create summary table
+
+            # Summary
             present_count = status_counters.get('present', 0)
             late_count = status_counters.get('late', 0)
             absent_count = status_counters.get('absent', 0)
             half_day_count = status_counters.get('half day', 0)
             on_leave_count = status_counters.get('on leave', 0)
             exchanged_leave_count = status_counters.get('exchanged leave', 0)
-
             present_with_late = present_count + late_count
 
             summary_data = [
-                ['Present', 'Absent', 'Late', 'Half Day', 'On Leave', 'Exchanged Leave', 'Total'],
+                ['Present', 'Absent', 'Late', 'Half Day', 'On Leave', 'Exchanged Leave'],
                 [
-                    str(present_with_late),   # Present includes late
+                    str(present_with_late),
                     str(absent_count),
-                    str(late_count),          # Keep late separate
+                    str(late_count),
                     str(half_day_count),
                     str(on_leave_count),
                     str(exchanged_leave_count),
-                    str(len(filtered_employees))
                 ]
             ]
 
-            summary_table = Table(summary_data, colWidths=[70, 70, 70, 70, 70, 90, 70])
+            summary_table = Table(summary_data, colWidths=[70, 70, 70, 70, 70, 90])
             summary_table.setStyle(TableStyle([
                 ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
@@ -2205,36 +2250,36 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
                 ('BACKGROUND', (0, 1), (-1, 1), colors.white),
                 ('GRID', (0, 0), (-1, -1), 1, colors.black)
-            ]))            
-            
+            ]))
+
             summary_elements = [
                 Paragraph("ATTENDANCE SUMMARY", title_style),
-                Spacer(1, 5),  # Reduced spacing
+                Spacer(1, 5),
                 summary_table
             ]
-            
-            # Keep summary together and add to main elements
+
             elements.append(KeepTogether(summary_elements))
-            doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
-            
+            doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
+
             buffer.seek(0)
             pdf_data = buffer.getvalue()
             response = HttpResponse(pdf_data, content_type='application/pdf')
             response['Content-Length'] = str(len(pdf_data))
-            filename_parts = [company.name.replace(' ','_')]
+
+            filename_parts = [company.name.replace(' ', '_')]
             if location:
-                filename_parts.append(location.name.replace(' ','_'))
+                filename_parts.append(location.name.replace(' ', '_'))
             if status_filter:
-                filename_parts.append(status_filter.replace(' ','_'))
+                filename_parts.append(status_filter.replace(' ', '_'))
             filename_parts.append(target_date.strftime('%Y_%m_%d'))
             filename = f"Daily_Attendance_{'_'.join(filename_parts)}.pdf"
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             buffer.close()
-            
-            return response,status.HTTP_200_OK
-        
+
+            return response, status.HTTP_200_OK
+
         except Exception as e:
-            return {'error':f'Error exporting company daily attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
+            return {'error': f'Error exporting company daily attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
     
     def export_company_monthly_attendance(self):
         try:
