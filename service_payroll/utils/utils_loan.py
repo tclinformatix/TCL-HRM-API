@@ -1,13 +1,12 @@
 # utils/loan_utils.py
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date, timedelta
-from typing import Dict, List, Optional, Tuple
-from django.db.models import Sum, Count, Avg, Q
+from typing import Dict, List, Optional
+from django.db.models import Sum, Count, Avg
 from service_payroll.models import EmployeeLoan, LoanRepayment, LoanType
 from django.db.models.functions import TruncMonth
 from dateutil.relativedelta import relativedelta
 import io,os
-from datetime import datetime
 from django.http import HttpResponse
 from django.db.models import Prefetch
 from reportlab.lib import colors
@@ -15,12 +14,12 @@ from reportlab.lib.pagesizes import landscape, A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
-from reportlab.pdfgen.canvas import Canvas
 from ..models import PayPeriod,EmployeeBasicInformation
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from django.utils.timezone import localtime, now
+from service_payroll.models import PayrollRun
 
 class LoanCalculator:
     """Utility class for loan calculations"""
@@ -371,15 +370,7 @@ class LoanAnalytics:
                 return None, None
 
         employee = loan.employee
-
         loan_skipped_in_period = False
-        if selected_period:
-            from service_payroll.models import PayrollRun
-            loan_skipped_in_period = PayrollRun.objects.filter(
-                pay_period=selected_period,
-                skip_loan_for_employee=True,
-                skip_loan_for_employees=employee
-            ).exists()
         repayments = loan.repayments.all()
 
         loan_info = {
@@ -448,6 +439,11 @@ class LoanAnalytics:
 
                 payment_counter = 0
                 for period in future_pay_periods:
+                    loan_skipped_in_period = PayrollRun.objects.filter(   # <-- add this
+                        pay_period=period,
+                        skip_loan_for_employee=True,
+                        skip_loan_for_employees=employee
+                    ).exists()
                     installment_amt = min(loan.installment_amount, projected_balance)
 
                     if installment_amt > 0:
@@ -527,15 +523,6 @@ class LoanAnalytics:
         queryset, selected_period = self.get_loan_periodic_breakdown(
             company, employee_id, status_filter, location_id, pay_period_id
         )
-
-        skipped_employee_ids = set()
-        if selected_period:
-            from service_payroll.models import PayrollRun
-            for run in PayrollRun.objects.filter(
-                pay_period=selected_period,
-                skip_loan_for_employee=True
-            ).prefetch_related('skip_loan_for_employees'):
-                skipped_employee_ids.update(run.skip_loan_for_employees.values_list('id', flat=True))
         
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -662,7 +649,14 @@ class LoanAnalytics:
             skipped_summary_rows = []
             for idx, loan in enumerate(queryset, start=1):
                 employee = loan.employee
-                is_skipped = employee.id in skipped_employee_ids
+                is_skipped = PayrollRun.objects.filter(
+                    pay_period=selected_period,
+                    skip_loan_for_employee=True,
+                    skip_loan_for_employees__in=[employee]
+                ).exists() if selected_period else False
+
+                print("herer1")
+                print(is_skipped)
 
                 repayments = loan.repayments.all()
                 projected_balance = loan.loan_amount
@@ -725,7 +719,14 @@ class LoanAnalytics:
         # Detailed loan information
         for loan in queryset:
             employee = loan.employee
-            is_skipped = employee.id in skipped_employee_ids
+            is_skipped = PayrollRun.objects.filter(
+                pay_period=selected_period,
+                skip_loan_for_employee=True,
+                skip_loan_for_employees__in=[employee]
+            ).exists() if selected_period else False
+
+            print("herer1")
+            print(is_skipped)
 
             loan_header = Paragraph(
                 f"<b>{employee.employee_full_name()} ({employee.employee_id})</b> - "
@@ -946,15 +947,6 @@ class LoanAnalytics:
             company, employee_id, status_filter, location_id, pay_period_id
         )
 
-        skipped_employee_ids = set()
-        if selected_period:
-            from service_payroll.models import PayrollRun
-            for run in PayrollRun.objects.filter(
-                pay_period=selected_period,
-                skip_loan_for_employee=True
-            ).prefetch_related('skip_loan_for_employees'):
-                skipped_employee_ids.update(run.skip_loan_for_employees.values_list('id', flat=True))
-        
         wb = Workbook()
         wb.remove(wb.active)
         
@@ -1000,7 +992,11 @@ class LoanAnalytics:
             skipped_fill = PatternFill(start_color="FFFF99", end_color="FFFF99", fill_type="solid")
             for idx, loan in enumerate(queryset, start=1):
                 employee = loan.employee
-                is_skipped = employee.id in skipped_employee_ids
+                is_skipped = is_skipped = PayrollRun.objects.filter(
+                    pay_period=selected_period,
+                    skip_loan_for_employee=True,
+                    skip_loan_for_employees=employee
+                ).exists() if selected_period else False
 
                 repayments = loan.repayments.all()
                 projected_balance = loan.loan_amount
@@ -1078,7 +1074,11 @@ class LoanAnalytics:
         # Individual employee sheets
         for loan in queryset:
             employee = loan.employee
-            is_skipped = employee.id in skipped_employee_ids
+            is_skipped = is_skipped = PayrollRun.objects.filter(
+                pay_period=selected_period,
+                skip_loan_for_employee=True,
+                skip_loan_for_employees=employee
+            ).exists() if selected_period else False
 
             sheet_name = f"{employee.employee_full_name()}({employee.employee_id})"[:31]
             ws = wb.create_sheet(title=sheet_name)
