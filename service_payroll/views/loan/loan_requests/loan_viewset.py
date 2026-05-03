@@ -44,6 +44,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
         company_id = request.query_params.get('company_id')
+        search = request.query_params.get('search')
 
         queryset = self.get_queryset(request,status_filter)
 
@@ -61,6 +62,13 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
         if loan_type_id:
             queryset = queryset.filter(loan_type__id=loan_type_id)
+
+        if search:
+            queryset = queryset.filter(
+                Q(employee__employee_id__icontains=search)|
+                Q(loan_type__loan_name__icontains=search)|
+                Q(loan_type__loan_code__icontains=search)
+            )
 
         # Order by most recent first
         queryset = queryset.order_by('-created_at')
