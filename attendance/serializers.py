@@ -161,7 +161,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
         read_only_fields = ['created_at', 'updated_at']
 
     def get_status(self,obj):
-        return obj.status.capitalize()
+        return obj.status
     
     def get_employee_name(self, obj):
         """Get the employee's full name."""
