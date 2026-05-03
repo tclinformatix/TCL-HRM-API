@@ -67,7 +67,11 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             queryset = queryset.filter(
                 Q(employee__employee_id__icontains=search)|
                 Q(loan_type__loan_name__icontains=search)|
-                Q(loan_type__loan_code__icontains=search)
+                Q(loan_type__loan_code__icontains=search)|
+                Q(employee__employee_first_name__icontains=search)|
+                Q(employee__employee_middle_name__icontains=search)|
+                Q(employee__employee_last_name__icontains=search)|
+                Q(status__icontains=search)
             )
 
         # Order by most recent first
