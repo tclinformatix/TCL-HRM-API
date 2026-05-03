@@ -446,7 +446,7 @@ class PayrollUtils:
                 employee = payroll_record.employee
                 payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
 
-                if payroll_run.skip_loan_for_employee and employee in payroll_run.skip_loan_for_employees:
+                if payroll_run.skip_loan_for_employee and payroll_run.skip_loan_for_employees.filter(pk=employee.pk).exists():
                     skip_loan = True
 
                 original_loan_references = {}
