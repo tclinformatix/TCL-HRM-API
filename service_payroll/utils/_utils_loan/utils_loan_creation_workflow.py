@@ -60,13 +60,15 @@ class LoanUtils:
             company = Company.objects.filter(pk__in=companies_pk)
             employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
             locations = CompanyLocation.objects.filter(company__in=companies)
+            pay_periods = PayPeriod.objects.filter(company__in=companies)
             loan_types = LoanType.objects.filter(company__in=companies)
 
             data = {
                 'companies':CompanySerializer(company,many=True).data,
                 'locations':CompanyLocationSerializer(locations,many=True).data,
                 'employees':EmployeeBasicInformationSerializer(employee,many=True).data,
-                'loan_types':LoanTypeSerializer(loan_types,many=True).data
+                'loan_types':LoanTypeSerializer(loan_types,many=True).data,
+                'pay_periods':PayPeriodSerializer(pay_periods,many=True).data,
             }
             return data
 
