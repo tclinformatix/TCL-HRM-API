@@ -149,6 +149,12 @@ class CompanySerializer(serializers.ModelSerializer):
         else:
             return None
         
+class CompanyListSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Company
+        fields = ['id','name','short_name']
+        read_only_fields = ['id','name','short_name']
+        
 
 class CompanyRelationshipSerializer(serializers.ModelSerializer):
     from_company_name = serializers.StringRelatedField(source='from_company', read_only=True)
@@ -192,6 +198,13 @@ class CompanyLocationSerializer(serializers.ModelSerializer):
         if int(value) < 0:
             raise serializers.ValidationError("Location ID prefix must be a positive integer.")
         return value
+    
+class CompanyLocationListSerializer(serializers.ModelSerializer):
+    company_name = serializers.StringRelatedField(source='company', read_only=True)
+    class Meta:
+        model = CompanyLocation
+        fields = ['id','company_name','name']
+    
 
 class DepartmentTypeSerializer(serializers.ModelSerializer):
     company_name = serializers.StringRelatedField(source='company', read_only=True)
@@ -212,6 +225,14 @@ class CompanyDepartmentSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['id', 'created_at', 'updated_at']
 
+class CompanyDepartmentListSerializer(serializers.ModelSerializer):
+    company_name = serializers.StringRelatedField(source='company', read_only=True)
+    location_name = serializers.StringRelatedField(source='location', read_only=True)
+    
+    class Meta:
+        model = CompanyDepartment
+        fields = ['id','company_name','location_name','name']
+
 class DesignationSerializer(serializers.ModelSerializer):
     company_name = serializers.StringRelatedField(source='company', read_only=True)
     department_name = serializers.StringRelatedField(source='department', read_only=True)
@@ -225,6 +246,16 @@ class DesignationSerializer(serializers.ModelSerializer):
         if value < 0:
             raise serializers.ValidationError("Designation weight must be non-negative.")
         return value
+    
+class DesignationListSerializer(serializers.ModelSerializer):
+    company_name = serializers.StringRelatedField(source='company', read_only=True)
+    department_name = serializers.StringRelatedField(source='department', read_only=True)
+    
+    class Meta:
+        model = Designation
+        fields = ['id','company_name','department_name','title']
+    
+    
 class EmployeeIDCreationSettingsSerializer(serializers.ModelSerializer):
     """Simple serializer for Employee ID Creation Settings"""
     

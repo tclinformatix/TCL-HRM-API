@@ -371,6 +371,15 @@ class LoanAnalytics:
                 return None, None
 
         employee = loan.employee
+
+        loan_skipped_in_period = False
+        if selected_period:
+            from service_payroll.models import PayrollRun
+            loan_skipped_in_period = PayrollRun.objects.filter(
+                pay_period=selected_period,
+                skip_loan_for_employee=True,
+                skip_loan_for_employees=employee
+            ).exists()
         repayments = loan.repayments.all()
 
         loan_info = {
@@ -461,6 +470,7 @@ class LoanAnalytics:
                             'interest_amount': float(interest_amount),
                             'expected_amount': float(installment_amt),
                             'remaining_balance': float(max(projected_balance, 0)),
+                            'loan_skipped': loan_skipped_in_period,
                         })
 
         return {
@@ -468,6 +478,7 @@ class LoanAnalytics:
             'past_repayments': past_repayments,
             'upcoming_payments': upcoming_payments,
             'selected_period': selected_period.period_name if selected_period else None,
+            'loan_skipped_in_period': loan_skipped_in_period,
         }
     
     def get_loan_periodic_breakdown(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
@@ -512,10 +523,19 @@ class LoanAnalytics:
         return queryset, selected_period
         
     def export_employee_loan_period_details_pdf(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
-    
+
         queryset, selected_period = self.get_loan_periodic_breakdown(
             company, employee_id, status_filter, location_id, pay_period_id
         )
+
+        skipped_employee_ids = set()
+        if selected_period:
+            from service_payroll.models import PayrollRun
+            for run in PayrollRun.objects.filter(
+                pay_period=selected_period,
+                skip_loan_for_employee=True
+            ).prefetch_related('skip_loan_for_employees'):
+                skipped_employee_ids.update(run.skip_loan_for_employees.values_list('id', flat=True))
         
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -639,29 +659,38 @@ class LoanAnalytics:
             ]]
             
             total_adjustment = 0
+            skipped_summary_rows = []
             for idx, loan in enumerate(queryset, start=1):
                 employee = loan.employee
-                
-                # Calculate amount to be adjusted in this period
+                is_skipped = employee.id in skipped_employee_ids
+
                 repayments = loan.repayments.all()
                 projected_balance = loan.loan_amount
                 for repayment in repayments:
                     projected_balance -= repayment.principal_amount
-                
+
                 installment_amt = min(loan.installment_amount, projected_balance)
-                total_adjustment += installment_amt
-                
+                if not is_skipped:
+                    total_adjustment += installment_amt
+
+                if is_skipped:
+                    skipped_summary_rows.append(idx)
+
+                name_text = f"{employee.employee_full_name()} ({employee.employee_id})"
+                if is_skipped:
+                    name_text += " <font color='red'><b> (Skipped)</b></font>"
+
                 summary_data.append([
                     Paragraph(str(idx), cell_style_center),
-                    Paragraph(f"{employee.employee_full_name()} ({employee.employee_id})", cell_style),
+                    Paragraph(name_text, cell_style),
                     Paragraph(employee.employee_designation.title if employee.employee_designation else 'N/A', cell_style),
                     Paragraph(employee.employee_department.name if employee.employee_department else 'N/A', cell_style),
                     Paragraph(loan.loan_date.strftime('%Y-%m-%d'), cell_style_center),
                     Paragraph(f"{loan.loan_amount:,.2f}", cell_style_right),
                     Paragraph(f"{loan.total_paid:,.2f}", cell_style_right),
-                    Paragraph(f"{installment_amt:,.2f}", cell_style_right),
+                    Paragraph(f"{'0.00' if is_skipped else f'{installment_amt:,.2f}'}", cell_style_right),
                 ])
-            
+
             # Total row
             summary_data.append([
                 Paragraph('', cell_style),
@@ -673,16 +702,20 @@ class LoanAnalytics:
                 Paragraph('<b>Total:</b>', cell_style_right),
                 Paragraph(f"<b>{total_adjustment:,.2f}</b>", cell_style_right),
             ])
-            
-            summary_table = Table(summary_data, colWidths=[0.5*inch, 2.0*inch, 1.5*inch, 1.5*inch, 1.0*inch, 1.2*inch, 1.2*inch, 1.2*inch])
-            summary_table.setStyle(TableStyle([
+
+            summary_table_style = [
                 ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
                 ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                 ('BACKGROUND', (0, -1), (-1, -1), colors.lightgrey),
-            ]))
+            ]
+            for row_idx in skipped_summary_rows:
+                summary_table_style.append(('BACKGROUND', (0, row_idx), (-1, row_idx), colors.lightyellow))
+
+            summary_table = Table(summary_data, colWidths=[0.5*inch, 2.0*inch, 1.5*inch, 1.5*inch, 1.0*inch, 1.2*inch, 1.2*inch, 1.2*inch])
+            summary_table.setStyle(TableStyle(summary_table_style))
             
             story.append(summary_table)
             story.append(Spacer(1, 20))
@@ -692,7 +725,8 @@ class LoanAnalytics:
         # Detailed loan information
         for loan in queryset:
             employee = loan.employee
-            
+            is_skipped = employee.id in skipped_employee_ids
+
             loan_header = Paragraph(
                 f"<b>{employee.employee_full_name()} ({employee.employee_id})</b> - "
                 f"{employee.employee_department.name if employee.employee_department else 'N/A'}, "
@@ -799,32 +833,51 @@ class LoanAnalytics:
                 if remaining_installments > 0:
                     last_repayment = repayments.last()
                     next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date
-                    
-                    if pay_period_id:
-                        # Wrap label in table to align with upcoming_table
+
+                    if pay_period_id and is_skipped:
+                        skip_notice_style = ParagraphStyle(
+                            'SkipNotice', parent=styles['Normal'], fontSize=8,
+                            textColor=colors.HexColor('#7B3F00'),
+                            backColor=colors.lightyellow, spaceAfter=4,
+                            leftIndent=4, rightIndent=4
+                        )
+                        story.append(Paragraph(
+                            f"<b>⚠ Loan deduction skipped for {selected_period.period_name}.</b> "
+                            "Estimated payments shown below are projected from the next available pay period.",
+                            skip_notice_style
+                        ))
+                        story.append(Spacer(1, 4))
+                        upcoming_label_text = "<b>Estimated Upcoming Payments (after skipped period):</b>"
+                    elif pay_period_id:
                         upcoming_label_text = f"<b>To be paid in {selected_period.period_name}:</b>"
                     else:
                         upcoming_label_text = "<b>Upcoming Repayments:</b>"
-                    
+
                     upcoming_label = Table([[Paragraph(upcoming_label_text, cell_style)]], colWidths=[10.1*inch])
                     upcoming_label.setStyle(TableStyle([
                         ('LEFTPADDING', (0, 0), (-1, -1), 0),
                         ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
                     ]))
                     story.append(upcoming_label)
-                    
-                    if pay_period_id:
+
+                    projected_balance = loan.loan_amount
+                    for repayment in repayments:
+                        projected_balance -= repayment.principal_amount
+
+                    if pay_period_id and is_skipped:
+                        future_pay_periods = PayPeriod.objects.filter(
+                            company=company,
+                            start_date__gt=selected_period.end_date
+                        ).order_by('start_date')[:remaining_installments]
+                    elif pay_period_id:
                         future_pay_periods = PayPeriod.objects.filter(company=company, id=pay_period_id)
-                        projected_balance = loan.loan_amount
-                        for repayment in repayments:
-                            projected_balance -= repayment.principal_amount
                     else:
                         future_pay_periods = PayPeriod.objects.filter(
                             company=company,
                             end_date__gte=next_start_date
                         ).order_by('start_date')[:remaining_installments]
                         projected_balance = loan.remaining_balance
-                    
+
                     upcoming_data = [[
                         Paragraph('<b>S/N</b>', header_style_center),
                         Paragraph('<b>Pay Period</b>', header_style_center),
@@ -834,23 +887,23 @@ class LoanAnalytics:
                         Paragraph('<b>Expected Amount</b>', header_style_center),
                         Paragraph('<b>Remaining Balance</b>', header_style_center),
                     ]]
-                    
+
                     payment_counter = 0
                     for period in future_pay_periods:
                         installment_amt = min(loan.installment_amount, projected_balance)
-                        
+
                         if installment_amt > 0:
                             payment_counter += 1
                             monthly_interest_rate = loan.interest_rate / 100 / 12
                             interest_amount = projected_balance * monthly_interest_rate
                             principal_amount = installment_amt - interest_amount
-                            
+
                             if principal_amount > projected_balance:
                                 principal_amount = projected_balance
                                 interest_amount = installment_amt - principal_amount
-                            
+
                             projected_balance -= principal_amount
-                            
+
                             upcoming_data.append([
                                 Paragraph(str(payment_counter), cell_style_center),
                                 Paragraph(period.period_name, cell_style),
@@ -860,7 +913,7 @@ class LoanAnalytics:
                                 Paragraph(f"{installment_amt:,.2f}", cell_style_right),
                                 Paragraph(f"{max(projected_balance, 0):,.2f}", cell_style_right),
                             ])
-                    
+
                     if len(upcoming_data) > 1:
                         upcoming_table = Table(upcoming_data, colWidths=[0.6*inch, 2.2*inch, 1.3*inch, 1.3*inch, 1.3*inch, 1.7*inch, 1.7*inch])
                         upcoming_table.setStyle(TableStyle([
@@ -871,7 +924,7 @@ class LoanAnalytics:
                             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                             ('FONTSIZE', (0, 0), (-1, 0), 8),
                         ]))
-                        
+
                         story.append(upcoming_table)
 
             story.append(Spacer(1, 20))
@@ -888,10 +941,19 @@ class LoanAnalytics:
         return response
 
     def export_employee_loan_period_details_excel(self, company, employee_id=None, status_filter=None, location_id=None, pay_period_id=None):
-    
+
         queryset, selected_period = self.get_loan_periodic_breakdown(
             company, employee_id, status_filter, location_id, pay_period_id
         )
+
+        skipped_employee_ids = set()
+        if selected_period:
+            from service_payroll.models import PayrollRun
+            for run in PayrollRun.objects.filter(
+                pay_period=selected_period,
+                skip_loan_for_employee=True
+            ).prefetch_related('skip_loan_for_employees'):
+                skipped_employee_ids.update(run.skip_loan_for_employees.values_list('id', flat=True))
         
         wb = Workbook()
         wb.remove(wb.active)
@@ -935,32 +997,40 @@ class LoanAnalytics:
             current_row += 1
             
             total_adjustment = 0
+            skipped_fill = PatternFill(start_color="FFFF99", end_color="FFFF99", fill_type="solid")
             for idx, loan in enumerate(queryset, start=1):
                 employee = loan.employee
-                
-                # Calculate amount to be adjusted in this period
+                is_skipped = employee.id in skipped_employee_ids
+
                 repayments = loan.repayments.all()
                 projected_balance = loan.loan_amount
                 for repayment in repayments:
                     projected_balance -= repayment.principal_amount
-                
+
                 installment_amt = min(loan.installment_amount, projected_balance)
-                total_adjustment += installment_amt
-                
+                if not is_skipped:
+                    total_adjustment += installment_amt
+
+                name_display = f"{employee.employee_full_name()} ({employee.employee_id})"
+                if is_skipped:
+                    name_display += " (Skipped)"
+
                 summary_data = [
                     idx,
-                    f"{employee.employee_full_name()} ({employee.employee_id})",
+                    name_display,
                     employee.employee_designation.title if employee.employee_designation else 'N/A',
                     employee.employee_department.name if employee.employee_department else 'N/A',
                     loan.loan_date.strftime('%Y-%m-%d'),
                     float(loan.loan_amount),
                     float(loan.total_paid),
-                    float(installment_amt)
+                    float(0 if is_skipped else installment_amt)
                 ]
-                
+
                 for col, value in enumerate(summary_data, start=1):
                     cell = ws_summary.cell(row=current_row, column=col, value=value)
                     cell.border = border
+                    if is_skipped:
+                        cell.fill = skipped_fill
                     if col in [6, 7, 8]:
                         cell.number_format = '#,##0.00'
                         cell.alignment = Alignment(horizontal="right")
@@ -968,6 +1038,8 @@ class LoanAnalytics:
                         cell.alignment = Alignment(horizontal="center")
                     else:
                         cell.alignment = Alignment(horizontal="left")
+                    if is_skipped and col == 2:
+                        cell.font = Font(color="FF0000")
                 current_row += 1
             
             # Total row
@@ -1006,6 +1078,7 @@ class LoanAnalytics:
         # Individual employee sheets
         for loan in queryset:
             employee = loan.employee
+            is_skipped = employee.id in skipped_employee_ids
 
             sheet_name = f"{employee.employee_full_name()}({employee.employee_id})"[:31]
             ws = wb.create_sheet(title=sheet_name)
@@ -1119,13 +1192,30 @@ class LoanAnalytics:
                 if remaining_installments > 0:
                     last_repayment = repayments.last()
                     next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date
-                    
-                    if pay_period_id:
+
+                    projected_balance = loan.loan_amount
+                    for repayment in repayments:
+                        projected_balance -= repayment.principal_amount
+
+                    if pay_period_id and is_skipped:
+                        ws.merge_cells(f'A{current_row}:G{current_row}')
+                        ws[f'A{current_row}'] = (
+                            f"⚠ Loan deduction skipped for {selected_period.period_name}. "
+                            "Estimated payments shown below are projected from the next available pay period."
+                        )
+                        ws[f'A{current_row}'].font = Font(bold=True, size=9, color="7B3F00")
+                        ws[f'A{current_row}'].fill = PatternFill(start_color="FFFF99", end_color="FFFF99", fill_type="solid")
+                        ws[f'A{current_row}'].alignment = Alignment(wrap_text=True)
+                        ws.row_dimensions[current_row].height = 28
+                        current_row += 1
+                        ws[f'A{current_row}'] = "Estimated Upcoming Payments (after skipped period)"
+                        future_pay_periods = PayPeriod.objects.filter(
+                            company=company,
+                            start_date__gt=selected_period.end_date
+                        ).order_by('start_date')[:remaining_installments]
+                    elif pay_period_id:
                         ws[f'A{current_row}'] = f"To be paid in {selected_period.period_name}"
                         future_pay_periods = PayPeriod.objects.filter(company=company, id=pay_period_id)
-                        projected_balance = loan.loan_amount
-                        for repayment in repayments:
-                            projected_balance -= repayment.principal_amount
                     else:
                         ws[f'A{current_row}'] = "Upcoming Repayments"
                         future_pay_periods = PayPeriod.objects.filter(
@@ -1133,7 +1223,7 @@ class LoanAnalytics:
                             end_date__gte=next_start_date
                         ).order_by('start_date')[:remaining_installments]
                         projected_balance = loan.remaining_balance
-                    
+
                     ws[f'A{current_row}'].font = Font(bold=True, size=11)
                     current_row += 1
                     

@@ -1953,23 +1953,27 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
             employee = data.get('employee')
             if EmployeeLoan.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Employee Loan already exists')
-        
+            if EmployeeLoan.objects.filter(employee=employee, status__in=['APPROVED', 'ACTIVE']).exists():
+                raise serializers.ValidationError(
+                    'Employee already has an active or approved loan. Cannot create a new loan until it is completed or cancelled.'
+                )
+
         return data
-    
+
     def to_representation(self, instance):
         """Override to show computed amount in responses"""
         data = super().to_representation(instance)
-        
+
         if instance.interest_rate and instance.interest_rate > 0:
             data['interest_rate'] = instance.interest_rate
         else:
             data['interest_rate'] = instance.loan_type.interest_rate
-            
+
         return data
 
     def get_approvals(self, obj):
         approval_layers = []
-        
+
         all_approval_layers = obj.loan_approval_layers.all().order_by('layer_order', 'pk')
         
         # Group by layer_order and layer_type
@@ -3117,6 +3121,10 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             employee = data.get('employee')
             if SalaryAdvance.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Advance already exists')
+            if SalaryAdvance.objects.filter(employee=employee, status__in=['APPROVED', 'PAID']).exists():
+                raise serializers.ValidationError(
+                    'Employee already has an approved or paid advance. Cannot create a new advance until it is fully recovered or cancelled.'
+                )
         return data
 
     # def validate(self, data):

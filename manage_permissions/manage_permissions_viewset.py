@@ -23,9 +23,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 from .utils.util_hierarchical_permissions import HierarchicalPermissionMixin
 from .utils.util_audit_log import AuditLogMixin
 from .utils.util_manage_permission import FeatureUtils,PermissionCheckUtils
-from django.views.decorators.cache import cache_page
-from django.views.decorators.vary import vary_on_headers
-from django.utils.decorators import method_decorator
+
 
 
 class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -1442,8 +1440,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
     # authentication_classes = [ServiceAuthentication]
     permission_classes = [IsAuthenticated]
     
-    @method_decorator(vary_on_headers("Authorization"))
-    @method_decorator(cache_page(60 * 15))
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission',permission_classes=[AllowAny])
     def check_user_permission(self, request):
         """
@@ -1538,8 +1534,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         except Exception as e:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
-    @method_decorator(vary_on_headers("Authorization"))
-    @method_decorator(cache_page(60 * 15))
     @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check',permission_classes=[AllowAny])
     def bulk_permission_check(self, request):
         """
@@ -1590,8 +1584,6 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
-    @method_decorator(vary_on_headers("Authorization"))
-    @method_decorator(cache_page(60 * 15))
     @action(detail=False, methods=['GET'], url_path='feature-permissions', url_name='feature-permissions')
     def get_feature_permissions(self, request):
 
