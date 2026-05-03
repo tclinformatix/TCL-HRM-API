@@ -93,7 +93,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 Q(employee__employee_first_name__icontains=search)|
                 Q(employee__employee_middle_name__icontains=search)|
                 Q(employee__employee_last_name__icontains=search)|
-                Q(status__icontins=search)
+                Q(status__icontains=search)
             )
 
         # Order by most recent first
