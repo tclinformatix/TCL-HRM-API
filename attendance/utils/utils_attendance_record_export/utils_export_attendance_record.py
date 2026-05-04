@@ -3222,7 +3222,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 record['S/N'] = i+1
                 record['ID'] = employee.employee_id
                 record['Name'] = employee.employee_full_name()
-                record['Designation'] = employee.employee_department.name if employee.employee_department else '-'
+                record['Designation'] = employee.employee_designation.title if employee.employee_designation else "-"
                 attendance_record = AttendanceRecord.objects.filter(employee=employee,date__range=[start_date, end_date]).order_by('date')
 
                 attendance_list= []
