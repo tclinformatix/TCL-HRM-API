@@ -3480,13 +3480,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
-    @action(detail=False, methods=['GET'], url_path='company-monthly-excel')
+    @action(detail=False, methods=['GET'], url_path='company-monthly-calendar-excel')
     def company_monthly_excel_report(self, request):
         """Generate Excel report for all employees' monthly attendance in a company."""
         try:
             
             export_utils = ExportAttendanceRecordUtils(request)
-            response, status_code = export_utils.export_company_monthly_attendance_excel()
+            response, status_code = export_utils.export_company_monthly_calendar_attendance_excel()
             if isinstance(response, HttpResponse):
                 return response
             else:
@@ -3496,12 +3496,40 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     @require_permission(['record-attendance','hr-dashboard'],['view','export'])
-    @action(detail=False, methods=['GET'], url_path='company-monthly-pdf')
+    @action(detail=False, methods=['GET'], url_path='company-monthly-calendar-pdf')
     def company_monthly_pdf_report(self, request):
         """Generate PDF report for all employees' monthly attendance in a company."""
         try:
             export_utils = ExportAttendanceRecordUtils(request)
-            response, status_code = export_utils.export_company_monthly_attendance_pdf()
+            response, status_code = export_utils.export_company_monthly_calendar_attendance_pdf()
+            if isinstance(response, HttpResponse):
+                return response
+            else:
+                return Response(response, status=status_code)
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    @action(detail=False, methods=['GET'], url_path='company-monthly-summary-excel')
+    def company_monthly_summary_excel_report(self, request):
+        try:
+            
+            export_utils = ExportAttendanceRecordUtils(request)
+            response, status_code = export_utils.export_company_monthly_attendance_summarize_excel()
+            if isinstance(response, HttpResponse):
+                return response
+            else:
+                return Response(response, status=status_code)
+            
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    
+    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    @action(detail=False, methods=['GET'], url_path='company-monthly-summary-pdf')
+    def company_monthly_summary_pdf_report(self, request):
+        try:
+            export_utils = ExportAttendanceRecordUtils(request)
+            response, status_code = export_utils.export_company_monthly_attendance_summarize_pdf()
             if isinstance(response, HttpResponse):
                 return response
             else:
