@@ -199,6 +199,21 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 cell = ws[f'A{row}']
                 cell.value = attendance_record.notes
                 cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+
+            #Remarks
+            if attendance_record and attendance_record.manually_attendance_notes:
+                row += 1
+                ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
+                cell = ws[f'A{row}']
+                cell.value = "REMARKS"
+                cell.font = Font(bold=True, size=14)
+                cell.alignment = center_alignment
+                
+                row += 1
+                ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
+                cell = ws[f'A{row}']
+                cell.value = attendance_record.manually_attendance_notes
+                cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
             
             # Auto-adjust column widths
             for column in ws.columns:
@@ -354,6 +369,12 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 story.append(Spacer(1, 20))
                 story.append(Paragraph("Notes", styles['Heading2']))
                 story.append(Paragraph(attendance_record.notes, styles['Normal']))
+
+            # Remarks
+            if attendance_record and attendance_record.manually_attendance_notes:
+                story.append(Spacer(1, 20))
+                story.append(Paragraph("Remarks", styles['Heading2']))
+                story.append(Paragraph(attendance_record.manually_attendance_notes, styles['Normal']))
             # self.add_pdf_footer(story)
             doc.build(story,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))    
             
