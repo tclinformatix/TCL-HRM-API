@@ -3251,7 +3251,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             regularized_data['approved_check_out_time'] = localtime(regularized_record.approved_check_out_time).strftime("%I:%M %p") if regularized_record.approved_check_out_time else '-'
                             regularized_data['approved_status'] = regularized_record.approved_requested_status[0].upper() if regularized_record.approved_requested_status else '-'
                             regularized_data['reason'] = regularized_record.reason
-                            regularized_data['reviewed_by'] = f"Employee ID: {regularized_record.reviewed_by.username}"
+                            regularized_data['reviewed_by'] = f"Employee ID: {regularized_record.reviewed_by.username}" if regularized_record.reviewed_by else "-"
                             regularized_data['reviewer_comments'] = regularized_record.reviewer_comments
                         regularized_data['manually_attendance_notes'] = attendance.manually_attendance_notes
                     daily_attendance['regularized_data'] = regularized_data
