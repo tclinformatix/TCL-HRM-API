@@ -3915,14 +3915,22 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
                     # ── regularised record → single status initial, coloured ─────
                     if is_reg:
-                        reg_info      = att.get('regularized_data', {})
-                        disp_st       = reg_info.get('approved_status', st)
-                        cell_color    = (
-                            C_YELLOW if disp_st == 'L' else
-                            C_RED    if disp_st == 'A' else
-                            row_bg
-                        )
-                        row.append(Paragraph(disp_st, reg_s))
+                        reg_info = att.get('regularized_data', {})
+                        disp_st  = reg_info.get('approved_status', st)
+
+                        if disp_st == 'L':                  # Leave → 'L', no special colour
+                            cell_color = row_bg
+                            row.append(Paragraph('L', reg_s))
+                        elif disp_st == 'Late':             # Late → yellow empty box
+                            cell_color = C_YELLOW
+                            row.append('')
+                        elif disp_st == 'A':                # Absent → red with 'A'
+                            cell_color = C_RED
+                            row.append(Paragraph('A', reg_s))
+                        else:                               # Present / other → row colour
+                            cell_color = row_bg
+                            row.append(Paragraph(disp_st, reg_s))
+
                         cmd.append(('BACKGROUND',
                                     (col_num, data_row_num),
                                     (col_num, data_row_num), cell_color))
