@@ -3241,7 +3241,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         regularized_record = AttendanceRegularizationRequest.objects.select_related('reviewed_by').filter(attendance_record=attendance).first()
                         regularized_data['dd/mm/yyyy'] = attendance.date.strftime("%d/%m/%Y")
                         regularized_data['day'] = attendance.date.strftime("%a")
-                        regularized_data['current_status'] = attendance.status[0].upper()
+                        regularized_data['current_status'] = attendance.status[0].upper() if attendance.status else '-'
                         regularized_data['current-check-in-time'] = localtime(attendance.check_in_time).strftime("%I:%M %p") if attendance.check_in_time else '-'
                         regularized_data['current-check-out-time'] = localtime(attendance.check_out_time).strftime("%I:%M %p") if attendance.check_out_time else '-'
                         if regularized_record:
@@ -3249,7 +3249,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             regularized_data['requested_check_out_time'] = localtime(regularized_record.requested_check_out_time).strftime("%I:%M %p") if regularized_record.requested_check_out_time else '-'
                             regularized_data['approved_check_in_time'] = localtime(regularized_record.approved_check_in_time).strftime("%I:%M %p") if regularized_record.approved_check_in_time else '-'
                             regularized_data['approved_check_out_time'] = localtime(regularized_record.approved_check_out_time).strftime("%I:%M %p") if regularized_record.approved_check_out_time else '-'
-                            regularized_data['approved_status'] = regularized_record.approved_requested_status[0].upper()
+                            regularized_data['approved_status'] = regularized_record.approved_requested_status[0].upper() if regularized_record.approved_requested_status else '-'
                             regularized_data['reason'] = regularized_record.reason
                             regularized_data['reviewed_by'] = f"Employee ID: {regularized_record.reviewed_by.username}"
                             regularized_data['reviewer_comments'] = regularized_record.reviewer_comments
