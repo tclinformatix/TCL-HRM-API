@@ -3529,7 +3529,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
                         # Cell colour follows same rules as normal records (no blue)
                         cell_fill = _status_fill(disp_st)
-                        reg_link  = f"#Regularization!A{reg_row}"
+                        reg_link  = f"#Regularization!{reg_row}:{reg_row}"
 
                         if disp_st == 'L':                      # Leave → merged "L" + link
                             ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
