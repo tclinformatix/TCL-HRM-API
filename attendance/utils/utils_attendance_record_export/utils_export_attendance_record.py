@@ -3234,7 +3234,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     daily_attendance['check-out-time'] = localtime(attendance.check_out_time).strftime("%I:%M %p") if attendance.check_out_time else '-'
                     daily_attendance['status'] = attendance.status[0].upper()
                     if daily_attendance['status'] == 'O':
-                        daily_attendance['status'] = 'OL'
+                        daily_attendance['status'] = 'L' # Leave
+                    elif daily_attendance['status'] == 'L':
+                        daily_attendance['status'] = 'Late'
                     daily_attendance['is_regularized'] = attendance.is_regularized
                     regularized_data = {}
                     if attendance.is_regularized:
@@ -3318,48 +3320,53 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             TOTAL_COLS = 4 + num_dates          # S/N | ID | Name | Designation | date…
 
             # ── 3. WORKBOOK & SHEETS ───────────────────────────────────────────────
-            wb         = Workbook()
-            ws         = wb.active
-            ws.title   = "Monthly Attendance"
-            ws_reg     = wb.create_sheet("Regularization")
+            wb       = Workbook()
+            ws       = wb.active
+            ws.title = "Monthly Attendance"
+            ws_reg   = wb.create_sheet("Regularization")
 
             # ── 4. STYLE PALETTE ───────────────────────────────────────────────────
             _thin   = Side(style='thin')
             _dashed = Side(style='dashed')
-            _med    = Side(style='medium')
 
             def _border(top=_thin, bottom=_thin, left=_thin, right=_thin):
                 return Border(top=top, bottom=bottom, left=left, right=right)
 
             FULL_BORDER   = _border()
-            SPLIT_TOP_BDR = _border(bottom=_dashed)          # check-in  row divider
-            SPLIT_BOT_BDR = _border(top=_dashed)             # check-out row divider
+            SPLIT_TOP_BDR = _border(bottom=_dashed)    # check-in row divider
+            SPLIT_BOT_BDR = _border(top=_dashed)       # check-out row divider
 
-            DARK_GREY_FILL   = PatternFill('solid', fgColor='2F2F2F')
-            LIGHT_GREY_FILL  = PatternFill('solid', fgColor='EFEFEF')
-            WHITE_FILL       = PatternFill('solid', fgColor='FFFFFF')
-            YELLOW_FILL      = PatternFill('solid', fgColor='FFF176')   # Late
-            RED_FILL         = PatternFill('solid', fgColor='FF9999')   # Absent
-            BLUE_FILL        = PatternFill('solid', fgColor='CCE5FF')   # Regularised (other statuses)
+            DARK_GREY_FILL  = PatternFill('solid', fgColor='2F2F2F')
+            LIGHT_GREY_FILL = PatternFill('solid', fgColor='EFEFEF')
+            WHITE_FILL      = PatternFill('solid', fgColor='FFFFFF')
+            YELLOW_FILL     = PatternFill('solid', fgColor='FFF176')   # Late
+            RED_FILL        = PatternFill('solid', fgColor='FF9999')   # Absent
 
-            CENTRE       = Alignment(horizontal='center', vertical='center', wrap_text=True)
-            HDR_FONT     = Font(bold=True,  color='FFFFFF', size=9)
-            DATA_FONT    = Font(size=9)
-            BOLD_FONT    = Font(bold=True,  size=9)
-            LINK_FONT    = Font(bold=True,  color='0563C1', underline='single', size=9)
-            TITLE_FONT   = Font(bold=True,  size=16)
-            SUBTITLE_FONT= Font(bold=True,  size=12)
-            META_FONT    = Font(size=10)
+            CENTRE        = Alignment(horizontal='center', vertical='center', wrap_text=True)
+            HDR_FONT      = Font(bold=True, color='FFFFFF', size=9)
+            DATA_FONT     = Font(size=9)
+            LINK_FONT     = Font(bold=True, color='0563C1', underline='single', size=9)
+            TITLE_FONT    = Font(bold=True, size=16)
+            SUBTITLE_FONT = Font(bold=True, size=12)
+            META_FONT     = Font(size=10)
 
-            last_col_ltr = get_column_letter(TOTAL_COLS)
+            # ── 5. HELPER – resolve fill colour from status ────────────────────────
+            def _status_fill(s):
+                if s == 'Late':
+                    return YELLOW_FILL
+                if s == 'A':
+                    return RED_FILL
+                if s == 'L':
+                    return LIGHT_GREY_FILL
+                return WHITE_FILL
 
-            # ── 5. MAIN SHEET – TITLE BLOCK ────────────────────────────────────────
+            # ── 6. MAIN SHEET – TITLE BLOCK ───────────────────────────────────────
             loc_label  = location.name   if location   else 'All Locations'
             dept_label = department.name if department else 'All Departments'
 
             def _title_row(ws_, row, text, font, height=22):
                 ws_.merge_cells(f'A{row}:{get_column_letter(TOTAL_COLS)}{row}')
-                c = ws_[f'A{row}']
+                c           = ws_[f'A{row}']
                 c.value     = text
                 c.font      = font
                 c.alignment = CENTRE
@@ -3372,9 +3379,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 f"   |   Location: {loc_label}   |   Department: {dept_label}"
                 f"   |   Total Employees: {len(result)}",
                 META_FONT, 15)
-            ws.row_dimensions[4].height = 5   # blank spacer
+            ws.row_dimensions[4].height = 5     # blank spacer
 
-            # ── 6. TABLE HEADERS (rows 5-6) ────────────────────────────────────────
+            # ── 7. TABLE HEADERS (rows 5-6) ───────────────────────────────────────
             HDR1       = 5
             HDR2       = 6
             DATA_START = 7
@@ -3386,14 +3393,14 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             for col_idx, label in enumerate(['S/N', 'ID', 'Name', 'Designation'], 1):
                 cl = get_column_letter(col_idx)
                 ws.merge_cells(f'{cl}{HDR1}:{cl}{HDR2}')
-                c = ws[f'{cl}{HDR1}']
+                c           = ws[f'{cl}{HDR1}']
                 c.value     = label
                 c.font      = HDR_FONT
                 c.fill      = DARK_GREY_FILL
                 c.alignment = CENTRE
                 c.border    = FULL_BORDER
 
-            # Date column headers (row HDR1 = dd/mm/yyyy, row HDR2 = Mon/Tue…)
+            # Date column headers (HDR1 = dd/mm/yyyy, HDR2 = Mon/Tue…)
             for col_offset, d in enumerate(all_dates):
                 col_idx = 5 + col_offset
                 c1 = ws.cell(row=HDR1, column=col_idx, value=d.strftime('%d/%m/%Y'))
@@ -3402,7 +3409,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 c2 = ws.cell(row=HDR2, column=col_idx, value=d.strftime('%a'))
                 c2.font = HDR_FONT; c2.fill = DARK_GREY_FILL; c2.alignment = CENTRE; c2.border = FULL_BORDER
 
-            # ── 7. REGULARIZATION SHEET – TITLE & HEADERS ─────────────────────────
+            # ── 8. REGULARIZATION SHEET – TITLE & HEADERS ────────────────────────
             REG_HEADERS = [
                 'Employee ID', 'Employee Name', 'Date', 'Day',
                 'Current Status', 'Current Check-In', 'Current Check-Out',
@@ -3417,15 +3424,15 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             REG_DATA_START = 4
 
             ws_reg.merge_cells(f'A1:{REG_LAST_COL}1')
-            c = ws_reg['A1']
+            c           = ws_reg['A1']
             c.value     = headers_info.get('Regularization Title', 'Monthly Attendance Regularization')
             c.font      = Font(bold=True, size=14)
             c.alignment = CENTRE
             ws_reg.row_dimensions[1].height = 26
-            ws_reg.row_dimensions[2].height = 6   # spacer
+            ws_reg.row_dimensions[2].height = 6    # spacer
 
             for col_idx, h in enumerate(REG_HEADERS, 1):
-                c = ws_reg.cell(row=REG_HDR_ROW, column=col_idx, value=h)
+                c           = ws_reg.cell(row=REG_HDR_ROW, column=col_idx, value=h)
                 c.font      = HDR_FONT
                 c.fill      = DARK_GREY_FILL
                 c.alignment = CENTRE
@@ -3434,7 +3441,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             reg_current_row = REG_DATA_START
 
-            # ── 8. DATA ROWS (2 rows per employee) ────────────────────────────────
+            # ── 9. DATA ROWS (2 Excel rows per employee) ──────────────────────────
             current_row = DATA_START
 
             for row_idx, emp in enumerate(result):
@@ -3445,20 +3452,20 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ws.row_dimensions[top_row].height = 14
                 ws.row_dimensions[bot_row].height = 14
 
-                # ── Fixed columns: merge top + bottom rows ─────────────────────
+                # ── Fixed columns: S/N | ID | Name | Designation (merged) ────────
                 for col_idx, val in enumerate(
-                    [emp.get('S/N',''), emp.get('ID',''), emp.get('Name',''), emp.get('Designation','')], 1
+                    [emp.get('S/N', ''), emp.get('ID', ''), emp.get('Name', ''), emp.get('Designation', '')], 1
                 ):
                     cl = get_column_letter(col_idx)
                     ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
-                    c = ws[f'{cl}{top_row}']
+                    c           = ws[f'{cl}{top_row}']
                     c.value     = val
                     c.font      = DATA_FONT
                     c.fill      = row_bg
                     c.alignment = CENTRE
                     c.border    = FULL_BORDER
 
-                # ── Date columns ───────────────────────────────────────────────
+                # ── Date columns ──────────────────────────────────────────────────
                 att_by_date = {a['dd/mm/yyyy']: a for a in emp.get('attendance', [])}
 
                 for col_offset, d in enumerate(all_dates):
@@ -3467,23 +3474,27 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     key     = d.strftime('%d/%m/%Y')
                     att     = att_by_date.get(key)
 
-                    # ── No attendance record for this day ──────────────────────
+                    # No record for this day → blank white merged cell
                     if att is None:
                         ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
-                        c = ws[f'{cl}{top_row}']
-                        c.value = ''; c.fill = WHITE_FILL; c.border = FULL_BORDER
+                        c        = ws[f'{cl}{top_row}']
+                        c.value  = ''
+                        c.fill   = WHITE_FILL
+                        c.border = FULL_BORDER
                         continue
 
                     st     = att.get('status', '')
                     is_reg = att.get('is_regularized', False)
 
-                    # ── REGULARISED: single merged cell + hyperlink ─────────────
+                    # ── REGULARISED ───────────────────────────────────────────────
                     if is_reg:
-                        reg_data = att.get('regularized_data', {})
-                        disp_st  = reg_data.get('approved_status', st) or st
+                        reg_data  = att.get('regularized_data', {})
+                        disp_st   = reg_data.get('approved_status', st) or st
+                        check_in  = att.get('check-in-time',  '-')
+                        check_out = att.get('check-out-time', '-')
 
-                        # Write record to Regularization sheet ──────────────────
-                        reg_row = reg_current_row
+                        # Write row to Regularization sheet
+                        reg_row  = reg_current_row
                         reg_vals = [
                             emp.get('ID', ''),
                             emp.get('Name', ''),
@@ -3502,58 +3513,96 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             reg_data.get('reviewer_comments', '-'),
                             reg_data.get('manually_attendance_notes', '-'),
                         ]
+                        # Alternating fill covers every cell → whole row highlights on navigation
+                        reg_row_fill = LIGHT_GREY_FILL if (reg_current_row - REG_DATA_START) % 2 == 0 else WHITE_FILL
                         for ri, val in enumerate(reg_vals, 1):
-                            rc = ws_reg.cell(row=reg_row, column=ri, value=val)
+                            rc           = ws_reg.cell(row=reg_row, column=ri, value=val)
                             rc.font      = DATA_FONT
+                            rc.fill      = reg_row_fill
                             rc.alignment = CENTRE
                             rc.border    = FULL_BORDER
-                            # Employee ID cell: back-link to main sheet attendance row
-                            if ri == 1:
+                            if ri == 1:                                    # Employee ID → back-link
                                 rc.hyperlink = f"#'Monthly Attendance'!A{top_row}"
-                                rc.font      = LINK_FONT       # must be AFTER .hyperlink assignment
+                                rc.font      = LINK_FONT
                         ws_reg.row_dimensions[reg_row].height = 16
                         reg_current_row += 1
 
-                        # Write merged cell in main sheet with forward hyperlink ──
-                        ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
-                        c = ws[f'{cl}{top_row}']
-                        c.value = disp_st
-                        c.fill  = (
-                            YELLOW_FILL if disp_st == 'L' else
-                            RED_FILL    if disp_st == 'A' else
-                            BLUE_FILL                           # light-blue signals a regularised record
-                        )
-                        c.hyperlink = f"#Regularization!A{reg_row}"
-                        c.font      = LINK_FONT                 # set AFTER hyperlink
-                        c.alignment = CENTRE
-                        c.border    = FULL_BORDER
+                        # Cell colour follows same rules as normal records (no blue)
+                        cell_fill = _status_fill(disp_st)
+                        reg_link  = f"#Regularization!A{reg_row}"
 
-                    # ── NORMAL: split cell (check-in / check-out) ───────────────
+                        if disp_st == 'L':                      # Leave → merged "L" + link
+                            ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                            c           = ws[f'{cl}{top_row}']
+                            c.value     = 'L'
+                            c.fill      = cell_fill
+                            c.hyperlink = reg_link
+                            c.font      = LINK_FONT
+                            c.alignment = CENTRE
+                            c.border    = FULL_BORDER
+
+                        elif check_in != '-' or check_out != '-':  # Has times → split, both linked
+                            tc           = ws.cell(row=top_row, column=col_idx,
+                                                   value=check_in if check_in != '-' else '')
+                            tc.hyperlink = reg_link
+                            tc.font      = LINK_FONT
+                            tc.fill      = cell_fill
+                            tc.alignment = CENTRE
+                            tc.border    = SPLIT_TOP_BDR
+
+                            bc           = ws.cell(row=bot_row, column=col_idx,
+                                                   value=check_out if check_out != '-' else '')
+                            bc.hyperlink = reg_link
+                            bc.font      = LINK_FONT
+                            bc.fill      = cell_fill
+                            bc.alignment = CENTRE
+                            bc.border    = SPLIT_BOT_BDR
+
+                        else:                                   # No times → merged status + link
+                            ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                            c           = ws[f'{cl}{top_row}']
+                            c.value     = '' if disp_st == 'Late' else disp_st
+                            c.fill      = cell_fill
+                            c.hyperlink = reg_link
+                            c.font      = LINK_FONT
+                            c.alignment = CENTRE
+                            c.border    = FULL_BORDER
+
+                    # ── NORMAL ────────────────────────────────────────────────────
                     else:
                         check_in  = att.get('check-in-time',  '-')
                         check_out = att.get('check-out-time', '-')
 
-                        if check_in == '-' and check_out == '-':
+                        if st == 'L':                           # On Leave → merged "L"
                             ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
-                            c = ws[f'{cl}{top_row}']
-                            c.value = ''; c.fill = WHITE_FILL; c.border = FULL_BORDER
-                        else:
-                            cell_fill = (
-                                YELLOW_FILL if st == 'L' else
-                                RED_FILL    if st == 'A' else
-                                WHITE_FILL
-                            )
-                            # Top cell – check-in time
-                            tc = ws.cell(row=top_row, column=col_idx,
-                                        value=check_in if check_in != '-' else '')
+                            c           = ws[f'{cl}{top_row}']
+                            c.value     = 'L'
+                            c.fill      = LIGHT_GREY_FILL
+                            c.font      = DATA_FONT
+                            c.alignment = CENTRE
+                            c.border    = FULL_BORDER
+
+                        elif check_in == '-' and check_out == '-':  # No times → status-coloured box
+                            ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                            c           = ws[f'{cl}{top_row}']
+                            c.value     = '' if st == 'Late' else st
+                            c.fill      = _status_fill(st)
+                            c.font      = DATA_FONT
+                            c.alignment = CENTRE
+                            c.border    = FULL_BORDER
+
+                        else:                                   # Has times → split cell
+                            cell_fill = _status_fill(st)
+
+                            tc           = ws.cell(row=top_row, column=col_idx,
+                                                   value=check_in if check_in != '-' else '')
                             tc.font      = DATA_FONT
                             tc.fill      = cell_fill
                             tc.alignment = CENTRE
                             tc.border    = SPLIT_TOP_BDR
 
-                            # Bottom cell – check-out time
-                            bc = ws.cell(row=bot_row, column=col_idx,
-                                        value=check_out if check_out != '-' else '')
+                            bc           = ws.cell(row=bot_row, column=col_idx,
+                                                   value=check_out if check_out != '-' else '')
                             bc.font      = DATA_FONT
                             bc.fill      = cell_fill
                             bc.alignment = CENTRE
@@ -3561,23 +3610,23 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
                 current_row += 2    # each employee occupies 2 rows
 
-            # ── 9. COLUMN WIDTHS ───────────────────────────────────────────────────
+            # ── 10. COLUMN WIDTHS ──────────────────────────────────────────────────
             ws.column_dimensions[get_column_letter(1)].width = 5    # S/N
             ws.column_dimensions[get_column_letter(2)].width = 13   # ID
             ws.column_dimensions[get_column_letter(3)].width = 20   # Name
-            ws.column_dimensions[get_column_letter(4)].width = 16   # Designation (wraps)
+            ws.column_dimensions[get_column_letter(4)].width = 16   # Designation
 
-            for col_offset in range(num_dates):                      # date columns
+            for col_offset in range(num_dates):
                 ws.column_dimensions[get_column_letter(5 + col_offset)].width = 11
 
             reg_widths = [13, 20, 12, 6, 10, 13, 13, 13, 13, 13, 13, 10, 22, 22, 28, 28]
             for col_i, w in enumerate(reg_widths, 1):
                 ws_reg.column_dimensions[get_column_letter(col_i)].width = w
 
-            # ── 10. FREEZE PANES ───────────────────────────────────────────────────
+            # ── 11. FREEZE PANES ───────────────────────────────────────────────────
             ws.freeze_panes = f'E{DATA_START}'      # lock fixed cols + title/header rows
 
-            # ── 11. HTTP RESPONSE ──────────────────────────────────────────────────
+            # ── 12. HTTP RESPONSE ──────────────────────────────────────────────────
             response = HttpResponse(
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
@@ -3602,7 +3651,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     'location_id':   location.id   if location   else '',
                     'department_id': department.id if department else '',
                     'file_name':     filename,
-                }
+                },
             )
             return response, status.HTTP_200_OK
 
@@ -3883,17 +3932,30 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         check_in  = att.get('check-in-time',  '-')
                         check_out = att.get('check-out-time', '-')
 
-                        if check_in == '-' and check_out == '-':
-                            # blank / no times → white empty cell
-                            row.append('')
+                        if st == 'L':                               # On Leave → just show "L"
+                            row.append(Paragraph('L', reg_s))
                             cmd.append(('BACKGROUND',
                                         (col_num, data_row_num),
-                                        (col_num, data_row_num), C_WHITE))
-                        else:
+                                        (col_num, data_row_num), C_LIGHT_GREY))
+
+                        elif check_in == '-' and check_out == '-':  # No times → status-coloured box
+                            if st == 'Late':                        # Late → yellow empty box
+                                row.append('')
+                                cmd.append(('BACKGROUND',
+                                            (col_num, data_row_num),
+                                            (col_num, data_row_num), C_YELLOW))
+                            else:                                   # Absent or other → show status initial
+                                cell_color = C_RED if st == 'A' else row_bg
+                                row.append(Paragraph(st, reg_s))
+                                cmd.append(('BACKGROUND',
+                                            (col_num, data_row_num),
+                                            (col_num, data_row_num), cell_color))
+
+                        else:                                       # Has times → split cell
                             row.append(_split_cell(check_in, check_out))
                             cell_color = (
-                                C_YELLOW if st == 'L' else
-                                C_RED    if st == 'A' else
+                                C_YELLOW if st == 'Late' else
+                                C_RED    if st == 'A'    else
                                 C_WHITE
                             )
                             cmd.append(('BACKGROUND',
