@@ -3260,11 +3260,12 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 record['attendance'] = attendance_list
                 result.append(record)
 
-            location_name = location.name if location else "All"
+            location_name = location.name if location else "Location: All"
+            department_name = department.name if department else "Department: All"
             headers = {
                 'Company Name': company.name,
-                'Title': f"Monthly Attendance Report {start_date.strftime('%B-%Y')} - {location_name}",
-                'Regularization Title': f"Monthly Attendance Regularization {start_date.strftime('%B-%Y')} - {location_name}"
+                'Title': f"Monthly Attendance Report {start_date.strftime('%B-%Y')} - {location_name} - {department_name}",
+                'Regularization Title': f"Monthly Attendance Regularization {start_date.strftime('%B-%Y')} - {location_name} - {department_name}"
             }
 
             return {
