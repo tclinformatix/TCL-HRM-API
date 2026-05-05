@@ -7258,6 +7258,84 @@ class PayrollRunExportUtils:
                 top=Side(style='thin'),
                 bottom=Side(style='thin')
             )
+
+            # ===== DISBURSEMENT SUMMARY TABLE =====
+            disbursement_amount = sum(
+                r['salary_breakdown']['net_salary']
+                for r in comprehensive_data['employee_records']
+                if r['payment_info']['is_paid']
+            )
+            total_disbursed_count = sum(
+                1 for r in comprehensive_data['employee_records']
+                if r['payment_info']['is_paid']
+            )
+            due_amount = grand_total - disbursement_amount
+            total_employees = len(comprehensive_data['employee_records'])
+
+            # Start disbursement table 2 rows below the summary table
+            disb_start_row = total_payment_row + 2
+
+            # Disbursement section label
+            ws_summary[f'A{disb_start_row}'] = 'Disbursement Summary'
+            ws_summary[f'A{disb_start_row}'].font = Font(bold=True, size=13)
+            ws_summary[f'A{disb_start_row}'].alignment = Alignment(horizontal='left', vertical='center')
+            ws_summary.merge_cells(f'A{disb_start_row}:C{disb_start_row}')
+
+            disb_header_row = disb_start_row + 1
+
+            # Header row
+            for col_letter, col_value in [('A', 'Description'), ('B', 'Employees'), ('C', 'Amount (BDT)')]:
+                cell = ws_summary[f'{col_letter}{disb_header_row}']
+                cell.value = col_value
+                cell.font = white_font
+                cell.fill = green_fill
+                cell.alignment = Alignment(horizontal='center', vertical='center')
+                cell.border = thin_border
+
+            # Data rows
+            disb_rows = [
+                ('Total Disbursed', total_disbursed_count, disbursement_amount),
+                ('Due', total_employees - total_disbursed_count, due_amount),
+            ]
+
+            for i, (label, count, amount) in enumerate(disb_rows):
+                row_num = disb_header_row + 1 + i
+                ws_summary[f'A{row_num}'] = label
+                ws_summary[f'A{row_num}'].font = normal_font
+                ws_summary[f'A{row_num}'].alignment = Alignment(horizontal='left', vertical='center')
+                ws_summary[f'A{row_num}'].border = thin_border
+
+                ws_summary[f'B{row_num}'] = count
+                ws_summary[f'B{row_num}'].font = normal_font
+                ws_summary[f'B{row_num}'].alignment = Alignment(horizontal='center', vertical='center')
+                ws_summary[f'B{row_num}'].border = thin_border
+
+                ws_summary[f'C{row_num}'] = amount
+                ws_summary[f'C{row_num}'].font = normal_font
+                ws_summary[f'C{row_num}'].alignment = Alignment(horizontal='right', vertical='center')
+                ws_summary[f'C{row_num}'].number_format = '#,##0.00'
+                ws_summary[f'C{row_num}'].border = thin_border
+
+            # Total row
+            disb_total_row = disb_header_row + len(disb_rows) + 1
+            ws_summary[f'A{disb_total_row}'] = 'TOTAL PAYMENT'
+            ws_summary[f'A{disb_total_row}'].font = Font(bold=True, size=12)
+            ws_summary[f'A{disb_total_row}'].fill = light_blue_fill
+            ws_summary[f'A{disb_total_row}'].alignment = Alignment(horizontal='left', vertical='center')
+            ws_summary[f'A{disb_total_row}'].border = thin_border
+
+            ws_summary[f'B{disb_total_row}'] = total_employees
+            ws_summary[f'B{disb_total_row}'].font = Font(bold=True, size=12)
+            ws_summary[f'B{disb_total_row}'].fill = light_blue_fill
+            ws_summary[f'B{disb_total_row}'].alignment = Alignment(horizontal='center', vertical='center')
+            ws_summary[f'B{disb_total_row}'].border = thin_border
+
+            ws_summary[f'C{disb_total_row}'] = grand_total
+            ws_summary[f'C{disb_total_row}'].font = Font(bold=True, size=12)
+            ws_summary[f'C{disb_total_row}'].fill = light_blue_fill
+            ws_summary[f'C{disb_total_row}'].alignment = Alignment(horizontal='right', vertical='center')
+            ws_summary[f'C{disb_total_row}'].number_format = '#,##0.00'
+            ws_summary[f'C{disb_total_row}'].border = thin_border
             
             for row in range(8, total_payment_row + 1):
                 for col in ['A', 'B']:
@@ -7627,6 +7705,66 @@ class PayrollRunExportUtils:
         ]))
 
         elements.append(summary_table)
+
+        # ===== DISBURSEMENT SUMMARY TABLE =====
+        elements.append(Spacer(1, 10))
+        elements.append(Paragraph("Disbursement Summary", section_title_style))
+        elements.append(Spacer(1, 5))
+
+        disbursement_amount = sum(
+            r['salary_breakdown']['net_salary']
+            for r in comprehensive_data['employee_records']
+            if r['payment_info']['is_paid']
+        )
+        total_disbursed = sum(
+            1 for r in comprehensive_data['employee_records']
+            if r['payment_info']['is_paid']
+        )
+        due_amount = grand_total - disbursement_amount
+
+        disbursement_table_data = [
+            ['Description', 'Employees', 'Amount (BDT)'],
+            ['Total Disbursed', str(total_disbursed), f"{disbursement_amount:,.2f}"],
+            ['Due', str(len(comprehensive_data['employee_records']) - total_disbursed), f"{due_amount:,.2f}"],
+            ['TOTAL PAYMENT', str(len(comprehensive_data['employee_records'])), f"{grand_total:,.2f}"],
+        ]
+
+        disbursement_table = Table(
+            disbursement_table_data,
+            colWidths=[available_width * 0.4, available_width * 0.2, available_width * 0.4]
+        )
+        disbursement_table.setStyle(TableStyle([
+            # Header row
+            ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 12),
+            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+
+            # Data rows
+            ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
+            ('FONTSIZE', (0, 1), (-1, -2), 10),
+            ('ALIGN', (0, 1), (0, -2), 'LEFT'),
+            ('ALIGN', (1, 1), (1, -2), 'CENTER'),
+            ('ALIGN', (2, 1), (2, -2), 'RIGHT'),
+
+            # Total row
+            ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, -1), (-1, -1), 12),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
+            ('ALIGN', (0, -1), (0, -1), 'LEFT'),
+            ('ALIGN', (1, -1), (1, -1), 'CENTER'),
+            ('ALIGN', (2, -1), (2, -1), 'RIGHT'),
+
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+            ('LEFTPADDING', (0, 0), (-1, -1), 10),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+        ]))
+
+        elements.append(disbursement_table)
         
         # ===== PAGE 2: BANK DISBURSEMENT =====
         if bank_employees:
