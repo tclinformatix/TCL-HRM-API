@@ -479,12 +479,6 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             
             # Validate effective date
             today = datetime.now().date()
-            if effective_from < today:
-                return Response(
-                    {'error': f"Effective from date cannot be in the past. Must be {today} or later."}, 
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
             # Get final designation if provided
             final_designation = salary_appraisal.final_designation
             if final_designation_id is not None:
@@ -540,13 +534,16 @@ class HRSalaryAppraisalViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
                 # Get current employee information
                 company = salary_appraisal.company
-                salary_appraisal_settings = CompanySalaryAppraisalSettings.objects.get(company=company)
-                if exclude_auto_approval:
-                    salary_appraisal_settings.skip_employees.remove(salary_appraisal.employee)
-                    salary_appraisal_settings.skip_employees.add(salary_appraisal.employee)
-                if not exclude_auto_approval:
-                    salary_appraisal_settings.skip_employees.remove(salary_appraisal.employee)
-                salary_appraisal_settings.save()
+                try:
+                    salary_appraisal_settings = CompanySalaryAppraisalSettings.objects.get(company=company)
+                    if exclude_auto_approval:
+                        salary_appraisal_settings.skip_employees.remove(salary_appraisal.employee)
+                        salary_appraisal_settings.skip_employees.add(salary_appraisal.employee)
+                    if not exclude_auto_approval:
+                        salary_appraisal_settings.skip_employees.remove(salary_appraisal.employee)
+                    salary_appraisal_settings.save()
+                except Exception:
+                    pass
                 current_emp_salary = EmployeeSalaryStructure.objects.select_related(
                     'salary_structure'
                 ).filter(employee=salary_appraisal.employee, is_active=True).first()

@@ -32,7 +32,8 @@ from ..serializers import (
 )
 from ..audit_utils import AuditLogMixin
 import json,os
-from business_company.models import Company
+from business_company.models import Company,CompanyLocation,CompanyDepartment,Designation
+from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer,CompanyDepartmentListSerializer,DesignationListSerializer
 from system_manager.utils.private_user_data import PrivateUserData
 from authentication.models import HRMUser
 from django.http import HttpResponse
@@ -94,12 +95,29 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def utils(self,request):
         try:
+            company_pk = request.query_params.get('company_id')
+            location_id = request.query_params.get('location_id')
+            department_id = request.query_params.get('department_id')
+
             data = {}
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
             statues = dict(EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST)
+            data['companies'] = CompanyListSerializer(companies,many=True).data
             data['status'] = statues
+            if company_pk:
+                locations = CompanyLocation.objects.filter(company__pk=company_pk).order_by('-created_at')
+                data['locations'] = CompanyLocationListSerializer(locations,many=True).data
+                if location_id:
+                    departments = CompanyDepartment.objects.filter(company__pk=company_pk,location__pk=location_id).order_by('-created_at')
+                    data['departments'] = CompanyDepartmentListSerializer(departments,many=True).data
+
+                    if department_id:
+                        designations = Designation.objects.filter(company__pk=company_pk,department__pk=department_id).order_by('-created_at')
+                        data['designations'] = DesignationListSerializer(designations,many=True).data
+                
             return Response(data,status=status.HTTP_200_OK)
-        except Exception:
-            return Response({'error':'Error fetching utils for employee list'},status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error':f'Error fetching utils for employee list: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
     
     @require_permission(['employee-list'],['view'])
     @action(detail=False, methods=['get'])

@@ -25,6 +25,7 @@ class PayrollApprovalUtil:
                     item.loan.total_paid += item.amount
                     
                     if item.loan.remaining_balance <= 0:
+                        item.loan.remaining_balance = 0
                         item.loan.status = 'COMPLETED'
                     
                     loan_updates.append(item.loan)
@@ -47,6 +48,7 @@ class PayrollApprovalUtil:
                     item.advance.total_recovered += item.amount
                     
                     if item.advance.remaining_balance <= 0:
+                        item.advance.remaining_balance = 0
                         item.advance.status = 'RECOVERED'
                     
                     advance_updates.append(item.advance)

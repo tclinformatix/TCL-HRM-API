@@ -125,6 +125,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
     leave_id = serializers.SerializerMethodField(read_only=True)
     display_notes= serializers.SerializerMethodField()
     designation = serializers.CharField(source='employee.employee_designation.title', read_only=True)
+    status = serializers.SerializerMethodField()
     
     class Meta:
         model = AttendanceRecord
@@ -158,6 +159,9 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'designation'
         ]
         read_only_fields = ['created_at', 'updated_at']
+
+    def get_status(self,obj):
+        return obj.status
     
     def get_employee_name(self, obj):
         """Get the employee's full name."""
