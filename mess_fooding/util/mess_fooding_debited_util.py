@@ -24,6 +24,8 @@ class MessFoodingDebitedUtil(AuditLogMixin):
     def fetch_mess_fooding_debited(self):
         try:
             mess_fooding_credited_id = self.request.query_params.get('mess_fooding_credited_id')
+            company_id = self.request.query_params.get('company_id')
+            location_id = self.request.query_params.get('location_id')
             employee_id = self.request.query_params.get('employee_id')
             date = self.request.query_params.get('date')
             search = self.request.query_params.get('search')
@@ -39,6 +41,10 @@ class MessFoodingDebitedUtil(AuditLogMixin):
                 qs = qs.filter(employee__employee_id=employee_id)
             if date:
                 qs = qs.filter(date=date)
+            if company_id:
+                qs = qs.filter(mess_fooding_credited__mess_fooding_header__mess_fooding__company__id=company_id)
+            if location_id:
+                qs = qs.filter(mess_fooding_credited__mess_fooding_header__mess_fooding__location__id=location_id)
             if search:
                 qs = qs.filter(
                     Q(employee__employee_first_name__icontains=search) |
