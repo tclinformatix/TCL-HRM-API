@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from ..models import MessFoodingDebited
 from .mess_fooding_credited_serializer import MessFoodingCreditedListSerializer
-from employee.serializers import EmployeeBasicInformationSerializer
+from employee.serializers import EmployeeBasicInformationListSerializer
 
 
 class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
@@ -23,7 +23,7 @@ class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
         fields = ['pk', 'employee_information', 'mess_fooding_credited_information', 'date', 'amount']
 
     def get_employee_information(self, obj):
-        return EmployeeBasicInformationSerializer(obj.employee).data
+        return EmployeeBasicInformationListSerializer(obj.employee).data
 
     def get_mess_fooding_credited_information(self, obj):
         return MessFoodingCreditedListSerializer(obj.mess_fooding_credited).data
@@ -76,7 +76,8 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
 
         if MessFoodingDebited.objects.filter(
             mess_fooding_credited=mess_fooding_credited,
-            employee=employee
+            employee=employee,
+            date=date
         ).exists():
             raise serializers.ValidationError(
                 "A debited entry for this employee under this credited entry already exists."

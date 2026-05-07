@@ -36,7 +36,7 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             if mess_fooding_credited_id:
                 qs = qs.filter(mess_fooding_credited__id=mess_fooding_credited_id)
             if employee_id:
-                qs = qs.filter(employee__id=employee_id)
+                qs = qs.filter(employee__employee_id=employee_id)
             if date:
                 qs = qs.filter(date=date)
             if search:
