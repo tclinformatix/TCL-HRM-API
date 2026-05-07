@@ -940,7 +940,7 @@ class BiotimeService:
                     datetime.datetime.combine(attendance_date, datetime.time(23, 59, 59))
                 )
                 if check_in_time and check_in_time > shift_end_datetime and check_in_time <= end_of_day:
-                    return check_in_time, True
+                    return end_of_day, True
                 return shift_end_datetime,True
         except Exception as e:
             self.logger.error(f"Error determining missing checkout time: {str(e)}")
