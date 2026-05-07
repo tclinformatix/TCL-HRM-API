@@ -14,6 +14,7 @@ from .serializers import (
 from .utils.service import notification_service
 import logging
 from manage_permissions.manage_permission_decorators import require_permission
+from system_manager.utils.pagination import Pagination
 
 logger = logging.getLogger(__name__)
 
@@ -82,17 +83,25 @@ class NotificationViewSet(viewsets.ViewSet):
     def fetch_user_notifications(self,request):
 
         user = request.user
-        notification = UserNotification.objects.filter(notification_to=user)
-        serializer = UserNotificationSerializer(notification,many=True)
-        return Response(serializer.data,status=status.HTTP_200_OK)
+        queryset = UserNotification.objects.filter(notification_to=user)
+
+        paginator = Pagination()
+        page = paginator.paginate_queryset(queryset, self.request)
+        serializer = UserNotificationSerializer(page, many=True)
+        data = paginator.get_paginated_response(serializer.data)
+        return Response(data,status=status.HTTP_200_OK)
     
     @action(detail=False,methods=['GET'],url_name='fetch-user-unread-notifications',url_path='fetch-user-unread-notifications')
     def fetch_user_unread_notification(self,request):
 
         user = request.user
-        notification = UserNotification.objects.filter(notification_to=user,read=False)
-        serializer = UserNotificationSerializer(notification,many=True)
-        return Response(serializer.data,status=status.HTTP_200_OK)
+        queryset = UserNotification.objects.filter(notification_to=user,read=False)
+
+        paginator = Pagination()
+        page = paginator.paginate_queryset(queryset, self.request)
+        serializer = UserNotificationSerializer(page, many=True)
+        data = paginator.get_paginated_response(serializer.data)
+        return Response(data,status=status.HTTP_200_OK)
     
     @action(detail=False,methods=['PUT'],url_name='mark-as-read',url_path='mark-as-read')
     def mark_as_read(self,request):
