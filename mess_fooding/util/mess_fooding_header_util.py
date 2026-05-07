@@ -67,6 +67,12 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 mess_fooding__location__in=self.locations,
                 pk=pk
             )
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='MessFoodingHeader',
+                record_id=f"{pk}"
+            )
             return MessFoodingHeaderDetailSerializer(instance).data
         except Exception:
             raise

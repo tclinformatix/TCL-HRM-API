@@ -1,0 +1,122 @@
+from rest_framework import serializers
+from ..models import MessFoodingDebited
+from .mess_fooding_credited_serializer import MessFoodingCreditedListSerializer
+from employee.serializers import EmployeeBasicInformationSerializer
+
+
+class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
+    employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
+    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
+    pay_period_name = serializers.CharField(source='mess_fooding_credited.mess_fooding_header.pay_period.period_name', read_only=True)
+
+    class Meta:
+        model = MessFoodingDebited
+        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount']
+
+
+class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
+    employee_information = serializers.SerializerMethodField()
+    mess_fooding_credited_information = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MessFoodingDebited
+        fields = ['pk', 'employee_information', 'mess_fooding_credited_information', 'date', 'amount']
+
+    def get_employee_information(self, obj):
+        return EmployeeBasicInformationSerializer(obj.employee).data
+
+    def get_mess_fooding_credited_information(self, obj):
+        return MessFoodingCreditedListSerializer(obj.mess_fooding_credited).data
+
+
+class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = MessFoodingDebited
+        fields = ['mess_fooding_credited', 'employee', 'date', 'amount']
+
+    def validate_mess_fooding_credited(self, value):
+        if not value:
+            raise serializers.ValidationError("Mess Fooding Credited is required")
+        return value
+
+    def validate_employee(self, value):
+        if not value:
+            raise serializers.ValidationError("Employee is required")
+        return value
+
+    def validate_date(self, value):
+        if not value:
+            raise serializers.ValidationError("Date is required")
+        return value
+
+    def validate_amount(self, value):
+        if value is None:
+            raise serializers.ValidationError("Amount is required")
+        if value < 0:
+            raise serializers.ValidationError("Amount cannot be negative")
+        return value
+
+    def validate(self, attrs):
+        mess_fooding_credited = attrs['mess_fooding_credited']
+        employee = attrs['employee']
+        date = attrs['date']
+        pay_period = mess_fooding_credited.mess_fooding_header.pay_period
+
+        if pay_period.status != 'OPEN':
+            raise serializers.ValidationError(
+                f"Pay period '{pay_period.period_name}' is not OPEN. Debited entries can only be added to an OPEN pay period."
+            )
+
+        if not (pay_period.start_date <= date <= pay_period.end_date):
+            raise serializers.ValidationError(
+                f"Date {date} is not within the pay period '{pay_period.period_name}' "
+                f"({pay_period.start_date} to {pay_period.end_date})."
+            )
+
+        if MessFoodingDebited.objects.filter(
+            mess_fooding_credited=mess_fooding_credited,
+            employee=employee
+        ).exists():
+            raise serializers.ValidationError(
+                "A debited entry for this employee under this credited entry already exists."
+            )
+
+        return attrs
+
+
+class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = MessFoodingDebited
+        fields = ['date', 'amount']
+
+    def validate_date(self, value):
+        if not value:
+            raise serializers.ValidationError("Date is required")
+        return value
+
+    def validate_amount(self, value):
+        if value is None:
+            raise serializers.ValidationError("Amount is required")
+        if value < 0:
+            raise serializers.ValidationError("Amount cannot be negative")
+        return value
+
+    def validate(self, attrs):
+        mess_fooding_credited = self.instance.mess_fooding_credited
+        date = attrs.get('date', self.instance.date)
+        pay_period = mess_fooding_credited.mess_fooding_header.pay_period
+
+        if pay_period.status != 'OPEN':
+            raise serializers.ValidationError(
+                f"Pay period '{pay_period.period_name}' is not OPEN. Debited entries can only be updated in an OPEN pay period."
+            )
+
+        if not (pay_period.start_date <= date <= pay_period.end_date):
+            raise serializers.ValidationError(
+                f"Date {date} is not within the pay period '{pay_period.period_name}' "
+                f"({pay_period.start_date} to {pay_period.end_date})."
+            )
+
+        return attrs

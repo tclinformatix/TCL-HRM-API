@@ -67,6 +67,12 @@ class MessFoodingCreditedUtil(AuditLogMixin):
                 mess_fooding_header__mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='MessFoodingCredited',
+                record_id=f"{pk}"
+            )
             return MessFoodingCreditedDetailSerializer(instance).data
         except Exception:
             raise

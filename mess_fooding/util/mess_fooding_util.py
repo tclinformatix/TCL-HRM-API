@@ -58,6 +58,12 @@ class MessFoodingUtil(AuditLogMixin):
     def get_mess_fooding(self,pk):
         try:
             instance = MessFooding.objects.get(company__in=self.companies,location__in=self.locations,pk=pk)
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='MessFooding',
+                record_id=f"{pk}"
+            )
             return MessFoodingDetailSerializer(instance).data
         except Exception:
             raise
