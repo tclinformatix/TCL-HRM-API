@@ -40,6 +40,10 @@ from business_company.utils.utils_employee_specific_holiday_funcs import Employe
 from attendance.tasks import sync_biotime
 from attendance.utils.utils_attendance_record_export.utils_export_attendance_record import ExportAttendanceRecordUtils
 from system_manager.utils.numbered_canvas import NumberedCanvas
+from attendance.tasks import sync_biotime, generate_company_monthly_excel_report
+from django.conf import settings
+from system_manager.utils.export import Export
+
 
 WEEKLY_HOLIDAYS = 'Weekly Holidays'
 
@@ -3482,18 +3486,22 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-calendar-excel')
     def company_monthly_excel_report(self, request):
-        """Generate Excel report for all employees' monthly attendance in a company."""
-        try:
-            
-            export_utils = ExportAttendanceRecordUtils(request)
-            response, status_code = export_utils.export_company_monthly_calendar_attendance_excel()
-            if isinstance(response, HttpResponse):
-                return response
-            else:
-                return Response(response, status=status_code)
-            
-        except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        date_str      = request.query_params.get('date')
+        company_id    = request.query_params.get('company_id')
+        location_id   = request.query_params.get('location_id')
+        department_id = request.query_params.get('department_id')
+
+        if not all([date_str, company_id]):
+            return Response({'detail': 'Required parameters missing.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        generate_company_monthly_excel_report.delay(
+            date_str, company_id, location_id, department_id,
+            request.user.id,
+        )
+        return Response(
+            {'detail': 'Your report is being generated. You will receive a notification when it is ready.'},
+            status=status.HTTP_202_ACCEPTED,
+        )
     
     @require_permission(['record-attendance','hr-dashboard'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-calendar-pdf')
@@ -6012,3 +6020,14 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 {"detail": f"Error generating PDF: {str(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        
+    @action(detail=False, methods=['GET'], url_path='download-temp')
+    def download_temp_excel(self, request):
+        try:
+            export = Export(request)
+            response, status_code = export.export_saved_file()
+            if isinstance(response, HttpResponse):
+                return response
+            return Response(response, status=status_code)
+        except Exception as e:
+            return Response({'error': f'{str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
