@@ -12,7 +12,7 @@ class Common:
         try:
             informations = {}
             hrm_user = HRMUser.objects.get(username=self.request.user.username)
-            employee = EmployeeBasicInformation.objects.select_related('employee_company','employee_designation').filter(employee_id=self.request.user.username).first()
+            employee = EmployeeBasicInformation.objects.select_related('employee_company','employee_designation','employee_department').filter(employee_id=self.request.user.username).first()
             company = Company.objects.filter(id=employee.employee_company.id).first()
 
             informations['user'] = {
@@ -21,7 +21,11 @@ class Common:
                 "employee_id":employee.employee_id if employee else "",
                 "profile_photo_url":self.request.build_absolute_uri(employee.employee_photo.url) if employee and employee.employee_photo else "",
                 "designation": employee.employee_designation.title if employee else "",
-                "email": ""
+                "email": "",
+                "designation_id":employee.employee_designation.pk if employee else "",
+                "department_id":employee.employee_department.pk if employee else "",
+                "appointment_location_id":employee.employee_appointment_location.pk if employee else "",
+                "working_location_id":employee.employee_working_location.pk if employee else ""
             }
             informations['company']={
                 "id":company.pk,
