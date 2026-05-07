@@ -3324,6 +3324,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             ws       = wb.active
             ws.title = "Monthly Attendance"
             ws_reg   = wb.create_sheet("Regularization")
+            ws_rem   = wb.create_sheet("Remarks")                         
 
             # ── 4. STYLE PALETTE ───────────────────────────────────────────────────
             _thin   = Side(style='thin')
@@ -3441,6 +3442,44 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             reg_current_row = REG_DATA_START
 
+            # ── 8b. REMARKS SHEET – TITLE & HEADERS ───────────────────────────────
+            REM_HDR1       = 5
+            REM_HDR2       = 6
+            REM_DATA_START = 7
+
+            _title_row(ws_rem, 1, headers_info.get('Company Name', company.name).upper(), TITLE_FONT, 28)
+            _title_row(ws_rem, 2,
+                headers_info.get('Title', '').replace('Monthly Attendance Report', 'Monthly Attendance Remarks'),
+                SUBTITLE_FONT, 20)
+            _title_row(ws_rem, 3,
+                f"Period: {start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
+                f"   |   Location: {loc_label}   |   Department: {dept_label}"
+                f"   |   Total Employees: {len(result)}",
+                META_FONT, 15)
+            ws_rem.row_dimensions[4].height = 5
+
+            ws_rem.row_dimensions[REM_HDR1].height = 16
+            ws_rem.row_dimensions[REM_HDR2].height = 14
+
+            for col_idx, label in enumerate(['S/N', 'ID', 'Name', 'Designation'], 1):
+                cl = get_column_letter(col_idx)
+                ws_rem.merge_cells(f'{cl}{REM_HDR1}:{cl}{REM_HDR2}')
+                c           = ws_rem[f'{cl}{REM_HDR1}']
+                c.value     = label
+                c.font      = HDR_FONT
+                c.fill      = DARK_GREY_FILL
+                c.alignment = CENTRE
+                c.border    = FULL_BORDER
+
+            for col_offset, d in enumerate(all_dates):
+                col_idx = 5 + col_offset
+                c1 = ws_rem.cell(row=REM_HDR1, column=col_idx, value=d.strftime('%d/%m/%Y'))
+                c1.font = HDR_FONT; c1.fill = DARK_GREY_FILL; c1.alignment = CENTRE; c1.border = FULL_BORDER
+                c2 = ws_rem.cell(row=REM_HDR2, column=col_idx, value=d.strftime('%a'))
+                c2.font = HDR_FONT; c2.fill = DARK_GREY_FILL; c2.alignment = CENTRE; c2.border = FULL_BORDER
+
+            rem_current_row = REM_DATA_START
+
             # ── 9. DATA ROWS (2 Excel rows per employee) ──────────────────────────
             current_row = DATA_START
 
@@ -3465,6 +3504,22 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     c.alignment = CENTRE
                     c.border    = FULL_BORDER
 
+                # ── Remarks sheet – fixed columns (merged) ────────────────────────
+                ws_rem.row_dimensions[rem_current_row].height     = 14
+                ws_rem.row_dimensions[rem_current_row + 1].height = 14
+
+                for col_idx, val in enumerate(
+                    [emp.get('S/N', ''), emp.get('ID', ''), emp.get('Name', ''), emp.get('Designation', '')], 1
+                ):
+                    cl = get_column_letter(col_idx)
+                    ws_rem.merge_cells(f'{cl}{rem_current_row}:{cl}{rem_current_row + 1}')
+                    c           = ws_rem[f'{cl}{rem_current_row}']
+                    c.value     = val
+                    c.font      = DATA_FONT
+                    c.fill      = WHITE_FILL
+                    c.alignment = CENTRE
+                    c.border    = FULL_BORDER
+
                 # ── Date columns ──────────────────────────────────────────────────
                 att_by_date = {a['dd/mm/yyyy']: a for a in emp.get('attendance', [])}
 
@@ -3473,6 +3528,21 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     cl      = get_column_letter(col_idx)
                     key     = d.strftime('%d/%m/%Y')
                     att     = att_by_date.get(key)
+
+                    # ── Remarks sheet cell ────────────────────────────────────────
+                    rem_cl       = get_column_letter(col_idx)
+                    remarks_text = ''
+                    if att is not None and att.get('is_regularized'):
+                        raw_remark = att.get('regularized_data', {}).get('manually_attendance_notes', '')
+                        if raw_remark and raw_remark != '-':
+                            remarks_text = raw_remark
+                    ws_rem.merge_cells(f'{rem_cl}{rem_current_row}:{rem_cl}{rem_current_row + 1}')
+                    rc           = ws_rem[f'{rem_cl}{rem_current_row}']
+                    rc.value     = remarks_text
+                    rc.font      = DATA_FONT
+                    rc.fill      = WHITE_FILL
+                    rc.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+                    rc.border    = FULL_BORDER
 
                     # No record for this day → blank white merged cell
                     if att is None:
@@ -3608,7 +3678,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             bc.alignment = CENTRE
                             bc.border    = SPLIT_BOT_BDR
 
-                current_row += 2    # each employee occupies 2 rows
+                current_row     += 2   
+                rem_current_row += 2    
 
             # ── 10. COLUMN WIDTHS ──────────────────────────────────────────────────
             ws.column_dimensions[get_column_letter(1)].width = 5    # S/N
@@ -3623,8 +3694,16 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             for col_i, w in enumerate(reg_widths, 1):
                 ws_reg.column_dimensions[get_column_letter(col_i)].width = w
 
+            ws_rem.column_dimensions[get_column_letter(1)].width = 5
+            ws_rem.column_dimensions[get_column_letter(2)].width = 13
+            ws_rem.column_dimensions[get_column_letter(3)].width = 20
+            ws_rem.column_dimensions[get_column_letter(4)].width = 16
+            for col_offset in range(num_dates):
+                ws_rem.column_dimensions[get_column_letter(5 + col_offset)].width = 22  # wider for remarks
+
             # ── 11. FREEZE PANES ───────────────────────────────────────────────────
-            ws.freeze_panes = f'E{DATA_START}'      # lock fixed cols + title/header rows
+            ws.freeze_panes     = f'E{DATA_START}'
+            ws_rem.freeze_panes = f'E{REM_DATA_START}'                    
 
             # ── 12. HTTP RESPONSE ──────────────────────────────────────────────────
             response = HttpResponse(
