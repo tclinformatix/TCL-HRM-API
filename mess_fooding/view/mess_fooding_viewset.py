@@ -63,7 +63,7 @@ class MessFoodingViewSet(viewsets.ViewSet):
     @action(detail=True, methods=["DELETE"], url_path="delete", permission_classes=[IsAuthenticated])
     def delete_mess_fooding(self, request,pk=None):
         try:
-            data = self._util(request).delete_mess_fooding(pk)
+            self._util(request).delete_mess_fooding(pk)
             return Response({'success':True,'message':f'Mess Fooding with pk: {pk} Deleted Successfully'}, status=status.HTTP_200_OK)
         except ValidationError as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
