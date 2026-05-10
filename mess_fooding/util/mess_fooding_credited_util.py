@@ -1,9 +1,10 @@
 from django.db.models import Q
-from ..models import MessFoodingCredited
+from ..models import MessFoodingCredited,MessFoodingHeader
 from ..serializer.mess_fooding_credited_serializer import (
     MessFoodingCreditedListSerializer, MessFoodingCreditedDetailSerializer,
     MessFoodingCreditedCreateSerializer, MessFoodingCreditedUpdateSerializer,
 )
+from ..serializer.mess_fooding_header_serializer import MessFoodingHeaderListSerializer
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.audit_log import AuditLogMixin
@@ -20,6 +21,21 @@ class MessFoodingCreditedUtil(AuditLogMixin):
         self.request = request
         self.companies = companies
         self.locations = locations
+
+    def utility_information(self):
+        try:
+            informations = {}
+            informations['mess_fooding_header'] = self._get_mess_fooding_header()
+            return informations
+        except Exception:
+            raise
+
+    def _get_mess_fooding_header(self):
+        try:
+            mess_fooding_header = MessFoodingHeader.objects.filter(mess_fooding__company__in=self.companies).order_by('-created_at')
+            return MessFoodingHeaderListSerializer(mess_fooding_header,many=True).data
+        except Exception:
+            raise
 
     def fetch_mess_fooding_credited(self):
         try:

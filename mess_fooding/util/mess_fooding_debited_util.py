@@ -1,13 +1,17 @@
 from django.db.models import Q, Sum
-from ..models import MessFoodingCredited, MessFoodingDebited
+from ..models import MessFoodingCredited, MessFoodingDebited, MessFoodingHeader
 from ..serializer.mess_fooding_debited_serializer import (
     MessFoodingDebitedListSerializer, MessFoodingDebitedDetailSerializer,
     MessFoodingDebitedCreateSerializer, MessFoodingDebitedUpdateSerializer,
 )
+from ..serializer.mess_fooding_header_serializer import MessFoodingHeaderListSerializer
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.audit_log import AuditLogMixin
 from django.db import transaction
+from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
+from employee.serializers import EmployeeBasicInformationListSerializer
+from employee.models import EmployeeBasicInformation
 import logging
 
 logger = logging.getLogger(__name__)
@@ -20,6 +24,31 @@ class MessFoodingDebitedUtil(AuditLogMixin):
         self.request = request
         self.companies = companies
         self.locations = locations
+
+    def utility_information(self):
+        try:
+            informations = {}
+            informations['mess_fooding_header'] = self._get_mess_fooding_header()
+            informations['companies'] = CompanyListSerializer(self.companies,many=True).data
+            informations['locations'] = CompanyLocationListSerializer(self.locations,many=True).data
+            informations['employees'] = self._get_employee()
+            return informations
+        except Exception:
+            raise
+
+    def _get_mess_fooding_header(self):
+        try:
+            mess_fooding_header = MessFoodingHeader.objects.filter(mess_fooding__company__in=self.companies).order_by('-created_at')
+            return MessFoodingHeaderListSerializer(mess_fooding_header,many=True).data
+        except Exception:
+            raise
+
+    def _get_employee(self):
+        try:
+            employee = EmployeeBasicInformation.objects.filter(employee_company__in=self.companies,employee_working_location__in=self.locations)
+            return EmployeeBasicInformationListSerializer(employee,many=True).data
+        except Exception:
+            raise
 
     def fetch_mess_fooding_debited(self):
         try:

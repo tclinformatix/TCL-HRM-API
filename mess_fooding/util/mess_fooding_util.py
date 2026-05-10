@@ -5,6 +5,7 @@ from ..serializer.mess_fooding_serializer import (MessFoodingListSerializer,Mess
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.audit_log import AuditLogMixin
+from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
 from django.db import transaction
 import logging
 
@@ -18,6 +19,17 @@ class MessFoodingUtil(AuditLogMixin):
         self.request = request
         self.companies = companies
         self.locations = locations
+
+    def utility_information(self):
+        try:
+            informations = {}
+            company_id = self.request.query_params.get('company_id')
+            if company_id:
+                informations['locations'] = CompanyLocationListSerializer(self.locations,many=True).data
+            informations['companies'] = CompanyListSerializer(self.companies,many=True).data
+            return informations
+        except Exception:
+            raise
 
     def fetch_mess_fooding(self):
         try:
