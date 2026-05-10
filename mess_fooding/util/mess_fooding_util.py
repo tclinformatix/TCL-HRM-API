@@ -19,6 +19,13 @@ class MessFoodingUtil(AuditLogMixin):
         self.companies = companies
         self.locations = locations
 
+    def utility_information(self):
+        try:
+
+            pass
+        except Exception:
+            raise
+
     def fetch_mess_fooding(self):
         try:
 
