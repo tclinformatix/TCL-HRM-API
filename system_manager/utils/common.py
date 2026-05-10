@@ -18,6 +18,7 @@ class Common:
 
                 informations['user'] = {
                     "id":hrm_user.id,
+                    'is_superuser':hrm_user.is_superuser,
                     "full_name":employee.employee_full_name() if employee else hrm_user.username,
                     "employee_id":employee.employee_id if employee else "",
                     "profile_photo_url":self.request.build_absolute_uri(employee.employee_photo.url) if employee and employee.employee_photo else "",
