@@ -1,5 +1,5 @@
 from django.db.models import Q
-from ..models import MessFoodingHeader
+from ..models import MessFoodingHeader, MessFooding
 from ..serializer.mess_fooding_header_serializer import (
     MessFoodingHeaderListSerializer, MessFoodingHeaderDetailSerializer,
     MessFoodingHeaderCreateSerializer, MessFoodingHeaderUpdateSerializer,
@@ -8,6 +8,9 @@ from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.audit_log import AuditLogMixin
 from django.db import transaction
+from service_payroll.serializers import PayPeriodListSerializer
+from service_payroll.models import PayPeriod
+from ..serializer.mess_fooding_serializer import MessFoodingListSerializer
 import logging
 
 logger = logging.getLogger(__name__)
@@ -20,6 +23,29 @@ class MessFoodingHeaderUtil(AuditLogMixin):
         self.request = request
         self.companies = companies
         self.locations = locations
+
+    def utility_information(self):
+        try:
+            informations = {}
+            informations['mess_fooding'] = self._get_mess_fooding()
+            informations['pay_periods'] = self._get_pay_periods()
+            return informations
+        except Exception:
+            raise
+
+    def _get_mess_fooding(self):
+        try:
+            mess_fooding = MessFooding.objects.filter(company__in=self.companies,location__in=self.locations).order_by('-created_at')
+            return MessFoodingListSerializer(mess_fooding,many=True).data
+        except Exception:
+            raise
+
+    def _get_pay_periods(self):
+        try:
+            pay_periods = PayPeriod.objects.filter(company__in=self.companies).order_by('-created_at')
+            return PayPeriodListSerializer(pay_periods,many=True).data
+        except Exception:
+            raise
 
     def fetch_mess_fooding_header(self):
         try:
