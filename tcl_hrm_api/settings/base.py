@@ -63,7 +63,7 @@ INSTALLED_APPS = [
     'salary_appraisal',
     'sync_provider',
     'microservice_auth',
-    'mess_fooding'
+    'mess_fooding',
     'channels'
 ]
 

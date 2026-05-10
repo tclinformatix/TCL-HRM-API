@@ -1,8 +1,13 @@
 import json
+from django.core.serializers.json import DjangoJSONEncoder
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from .models import UserNotification
 from .serializers import UserNotificationSerializer
+
+
+def _dumps(data):
+    return json.dumps(data, cls=DjangoJSONEncoder)
 
 
 class NotificationConsumer(AsyncWebsocketConsumer):
@@ -17,9 +22,8 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         await self.channel_layer.group_add(self.group_name, self.channel_name)
         await self.accept()
 
-        # Send existing unread notifications on connect
         data = await self.get_unread_notifications(user)
-        await self.send(text_data=json.dumps({"type": "initial", "notifications": data}))
+        await self.send(text_data=_dumps({"type": "initial", "notifications": data}))
 
     async def disconnect(self, close_code):
         if hasattr(self, "group_name"):
@@ -31,14 +35,14 @@ class NotificationConsumer(AsyncWebsocketConsumer):
 
         if action == "fetch_all":
             data = await self.get_all_notifications(self.scope["user"])
-            await self.send(text_data=json.dumps({"type": "all_notifications", "notifications": data}))
+            await self.send(text_data=_dumps({"type": "all_notifications", "notifications": data}))
 
         elif action == "fetch_unread":
             data = await self.get_unread_notifications(self.scope["user"])
-            await self.send(text_data=json.dumps({"type": "unread_notifications", "notifications": data}))
+            await self.send(text_data=_dumps({"type": "unread_notifications", "notifications": data}))
 
     async def send_notification(self, event):
-        await self.send(text_data=json.dumps({
+        await self.send(text_data=_dumps({
             "type": "new_notification",
             "notification": event["notification"],
         }))
