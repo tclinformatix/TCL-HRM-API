@@ -17,7 +17,9 @@ from django.core.cache import cache
 from datetime import timedelta
 from rest_framework import viewsets
 from tcl_hrm_api.settings import base as settings
-from .serializers import PasswordResetRequestSerializer, SignupSerializer, LoginSerializer, VerifyEmailSerializer, UserSerializer,PasswordResetConfirmSerializer
+from .serializers import (PasswordResetRequestSerializer, SignupSerializer, LoginSerializer, VerifyEmailSerializer, 
+                          UserSerializer,PasswordResetConfirmSerializer,
+                          UserDetailsSerializer)
 from .models import VerificationCode, AuthenticationLog
 from employee.models import EmployeeContactInformation
 from utils.services.email.automated_email_service import AutomatedEmailService
@@ -1056,7 +1058,7 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
                 })
             
             employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
-            serializer = EmployeeDetailSerializer(employee,context={'request': request})
+            serializer = UserDetailsSerializer(employee,context={'request': request})
             return Response(serializer.data)
 
         else:
