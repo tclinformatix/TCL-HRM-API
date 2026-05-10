@@ -2048,8 +2048,8 @@ class PayrollUtils:
             mess_fooding_amount = Decimal(
                 MessFoodingDebited.objects.filter(
                     employee=employee,
-                    mess_fooding_credited__mess_fooding_header__pay_period__start_date__gte=fiscal_year_start,
-                    mess_fooding_credited__mess_fooding_header__pay_period__end_date__lte=fiscal_year_end,
+                    mess_fooding_header__pay_period__start_date__gte=fiscal_year_start,
+                    mess_fooding_header__pay_period__end_date__lte=fiscal_year_end,
                 ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
             )
 
@@ -2100,7 +2100,7 @@ class PayrollUtils:
             mess_fooding_amount = Decimal(
                 MessFoodingDebited.objects.filter(
                     employee=employee,
-                    mess_fooding_credited__mess_fooding_header__pay_period=pay_period,
+                    mess_fooding_header__pay_period=pay_period,
                 ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
             )
 

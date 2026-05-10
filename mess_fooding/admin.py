@@ -33,7 +33,7 @@ class MessFoodingHeaderAdmin(admin.ModelAdmin):
     list_display = ('id', 'mess_fooding', 'pay_period', 'created_at', 'updated_at')
     list_filter = ('pay_period',)
     search_fields = ('mess_fooding__company__name', 'pay_period__period_name')
-    inlines = [MessFoodingCreditedInline]
+    inlines = [MessFoodingCreditedInline, MessFoodingDebitedInline]
 
 
 @admin.register(MessFoodingCredited)
@@ -41,11 +41,10 @@ class MessFoodingCreditedAdmin(admin.ModelAdmin):
     list_display = ('id', 'mess_fooding_header', 'date', 'amount', 'created_at', 'updated_at')
     list_filter = ('date', 'mess_fooding_header__pay_period')
     search_fields = ('mess_fooding_header__pay_period__period_name',)
-    inlines = [MessFoodingDebitedInline]
 
 
 @admin.register(MessFoodingDebited)
 class MessFoodingDebitedAdmin(admin.ModelAdmin):
-    list_display = ('id', 'employee', 'mess_fooding_credited', 'date', 'amount', 'created_at', 'updated_at')
-    list_filter = ('date', 'mess_fooding_credited__mess_fooding_header__pay_period')
+    list_display = ('id', 'employee', 'mess_fooding_header', 'date', 'amount', 'created_at', 'updated_at')
+    list_filter = ('date', 'mess_fooding_header__pay_period')
     search_fields = ('employee__employee_first_name', 'employee__employee_last_name', 'employee__employee_id')

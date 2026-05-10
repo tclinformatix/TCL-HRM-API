@@ -52,7 +52,7 @@ class MessFoodingCredited(models.Model):
     
 class MessFoodingDebited(models.Model):
 
-    mess_fooding_credited = models.ForeignKey(MessFoodingCredited,on_delete=models.CASCADE,related_name='mess_fooding_debited')
+    mess_fooding_header = models.ForeignKey(MessFoodingHeader,on_delete=models.CASCADE,related_name='mess_fooding_debited',null=True,blank=True)
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.PROTECT,related_name='mess_fooding_debited')
     date = models.DateField()
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0)])

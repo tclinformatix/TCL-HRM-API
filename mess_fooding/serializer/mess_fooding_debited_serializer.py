@@ -1,14 +1,14 @@
 from django.db.models import Sum
 from rest_framework import serializers
 from ..models import MessFoodingCredited, MessFoodingDebited
-from .mess_fooding_credited_serializer import MessFoodingCreditedListSerializer
+from .mess_fooding_header_serializer import MessFoodingHeaderListSerializer
 from employee.serializers import EmployeeBasicInformationListSerializer
 
 
 class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
-    pay_period_name = serializers.CharField(source='mess_fooding_credited.mess_fooding_header.pay_period.period_name', read_only=True)
+    pay_period_name = serializers.CharField(source='mess_fooding_header.pay_period.period_name', read_only=True)
 
     class Meta:
         model = MessFoodingDebited
@@ -17,28 +17,28 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
 
 class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
     employee_information = serializers.SerializerMethodField()
-    mess_fooding_credited_information = serializers.SerializerMethodField()
+    mess_fooding_header_information = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingDebited
-        fields = ['pk', 'employee_information', 'mess_fooding_credited_information', 'date', 'amount']
+        fields = ['pk', 'employee_information', 'mess_fooding_header_information', 'date', 'amount']
 
     def get_employee_information(self, obj):
         return EmployeeBasicInformationListSerializer(obj.employee).data
 
-    def get_mess_fooding_credited_information(self, obj):
-        return MessFoodingCreditedListSerializer(obj.mess_fooding_credited).data
+    def get_mess_fooding_header_information(self, obj):
+        return MessFoodingHeaderListSerializer(obj.mess_fooding_header).data
 
 
 class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MessFoodingDebited
-        fields = ['mess_fooding_credited', 'employee', 'date', 'amount']
+        fields = ['mess_fooding_header', 'employee', 'date', 'amount']
 
-    def validate_mess_fooding_credited(self, value):
+    def validate_mess_fooding_header(self, value):
         if not value:
-            raise serializers.ValidationError("Mess Fooding Credited is required")
+            raise serializers.ValidationError("Mess Fooding Header is required")
         return value
 
     def validate_employee(self, value):
@@ -59,10 +59,10 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        mess_fooding_credited = attrs['mess_fooding_credited']
+        mess_fooding_header = attrs['mess_fooding_header']
         employee = attrs['employee']
         date = attrs['date']
-        pay_period = mess_fooding_credited.mess_fooding_header.pay_period
+        pay_period = mess_fooding_header.pay_period
 
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
@@ -76,21 +76,20 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
             )
 
         if MessFoodingDebited.objects.filter(
-            mess_fooding_credited=mess_fooding_credited,
+            mess_fooding_header=mess_fooding_header,
             employee=employee,
             date=date
         ).exists():
             raise serializers.ValidationError(
-                "A debited entry for this employee under this credited entry already exists."
+                "A debited entry for this employee under this header and date already exists."
             )
 
-        header = mess_fooding_credited.mess_fooding_header
         total_credited = MessFoodingCredited.objects.filter(
-            mess_fooding_header=header
+            mess_fooding_header=mess_fooding_header
         ).aggregate(total=Sum('amount'))['total'] or 0
 
         total_debited = MessFoodingDebited.objects.filter(
-            mess_fooding_credited__mess_fooding_header=header
+            mess_fooding_header=mess_fooding_header
         ).aggregate(total=Sum('amount'))['total'] or 0
 
         new_amount = attrs['amount']
@@ -123,9 +122,9 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        mess_fooding_credited = self.instance.mess_fooding_credited
+        mess_fooding_header = self.instance.mess_fooding_header
         date = attrs.get('date', self.instance.date)
-        pay_period = mess_fooding_credited.mess_fooding_header.pay_period
+        pay_period = mess_fooding_header.pay_period
 
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
@@ -138,13 +137,12 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
                 f"({pay_period.start_date} to {pay_period.end_date})."
             )
 
-        header = mess_fooding_credited.mess_fooding_header
         total_credited = MessFoodingCredited.objects.filter(
-            mess_fooding_header=header
+            mess_fooding_header=mess_fooding_header
         ).aggregate(total=Sum('amount'))['total'] or 0
 
         total_debited = MessFoodingDebited.objects.filter(
-            mess_fooding_credited__mess_fooding_header=header
+            mess_fooding_header=mess_fooding_header
         ).exclude(pk=self.instance.pk).aggregate(total=Sum('amount'))['total'] or 0
 
         new_amount = attrs.get('amount', self.instance.amount)

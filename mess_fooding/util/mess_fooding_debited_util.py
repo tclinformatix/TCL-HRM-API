@@ -23,7 +23,7 @@ class MessFoodingDebitedUtil(AuditLogMixin):
 
     def fetch_mess_fooding_debited(self):
         try:
-            mess_fooding_credited_id = self.request.query_params.get('mess_fooding_credited_id')
+            mess_fooding_header_id = self.request.query_params.get('mess_fooding_header_id')
             company_id = self.request.query_params.get('company_id')
             location_id = self.request.query_params.get('location_id')
             employee_id = self.request.query_params.get('employee_id')
@@ -31,30 +31,30 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             search = self.request.query_params.get('search')
 
             qs = MessFoodingDebited.objects.filter(
-                mess_fooding_credited__mess_fooding_header__mess_fooding__company__in=self.companies,
-                mess_fooding_credited__mess_fooding_header__mess_fooding__location__in=self.locations,
+                mess_fooding_header__mess_fooding__company__in=self.companies,
+                mess_fooding_header__mess_fooding__location__in=self.locations,
             ).order_by('-created_at')
 
-            if mess_fooding_credited_id:
-                qs = qs.filter(mess_fooding_credited__id=mess_fooding_credited_id)
+            if mess_fooding_header_id:
+                qs = qs.filter(mess_fooding_header__id=mess_fooding_header_id)
             if employee_id:
                 qs = qs.filter(employee__employee_id=employee_id)
             if date:
                 qs = qs.filter(date=date)
             if company_id:
-                qs = qs.filter(mess_fooding_credited__mess_fooding_header__mess_fooding__company__id=company_id)
+                qs = qs.filter(mess_fooding_header__mess_fooding__company__id=company_id)
             if location_id:
-                qs = qs.filter(mess_fooding_credited__mess_fooding_header__mess_fooding__location__id=location_id)
+                qs = qs.filter(mess_fooding_header__mess_fooding__location__id=location_id)
             if search:
                 qs = qs.filter(
                     Q(employee__employee_first_name__icontains=search) |
                     Q(employee__employee_last_name__icontains=search) |
                     Q(employee__employee_id__icontains=search) |
-                    Q(mess_fooding_credited__mess_fooding_header__pay_period__period_name__icontains=search)
+                    Q(mess_fooding_header__pay_period__period_name__icontains=search)
                 )
 
             total_credited = MessFoodingCredited.objects.filter(
-                mess_fooding_header__in=qs.values('mess_fooding_credited__mess_fooding_header').distinct()
+                mess_fooding_header__in=qs.values('mess_fooding_header').distinct()
             ).aggregate(total=Sum('amount'))['total'] or 0
 
             total_debited_all = qs.aggregate(total=Sum('amount'))['total'] or 0
@@ -83,8 +83,8 @@ class MessFoodingDebitedUtil(AuditLogMixin):
     def get_mess_fooding_debited(self, pk):
         try:
             instance = MessFoodingDebited.objects.get(
-                mess_fooding_credited__mess_fooding_header__mess_fooding__company__in=self.companies,
-                mess_fooding_credited__mess_fooding_header__mess_fooding__location__in=self.locations,
+                mess_fooding_header__mess_fooding__company__in=self.companies,
+                mess_fooding_header__mess_fooding__location__in=self.locations,
                 pk=pk,
             )
 
@@ -122,8 +122,8 @@ class MessFoodingDebitedUtil(AuditLogMixin):
     def update_mess_fooding_debited(self, pk):
         try:
             instance = MessFoodingDebited.objects.get(
-                mess_fooding_credited__mess_fooding_header__mess_fooding__company__in=self.companies,
-                mess_fooding_credited__mess_fooding_header__mess_fooding__location__in=self.locations,
+                mess_fooding_header__mess_fooding__company__in=self.companies,
+                mess_fooding_header__mess_fooding__location__in=self.locations,
                 pk=pk,
             )
 
@@ -152,8 +152,8 @@ class MessFoodingDebitedUtil(AuditLogMixin):
     def delete_mess_fooding_debited(self, pk):
         try:
             instance = MessFoodingDebited.objects.get(
-                mess_fooding_credited__mess_fooding_header__mess_fooding__company__in=self.companies,
-                mess_fooding_credited__mess_fooding_header__mess_fooding__location__in=self.locations,
+                mess_fooding_header__mess_fooding__company__in=self.companies,
+                mess_fooding_header__mess_fooding__location__in=self.locations,
                 pk=pk,
             )
             instance.delete()
