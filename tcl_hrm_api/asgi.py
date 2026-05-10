@@ -1,28 +1,20 @@
-"""
-ASGI config for tcl_hrm_api project.
-
-It exposes the ASGI callable as a module-level variable named ``application``.
-
-For more information on this file, see
-https://docs.djangoproject.com/en/5.2/howto/deployment/asgi/
-"""
-
 import os
-
-from django.core.asgi import get_asgi_application
-from channels.routing import ProtocolTypeRouter, URLRouter
-from channels.security.websocket import AllowedHostsOriginValidator
-from channels.auth import AuthMiddlewareStack
-from notification.urls import websocket_urlpatterns
-from notification.middleware import JWTAuthMiddleware
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings')
 
+from django.core.asgi import get_asgi_application
+
+# Must be called before any app-specific imports to initialize the app registry
+django_asgi_app = get_asgi_application()
+
+from channels.routing import ProtocolTypeRouter, URLRouter
+from channels.security.websocket import AllowedHostsOriginValidator
+from notification.urls import websocket_urlpatterns
+from notification.middleware import JWTAuthMiddleware
+
 application = ProtocolTypeRouter({
-    "http": get_asgi_application(),
+    "http": django_asgi_app,
     "websocket": AllowedHostsOriginValidator(
-        AuthMiddlewareStack(
-           JWTAuthMiddleware(URLRouter(websocket_urlpatterns))
-        )
+        JWTAuthMiddleware(URLRouter(websocket_urlpatterns))
     ),
 })
