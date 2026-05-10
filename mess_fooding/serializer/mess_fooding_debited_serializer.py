@@ -1,5 +1,6 @@
+from django.db.models import Sum
 from rest_framework import serializers
-from ..models import MessFoodingDebited
+from ..models import MessFoodingCredited, MessFoodingDebited
 from .mess_fooding_credited_serializer import MessFoodingCreditedListSerializer
 from employee.serializers import EmployeeBasicInformationListSerializer
 
@@ -83,6 +84,23 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
                 "A debited entry for this employee under this credited entry already exists."
             )
 
+        header = mess_fooding_credited.mess_fooding_header
+        total_credited = MessFoodingCredited.objects.filter(
+            mess_fooding_header=header
+        ).aggregate(total=Sum('amount'))['total'] or 0
+
+        total_debited = MessFoodingDebited.objects.filter(
+            mess_fooding_credited__mess_fooding_header=header
+        ).aggregate(total=Sum('amount'))['total'] or 0
+
+        new_amount = attrs['amount']
+        if total_debited + new_amount > total_credited:
+            remaining = total_credited - total_debited
+            raise serializers.ValidationError(
+                f"Adding {new_amount} would exceed the total credited amount of {total_credited} "
+                f"for pay period '{pay_period.period_name}'. Remaining budget: {remaining}."
+            )
+
         return attrs
 
 
@@ -118,6 +136,23 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 f"Date {date} is not within the pay period '{pay_period.period_name}' "
                 f"({pay_period.start_date} to {pay_period.end_date})."
+            )
+
+        header = mess_fooding_credited.mess_fooding_header
+        total_credited = MessFoodingCredited.objects.filter(
+            mess_fooding_header=header
+        ).aggregate(total=Sum('amount'))['total'] or 0
+
+        total_debited = MessFoodingDebited.objects.filter(
+            mess_fooding_credited__mess_fooding_header=header
+        ).exclude(pk=self.instance.pk).aggregate(total=Sum('amount'))['total'] or 0
+
+        new_amount = attrs.get('amount', self.instance.amount)
+        if total_debited + new_amount > total_credited:
+            remaining = total_credited - total_debited
+            raise serializers.ValidationError(
+                f"Updating to {new_amount} would exceed the total credited amount of {total_credited} "
+                f"for pay period '{pay_period.period_name}'. Remaining budget: {remaining}."
             )
 
         return attrs
