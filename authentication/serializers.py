@@ -1,9 +1,11 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
-from employee.models import EmployeeBasicInformation, EmployeeContactInformation
+from employee.models import EmployeeBasicInformation, EmployeeContactInformation, EmployeePersonalInformation
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from .models import HRMUser, VerificationCode
+
 
 User=get_user_model()
 
@@ -118,10 +120,6 @@ class PasswordChangeSerializer(serializers.Serializer):
         
         return value
 
-from rest_framework import serializers
-from django.utils import timezone
-from .models import HRMUser, VerificationCode
-
 class VerificationSerializer(serializers.Serializer):
     """
     Serializer for email verification
@@ -200,4 +198,48 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
             raise serializers.ValidationError({"new_password": list(e.messages)})
         
         return data
+    
+class UserDetailsSerializer(serializers.ModelSerializer):
+    user_information = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EmployeeBasicInformation
+        fields = ['user_information']
+
+    def get_user_information(self,obj):
+        request = self.context['request']
+        hrm_user = HRMUser.objects.get(username=obj.employee_id)
+        personal_information = EmployeePersonalInformation.objects.filter(employee_id=obj).first()
+        contact_information = EmployeeContactInformation.objects.filter(employee_id=obj).first()
+
+        information = {
+            'id':hrm_user.id,
+            'username':hrm_user.username,
+            'email':hrm_user.email,
+            'employee_id':obj.employee_id,
+            'employee_full_name':obj.employee_full_name(),
+            'employee_first_name':obj.employee_first_name,
+            'employee_middle_name':obj.employee_middle_name,
+            'employee_last_name':obj.employee_last_name,
+            'employee_photo':request.build_absolute_uri(obj.employee_photo.url) if obj.employee_photo else "",
+            'employee_gender': personal_information.employee_gender if personal_information else "",
+            'employee_blood_group':personal_information.employee_blood_group if personal_information else "",
+            'employee_date_of_birth':personal_information.employee_date_of_birth if personal_information else "",
+            'employee_status':obj.get_employee_status_display(),
+            'employee_hiring_date':obj.employee_hiring_date,
+            'employee_joining_date':obj.employee_joining_date,
+            'employee_termination_date':obj.employee_termination_date,
+            'department_id':obj.employee_department.pk,
+            'designation_id':obj.employee_designation.pk,
+            'appointment_location_id':obj.employee_appointment_location.pk,
+            'working_location_id':obj.employee_working_location.pk,
+            'contact_information':{
+                'employee_personal_phone':contact_information.employee_personal_contact_no if contact_information else "",
+                'employee_office_phone':contact_information.employee_office_contact_no if contact_information else "",
+                'employee_office_email':contact_information.employee_office_email if contact_information else "",
+                'employee_personal_email':contact_information.employee_personal_email if contact_information else ""
+            }
+        }
+        return information
+
 
