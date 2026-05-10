@@ -45,6 +45,7 @@ from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
 from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from service_payroll.audit_utils import AuditLogMixin
+from mess_fooding.models import MessFoodingDebited
 from reportlab.lib.units import inch
 from django.core.serializers.json import DjangoJSONEncoder
 import json
@@ -2043,11 +2044,21 @@ class PayrollUtils:
                 'total_deductions': Decimal('0.00'),
                 'line_items': line_items
             }
-        
-
         if annual:
+            mess_fooding_amount = Decimal(
+                MessFoodingDebited.objects.filter(
+                    employee=employee,
+                    mess_fooding_header__pay_period__start_date__gte=fiscal_year_start,
+                    mess_fooding_header__pay_period__end_date__lte=fiscal_year_end,
+                ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+            )
+
             employee_deductions = employee_deductions.filter(effective_from__lte = fiscal_year_end).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=fiscal_year_start))
             for deduction in employee_deductions:
+                if mess_fooding_amount > Decimal('0.00') and deduction.deduction_type.deduction_name == 'Mess Fooding':
+                    if deduction.deduction_type in salary_structure_deduction:
+                        salary_structure_deduction.remove(deduction.deduction_type)
+                    continue
                 amount = PayrollCalculationUtils.calculate_annual_deduction_amount(deduction,monthly_salary,months_in_fiscal_year)
                 if deduction.deduction_type in salary_structure_deduction:
                     salary_structure_deduction.remove(deduction.deduction_type)
@@ -2063,6 +2074,8 @@ class PayrollUtils:
                     })
 
             for deduction in salary_structure_deduction:
+                if mess_fooding_amount > Decimal('0.00') and deduction.deduction_name == 'Mess Fooding':
+                    continue
                 amount = Decimal(deduction.default_amount * months_in_fiscal_year)
                 if amount > Decimal('0.00'):
                     total_deduction += amount
@@ -2073,9 +2086,30 @@ class PayrollUtils:
                         'calculation_type':deduction.calculation_type,
                         'created_at':timezone.now()
                     })
+
+            if mess_fooding_amount > Decimal('0.00'):
+                total_deduction += mess_fooding_amount
+                line_items.append({
+                    'line_item_type': f'YEARLY-DEDUCTION-{fiscal_year_start.year}-{fiscal_year_end.year}',
+                    'description': 'Mess Fooding',
+                    'amount': mess_fooding_amount,
+                    'calculation_type': 'FIXED',
+                    'created_at': timezone.now()
+                })
         else:
+            mess_fooding_amount = Decimal(
+                MessFoodingDebited.objects.filter(
+                    employee=employee,
+                    mess_fooding_header__pay_period=pay_period,
+                ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+            )
+
             employee_deductions = employee_deductions.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
             for deduction in employee_deductions:
+                if mess_fooding_amount > Decimal('0.00') and deduction.deduction_type.deduction_name == 'Mess Fooding':
+                    if deduction.deduction_type in salary_structure_deduction:
+                        salary_structure_deduction.remove(deduction.deduction_type)
+                    continue
                 amount = PayrollCalculationUtils.calculate_deduction_amount(deduction,monthly_salary)
                 if deduction.deduction_type in salary_structure_deduction:
                     salary_structure_deduction.remove(deduction.deduction_type)
@@ -2091,6 +2125,8 @@ class PayrollUtils:
                     })
 
             for deduction in salary_structure_deduction:
+                if mess_fooding_amount > Decimal('0.00') and deduction.deduction_name == 'Mess Fooding':
+                    continue
                 amount = Decimal(deduction.default_amount)
                 if amount > Decimal('0.00'):
                     total_deduction += amount
@@ -2101,6 +2137,16 @@ class PayrollUtils:
                         'calculation_type':deduction.calculation_type,
                         'created_at':timezone.now()
                     })
+
+            if mess_fooding_amount > Decimal('0.00'):
+                total_deduction += mess_fooding_amount
+                line_items.append({
+                    'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
+                    'description': 'Mess Fooding',
+                    'amount': mess_fooding_amount,
+                    'calculation_type': 'FIXED',
+                    'created_at': timezone.now()
+                })
 
         return {
             'total_deductions': Decimal(total_deduction).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
