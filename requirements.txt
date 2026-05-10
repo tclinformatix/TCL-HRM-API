@@ -121,6 +121,7 @@ ujson==5.12.1
 unicodeconverter==0.1.0b12
 uritemplate==4.1.1
 urllib3==2.4.0
+uvicorn==0.46.0
 vine==5.1.0
 wcwidth==0.2.13
 weasyprint==66.0
