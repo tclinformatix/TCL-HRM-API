@@ -3,7 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
-from django.db.models import Q
+from django.db.models import Q, Count
 from django.utils import timezone
 from datetime import datetime
 from authentication.models import HRMUser
@@ -39,9 +39,19 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_features(self, request):
         """Retrieves all features."""
-        features = Feature.objects.all().order_by('name')
-        serializer = FeatureSerializer(features, many=True)
-        self.log_action('READ', changes={'count': features.count()})
+        features = (
+            Feature.objects.all()
+            .select_related(
+                'parent_feature',
+                'parent_feature__parent_feature',
+                'parent_feature__parent_feature__parent_feature',
+            )
+            .annotate(children_count_val=Count('feature'))
+            .order_by('name')
+        )
+        features_list = list(features)
+        serializer = FeatureSerializer(features_list, many=True)
+        self.log_action('READ', changes={'count': len(features_list)})
         return Response(serializer.data, status=status.HTTP_200_OK)
     
     @require_permission(['restricted'],['view'])

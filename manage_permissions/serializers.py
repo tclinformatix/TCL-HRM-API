@@ -26,20 +26,23 @@ class FeatureSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
     
     def get_children_count(self, obj):
-        """Get count of child features."""
+        if hasattr(obj, 'children_count_val'):
+            return obj.children_count_val
         return Feature.objects.filter(parent_feature=obj).count()
-    
+
     def get_parent_hierarchy(self, obj):
-        """Get full parent hierarchy for this feature."""
+        """Get full parent hierarchy using select_related data (no extra DB hits)."""
         hierarchy = []
         current_feature = obj
-        while current_feature.parent_feature:
+        seen = set()
+        while current_feature.parent_feature_id and current_feature.parent_feature_id not in seen:
+            seen.add(current_feature.parent_feature_id)
             current_feature = current_feature.parent_feature
             hierarchy.append({
                 'id': current_feature.id,
                 'name': current_feature.name
             })
-        return list(reversed(hierarchy))  # Return from root to immediate parent
+        return list(reversed(hierarchy))
     
     def validate(self, data):
         """Custom validation for feature."""
