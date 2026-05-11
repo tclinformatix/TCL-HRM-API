@@ -28,24 +28,29 @@ class MessFoodingHeaderUtil(AuditLogMixin):
     def utility_information(self):
         try:
             informations = {}
+            company_id = self.request.query_params.get('company_id')
+            location_id = self.request.query_params.get('location_id')
             informations['companies'] = CompanyListSerializer(self.companies,many=True).data
             informations['locations'] = CompanyLocationListSerializer(self.locations,many=True).data
-            informations['mess_fooding'] = self._get_mess_fooding()
-            informations['pay_periods'] = self._get_pay_periods()
+
+            if company_id:
+                informations['pay_periods'] = self._get_pay_periods(company_id)
+                if location_id:
+                    informations['mess_fooding'] = self._get_mess_fooding(company_id,location_id)
             return informations
         except Exception:
             raise
 
-    def _get_mess_fooding(self):
+    def _get_mess_fooding(self,company_id,location_id):
         try:
-            mess_fooding = MessFooding.objects.filter(company__in=self.companies,location__in=self.locations).order_by('-created_at')
+            mess_fooding = MessFooding.objects.filter(company__id=company_id,location__id=location_id).order_by('-created_at')
             return MessFoodingListSerializer(mess_fooding,many=True).data
         except Exception:
             raise
 
-    def _get_pay_periods(self):
+    def _get_pay_periods(self,company_id):
         try:
-            pay_periods = PayPeriod.objects.filter(company__in=self.companies).order_by('-created_at')
+            pay_periods = PayPeriod.objects.filter(company__id=company_id).order_by('-created_at')
             return PayPeriodListSerializer(pay_periods,many=True).data
         except Exception:
             raise
