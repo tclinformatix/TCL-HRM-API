@@ -57,6 +57,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
 
     def fetch_mess_fooding_header(self):
         try:
+            company_id = self.request.query_params.get('company_id')
+            location_id = self.request.query_params.get('location_id')
             mess_fooding_id = self.request.query_params.get('mess_fooding_id')
             pay_period_id = self.request.query_params.get('pay_period_id')
             search = self.request.query_params.get('search')
@@ -66,6 +68,10 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 mess_fooding__location__in=self.locations,
             ).order_by('-created_at')
 
+            if company_id:
+                qs = qs.filter(mess_fooding__company__id=company_id)
+            if location_id:
+                qs = qs.filter(mess_fooding__location__id=location_id)
             if mess_fooding_id:
                 qs = qs.filter(mess_fooding__id=mess_fooding_id)
             if pay_period_id:
