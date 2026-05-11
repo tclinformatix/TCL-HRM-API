@@ -11,6 +11,7 @@ from django.db import transaction
 from service_payroll.serializers import PayPeriodListSerializer
 from service_payroll.models import PayPeriod
 from ..serializer.mess_fooding_serializer import MessFoodingListSerializer
+from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
 import logging
 
 logger = logging.getLogger(__name__)
@@ -27,28 +28,33 @@ class MessFoodingHeaderUtil(AuditLogMixin):
     def utility_information(self):
         try:
             informations = {}
-            informations['mess_fooding'] = self._get_mess_fooding()
-            informations['pay_periods'] = self._get_pay_periods()
+            company_id = self.request.query_params.get('company_id')
+            informations['companies'] = CompanyListSerializer(self.companies,many=True).data
+
+            if company_id:
+                informations['pay_periods'] = self._get_pay_periods(company_id)
+                informations['mess_fooding'] = self._get_mess_fooding(company_id)
             return informations
         except Exception:
             raise
 
-    def _get_mess_fooding(self):
+    def _get_mess_fooding(self,company_id):
         try:
-            mess_fooding = MessFooding.objects.filter(company__in=self.companies,location__in=self.locations).order_by('-created_at')
+            mess_fooding = MessFooding.objects.filter(company__id=company_id).order_by('-created_at')
             return MessFoodingListSerializer(mess_fooding,many=True).data
         except Exception:
             raise
 
-    def _get_pay_periods(self):
+    def _get_pay_periods(self,company_id):
         try:
-            pay_periods = PayPeriod.objects.filter(company__in=self.companies).order_by('-created_at')
+            pay_periods = PayPeriod.objects.filter(company__id=company_id).order_by('-created_at')
             return PayPeriodListSerializer(pay_periods,many=True).data
         except Exception:
             raise
 
     def fetch_mess_fooding_header(self):
         try:
+            company_id = self.request.query_params.get('company_id')
             mess_fooding_id = self.request.query_params.get('mess_fooding_id')
             pay_period_id = self.request.query_params.get('pay_period_id')
             search = self.request.query_params.get('search')
@@ -58,6 +64,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 mess_fooding__location__in=self.locations,
             ).order_by('-created_at')
 
+            if company_id:
+                qs = qs.filter(mess_fooding__company__id=company_id)
             if mess_fooding_id:
                 qs = qs.filter(mess_fooding__id=mess_fooding_id)
             if pay_period_id:
