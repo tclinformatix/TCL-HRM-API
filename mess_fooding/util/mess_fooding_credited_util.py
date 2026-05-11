@@ -49,7 +49,8 @@ class MessFoodingCreditedUtil(AuditLogMixin):
 
     def _get_mess_fooding_header(self,company_id,pay_period_id):
         try:
-            mess_fooding_header = MessFoodingHeader.objects.filter(mess_fooding__company__id=company_id,pay_period__id=pay_period_id).order_by('-created_at')
+            mess_fooding_header = MessFoodingHeader.objects.filter(mess_fooding__company__id=company_id,pay_period__id=pay_period_id,
+                                                                   mess_fooding__location__in=self.locations).order_by('-created_at')
             return MessFoodingHeaderListSerializer(mess_fooding_header,many=True).data
         except Exception:
             raise
