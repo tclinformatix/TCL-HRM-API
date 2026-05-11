@@ -89,6 +89,18 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 return False
         except Exception as e:
             return False
+        
+    def employee_leave_email_context(self,leave_request):
+        try:
+            employee = leave_request.employee
+            data = {}
+            leave_request_details = {
+                'leave_type':leave_request.leave_policy.leave_type,
+                'leave_start_date':leave_request.leave_start_date.strftime('%d/%m/%Y'),
+                'leave_end_date':leave_request.leave_end_date.strftime('%d/%m/%Y')
+            }
+        except Exception:
+            raise
     
     @staticmethod
     def calculate_leave_balance_for_year(current_year,employee:EmployeeBasicInformation):
