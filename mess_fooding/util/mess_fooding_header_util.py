@@ -11,6 +11,7 @@ from django.db import transaction
 from service_payroll.serializers import PayPeriodListSerializer
 from service_payroll.models import PayPeriod
 from ..serializer.mess_fooding_serializer import MessFoodingListSerializer
+from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
 import logging
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
     def utility_information(self):
         try:
             informations = {}
+            informations['companies'] = CompanyListSerializer(self.companies,many=True).data
+            informations['locations'] = CompanyLocationListSerializer(self.locations,many=True).data
             informations['mess_fooding'] = self._get_mess_fooding()
             informations['pay_periods'] = self._get_pay_periods()
             return informations
