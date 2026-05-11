@@ -4,9 +4,12 @@ from ..serializer.mess_fooding_credited_serializer import (
     MessFoodingCreditedListSerializer, MessFoodingCreditedDetailSerializer,
     MessFoodingCreditedCreateSerializer, MessFoodingCreditedUpdateSerializer,
 )
+from service_payroll.models import PayPeriod
+from service_payroll.serializers import PayPeriodListSerializer
 from ..serializer.mess_fooding_header_serializer import MessFoodingHeaderListSerializer
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
+from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
 from system_manager.utils.audit_log import AuditLogMixin
 from django.db import transaction
 import logging
@@ -25,8 +28,18 @@ class MessFoodingCreditedUtil(AuditLogMixin):
     def utility_information(self):
         try:
             informations = {}
+            informations['companies'] = CompanyListSerializer(self.companies,many=True).data
+            informations['locations'] = CompanyLocationListSerializer(self.locations,many=True).data
+            informations['pay_periods'] = self._get_pay_periods()
             informations['mess_fooding_header'] = self._get_mess_fooding_header()
             return informations
+        except Exception:
+            raise
+
+    def _get_pay_periods(self):
+        try:
+            pay_periods = PayPeriod.objects.filter(company__in=self.companies)
+            return PayPeriodListSerializer(pay_periods,many=True).data
         except Exception:
             raise
 
@@ -40,18 +53,30 @@ class MessFoodingCreditedUtil(AuditLogMixin):
     def fetch_mess_fooding_credited(self):
         try:
             mess_fooding_header_id = self.request.query_params.get('mess_fooding_header_id')
-            date = self.request.query_params.get('date')
+            company_id = self.request.query_params.get('company_id')
+            location_id = self.request.query_params.get('location_id')
+            pay_period_id = self.request.query_params.get('pay_period_id')
+            start_date = self.request.query_params.get('start_date')
+            end_date = self.request.query_params.get('end_date')
             search = self.request.query_params.get('search')
 
-            qs = MessFoodingCredited.objects.filter(
+            qs = MessFoodingCredited.objects.select_related('mess_fooding_header').filter(
                 mess_fooding_header__mess_fooding__company__in=self.companies,
                 mess_fooding_header__mess_fooding__location__in=self.locations,
             ).order_by('-created_at')
 
+            if company_id:
+                qs = qs.filter(mess_fooding_header__mess_fooding__company__id=company_id)
+            if location_id:
+                qs = qs.filter(mess_fooding_header__mess_fooding__location__id=location_id)
             if mess_fooding_header_id:
                 qs = qs.filter(mess_fooding_header__id=mess_fooding_header_id)
-            if date:
-                qs = qs.filter(date=date)
+            if start_date:
+                qs = qs.filter(date__gte=start_date)
+            if end_date:
+                qs = qs.filter(date__lte=end_date)
+            if pay_period_id:
+                qs = qs.filter(mess_fooding_header__pay_period__id=pay_period_id)
             if search:
                 qs = qs.filter(
                     Q(mess_fooding_header__mess_fooding__company__name__icontains=search) |

@@ -12,6 +12,8 @@ from django.db import transaction
 from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
 from employee.serializers import EmployeeBasicInformationListSerializer
 from employee.models import EmployeeBasicInformation
+from service_payroll.models import PayPeriod
+from service_payroll.serializers import PayPeriodListSerializer
 import logging
 
 logger = logging.getLogger(__name__)
@@ -31,8 +33,16 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             informations['mess_fooding_header'] = self._get_mess_fooding_header()
             informations['companies'] = CompanyListSerializer(self.companies,many=True).data
             informations['locations'] = CompanyLocationListSerializer(self.locations,many=True).data
+            informations['pay_periods'] = self._get_pay_periods()
             informations['employees'] = self._get_employee()
             return informations
+        except Exception:
+            raise
+
+    def _get_pay_periods(self):
+        try:
+            pay_periods = PayPeriod.objects.filter(company__in=self.companies)
+            return PayPeriodListSerializer(pay_periods,many=True).data
         except Exception:
             raise
 
@@ -56,7 +66,9 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             location_id = self.request.query_params.get('location_id')
             employee_id = self.request.query_params.get('employee_id')
-            date = self.request.query_params.get('date')
+            pay_period_id = self.request.query_params.get('pay_period_id')
+            start_date = self.request.query_params.get('start_date')
+            end_date = self.request.query_params.get('end_date')
             search = self.request.query_params.get('search')
 
             qs = MessFoodingDebited.objects.filter(
@@ -68,8 +80,12 @@ class MessFoodingDebitedUtil(AuditLogMixin):
                 qs = qs.filter(mess_fooding_header__id=mess_fooding_header_id)
             if employee_id:
                 qs = qs.filter(employee__employee_id=employee_id)
-            if date:
-                qs = qs.filter(date=date)
+            if start_date:
+                qs = qs.filter(date__gte=start_date)
+            if end_date:
+                qs = qs.filter(date__lte=end_date)
+            if pay_period_id:
+                qs = qs.filter(mess_fooding_header__pay_period__id=pay_period_id)
             if company_id:
                 qs = qs.filter(mess_fooding_header__mess_fooding__company__id=company_id)
             if location_id:
@@ -77,6 +93,7 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             if search:
                 qs = qs.filter(
                     Q(employee__employee_first_name__icontains=search) |
+                    Q(employee__employee_middle_name__icontains=search) |
                     Q(employee__employee_last_name__icontains=search) |
                     Q(employee__employee_id__icontains=search) |
                     Q(mess_fooding_header__pay_period__period_name__icontains=search)
@@ -93,9 +110,9 @@ class MessFoodingDebitedUtil(AuditLogMixin):
 
             total_debited_page = sum(item.amount for item in page) if page else 0
             data = paginator.get_paginated_response(serializer.data)
-            data['total_credited'] = total_credited
-            data['total_debited_all'] = total_debited_all
-            data['total_debited_page'] = total_debited_page
+            data['grand_total_credited'] = total_credited
+            data['grand_total_debited'] = total_debited_all
+            data['total_debited_current_page'] = total_debited_page
 
             self.log_action(
                 request=self.request,
