@@ -1,4 +1,4 @@
-from django.db.models import Q
+from django.db.models import Q,Sum
 from ..models import MessFoodingCredited,MessFoodingHeader
 from ..serializer.mess_fooding_credited_serializer import (
     MessFoodingCreditedListSerializer, MessFoodingCreditedDetailSerializer,
@@ -86,10 +86,15 @@ class MessFoodingCreditedUtil(AuditLogMixin):
                     Q(mess_fooding_header__pay_period__period_name__icontains=search)
                 )
 
+            total_credited = MessFoodingCredited.objects.filter(
+                mess_fooding_header__in=qs.values('mess_fooding_header').distinct()
+            ).aggregate(total=Sum('amount'))['total'] or 0
+
             paginator = Pagination()
             page = paginator.paginate_queryset(qs, self.request)
             serializer = MessFoodingCreditedListSerializer(page, many=True)
             data = paginator.get_paginated_response(serializer.data)
+            data['grand_total_credited'] = total_credited
 
             self.log_action(
                 request=self.request,

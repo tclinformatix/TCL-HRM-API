@@ -1,4 +1,5 @@
 from employee.models import EmployeeBasicInformation
+# from ..models import LeaveRequest
 from django.utils import timezone
 from datetime import timedelta
 from django.shortcuts import get_object_or_404
@@ -90,17 +91,21 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         except Exception as e:
             return False
         
-    def employee_leave_email_context(self,leave_request):
-        try:
-            employee = leave_request.employee
-            data = {}
-            leave_request_details = {
-                'leave_type':leave_request.leave_policy.leave_type,
-                'leave_start_date':leave_request.leave_start_date.strftime('%d/%m/%Y'),
-                'leave_end_date':leave_request.leave_end_date.strftime('%d/%m/%Y')
-            }
-        except Exception:
-            raise
+    # def employee_leave_email_context(self,leave_request: LeaveRequest):
+    #     try:
+    #         employee = leave_request.employee
+    #         data = {}
+    #         leave_request_details = {
+    #             'leave_type':leave_request.leave_policy.leave_type,
+    #             'leave_start_date':leave_request.leave_start_date.strftime('%d/%m/%Y'),
+    #             'leave_end_date':leave_request.leave_end_date.strftime('%d/%m/%Y'),
+    #             'leave_days':leave_request.leave_days,
+    #             'leave_status':leave_request.get_status_display(),
+    #             'reason':leave_request.leave_reason
+    #         }
+    #         message = f'Hi {leave_request.employee.employee_full_nam()}({leave_request.employee.employee_id}), Your Leave Request has been approved.'
+    #     except Exception:
+    #         raise
     
     @staticmethod
     def calculate_leave_balance_for_year(current_year,employee:EmployeeBasicInformation):
