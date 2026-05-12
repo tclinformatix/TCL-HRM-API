@@ -23,6 +23,7 @@ from business_company.serializers import CompanyListSerializer
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from notification.utils.service import notification_service
+from rest_framework.exceptions import ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +180,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+            if instance.status != 'DRAFT':
+                raise ValidationError(f"Cannot delete Disbursement as current status: {instance.mess_fooding_header.get_status_display()}")
             instance.delete()
         except Exception:
             raise

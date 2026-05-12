@@ -11,6 +11,7 @@ from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
 from system_manager.utils.audit_log import AuditLogMixin
+from rest_framework.exceptions import ValidationError
 from django.db import transaction
 import logging
 
@@ -186,6 +187,8 @@ class MessFoodingCreditedUtil(AuditLogMixin):
                 mess_fooding_header__mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+            if instance.mess_fooding_header.status != 'DRAFT':
+                raise ValidationError(f"Cannot delete Disbursement as current status: {instance.mess_fooding_header.get_status_display()}")
             instance.delete()
         except Exception:
             raise
