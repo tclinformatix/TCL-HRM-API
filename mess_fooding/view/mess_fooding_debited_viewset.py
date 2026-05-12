@@ -1,10 +1,12 @@
 import logging
+from django.http import HttpResponse
 from rest_framework import viewsets, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.core.exceptions import ValidationError
 from ..util.mess_fooding_debited_util import MessFoodingDebitedUtil
+from ..util.mess_fooding_debited_excel_util import MessFoodingDebitedExcelUtil
 from system_manager.utils.error_handler import flatten_error
 from manage_permissions.manage_permission_decorators import require_permission
 
@@ -74,4 +76,37 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             logger.error(f"Error deleting mess fooding debited with pk {pk}: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=["POST"], url_path="bulk-upload", permission_classes=[IsAuthenticated])
+    def bulk_upload(self, request):
+        """
+        Bulk upload mess fooding debited entries from Excel.
+
+        Form-data body:
+            company_id, pay_period_id, mess_fooding_header_id, file (.xlsx)
+        """
+        try:
+            data = self._util(request).bulk_upload_debited()
+            return Response(data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error bulk uploading mess fooding debited: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=["GET"], url_path="bulk-download-template", permission_classes=[IsAuthenticated])
+    def download_template(self, request):
+        try:
+            buffer = MessFoodingDebitedExcelUtil(request).generate_template()
+            response = HttpResponse(
+                buffer.getvalue(),
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            response["Content-Disposition"] = (
+                'attachment; filename="Bulk_Upload_Mess_Fooding_template.xlsx"'
+            )
+            return response
+        except Exception as e:
+            logger.error(f"Error generating mess fooding debited template: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
