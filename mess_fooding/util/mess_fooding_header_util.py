@@ -2,7 +2,6 @@ import io,os
 import logging
 from django.db.models import Q, Prefetch
 from django.db import transaction
-from django.utils.timezone import now
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -445,11 +444,15 @@ class MessFoodingHeaderUtil(AuditLogMixin):
     @transaction.atomic
     def submit_mess_fooding_header(self, pk):
         try:
+            from rest_framework.serializers import ValidationError
             instance = MessFoodingHeader.objects.get(
                 mess_fooding__company__in=self.companies,
                 mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+
+            if not MessFoodingDebited.objects.filter(mess_fooding_header=instance).exists():
+                raise ValidationError("No Employees added. Cannot submit")
 
             if instance.status != 'DRAFT':
                 from django.core.exceptions import ValidationError
@@ -466,7 +469,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             )
             users = ManagePermission.get_users_with_permission(permissions)
 
-            link = notification_service.generate_link(f'mess-fooding/mess-fooding-debited?company={instance.mess_fooding.company.pk}&pay_period_id={instance.pay_period.pk}&mess_fooding_header_id={instance.pk}&start_date={instance.pay_period.start_date}&end_date={instance.pay_period.end_date}')
+            link = notification_service.generate_link(f'mess-fooding/mess-fooding-collection?company={instance.mess_fooding.company.pk}&pay_period_id={instance.pay_period.pk}&mess_fooding_header_id={instance.pk}&start_date={instance.pay_period.start_date}&end_date={instance.pay_period.end_date}')
             notification_description = f"Finalize Mess Fooding Record for the pay period: {instance.pay_period.period_name}. Location: {instance.mess_fooding.location.name}"
 
             notification = notification_service.create_notification(

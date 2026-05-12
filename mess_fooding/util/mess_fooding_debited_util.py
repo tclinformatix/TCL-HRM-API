@@ -118,6 +118,12 @@ class MessFoodingDebitedUtil(AuditLogMixin):
                 mess_fooding_header__in=qs.values('mess_fooding_header').distinct()
             ).aggregate(total=Sum('amount'))['total'] or 0
 
+            if total_credited == 0:
+                total_credited = MessFoodingCredited.objects.filter(
+                    mess_fooding_header__pk=mess_fooding_header_id
+                ).aggregate(total=Sum('amount'))['total'] or 0
+
+
             total_debited_all = qs.aggregate(total=Sum('amount'))['total'] or 0
             paginator = Pagination()
             page = paginator.paginate_queryset(qs, self.request)
