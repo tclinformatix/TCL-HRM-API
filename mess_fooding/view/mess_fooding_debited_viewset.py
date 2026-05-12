@@ -151,7 +151,7 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
             mess_fooding_header_id = request.query_params.get('mess_fooding_header_id')
 
             if not pay_period_id:
-                return Response({"error": "pay_period_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": "Pay Period ID is required."}, status=status.HTTP_400_BAD_REQUEST)
 
             buffer = self._mess_fooding_header_util(request).export_pdf(
                 pay_period_pk=pay_period_id,
