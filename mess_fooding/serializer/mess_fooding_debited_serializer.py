@@ -13,6 +13,7 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
     class Meta:
         model = MessFoodingDebited
         fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount']
+    
 
 
 class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
@@ -63,6 +64,11 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
         employee = attrs['employee']
         date = attrs['date']
         pay_period = mess_fooding_header.pay_period
+
+        if mess_fooding_header.status in ('SUBMITTED', 'FINALIZED'):
+            raise serializers.ValidationError(
+                f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
+            )
 
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
@@ -125,6 +131,11 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
         mess_fooding_header = self.instance.mess_fooding_header
         date = attrs.get('date', self.instance.date)
         pay_period = mess_fooding_header.pay_period
+
+        if mess_fooding_header.status in ('SUBMITTED', 'FINALIZED'):
+            raise serializers.ValidationError(
+                f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
+            )
 
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
