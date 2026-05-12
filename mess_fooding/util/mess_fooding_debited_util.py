@@ -35,6 +35,8 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             informations = {}
             company_id = self.request.query_params.get('company_id')
             pay_period_id = self.request.query_params.get('pay_period_id')
+            mess_fooding_header_id = self.request.query_params.get('mess_fooding_header_id')
+
             informations['mess_fooding_header_status'] = dict(MessFoodingHeader.STATUS_CHOICES)
             informations['companies'] = CompanyListSerializer(self.companies,many=True).data
 
@@ -43,6 +45,8 @@ class MessFoodingDebitedUtil(AuditLogMixin):
                 informations['pay_periods'] = self._get_pay_periods(company_id)
                 if pay_period_id:
                     informations['mess_fooding_header'] = self._get_mess_fooding_header(company_id,pay_period_id)
+                    if mess_fooding_header_id:
+                        informations['mess_fooding_header_filtered'] = self._get_mess_fooding_header(company_id,pay_period_id,mess_fooding_header_id)
             return informations
         except Exception:
             raise
@@ -54,10 +58,12 @@ class MessFoodingDebitedUtil(AuditLogMixin):
         except Exception:
             raise
 
-    def _get_mess_fooding_header(self,company_id,pay_period_id):
+    def _get_mess_fooding_header(self,company_id,pay_period_id,pk=None):
         try:
             mess_fooding_header = MessFoodingHeader.objects.filter(mess_fooding__company__id=company_id,pay_period__id=pay_period_id,
                                                                    mess_fooding__location__in=self.locations).order_by('-created_at')
+            if pk:
+                mess_fooding_header = mess_fooding_header.filter(pk=pk)
             return MessFoodingHeaderListSerializer(mess_fooding_header,many=True).data
         except Exception:
             raise

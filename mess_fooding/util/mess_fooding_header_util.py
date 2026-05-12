@@ -187,8 +187,15 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             location_names = []
             for i in instance:
                 location_names.append(i.mess_fooding.location.name)
+
+                dic = {}
+                
+            
+            
+            
             company_logo = instance.first().mess_fooding.company.logo
 
+            
             table_data = {}
 
             context = {
@@ -196,7 +203,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                     'title':'Mess Fooding Adjustment',
                     'company_logo':company_logo,
                     'nexora_logo':'',
-                    'locations':location_names,
+                    'location(s)':location_names,
                 },
                 'table_data':''
             }

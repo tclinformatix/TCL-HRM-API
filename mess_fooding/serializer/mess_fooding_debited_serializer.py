@@ -9,14 +9,11 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     pay_period_name = serializers.CharField(source='mess_fooding_header.pay_period.period_name', read_only=True)
-    header_status = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingDebited
-        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount','header_status']
+        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount']
     
-    def get_header_status(self,obj):
-        return obj.mess_fooding_header.get_status_display()
 
 
 class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
