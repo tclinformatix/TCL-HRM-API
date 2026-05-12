@@ -35,6 +35,7 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             informations = {}
             company_id = self.request.query_params.get('company_id')
             pay_period_id = self.request.query_params.get('pay_period_id')
+            informations['mess_fooding_header_status'] = dict(MessFoodingHeader.STATUS_CHOICES)
             informations['companies'] = CompanyListSerializer(self.companies,many=True).data
 
             if company_id:
@@ -213,6 +214,9 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             instance.delete()
         except Exception:
             raise
+
+    def export_content(self,):
+        pass
 
     @transaction.atomic
     def bulk_upload_debited(self):
