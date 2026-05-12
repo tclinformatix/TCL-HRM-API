@@ -121,6 +121,8 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             }
             if employee_contact:
                 employee_information['emails'] = [employee_contact.employee_personal_email,employee_contact.employee_office_email]
+            else:
+                employee_information['emails'] = []
 
             message = f'Hi {employee_information.get("employee_full_name")} ({employee_information.get("employee_id")}). Your Leave Request from {leave_request_details.get("leave_start_date")} to {leave_request_details.get("leave_end_date")} has been {leave_request.get_status_display()}.'
             total_leave_balance = ServiceLeaveManagementUtils.calculate_leave_balance_for_year(timezone.now().year,employee)
