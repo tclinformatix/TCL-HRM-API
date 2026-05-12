@@ -117,7 +117,7 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
             logger.error(f"Error generating mess fooding debited template: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @require_permission(['mess-fooding-header'],['submit'])
+    # @require_permission(['mess-fooding-header'],['submit'])
     @action(detail=True, methods=["PATCH"], url_path="submit", permission_classes=[IsAuthenticated])
     def submit_mess_fooding_header(self, request, pk=None):
         try:
@@ -129,7 +129,7 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
             logger.error(f"Error submitting mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @require_permission(['mess-fooding-header'],['finalize'])
+    # @require_permission(['mess-fooding-header'],['finalize'])
     @action(detail=True, methods=["PATCH"], url_path="finalize", permission_classes=[IsAuthenticated])
     def finalize_mess_fooding_header(self, request, pk=None):
         try:

@@ -126,6 +126,11 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
         date = attrs.get('date', self.instance.date)
         pay_period = mess_fooding_header.pay_period
 
+        if mess_fooding_header.status in ('SUBMITTED', 'FINALIZED'):
+            raise serializers.ValidationError(
+                f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
+            )
+
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
                 f"Pay period '{pay_period.period_name}' is not OPEN. Debited entries can only be updated in an OPEN pay period."

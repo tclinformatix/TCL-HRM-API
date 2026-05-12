@@ -81,6 +81,11 @@ class MessFoodingHeaderUpdateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        if self.instance and self.instance.status in ('SUBMITTED', 'FINALIZED'):
+            raise serializers.ValidationError(
+                f"Mess Fooding Header is '{self.instance.status}' and cannot be edited."
+            )
+
         mess_fooding = attrs.get('mess_fooding')
         pay_period = attrs.get('pay_period')
 

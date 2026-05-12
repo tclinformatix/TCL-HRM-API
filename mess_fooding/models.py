@@ -30,7 +30,7 @@ class MessFoodingHeader(models.Model):
 
     mess_fooding = models.ForeignKey(MessFooding,on_delete=models.PROTECT,related_name='mess_fooding_header')
     pay_period = models.ForeignKey(PayPeriod,on_delete=models.PROTECT,related_name='mess_fooding_header')
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES,default='Draft')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES,default='DRAFT')
 
     created_at    = models.DateTimeField(auto_now_add=True)
     updated_at    = models.DateTimeField(auto_now=True)
