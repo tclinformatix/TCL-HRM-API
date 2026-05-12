@@ -7,10 +7,14 @@ class MessFoodingCreditedListSerializer(serializers.ModelSerializer):
     mess_fooding_company = serializers.CharField(source='mess_fooding_header.mess_fooding.company.name', read_only=True)
     mess_fooding_location = serializers.CharField(source='mess_fooding_header.mess_fooding.location.name', read_only=True)
     pay_period_name = serializers.CharField(source='mess_fooding_header.pay_period.period_name', read_only=True)
+    header_status = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingCredited
-        fields = ['pk', 'mess_fooding_company', 'mess_fooding_location', 'pay_period_name', 'date', 'amount']
+        fields = ['pk', 'mess_fooding_company', 'mess_fooding_location', 'pay_period_name', 'date', 'amount','header_status']
+
+    def get_header_status(self,obj):
+        return obj.mess_fooding_header.get_status_display()
 
 
 class MessFoodingCreditedDetailSerializer(serializers.ModelSerializer):
