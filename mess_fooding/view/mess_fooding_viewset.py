@@ -16,6 +16,7 @@ class MessFoodingViewSet(viewsets.ViewSet):
     def _util(self, request):
         return MessFoodingUtil(request)
     
+    @require_permission(['mess-fooding-settings'],['view'])
     @action(detail=False, methods=["GET"], url_path="list", permission_classes=[IsAuthenticated])
     def list_mess_fooding(self, request):
         try:
@@ -26,7 +27,8 @@ class MessFoodingViewSet(viewsets.ViewSet):
         except Exception as e:
             logger.error(f"Error listing mess fooding: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+    
+    @require_permission(['mess-fooding-settings'],['view'])
     @action(detail=True, methods=["GET"], url_path="details", permission_classes=[IsAuthenticated])
     def get_mess_fooding(self, request,pk=None):
         try:
@@ -37,7 +39,8 @@ class MessFoodingViewSet(viewsets.ViewSet):
         except Exception as e:
             logger.error(f"Error getting mess fooding with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+
+    @require_permission(['mess-fooding-settings'],['create'])   
     @action(detail=False, methods=["POST"], url_path="create", permission_classes=[IsAuthenticated])
     def create_mess_fooding(self, request):
         try:
@@ -48,7 +51,8 @@ class MessFoodingViewSet(viewsets.ViewSet):
         except Exception as e:
             logger.error(f"Error creating mess fooding: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+
+    @require_permission(['mess-fooding-settings'],['update'])  
     @action(detail=True, methods=["PATCH"], url_path="update", permission_classes=[IsAuthenticated])
     def update_mess_fooding(self, request,pk=None):
         try:
@@ -59,7 +63,8 @@ class MessFoodingViewSet(viewsets.ViewSet):
         except Exception as e:
             logger.error(f"Error updating mess fooding wiht pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+
+    @require_permission(['mess-fooding-settings'],['delete'])  
     @action(detail=True, methods=["DELETE"], url_path="delete", permission_classes=[IsAuthenticated])
     def delete_mess_fooding(self, request,pk=None):
         try:
