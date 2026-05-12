@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from django.core.exceptions import ValidationError
 from ..util.mess_fooding_debited_util import MessFoodingDebitedUtil
 from ..util.mess_fooding_debited_excel_util import MessFoodingDebitedExcelUtil
+from ..util.mess_fooding_header_util import MessFoodingHeaderUtil
 from system_manager.utils.error_handler import flatten_error
 from manage_permissions.manage_permission_decorators import require_permission
 
@@ -17,6 +18,9 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
 
     def _util(self, request):
         return MessFoodingDebitedUtil(request)
+    
+    def _mess_fooding_header_util(self,request):
+        return MessFoodingHeaderUtil(request)
 
     @require_permission(['mess-fooding-debited'],['view'])
     @action(detail=False, methods=["GET"], url_path="list", permission_classes=[IsAuthenticated])
@@ -111,4 +115,28 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
             return response
         except Exception as e:
             logger.error(f"Error generating mess fooding debited template: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @require_permission(['mess-fooding-header'],['submit'])
+    @action(detail=True, methods=["PATCH"], url_path="submit", permission_classes=[IsAuthenticated])
+    def submit_mess_fooding_header(self, request, pk=None):
+        try:
+            data = self._mess_fooding_header_util(request).submit_mess_fooding_header(pk)
+            return Response(data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error submitting mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @require_permission(['mess-fooding-header'],['finalize'])
+    @action(detail=True, methods=["PATCH"], url_path="finalize", permission_classes=[IsAuthenticated])
+    def finalize_mess_fooding_header(self, request, pk=None):
+        try:
+            data = self._mess_fooding_header_util(request).finalize_mess_fooding_header(pk)
+            return Response(data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error finalizing mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

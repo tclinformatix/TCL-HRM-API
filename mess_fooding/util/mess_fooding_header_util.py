@@ -11,7 +11,10 @@ from django.db import transaction
 from service_payroll.serializers import PayPeriodListSerializer
 from service_payroll.models import PayPeriod
 from ..serializer.mess_fooding_serializer import MessFoodingListSerializer
-from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
+from business_company.serializers import CompanyListSerializer
+from manage_permissions.models import Permission
+from manage_permissions.utils.util_manage_permission import ManagePermission
+from notification.utils.service import notification_service
 import logging
 
 logger = logging.getLogger(__name__)
@@ -170,5 +173,84 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 pk=pk,
             )
             instance.delete()
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def submit_mess_fooding_header(self, pk):
+        try:
+            instance = MessFoodingHeader.objects.get(
+                mess_fooding__company__in=self.companies,
+                mess_fooding__location__in=self.locations,
+                pk=pk,
+            )
+
+            if instance.status != 'DRAFT':
+                from django.core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Cannot submit. Header is already in '{instance.get_status_display()}' status."
+                )
+
+            instance.status = 'SUBMITTED'
+            instance.save(update_fields=['status', 'updated_at'])
+
+            permissions = Permission.objects.filter(
+                feature__name='attendance-regularization-request',
+                actions__name__in=['approve', 'reject']
+            )
+            users = ManagePermission.get_users_with_permission(permissions)
+
+            link = notification_service.generate_link(f'mess-fooding/mess-fooding-debited?company={instance.mess_fooding.company.pk}&pay_period_id={instance.pay_period.pk}&mess_fooding_header_id={instance.pk}&start_date={instance.pay_period.start_date}&end_date={instance.pay_period.end_date}')
+            notification_description = f"Finalize Mess Fooding Record for the pay period: {instance.pay_period.period_name}. Location: {instance.mess_fooding.location.name}"
+
+            notification = notification_service.create_notification(
+                title=f"Finalize Mess Fooding Records",
+                description=notification_description,
+                link=link,
+                company=instance.mess_fooding.company
+            )
+            notification_service.send_to_multiple_users(notification=notification, users=users)
+
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='MessFoodingHeader',
+                record_id=str(instance.pk),
+                changes={'status': {'old': 'Draft', 'new': 'Submitted'}}
+            )
+
+            return MessFoodingHeaderDetailSerializer(instance).data
+
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def finalize_mess_fooding_header(self, pk):
+        try:
+            instance = MessFoodingHeader.objects.get(
+                mess_fooding__company__in=self.companies,
+                mess_fooding__location__in=self.locations,
+                pk=pk,
+            )
+
+            if instance.status != 'SUBMITTED':
+                from django.core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Cannot finalize. Header is already in '{instance.get_status_display()}' status."
+                )
+
+            instance.status = 'FINALIZED'
+            instance.save(update_fields=['status', 'updated_at'])
+
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='MessFoodingHeader',
+                record_id=str(instance.pk),
+                changes={'status': {'old': 'Submitted', 'new': 'Finalized'}}
+            )
+
+            return MessFoodingHeaderDetailSerializer(instance).data
+
         except Exception:
             raise
