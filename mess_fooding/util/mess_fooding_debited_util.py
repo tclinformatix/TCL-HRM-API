@@ -327,9 +327,22 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             if row_errors:
                 raise ValueError({'row_errors': row_errors})
 
-            # ── Save within transaction; serializer checks budget per row ─
+            # ── Upsert within transaction ─────────────────────────────────
+            # Update (amount only) if employee+date+header already exists,
+            # otherwise create a new record.
             for row_label, data in rows_to_create:
-                serializer = MessFoodingDebitedCreateSerializer(data=data)
+                try:
+                    instance = MessFoodingDebited.objects.get(
+                        mess_fooding_header_id=data['mess_fooding_header'],
+                        employee_id=data['employee'],
+                        date=data['date'],
+                    )
+                    serializer = MessFoodingDebitedUpdateSerializer(
+                        instance, data={'amount': data['amount']}, partial=True
+                    )
+                except MessFoodingDebited.DoesNotExist:
+                    serializer = MessFoodingDebitedCreateSerializer(data=data)
+
                 if not serializer.is_valid():
                     raise ValueError({row_label: serializer.errors})
                 serializer.save()
