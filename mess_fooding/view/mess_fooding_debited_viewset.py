@@ -10,6 +10,8 @@ from ..util.mess_fooding_debited_excel_util import MessFoodingDebitedExcelUtil
 from ..util.mess_fooding_header_util import MessFoodingHeaderUtil
 from system_manager.utils.error_handler import flatten_error
 from manage_permissions.manage_permission_decorators import require_permission
+from django.http import HttpResponse
+from django.utils.timezone import now
 
 logger = logging.getLogger(__name__)
 
@@ -140,3 +142,33 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         except Exception as e:
             logger.error(f"Error finalizing mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    # @require_permission(['mess-fooding-collection'], ['export'])
+    @action(detail=False, methods=["GET"], url_path="export-pdf", permission_classes=[IsAuthenticated])
+    def export_pdf(self, request):
+        try:
+            pay_period_id = request.query_params.get('pay_period_id')
+            mess_fooding_header_id = request.query_params.get('mess_fooding_header_id')
+
+            if not pay_period_id:
+                return Response({"error": "pay_period_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+            buffer = self._mess_fooding_header_util(request).export_pdf(
+                pay_period_pk=pay_period_id,
+                mess_fooding_header_pk=mess_fooding_header_id,
+            )
+
+            if buffer is None:
+                return Response({"error": "No mess fooding records found for the given filters."}, status=status.HTTP_404_NOT_FOUND)
+
+            filename = f"Mess_Fooding_Adjustment_{now().strftime('%Y%m%d_%H%M%S')}.pdf"
+            response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            return response
+
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error exporting mess fooding header PDF: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
