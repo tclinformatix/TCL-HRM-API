@@ -40,7 +40,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
 
     def _get_mess_fooding(self,company_id):
         try:
-            mess_fooding = MessFooding.objects.filter(company__id=company_id).order_by('-created_at')
+            mess_fooding = MessFooding.objects.filter(company__id=company_id,location__in=self.locations).order_by('-created_at')
             return MessFoodingListSerializer(mess_fooding,many=True).data
         except Exception:
             raise
