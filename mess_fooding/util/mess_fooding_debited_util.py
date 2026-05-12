@@ -16,6 +16,7 @@ from business_company.serializers import CompanyListSerializer,CompanyLocationLi
 from employee.serializers import EmployeeBasicInformationListSerializer
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import PayPeriod
+from rest_framework.exceptions import ValidationError
 from service_payroll.serializers import PayPeriodListSerializer
 import logging
 
@@ -223,6 +224,8 @@ class MessFoodingDebitedUtil(AuditLogMixin):
                 mess_fooding_header__mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+            if instance.mess_fooding_header.status != 'DRAFT':
+                raise ValidationError(f"Cannot delete Collection as current status: {instance.mess_fooding_header.get_status_display()}")
             instance.delete()
         except Exception:
             raise
