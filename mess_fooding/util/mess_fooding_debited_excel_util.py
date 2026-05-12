@@ -110,7 +110,19 @@ class MessFoodingDebitedExcelUtil:
         cv.number_format = '#,##0.00'
         cv.alignment     = left
 
-        # ── Row 2: Net Balance (live: Disbursed − Collected) ─────────────
+        # ── Row 2: Total Collected (live: existing + entered amounts) ────
+        ws.merge_cells(f"A{_ROW_DEBITED}:C{_ROW_DEBITED}")
+        ws.cell(_ROW_DEBITED, 1, "Total Collected Amount:").font      = info_label_font
+        ws.cell(_ROW_DEBITED, 1).alignment = left
+
+        sum_range = f"${al}${_ROW_DATA_START}:${al}${_ROW_DATA_END}"
+        dv_cell = ws.cell(_ROW_DEBITED, _COL_AMOUNT)
+        dv_cell.value         = f"=SUM({sum_range})"
+        dv_cell.font          = info_value_font
+        dv_cell.number_format = '#,##0.00'
+        dv_cell.alignment     = left
+
+        # ── Row 3: Net Balance (live: Disbursed − Collected) ─────────────
         ws.merge_cells(f"A{_ROW_NET_BALANCE}:C{_ROW_NET_BALANCE}")
         ws.cell(_ROW_NET_BALANCE, 1, "Net Balance:").font      = info_label_font
         ws.cell(_ROW_NET_BALANCE, 1).alignment = left
@@ -120,18 +132,6 @@ class MessFoodingDebitedExcelUtil:
         nb.font          = net_value_font
         nb.number_format = '#,##0.00'
         nb.alignment     = left
-
-        # ── Row 3: Total Collected (live: existing + entered amounts) ────
-        ws.merge_cells(f"A{_ROW_DEBITED}:C{_ROW_DEBITED}")
-        ws.cell(_ROW_DEBITED, 1, "Total Collected Amount:").font      = info_label_font
-        ws.cell(_ROW_DEBITED, 1).alignment = left
-
-        sum_range = f"${al}${_ROW_DATA_START}:${al}${_ROW_DATA_END}"
-        dv_cell = ws.cell(_ROW_DEBITED, _COL_AMOUNT)
-        dv_cell.value         = f"={total_debited}+SUM({sum_range})"
-        dv_cell.font          = info_value_font
-        dv_cell.number_format = '#,##0.00'
-        dv_cell.alignment     = left
 
         # ── Row 5: Table column headers ──────────────────────────────────
         for col_idx, title in enumerate(
@@ -164,18 +164,6 @@ class MessFoodingDebitedExcelUtil:
             if row_idx <= _ROW_DATA_END:
                 for col_idx in range(1, 5):
                     ws.cell(row_idx, col_idx, "").alignment = left
-
-        # ── Remaining Balance ────────────────────────────────────────────
-        ws.merge_cells(f"A{_ROW_REMAINING}:C{_ROW_REMAINING}")
-        rl = ws.cell(_ROW_REMAINING, 1, "Remaining Balance:")
-        rl.font      = remaining_font
-        rl.alignment = left
-
-        rc = ws.cell(_ROW_REMAINING, _COL_AMOUNT)
-        rc.value         = f"=${al}${_ROW_CREDITED}-${al}${_ROW_DEBITED}"
-        rc.number_format = '#,##0.00'
-        rc.font          = remaining_font
-        rc.alignment     = left
 
         # ── Data validation: prevent exceeding remaining balance ──────────
         dv = DataValidation(

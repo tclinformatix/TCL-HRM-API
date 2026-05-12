@@ -78,6 +78,7 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
             logger.error(f"Error deleting mess fooding debited with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['mess-fooding-debited'],['bulk_upload'])
     @action(detail=False, methods=["POST"], url_path="bulk-upload", permission_classes=[IsAuthenticated])
     def bulk_upload(self, request):
         """
@@ -95,6 +96,7 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
             logger.error(f"Error bulk uploading mess fooding debited: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['mess-fooding-debited'],['bulk_upload'])
     @action(detail=False, methods=["GET"], url_path="bulk-download-template", permission_classes=[IsAuthenticated])
     def download_template(self, request):
         try:
