@@ -45,6 +45,7 @@ from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
 from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from service_payroll.audit_utils import AuditLogMixin
+from mess_fooding.models import MessFoodingDebited
 from reportlab.lib.units import inch
 from django.core.serializers.json import DjangoJSONEncoder
 import json
@@ -436,7 +437,7 @@ class PayrollUtils:
                 skip_loan = False
                     
                 payroll_record = get_object_or_404(PayrollRecord, pk=pk)
-                base_salary = payroll_record.base_salary
+                base_salary = Decimal(str(record_data['base_salary'])) if record_data.get('base_salary') is not None else payroll_record.base_salary
 
                 if payroll_record.payroll_run.status not in ['DRAFT','CALCULATED','FINALIZED']:
                     return Response({"error": "You cannot update payroll records as already approved"}, status=status.HTTP_400_BAD_REQUEST)
@@ -446,7 +447,7 @@ class PayrollUtils:
                 employee = payroll_record.employee
                 payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
 
-                if payroll_run.skip_loan_for_employee and employee in payroll_run.skip_loan_for_employees:
+                if payroll_run.skip_loan_for_employee and payroll_run.skip_loan_for_employees.filter(pk=employee.pk).exists():
                     skip_loan = True
 
                 original_loan_references = {}
@@ -640,6 +641,9 @@ class PayrollUtils:
                 
                 total_allowances += remaining_tax
                 monthly_gross_salary = monthly_salary + total_allowances
+
+                if 'gross_salary' in record_data and record_data['gross_salary'] is not None:
+                    monthly_gross_salary = Decimal(str(record_data['gross_salary']))
 
                 print(f"Monthly Gross Salary: {monthly_gross_salary}")
 
@@ -1057,6 +1061,7 @@ class PayrollUtils:
                     payroll_record.remaining_amount_after_company_tax_policy = remaining_tax_dict
                     payroll_record.tax_deductions = tax_deductions_dict
                 
+                payroll_record.base_salary = base_salary
                 payroll_record.total_allowances = Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
                 payroll_record.gross_salary = max(0, Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
                 
@@ -2039,11 +2044,21 @@ class PayrollUtils:
                 'total_deductions': Decimal('0.00'),
                 'line_items': line_items
             }
-        
-
         if annual:
+            mess_fooding_amount = Decimal(
+                MessFoodingDebited.objects.filter(
+                    employee=employee,
+                    mess_fooding_header__pay_period__start_date__gte=fiscal_year_start,
+                    mess_fooding_header__pay_period__end_date__lte=fiscal_year_end,
+                ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+            )
+
             employee_deductions = employee_deductions.filter(effective_from__lte = fiscal_year_end).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=fiscal_year_start))
             for deduction in employee_deductions:
+                if mess_fooding_amount > Decimal('0.00') and deduction.deduction_type.deduction_name == 'Mess Fooding':
+                    if deduction.deduction_type in salary_structure_deduction:
+                        salary_structure_deduction.remove(deduction.deduction_type)
+                    continue
                 amount = PayrollCalculationUtils.calculate_annual_deduction_amount(deduction,monthly_salary,months_in_fiscal_year)
                 if deduction.deduction_type in salary_structure_deduction:
                     salary_structure_deduction.remove(deduction.deduction_type)
@@ -2059,6 +2074,8 @@ class PayrollUtils:
                     })
 
             for deduction in salary_structure_deduction:
+                if mess_fooding_amount > Decimal('0.00') and deduction.deduction_name == 'Mess Fooding':
+                    continue
                 amount = Decimal(deduction.default_amount * months_in_fiscal_year)
                 if amount > Decimal('0.00'):
                     total_deduction += amount
@@ -2069,9 +2086,30 @@ class PayrollUtils:
                         'calculation_type':deduction.calculation_type,
                         'created_at':timezone.now()
                     })
+
+            if mess_fooding_amount > Decimal('0.00'):
+                total_deduction += mess_fooding_amount
+                line_items.append({
+                    'line_item_type': f'YEARLY-DEDUCTION-{fiscal_year_start.year}-{fiscal_year_end.year}',
+                    'description': 'Mess Fooding',
+                    'amount': mess_fooding_amount,
+                    'calculation_type': 'FIXED',
+                    'created_at': timezone.now()
+                })
         else:
+            mess_fooding_amount = Decimal(
+                MessFoodingDebited.objects.filter(
+                    employee=employee,
+                    mess_fooding_header__pay_period=pay_period,
+                ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+            )
+
             employee_deductions = employee_deductions.filter(effective_from__lte = pay_period.end_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=pay_period.start_date))
             for deduction in employee_deductions:
+                if mess_fooding_amount > Decimal('0.00') and deduction.deduction_type.deduction_name == 'Mess Fooding':
+                    if deduction.deduction_type in salary_structure_deduction:
+                        salary_structure_deduction.remove(deduction.deduction_type)
+                    continue
                 amount = PayrollCalculationUtils.calculate_deduction_amount(deduction,monthly_salary)
                 if deduction.deduction_type in salary_structure_deduction:
                     salary_structure_deduction.remove(deduction.deduction_type)
@@ -2087,6 +2125,8 @@ class PayrollUtils:
                     })
 
             for deduction in salary_structure_deduction:
+                if mess_fooding_amount > Decimal('0.00') and deduction.deduction_name == 'Mess Fooding':
+                    continue
                 amount = Decimal(deduction.default_amount)
                 if amount > Decimal('0.00'):
                     total_deduction += amount
@@ -2097,6 +2137,16 @@ class PayrollUtils:
                         'calculation_type':deduction.calculation_type,
                         'created_at':timezone.now()
                     })
+
+            if mess_fooding_amount > Decimal('0.00'):
+                total_deduction += mess_fooding_amount
+                line_items.append({
+                    'line_item_type': f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
+                    'description': 'Mess Fooding',
+                    'amount': mess_fooding_amount,
+                    'calculation_type': 'FIXED',
+                    'created_at': timezone.now()
+                })
 
         return {
             'total_deductions': Decimal(total_deduction).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
@@ -7254,6 +7304,84 @@ class PayrollRunExportUtils:
                 top=Side(style='thin'),
                 bottom=Side(style='thin')
             )
+
+            # ===== DISBURSEMENT SUMMARY TABLE =====
+            disbursement_amount = sum(
+                r['salary_breakdown']['net_salary']
+                for r in comprehensive_data['employee_records']
+                if r['payment_info']['is_paid']
+            )
+            total_disbursed_count = sum(
+                1 for r in comprehensive_data['employee_records']
+                if r['payment_info']['is_paid']
+            )
+            due_amount = grand_total - disbursement_amount
+            total_employees = len(comprehensive_data['employee_records'])
+
+            # Start disbursement table 2 rows below the summary table
+            disb_start_row = total_payment_row + 2
+
+            # Disbursement section label
+            ws_summary[f'A{disb_start_row}'] = 'Disbursement Summary'
+            ws_summary[f'A{disb_start_row}'].font = Font(bold=True, size=13)
+            ws_summary[f'A{disb_start_row}'].alignment = Alignment(horizontal='left', vertical='center')
+            ws_summary.merge_cells(f'A{disb_start_row}:C{disb_start_row}')
+
+            disb_header_row = disb_start_row + 1
+
+            # Header row
+            for col_letter, col_value in [('A', 'Description'), ('B', 'Employees'), ('C', 'Amount (BDT)')]:
+                cell = ws_summary[f'{col_letter}{disb_header_row}']
+                cell.value = col_value
+                cell.font = white_font
+                cell.fill = green_fill
+                cell.alignment = Alignment(horizontal='center', vertical='center')
+                cell.border = thin_border
+
+            # Data rows
+            disb_rows = [
+                ('Total Disbursed', total_disbursed_count, disbursement_amount),
+                ('Due', total_employees - total_disbursed_count, due_amount),
+            ]
+
+            for i, (label, count, amount) in enumerate(disb_rows):
+                row_num = disb_header_row + 1 + i
+                ws_summary[f'A{row_num}'] = label
+                ws_summary[f'A{row_num}'].font = normal_font
+                ws_summary[f'A{row_num}'].alignment = Alignment(horizontal='left', vertical='center')
+                ws_summary[f'A{row_num}'].border = thin_border
+
+                ws_summary[f'B{row_num}'] = count
+                ws_summary[f'B{row_num}'].font = normal_font
+                ws_summary[f'B{row_num}'].alignment = Alignment(horizontal='center', vertical='center')
+                ws_summary[f'B{row_num}'].border = thin_border
+
+                ws_summary[f'C{row_num}'] = amount
+                ws_summary[f'C{row_num}'].font = normal_font
+                ws_summary[f'C{row_num}'].alignment = Alignment(horizontal='right', vertical='center')
+                ws_summary[f'C{row_num}'].number_format = '#,##0.00'
+                ws_summary[f'C{row_num}'].border = thin_border
+
+            # Total row
+            disb_total_row = disb_header_row + len(disb_rows) + 1
+            ws_summary[f'A{disb_total_row}'] = 'TOTAL PAYMENT'
+            ws_summary[f'A{disb_total_row}'].font = Font(bold=True, size=12)
+            ws_summary[f'A{disb_total_row}'].fill = light_blue_fill
+            ws_summary[f'A{disb_total_row}'].alignment = Alignment(horizontal='left', vertical='center')
+            ws_summary[f'A{disb_total_row}'].border = thin_border
+
+            ws_summary[f'B{disb_total_row}'] = total_employees
+            ws_summary[f'B{disb_total_row}'].font = Font(bold=True, size=12)
+            ws_summary[f'B{disb_total_row}'].fill = light_blue_fill
+            ws_summary[f'B{disb_total_row}'].alignment = Alignment(horizontal='center', vertical='center')
+            ws_summary[f'B{disb_total_row}'].border = thin_border
+
+            ws_summary[f'C{disb_total_row}'] = grand_total
+            ws_summary[f'C{disb_total_row}'].font = Font(bold=True, size=12)
+            ws_summary[f'C{disb_total_row}'].fill = light_blue_fill
+            ws_summary[f'C{disb_total_row}'].alignment = Alignment(horizontal='right', vertical='center')
+            ws_summary[f'C{disb_total_row}'].number_format = '#,##0.00'
+            ws_summary[f'C{disb_total_row}'].border = thin_border
             
             for row in range(8, total_payment_row + 1):
                 for col in ['A', 'B']:
@@ -7623,6 +7751,66 @@ class PayrollRunExportUtils:
         ]))
 
         elements.append(summary_table)
+
+        # ===== DISBURSEMENT SUMMARY TABLE =====
+        elements.append(Spacer(1, 10))
+        elements.append(Paragraph("Disbursement Summary", section_title_style))
+        elements.append(Spacer(1, 5))
+
+        disbursement_amount = sum(
+            r['salary_breakdown']['net_salary']
+            for r in comprehensive_data['employee_records']
+            if r['payment_info']['is_paid']
+        )
+        total_disbursed = sum(
+            1 for r in comprehensive_data['employee_records']
+            if r['payment_info']['is_paid']
+        )
+        due_amount = grand_total - disbursement_amount
+
+        disbursement_table_data = [
+            ['Description', 'Employees', 'Amount (BDT)'],
+            ['Total Disbursed', str(total_disbursed), f"{disbursement_amount:,.2f}"],
+            ['Due', str(len(comprehensive_data['employee_records']) - total_disbursed), f"{due_amount:,.2f}"],
+            ['TOTAL PAYMENT', str(len(comprehensive_data['employee_records'])), f"{grand_total:,.2f}"],
+        ]
+
+        disbursement_table = Table(
+            disbursement_table_data,
+            colWidths=[available_width * 0.4, available_width * 0.2, available_width * 0.4]
+        )
+        disbursement_table.setStyle(TableStyle([
+            # Header row
+            ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 12),
+            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+
+            # Data rows
+            ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
+            ('FONTSIZE', (0, 1), (-1, -2), 10),
+            ('ALIGN', (0, 1), (0, -2), 'LEFT'),
+            ('ALIGN', (1, 1), (1, -2), 'CENTER'),
+            ('ALIGN', (2, 1), (2, -2), 'RIGHT'),
+
+            # Total row
+            ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, -1), (-1, -1), 12),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
+            ('ALIGN', (0, -1), (0, -1), 'LEFT'),
+            ('ALIGN', (1, -1), (1, -1), 'CENTER'),
+            ('ALIGN', (2, -1), (2, -1), 'RIGHT'),
+
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+            ('LEFTPADDING', (0, 0), (-1, -1), 10),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+        ]))
+
+        elements.append(disbursement_table)
         
         # ===== PAGE 2: BANK DISBURSEMENT =====
         if bank_employees:

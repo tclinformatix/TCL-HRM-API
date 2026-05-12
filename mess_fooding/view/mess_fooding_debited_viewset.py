@@ -1,0 +1,114 @@
+import logging
+from django.http import HttpResponse
+from rest_framework import viewsets, status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from django.core.exceptions import ValidationError
+from ..util.mess_fooding_debited_util import MessFoodingDebitedUtil
+from ..util.mess_fooding_debited_excel_util import MessFoodingDebitedExcelUtil
+from system_manager.utils.error_handler import flatten_error
+from manage_permissions.manage_permission_decorators import require_permission
+
+logger = logging.getLogger(__name__)
+
+
+class MessFoodingDebitedViewSet(viewsets.ViewSet):
+
+    def _util(self, request):
+        return MessFoodingDebitedUtil(request)
+
+    @require_permission(['mess-fooding-debited'],['view'])
+    @action(detail=False, methods=["GET"], url_path="list", permission_classes=[IsAuthenticated])
+    def list_mess_fooding_debited(self, request):
+        try:
+            data = self._util(request).fetch_mess_fooding_debited()
+            return Response(data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error listing mess fooding debited: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['mess-fooding-debited'],['view'])
+    @action(detail=True, methods=["GET"], url_path="details", permission_classes=[IsAuthenticated])
+    def get_mess_fooding_debited(self, request, pk=None):
+        try:
+            data = self._util(request).get_mess_fooding_debited(pk)
+            return Response(data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error getting mess fooding debited with pk {pk}: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['mess-fooding-debited'],['create'])
+    @action(detail=False, methods=["POST"], url_path="create", permission_classes=[IsAuthenticated])
+    def create_mess_fooding_debited(self, request):
+        try:
+            data = self._util(request).create_mess_fooding_debited()
+            return Response(data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error creating mess fooding debited: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['mess-fooding-debited'],['update'])
+    @action(detail=True, methods=["PATCH"], url_path="update", permission_classes=[IsAuthenticated])
+    def update_mess_fooding_debited(self, request, pk=None):
+        try:
+            data = self._util(request).update_mess_fooding_debited(pk)
+            return Response(data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error updating mess fooding debited with pk {pk}: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['mess-fooding-debited'],['delete'])
+    @action(detail=True, methods=["DELETE"], url_path="delete", permission_classes=[IsAuthenticated])
+    def delete_mess_fooding_debited(self, request, pk=None):
+        try:
+            self._util(request).delete_mess_fooding_debited(pk)
+            return Response({'success': True, 'message': f'Mess Fooding Debited with pk: {pk} Deleted Successfully'}, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error deleting mess fooding debited with pk {pk}: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['mess-fooding-debited'],['bulk_upload'])
+    @action(detail=False, methods=["POST"], url_path="bulk-upload", permission_classes=[IsAuthenticated])
+    def bulk_upload(self, request):
+        """
+        Bulk upload mess fooding debited entries from Excel.
+
+        Form-data body:
+            company_id, pay_period_id, mess_fooding_header_id, file (.xlsx)
+        """
+        try:
+            data = self._util(request).bulk_upload_debited()
+            return Response(data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error bulk uploading mess fooding debited: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['mess-fooding-debited'],['bulk_upload'])
+    @action(detail=False, methods=["GET"], url_path="bulk-download-template", permission_classes=[IsAuthenticated])
+    def download_template(self, request):
+        try:
+            buffer = MessFoodingDebitedExcelUtil(request).generate_template()
+            response = HttpResponse(
+                buffer.getvalue(),
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            response["Content-Disposition"] = (
+                'attachment; filename="Bulk_Upload_Mess_Fooding_template.xlsx"'
+            )
+            return response
+        except Exception as e:
+            logger.error(f"Error generating mess fooding debited template: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

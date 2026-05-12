@@ -19,6 +19,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from django.utils import timezone
+from django.utils.timezone import localtime
 from system_manager.utils.private_user_data import PrivateUserData
 
 STATUS_COLORS_PDF = {
@@ -199,6 +200,21 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 cell = ws[f'A{row}']
                 cell.value = attendance_record.notes
                 cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+
+            #Remarks
+            if attendance_record and attendance_record.manually_attendance_notes:
+                row += 1
+                ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
+                cell = ws[f'A{row}']
+                cell.value = "REMARKS"
+                cell.font = Font(bold=True, size=14)
+                cell.alignment = center_alignment
+                
+                row += 1
+                ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
+                cell = ws[f'A{row}']
+                cell.value = attendance_record.manually_attendance_notes
+                cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
             
             # Auto-adjust column widths
             for column in ws.columns:
@@ -354,6 +370,12 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 story.append(Spacer(1, 20))
                 story.append(Paragraph("Notes", styles['Heading2']))
                 story.append(Paragraph(attendance_record.notes, styles['Normal']))
+
+            # Remarks
+            if attendance_record and attendance_record.manually_attendance_notes:
+                story.append(Spacer(1, 20))
+                story.append(Paragraph("Remarks", styles['Heading2']))
+                story.append(Paragraph(attendance_record.manually_attendance_notes, styles['Normal']))
             # self.add_pdf_footer(story)
             doc.build(story,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))    
             
@@ -1737,7 +1759,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             # Company Information Section
             row = 1
-            columns_count = 12 
+            columns_count = 13 
             ws.merge_cells(f'A{row}:{get_column_letter(columns_count)}{row}')
             cell = ws[f'A{row}']
             cell.value = f"DAILY ATTENDANCE REPORT - {company.name.upper()}"
@@ -1750,7 +1772,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ['Company:', company.name, 'Date:', target_date.strftime('%Y-%m-%d (%A)')],
                 ['Location:', location.name if location else 'All Locations'],
                 ['Department:', department.name if department else 'All Departments', 'Status Filter:', status_filter.upper() if status_filter else 'All Statuses'],
-                ['Total Employees:', len(employee_queryset), 'Filtered Results:', len(filtered_employees) if status_filter else 'N/A'],
+                ['Total Employees:', len(attendance_records), 'Filtered Results:', len(filtered_employees) if status_filter else 'N/A'],
                 ['Total Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints", 'Late Days Count:', late_days_count]
             ]
             
@@ -1765,7 +1787,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             # Headers (removed Regular Hours and Remarks)
             headers = [
                 'SL no.', 'Employee ID', 'Employee Name', 'Department', 'Designation', 'Location',
-                'Check In', 'Check Out', 'Work Hours', 'Overtime', 'Late Hours', 'Status'
+                'Check In', 'Check Out', 'Work Hours', 'Overtime', 'Late Hours', 'Status', 'Remarks'
             ]
             
             for col, header in enumerate(headers, 1):
@@ -1802,7 +1824,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     record.employee.employee_full_name(),
                     record.employee.employee_department.name if record.employee.employee_department else '-',
                     record.employee.employee_designation.title if record.employee.employee_designation else '-',
-                    record.employee.employee_working_location.name if record.employee.employee_working_location else '-'
+                    record.employee.employee_working_location.name if record.employee.employee_working_location else '-',
                 ]
                 
                 # Get status info (using employee-specific holiday status)
@@ -1838,7 +1860,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         self.format_hours_minutes(record.workhours) if record.workhours else "0 hrs 0 mints",
                         self.format_hours_minutes(record.overtime_hours) if record.overtime_hours else "0 hrs 0 mints",
                         self.format_hours_minutes(employee_late_hours) if employee_late_hours else "0 hrs 0 mints",
-                        status_display  # Status
+                        status_display,  # Status
+                        record.manually_attendance_notes if record.manually_attendance_notes else '-'
                     ])
                 else:
                     # No attendance record - count appropriately
@@ -1851,7 +1874,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         '0 hrs 0 mints',          # Work Hours
                         '0 hrs 0 mints',          # Overtime
                         '0 hrs 0 mints',          # Late Hours
-                        'no record'   # Status
+                        'no record',   # Status
+                        '-' 
                     ])
                 
                 # Add employee data to sheet with row coloring for absent/late
@@ -1966,6 +1990,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             total_late_hours = result['total_late_hours']
             late_days_count = result['late_days_count']
             attendance_records = result['attendance_records']
+
             # Create PDF
             buffer = BytesIO()
             doc = SimpleDocTemplate(
@@ -1976,7 +2001,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 topMargin=0.3*inch,
                 bottomMargin=0.7*inch
             )
-            
+
             elements = []
             styles = getSampleStyleSheet()
 
@@ -1984,9 +2009,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 'CustomTitle',
                 parent=styles['Heading1'],
                 fontSize=18,
-                spaceBefore=0, 
+                spaceBefore=0,
                 spaceAfter=5,
-                alignment=1  # Center text inside its cell
+                alignment=1
             )
 
             subtitle_style = ParagraphStyle(
@@ -1995,7 +2020,37 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 fontSize=15,
                 spaceBefore=1,
                 spaceAfter=2,
-                alignment=1  # Center text inside its cell
+                alignment=1
+            )
+
+            # Text styles
+            wrapped_text_style = ParagraphStyle(
+                'WrappedText',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=8,
+                alignment=0,  # Left - for location & remarks
+                wordWrap='CJK'
+            )
+
+            center_text_style = ParagraphStyle(
+                'CenterText',
+                parent=styles['Normal'],
+                fontSize=7,
+                leading=8,
+                alignment=1,  # Center - for all other columns
+                wordWrap='CJK'
+            )
+
+            header_text_style = ParagraphStyle(
+                'HeaderText',
+                parent=styles['Normal'],
+                fontSize=8,
+                leading=9,
+                alignment=1,
+                wordWrap='CJK',
+                textColor=colors.white,
+                fontName='Helvetica-Bold'
             )
 
             # Prepare logo
@@ -2007,194 +2062,206 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             nexora_logo = NumberedCanvas.get_nexora_logo()
 
-            # Title text
-            title = Paragraph(f"{company.name.upper()}<br/>",title_style)
+            # Title
+            title = Paragraph(f"{company.name.upper()}<br/>", title_style)
             sub_heading = Paragraph("DAILY ATTENDANCE REPORT", subtitle_style)
 
             header_table = Table(
                 [[logo, title, nexora_logo]],
                 colWidths=[90, doc.width - 180, 90],
-                rowHeights=90 
+                rowHeights=90
             )
-
             header_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),      # Left align first column (company logo)
-                ('ALIGN', (1, 0), (1, 0), 'CENTER'),    # Center align middle column (company name)
-                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),  # center title
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+                ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 0),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-                ('TOPPADDING', (0, 0), (-1, -1), 0),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, 0), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
             ]))
 
             elements.append(header_table)
-            elements.append(Spacer(1,5))
+            elements.append(Spacer(1, 5))
             elements.append(sub_heading)
             elements.append(Spacer(1, 5))
-            
-            
+
             # Company info
             info_data = [
                 ['Date', ':', target_date.strftime('%Y-%m-%d (%A)')],
                 ['Location', ':', location.name if location else 'All Locations'],
                 ['Status Applied', ':', status_filter.upper() if status_filter else 'All Statuses'],
-                ['Total Employees', ':', str(len(employee_queryset))]
+                ['Total Employees', ':', str(len(attendance_records))]
             ]
-            
-            
+
             info_table = Table(info_data, colWidths=[1.2*inch, None, 4.8*inch])
             info_table.setStyle(TableStyle([
                 ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
                 ('FONTSIZE', (0, 0), (-1, -1), 10),
-                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),  # labels bold
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),  # labels right-aligned
-                ('ALIGN', (1, 0), (1, -1), 'LEFT'),   # values left-aligned
-                ('ALIGN', (1, 0), (1, -1), 'CENTER'), #Colons
+                ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, -1), 'LEFT'),
+                ('ALIGN', (1, 0), (1, -1), 'CENTER'),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-                ('LEFTPADDING', (0,0), (-1,-1), 0),
-                ('RIGHTPADDING', (0,0), (-1,-1), 4),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
             ]))
-
-            info_table.hAlign = 'LEFT' 
+            info_table.hAlign = 'LEFT'
             elements.append(info_table)
             elements.append(Spacer(1, 20))
-            
-            # Headers
-            headers = ['SL No.', 'Employee ID', 'Employee Name', 'Designation', 'Location',
-                    'Check In', 'Check Out', 'Work Hours', 'Late Hours', 'Overtime', 'Status']
-            
-            # Process employees and build table data with conditional formatting
+
+            # Headers wrapped in Paragraph
+            headers = [Paragraph(h, header_text_style) for h in [
+                'SL', 'Emp. ID', 'Employee Name', 'Designation', 'Location',
+                'Check In', 'Check Out', 'Work Hrs', 'Late Hrs', 'Overtime', 'Status', 'Remarks'
+            ]]
+
+            # Process employees
             total_employees = 0
-            status_counters = {s: 0 for s in ['present','absent','late','half day','on leave','exchanged leave','no record']}
+            status_counters = {s: 0 for s in ['present', 'absent', 'late', 'half day', 'on leave', 'exchanged leave', 'no record']}
             table_data = []
-                
-            wrapped_text_style = ParagraphStyle(
-                'WrappedText',
-                parent=styles['Normal'],
-                fontSize=7,
-                leading=8,  # Line spacing
-                alignment=0,  # Left alignment
-                wordWrap='CJK'  # Enables word wrapping
-            )
 
             for idx, record in enumerate(attendance_records, start=1):
                 if not record:
                     continue
-                late_hours = (record.late_minutes or 0)/60 if record else 0
+
+                late_hours = (record.late_minutes or 0) / 60 if record else 0
                 total_employees += 1
                 status_display = (record.status or '').capitalize()
                 status_key = status_display.lower()
-                status_counters[status_key] = status_counters.get(status_key,0)+1
+                status_counters[status_key] = status_counters.get(status_key, 0) + 1
+
                 location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else '-'
-                location_paragraph = Paragraph(location_name, wrapped_text_style)
-                
+
                 row_data = [
-                    str(idx),
-                    record.employee.employee_id,
-                    record.employee.employee_full_name(),
-                    record.employee.employee_designation.title if record.employee.employee_designation else '-',
-                    location_paragraph
+                    Paragraph(str(idx), center_text_style),
+                    Paragraph(record.employee.employee_id or '-', center_text_style),
+                    Paragraph(record.employee.employee_full_name() or '-', center_text_style),
+                    Paragraph(record.employee.employee_designation.title if record.employee.employee_designation else '-', center_text_style),
+                    Paragraph(location_name, wrapped_text_style),
                 ]
-                
+
                 if record:
                     check_in = record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if record.check_in_time else '--:--:--'
                     check_out = record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if record.check_out_time else '--:--:--'
-                    
+
                     row_data.extend([
-                        check_in,
-                        check_out,
-                        self.format_hours_minutes(record.workhours) if record.workhours else "0 hrs 0 mints",
-                        self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
-                        self.format_hours_minutes(record.overtime_hours) if record.overtime_hours else "0 hrs 0 mints",
-                        status_display
+                        Paragraph(check_in, center_text_style),
+                        Paragraph(check_out, center_text_style),
+                        Paragraph(self.format_hours_minutes(record.workhours) if record.workhours else "0 hrs 0 mints", center_text_style),
+                        Paragraph(self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints", center_text_style),
+                        Paragraph(self.format_hours_minutes(record.overtime_hours) if record.overtime_hours else "0 hrs 0 mints", center_text_style),
+                        Paragraph(status_display, center_text_style),
+                        Paragraph(record.manually_attendance_notes if record.manually_attendance_notes else '-', wrapped_text_style),
                     ])
-                    
                 else:
-                    row_data.extend(['--:--:--','--:--:--','0.00','0.00','0.00',status_display])
-                
+                    row_data.extend([
+                        Paragraph('--:--:--', center_text_style),
+                        Paragraph('--:--:--', center_text_style),
+                        Paragraph('0.00', center_text_style),
+                        Paragraph('0.00', center_text_style),
+                        Paragraph('0.00', center_text_style),
+                        Paragraph(status_display, center_text_style),
+                        Paragraph('-', wrapped_text_style),
+                    ])
+
                 table_data.append(row_data)
-            
+
             # Column widths
-            col_widths = [0.4*inch,0.8*inch,1.6*inch,1.6*inch,1.9*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.7*inch,0.8*inch]
-            
-            # Create table with repeating headers
+            col_widths = [
+                0.25*inch,   # SL
+                0.75*inch,   # Emp. ID
+                1.6*inch,    # Employee Name
+                1.5*inch,    # Designation
+                1.3*inch,    # Location
+                0.7*inch,    # Check In
+                0.7*inch,    # Check Out
+                0.8*inch,    # Work Hrs
+                0.7*inch,    # Late Hrs
+                0.7*inch,    # Overtime
+                0.75*inch,   # Status
+                1.15*inch,   # Remarks
+            ]
+
+            # Create table
             table = Table([headers] + table_data, colWidths=col_widths, repeatRows=1)
-            
-            # Base table style - clean white background with black text
+
             table_style = [
                 # Header styling
-                ('BACKGROUND',(0,0),(-1,0),colors.green),
-                ('TEXTCOLOR',(0,0),(-1,0),colors.white),
-                ('ALIGN',(0,0),(-1,-1),'CENTER'),
-                ('FONTNAME',(0,0),(-1,0),'Helvetica-Bold'),
-                ('FONTSIZE',(0,0),(-1,0),8),
-                ('BOTTOMPADDING',(0,0),(-1,0),12),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.green),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0,0),(-1,0), 8),
+                ('TOPPADDING', (0, 1), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 1), (-1, -1), 3),
+                ('LEFTPADDING', (0, 0), (-1, -1), 2),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 2),
                 
+
                 # Data rows styling
-                ('FONTNAME',(0,1),(-1,-1),'Helvetica'),
-                ('FONTSIZE',(0,1),(-1,-1),7),
-                ('BACKGROUND',(0,1),(-1,-1),colors.white),
-                ('TEXTCOLOR',(0,1),(-1,-1),colors.black),
-                
-                # Specific alignment for location column (index 4)
-                ('VALIGN',(4,1),(4,-1),'TOP'),  # Only location column gets TOP alignment
-                ('ALIGN',(4,1),(4,-1),'LEFT'),   # Left align location text
-                
-                # Keep other columns center-aligned
-                ('VALIGN',(0,1),(3,-1),'MIDDLE'),  # Columns 0-3
-                ('VALIGN',(5,1),(-1,-1),'MIDDLE'), # Columns 5 onwards
-                
+                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+                ('FONTSIZE', (0, 1), (-1, -1), 6),
+                ('BACKGROUND', (0, 1), (-1, -1), colors.white),
+                ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
+
+                # Location column (index 4)
+                ('VALIGN', (4, 1), (4, -1), 'TOP'),
+                ('ALIGN', (4, 1), (4, -1), 'LEFT'),
+
+                # Remarks column (index 11)
+                ('VALIGN', (11, 1), (11, -1), 'TOP'),
+                ('ALIGN', (11, 1), (11, -1), 'LEFT'),
+
+                # All other data columns
+                ('VALIGN', (0, 1), (3, -1), 'MIDDLE'),
+                ('VALIGN', (5, 1), (10, -1), 'MIDDLE'),
+
                 # Grid
-                ('GRID',(0,0),(-1,-1),1,colors.black),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ]
-            
-            # Apply red color for late status rows
-            for row_idx, row_data in enumerate(table_data, start=1):  
-                if len(row_data) > 10:  
-                    attendance_status = (row_data[10] or '').lower()  
+
+            # Status color per row
+            for row_idx, row_data in enumerate(table_data, start=1):
+                if len(row_data) > 10:
+                    attendance_status = (row_data[10].text or '').lower()
+                    color = STATUS_COLORS_PDF.get(attendance_status, colors.white)
                     table_style.extend([
-                        ('BACKGROUND', (5, row_idx), (5, row_idx), STATUS_COLORS_PDF[attendance_status]),
+                        ('BACKGROUND', (5, row_idx), (5, row_idx), color),
                         ('TEXTCOLOR',  (5, row_idx), (5, row_idx), colors.black),
-
-                        ('BACKGROUND', (6, row_idx), (6, row_idx), STATUS_COLORS_PDF[attendance_status]),
+                        ('BACKGROUND', (6, row_idx), (6, row_idx), color),
                         ('TEXTCOLOR',  (6, row_idx), (6, row_idx), colors.black),
-
-                        ('BACKGROUND', (10, row_idx), (10, row_idx), STATUS_COLORS_PDF[attendance_status]),
+                        ('BACKGROUND', (10, row_idx), (10, row_idx), color),
                         ('TEXTCOLOR',  (10, row_idx), (10, row_idx), colors.black),
                     ])
 
-            
             table.setStyle(TableStyle(table_style))
             elements.append(table)
-            
-            # Add spacing before summary
             elements.append(Spacer(1, 10))
-            
-            # Create summary table
+
+            # Summary
             present_count = status_counters.get('present', 0)
             late_count = status_counters.get('late', 0)
             absent_count = status_counters.get('absent', 0)
             half_day_count = status_counters.get('half day', 0)
             on_leave_count = status_counters.get('on leave', 0)
             exchanged_leave_count = status_counters.get('exchanged leave', 0)
-
             present_with_late = present_count + late_count
 
             summary_data = [
-                ['Present', 'Absent', 'Late', 'Half Day', 'On Leave', 'Exchanged Leave', 'Total'],
+                ['Present', 'Absent', 'Late', 'Half Day', 'On Leave', 'Exchanged Leave'],
                 [
-                    str(present_with_late),   # Present includes late
+                    str(present_with_late),
                     str(absent_count),
-                    str(late_count),          # Keep late separate
+                    str(late_count),
                     str(half_day_count),
                     str(on_leave_count),
                     str(exchanged_leave_count),
-                    str(len(filtered_employees))
                 ]
             ]
 
-            summary_table = Table(summary_data, colWidths=[70, 70, 70, 70, 70, 90, 70])
+            summary_table = Table(summary_data, colWidths=[70, 70, 70, 70, 70, 90])
             summary_table.setStyle(TableStyle([
                 ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
@@ -2205,38 +2272,38 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
                 ('BACKGROUND', (0, 1), (-1, 1), colors.white),
                 ('GRID', (0, 0), (-1, -1), 1, colors.black)
-            ]))            
-            
+            ]))
+
             summary_elements = [
                 Paragraph("ATTENDANCE SUMMARY", title_style),
-                Spacer(1, 5),  # Reduced spacing
+                Spacer(1, 5),
                 summary_table
             ]
-            
-            # Keep summary together and add to main elements
+
             elements.append(KeepTogether(summary_elements))
-            doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
-            
+            doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
+
             buffer.seek(0)
             pdf_data = buffer.getvalue()
             response = HttpResponse(pdf_data, content_type='application/pdf')
             response['Content-Length'] = str(len(pdf_data))
-            filename_parts = [company.name.replace(' ','_')]
+
+            filename_parts = [company.name.replace(' ', '_')]
             if location:
-                filename_parts.append(location.name.replace(' ','_'))
+                filename_parts.append(location.name.replace(' ', '_'))
             if status_filter:
-                filename_parts.append(status_filter.replace(' ','_'))
+                filename_parts.append(status_filter.replace(' ', '_'))
             filename_parts.append(target_date.strftime('%Y_%m_%d'))
             filename = f"Daily_Attendance_{'_'.join(filename_parts)}.pdf"
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             buffer.close()
-            
-            return response,status.HTTP_200_OK
-        
+
+            return response, status.HTTP_200_OK
+
         except Exception as e:
-            return {'error':f'Error exporting company daily attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
-    
-    def export_company_monthly_attendance(self):
+            return {'error': f'Error exporting company daily attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
+        
+    def export_company_monthly_attendance_summarize(self):
         try:
             
             # Get parameters
@@ -2427,9 +2494,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
         except Exception as e:
             return {'error':f'Error exporting company monthly attendance: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
         
-    def export_company_monthly_attendance_excel(self):
+    def export_company_monthly_attendance_summarize_excel(self):
         try:
-            result = self.export_company_monthly_attendance()
+            result = self.export_company_monthly_attendance_summarize()
             company = result['company']
             company_totals = result['company_totals']
             record = result['result_record']
@@ -2588,10 +2655,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
         except Exception as e:
             return {'error':f'Error exporting company monthly attendance: {str(e)}'},status.HTTP_500_INTERNAL_SERVER_ERROR
-    
-    def export_company_monthly_attendance_pdf(self):
+        
+    def export_company_monthly_attendance_summarize_pdf(self):
         try:
-            result = self.export_company_monthly_attendance()
+            result = self.export_company_monthly_attendance_summarize()
+            
             company = result['company']
             company_totals = result['company_totals']
             record = result['result_record']
@@ -3057,6 +3125,977 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
         except Exception as e:
             return {'error': f'Error exporting company monthly attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
+    
+    def export_company_monthly_attendance(self):
+        try:
+            
+            # Get parameters
+            date_str = self.request.query_params.get('date')  # Format: YYYY-MM-DD
+            company_id = self.request.query_params.get('company_id')
+            location_id = self.request.query_params.get('location_id')  # Optional
+            department_id = self.request.query_params.get('department_id')  # Optional
+            
+            # Validate required parameters
+            if not all([date_str, company_id]):
+                raise Exception("All parameters are required")
+            
+            # Parse date to get month and year
+            try:
+                if len(date_str) == 7:  # Format YYYY-MM
+                    target_date = datetime.strptime(date_str, '%Y-%m').date().replace(day=1)
+                else:  # Format YYYY-MM-DD
+                    target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+                year = target_date.year
+                month_num = target_date.month
+            except ValueError:
+                raise
+            
+            # Verify company exists
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                raise Exception("No Company found")
+            
+            # Verify location if provided
+            location = None
+            if location_id:
+                try:
+                    location = CompanyLocation.objects.get(id=location_id, company=company)
+                except CompanyLocation.DoesNotExist:
+                    raise Exception("No location found")
+            
+            # Verify department if provided
+            department = None
+            if department_id:
+                try:
+                    department = CompanyDepartment.objects.get(id=department_id, company=company)
+                except CompanyDepartment.DoesNotExist:
+                    raise Exception("No Department found")
+            
+            # Get attendance settings
+            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            if not attendance_settings:
+                raise Exception("No attendance settings found")
+            
+            # Date range for the month
+            start_date = date(year, month_num, 1)
+            if month_num == 12:
+                end_date = date(year + 1, 1, 1) - timedelta(days=1)
+            else:
+                end_date = date(year, month_num + 1, 1) - timedelta(days=1)
+            
+            # Build employee query
+            employee_queryset = EmployeeBasicInformation.objects.filter(
+                employee_company=company,
+                employee_status__in=['Active', 'On Leave', 'Resigned', 'Terminated', 'Retired'],
+                employee_joining_date__lte=end_date 
+            ).select_related(
+                'employee_department',
+                'employee_designation',
+                'employee_working_location'
+            )
+            
+            # Apply filters
+            if location:
+                employee_queryset = employee_queryset.filter(employee_working_location=location)
+            if department:
+                employee_queryset = employee_queryset.filter(employee_department=department)
+
+            locations = PrivateUserData._get_user_company_and_location(self.request)[1]
+            if not location:
+                employee_queryset = employee_queryset.filter(employee_working_location__in=locations)
+            
+            # Order by department and employee name
+            employee_queryset = employee_queryset.order_by(
+                'employee_id',
+            )
+            
+            if not employee_queryset.exists():
+                raise Exception("No employee found")
+            
+            filtered_employees = self.filter_employee_for_month(start_date,end_date,employee_queryset)
+            # Process each employee
+
+            result = []
+            for i,employee in enumerate(filtered_employees):
+                record = {}
+                record['S/N'] = i+1
+                record['ID'] = employee.employee_id
+                record['Name'] = employee.employee_full_name()
+                record['Designation'] = employee.employee_designation.title if employee.employee_designation else "-"
+                attendance_record = AttendanceRecord.objects.filter(employee=employee,date__range=[start_date, end_date]).order_by('date')
+
+                attendance_list= []
+                for attendance in attendance_record:
+                    daily_attendance = {}
+                    daily_attendance['dd/mm/yyyy'] = attendance.date.strftime("%d/%m/%Y")
+                    daily_attendance['day'] = attendance.date.strftime("%a")
+                    daily_attendance['check-in-time'] = localtime(attendance.check_in_time).strftime("%I:%M %p") if attendance.check_in_time else '-'
+                    daily_attendance['check-out-time'] = localtime(attendance.check_out_time).strftime("%I:%M %p") if attendance.check_out_time else '-'
+                    daily_attendance['status'] = attendance.status[0].upper()
+                    if daily_attendance['status'] == 'O':
+                        daily_attendance['status'] = 'L' # Leave
+                    elif daily_attendance['status'] == 'L':
+                        daily_attendance['status'] = 'Late'
+                    daily_attendance['is_regularized'] = attendance.is_regularized
+                    regularized_data = {}
+                    if attendance.is_regularized:
+                        regularized_record = AttendanceRegularizationRequest.objects.select_related('reviewed_by').filter(attendance_record=attendance).first()
+                        regularized_data['dd/mm/yyyy'] = attendance.date.strftime("%d/%m/%Y")
+                        regularized_data['day'] = attendance.date.strftime("%a")
+                        regularized_data['current_status'] = attendance.status[0].upper() if attendance.status else '-'
+                        regularized_data['current-check-in-time'] = localtime(attendance.check_in_time).strftime("%I:%M %p") if attendance.check_in_time else '-'
+                        regularized_data['current-check-out-time'] = localtime(attendance.check_out_time).strftime("%I:%M %p") if attendance.check_out_time else '-'
+                        if regularized_record:
+                            regularized_data['requested_check_in_time'] = localtime(regularized_record.requested_check_in_time).strftime("%I:%M %p") if regularized_record.requested_check_in_time else '-'
+                            regularized_data['requested_check_out_time'] = localtime(regularized_record.requested_check_out_time).strftime("%I:%M %p") if regularized_record.requested_check_out_time else '-'
+                            regularized_data['approved_check_in_time'] = localtime(regularized_record.approved_check_in_time).strftime("%I:%M %p") if regularized_record.approved_check_in_time else '-'
+                            regularized_data['approved_check_out_time'] = localtime(regularized_record.approved_check_out_time).strftime("%I:%M %p") if regularized_record.approved_check_out_time else '-'
+                            regularized_data['approved_status'] = regularized_record.approved_requested_status[0].upper() if regularized_record.approved_requested_status else '-'
+                            regularized_data['reason'] = regularized_record.reason
+                            regularized_data['reviewed_by'] = f"Employee ID: {regularized_record.reviewed_by.username}" if regularized_record.reviewed_by else "-"
+                            regularized_data['reviewer_comments'] = regularized_record.reviewer_comments
+                        regularized_data['manually_attendance_notes'] = attendance.manually_attendance_notes
+                    daily_attendance['regularized_data'] = regularized_data
+                    attendance_list.append(daily_attendance)
+                
+                record['attendance'] = attendance_list
+                result.append(record)
+
+            location_name = location.name if location else "Location: All"
+            department_name = department.name if department else "Department: All"
+            headers = {
+                'Company Name': company.name,
+                'Title': f"Monthly Attendance Report {start_date.strftime('%B-%Y')} - {location_name} - {department_name}",
+                'Regularization Title': f"Monthly Attendance Regularization {start_date.strftime('%B-%Y')} - {location_name} - {department_name}"
+            }
+
+            return {
+                'header': headers,
+                'result':result
+            }
+        
+        except Exception as e:
+            return {'error':f'Error exporting company monthly attendance: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
+        
+    def export_company_monthly_calendar_attendance_excel(self):
+        try:
+            # ── 1. FETCH DATA ──────────────────────────────────────────────────────
+            raw = self.export_company_monthly_attendance()
+            if isinstance(raw, tuple):
+                return raw
+            if 'error' in raw:
+                return raw, status.HTTP_500_INTERNAL_SERVER_ERROR
+
+            headers_info = raw['header']
+            result       = raw['result']
+
+            # ── 2. RESOLVE PARAMS ──────────────────────────────────────────────────
+            date_str      = self.request.query_params.get('date')
+            company_id    = self.request.query_params.get('company_id')
+            location_id   = self.request.query_params.get('location_id')
+            department_id = self.request.query_params.get('department_id')
+
+            if not all([date_str, company_id]):
+                return {'error': 'Required parameters missing'}, status.HTTP_400_BAD_REQUEST
+
+            if len(date_str) == 7:
+                target_date = datetime.strptime(date_str, '%Y-%m').date().replace(day=1)
+            else:
+                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+
+            year, month_num = target_date.year, target_date.month
+            start_date = date(year, month_num, 1)
+            end_date   = (
+                date(year + 1, 1, 1) if month_num == 12
+                else date(year, month_num + 1, 1)
+            ) - timedelta(days=1)
+
+            company    = Company.objects.get(id=company_id)
+            location   = CompanyLocation.objects.get(id=location_id,   company=company) if location_id   else None
+            department = CompanyDepartment.objects.get(id=department_id, company=company) if department_id else None
+
+            all_dates  = [start_date + timedelta(days=i) for i in range((end_date - start_date).days + 1)]
+            num_dates  = len(all_dates)
+            TOTAL_COLS = 4 + num_dates          # S/N | ID | Name | Designation | date…
+
+            # ── 3. WORKBOOK & SHEETS ───────────────────────────────────────────────
+            wb       = Workbook()
+            ws       = wb.active
+            ws.title = "Monthly Attendance"
+            ws_reg   = wb.create_sheet("Regularization")
+            ws_rem   = wb.create_sheet("Remarks")                         
+
+            # ── 4. STYLE PALETTE ───────────────────────────────────────────────────
+            _thin   = Side(style='thin')
+            _dashed = Side(style='dashed')
+
+            def _border(top=_thin, bottom=_thin, left=_thin, right=_thin):
+                return Border(top=top, bottom=bottom, left=left, right=right)
+
+            FULL_BORDER   = _border()
+            SPLIT_TOP_BDR = _border(bottom=_dashed)    # check-in row divider
+            SPLIT_BOT_BDR = _border(top=_dashed)       # check-out row divider
+
+            DARK_GREY_FILL  = PatternFill('solid', fgColor='2F2F2F')
+            LIGHT_GREY_FILL = PatternFill('solid', fgColor='EFEFEF')
+            WHITE_FILL      = PatternFill('solid', fgColor='FFFFFF')
+            YELLOW_FILL     = PatternFill('solid', fgColor='FFF176')   # Late
+            RED_FILL        = PatternFill('solid', fgColor='FF9999')   # Absent
+
+            CENTRE        = Alignment(horizontal='center', vertical='center', wrap_text=True)
+            HDR_FONT      = Font(bold=True, color='FFFFFF', size=9)
+            DATA_FONT     = Font(size=9)
+            LINK_FONT     = Font(bold=True, color='0563C1', underline='single', size=9)
+            TITLE_FONT    = Font(bold=True, size=16)
+            SUBTITLE_FONT = Font(bold=True, size=12)
+            META_FONT     = Font(size=10)
+
+            # ── 5. HELPER – resolve fill colour from status ────────────────────────
+            def _status_fill(s):
+                if s == 'Late':
+                    return YELLOW_FILL
+                if s == 'A':
+                    return RED_FILL
+                if s == 'L':
+                    return LIGHT_GREY_FILL
+                return WHITE_FILL
+
+            # ── 6. MAIN SHEET – TITLE BLOCK ───────────────────────────────────────
+            loc_label  = location.name   if location   else 'All Locations'
+            dept_label = department.name if department else 'All Departments'
+
+            def _title_row(ws_, row, text, font, height=22):
+                ws_.merge_cells(f'A{row}:{get_column_letter(TOTAL_COLS)}{row}')
+                c           = ws_[f'A{row}']
+                c.value     = text
+                c.font      = font
+                c.alignment = CENTRE
+                ws_.row_dimensions[row].height = height
+
+            _title_row(ws, 1, headers_info.get('Company Name', company.name).upper(), TITLE_FONT, 28)
+            _title_row(ws, 2, headers_info.get('Title', ''), SUBTITLE_FONT, 20)
+            _title_row(ws, 3,
+                f"Period: {start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
+                f"   |   Location: {loc_label}   |   Department: {dept_label}"
+                f"   |   Total Employees: {len(result)}",
+                META_FONT, 15)
+            ws.row_dimensions[4].height = 5     # blank spacer
+
+            # ── 7. TABLE HEADERS (rows 5-6) ───────────────────────────────────────
+            HDR1       = 5
+            HDR2       = 6
+            DATA_START = 7
+
+            ws.row_dimensions[HDR1].height = 16
+            ws.row_dimensions[HDR2].height = 14
+
+            # Fixed column headers – span both header rows
+            for col_idx, label in enumerate(['S/N', 'ID', 'Name', 'Designation'], 1):
+                cl = get_column_letter(col_idx)
+                ws.merge_cells(f'{cl}{HDR1}:{cl}{HDR2}')
+                c           = ws[f'{cl}{HDR1}']
+                c.value     = label
+                c.font      = HDR_FONT
+                c.fill      = DARK_GREY_FILL
+                c.alignment = CENTRE
+                c.border    = FULL_BORDER
+
+            # Date column headers (HDR1 = dd/mm/yyyy, HDR2 = Mon/Tue…)
+            for col_offset, d in enumerate(all_dates):
+                col_idx = 5 + col_offset
+                c1 = ws.cell(row=HDR1, column=col_idx, value=d.strftime('%d/%m/%Y'))
+                c1.font = HDR_FONT; c1.fill = DARK_GREY_FILL; c1.alignment = CENTRE; c1.border = FULL_BORDER
+
+                c2 = ws.cell(row=HDR2, column=col_idx, value=d.strftime('%a'))
+                c2.font = HDR_FONT; c2.fill = DARK_GREY_FILL; c2.alignment = CENTRE; c2.border = FULL_BORDER
+
+            # ── 8. REGULARIZATION SHEET – TITLE & HEADERS ────────────────────────
+            REG_HEADERS = [
+                'Employee ID', 'Employee Name', 'Date', 'Day',
+                'Current Status', 'Current Check-In', 'Current Check-Out',
+                'Requested Check-In', 'Requested Check-Out',
+                'Approved Check-In', 'Approved Check-Out',
+                'Approved Status', 'Reason', 'Reviewed By',
+                'Reviewer Comments', 'Remarks',
+            ]
+            REG_TOTAL_COLS = len(REG_HEADERS)
+            REG_LAST_COL   = get_column_letter(REG_TOTAL_COLS)
+            REG_HDR_ROW    = 3
+            REG_DATA_START = 4
+
+            ws_reg.merge_cells(f'A1:{REG_LAST_COL}1')
+            c           = ws_reg['A1']
+            c.value     = headers_info.get('Regularization Title', 'Monthly Attendance Regularization')
+            c.font      = Font(bold=True, size=14)
+            c.alignment = CENTRE
+            ws_reg.row_dimensions[1].height = 26
+            ws_reg.row_dimensions[2].height = 6    # spacer
+
+            for col_idx, h in enumerate(REG_HEADERS, 1):
+                c           = ws_reg.cell(row=REG_HDR_ROW, column=col_idx, value=h)
+                c.font      = HDR_FONT
+                c.fill      = DARK_GREY_FILL
+                c.alignment = CENTRE
+                c.border    = FULL_BORDER
+            ws_reg.row_dimensions[REG_HDR_ROW].height = 18
+
+            reg_current_row = REG_DATA_START
+
+            # ── 8b. REMARKS SHEET – TITLE & HEADERS ───────────────────────────────
+            REM_HDR1       = 5
+            REM_HDR2       = 6
+            REM_DATA_START = 7
+
+            _title_row(ws_rem, 1, headers_info.get('Company Name', company.name).upper(), TITLE_FONT, 28)
+            _title_row(ws_rem, 2,
+                headers_info.get('Title', '').replace('Monthly Attendance Report', 'Monthly Attendance Remarks'),
+                SUBTITLE_FONT, 20)
+            _title_row(ws_rem, 3,
+                f"Period: {start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
+                f"   |   Location: {loc_label}   |   Department: {dept_label}"
+                f"   |   Total Employees: {len(result)}",
+                META_FONT, 15)
+            ws_rem.row_dimensions[4].height = 5
+
+            ws_rem.row_dimensions[REM_HDR1].height = 16
+            ws_rem.row_dimensions[REM_HDR2].height = 14
+
+            for col_idx, label in enumerate(['S/N', 'ID', 'Name', 'Designation'], 1):
+                cl = get_column_letter(col_idx)
+                ws_rem.merge_cells(f'{cl}{REM_HDR1}:{cl}{REM_HDR2}')
+                c           = ws_rem[f'{cl}{REM_HDR1}']
+                c.value     = label
+                c.font      = HDR_FONT
+                c.fill      = DARK_GREY_FILL
+                c.alignment = CENTRE
+                c.border    = FULL_BORDER
+
+            for col_offset, d in enumerate(all_dates):
+                col_idx = 5 + col_offset
+                c1 = ws_rem.cell(row=REM_HDR1, column=col_idx, value=d.strftime('%d/%m/%Y'))
+                c1.font = HDR_FONT; c1.fill = DARK_GREY_FILL; c1.alignment = CENTRE; c1.border = FULL_BORDER
+                c2 = ws_rem.cell(row=REM_HDR2, column=col_idx, value=d.strftime('%a'))
+                c2.font = HDR_FONT; c2.fill = DARK_GREY_FILL; c2.alignment = CENTRE; c2.border = FULL_BORDER
+
+            rem_current_row = REM_DATA_START
+
+            # ── 9. DATA ROWS (2 Excel rows per employee) ──────────────────────────
+            current_row = DATA_START
+
+            for row_idx, emp in enumerate(result):
+                row_bg  = LIGHT_GREY_FILL if row_idx % 2 == 0 else WHITE_FILL
+                top_row = current_row
+                bot_row = current_row + 1
+
+                ws.row_dimensions[top_row].height = 14
+                ws.row_dimensions[bot_row].height = 14
+
+                # ── Fixed columns: S/N | ID | Name | Designation (merged) ────────
+                for col_idx, val in enumerate(
+                    [emp.get('S/N', ''), emp.get('ID', ''), emp.get('Name', ''), emp.get('Designation', '')], 1
+                ):
+                    cl = get_column_letter(col_idx)
+                    ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                    c           = ws[f'{cl}{top_row}']
+                    c.value     = val
+                    c.font      = DATA_FONT
+                    c.fill      = row_bg
+                    c.alignment = CENTRE
+                    c.border    = FULL_BORDER
+
+                # ── Remarks sheet – fixed columns (merged) ────────────────────────
+                ws_rem.row_dimensions[rem_current_row].height     = 14
+                ws_rem.row_dimensions[rem_current_row + 1].height = 14
+
+                for col_idx, val in enumerate(
+                    [emp.get('S/N', ''), emp.get('ID', ''), emp.get('Name', ''), emp.get('Designation', '')], 1
+                ):
+                    cl = get_column_letter(col_idx)
+                    ws_rem.merge_cells(f'{cl}{rem_current_row}:{cl}{rem_current_row + 1}')
+                    c           = ws_rem[f'{cl}{rem_current_row}']
+                    c.value     = val
+                    c.font      = DATA_FONT
+                    c.fill      = WHITE_FILL
+                    c.alignment = CENTRE
+                    c.border    = FULL_BORDER
+
+                # ── Date columns ──────────────────────────────────────────────────
+                att_by_date = {a['dd/mm/yyyy']: a for a in emp.get('attendance', [])}
+
+                for col_offset, d in enumerate(all_dates):
+                    col_idx = 5 + col_offset
+                    cl      = get_column_letter(col_idx)
+                    key     = d.strftime('%d/%m/%Y')
+                    att     = att_by_date.get(key)
+
+                    # ── Remarks sheet cell ────────────────────────────────────────
+                    rem_cl       = get_column_letter(col_idx)
+                    remarks_text = ''
+                    if att is not None and att.get('is_regularized'):
+                        raw_remark = att.get('regularized_data', {}).get('manually_attendance_notes', '')
+                        if raw_remark and raw_remark != '-':
+                            remarks_text = raw_remark
+                    ws_rem.merge_cells(f'{rem_cl}{rem_current_row}:{rem_cl}{rem_current_row + 1}')
+                    rc           = ws_rem[f'{rem_cl}{rem_current_row}']
+                    rc.value     = remarks_text
+                    rc.font      = DATA_FONT
+                    rc.fill      = WHITE_FILL
+                    rc.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+                    rc.border    = FULL_BORDER
+
+                    # No record for this day → blank white merged cell
+                    if att is None:
+                        ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                        c        = ws[f'{cl}{top_row}']
+                        c.value  = ''
+                        c.fill   = WHITE_FILL
+                        c.border = FULL_BORDER
+                        continue
+
+                    st     = att.get('status', '')
+                    is_reg = att.get('is_regularized', False)
+
+                    # ── REGULARISED ───────────────────────────────────────────────
+                    if is_reg:
+                        reg_data  = att.get('regularized_data', {})
+                        disp_st   = reg_data.get('approved_status', st) or st
+                        check_in  = att.get('check-in-time',  '-')
+                        check_out = att.get('check-out-time', '-')
+
+                        # Write row to Regularization sheet
+                        reg_row  = reg_current_row
+                        reg_vals = [
+                            emp.get('ID', ''),
+                            emp.get('Name', ''),
+                            reg_data.get('dd/mm/yyyy', ''),
+                            reg_data.get('day', ''),
+                            reg_data.get('current_status', ''),
+                            reg_data.get('current-check-in-time', '-'),
+                            reg_data.get('current-check-out-time', '-'),
+                            reg_data.get('requested_check_in_time', '-'),
+                            reg_data.get('requested_check_out_time', '-'),
+                            reg_data.get('approved_check_in_time', '-'),
+                            reg_data.get('approved_check_out_time', '-'),
+                            reg_data.get('approved_status', '-'),
+                            reg_data.get('reason', '-'),
+                            reg_data.get('reviewed_by', '-'),
+                            reg_data.get('reviewer_comments', '-'),
+                            reg_data.get('manually_attendance_notes', '-'),
+                        ]
+                        # Alternating fill covers every cell → whole row highlights on navigation
+                        reg_row_fill = LIGHT_GREY_FILL if (reg_current_row - REG_DATA_START) % 2 == 0 else WHITE_FILL
+                        for ri, val in enumerate(reg_vals, 1):
+                            rc           = ws_reg.cell(row=reg_row, column=ri, value=val)
+                            rc.font      = DATA_FONT
+                            rc.fill      = reg_row_fill
+                            rc.alignment = CENTRE
+                            rc.border    = FULL_BORDER
+                            if ri == 1:                                    # Employee ID → back-link
+                                rc.hyperlink = f"#'Monthly Attendance'!A{top_row}"
+                                rc.font      = LINK_FONT
+                        ws_reg.row_dimensions[reg_row].height = 16
+                        reg_current_row += 1
+
+                        # Cell colour follows same rules as normal records (no blue)
+                        cell_fill = _status_fill(disp_st)
+                        reg_link  = f"#Regularization!{reg_row}:{reg_row}"
+
+                        if disp_st == 'L':                      # Leave → merged "L" + link
+                            ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                            c           = ws[f'{cl}{top_row}']
+                            c.value     = 'L'
+                            c.fill      = cell_fill
+                            c.hyperlink = reg_link
+                            c.font      = LINK_FONT
+                            c.alignment = CENTRE
+                            c.border    = FULL_BORDER
+
+                        elif check_in != '-' or check_out != '-':  # Has times → split, both linked
+                            tc           = ws.cell(row=top_row, column=col_idx,
+                                                   value=check_in if check_in != '-' else '')
+                            tc.hyperlink = reg_link
+                            tc.font      = LINK_FONT
+                            tc.fill      = cell_fill
+                            tc.alignment = CENTRE
+                            tc.border    = SPLIT_TOP_BDR
+
+                            bc           = ws.cell(row=bot_row, column=col_idx,
+                                                   value=check_out if check_out != '-' else '')
+                            bc.hyperlink = reg_link
+                            bc.font      = LINK_FONT
+                            bc.fill      = cell_fill
+                            bc.alignment = CENTRE
+                            bc.border    = SPLIT_BOT_BDR
+
+                        else:                                   # No times → merged status + link
+                            ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                            c           = ws[f'{cl}{top_row}']
+                            c.value     = '' if disp_st == 'Late' else disp_st
+                            c.fill      = cell_fill
+                            c.hyperlink = reg_link
+                            c.font      = LINK_FONT
+                            c.alignment = CENTRE
+                            c.border    = FULL_BORDER
+
+                    # ── NORMAL ────────────────────────────────────────────────────
+                    else:
+                        check_in  = att.get('check-in-time',  '-')
+                        check_out = att.get('check-out-time', '-')
+
+                        if st == 'L':                           # On Leave → merged "L"
+                            ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                            c           = ws[f'{cl}{top_row}']
+                            c.value     = 'L'
+                            c.fill      = LIGHT_GREY_FILL
+                            c.font      = DATA_FONT
+                            c.alignment = CENTRE
+                            c.border    = FULL_BORDER
+
+                        elif check_in == '-' and check_out == '-':  # No times → status-coloured box
+                            ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                            c           = ws[f'{cl}{top_row}']
+                            c.value     = '' if st == 'Late' else st
+                            c.fill      = _status_fill(st)
+                            c.font      = DATA_FONT
+                            c.alignment = CENTRE
+                            c.border    = FULL_BORDER
+
+                        else:                                   # Has times → split cell
+                            cell_fill = _status_fill(st)
+
+                            tc           = ws.cell(row=top_row, column=col_idx,
+                                                   value=check_in if check_in != '-' else '')
+                            tc.font      = DATA_FONT
+                            tc.fill      = cell_fill
+                            tc.alignment = CENTRE
+                            tc.border    = SPLIT_TOP_BDR
+
+                            bc           = ws.cell(row=bot_row, column=col_idx,
+                                                   value=check_out if check_out != '-' else '')
+                            bc.font      = DATA_FONT
+                            bc.fill      = cell_fill
+                            bc.alignment = CENTRE
+                            bc.border    = SPLIT_BOT_BDR
+
+                current_row     += 2   
+                rem_current_row += 2    
+
+            # ── 10. COLUMN WIDTHS ──────────────────────────────────────────────────
+            ws.column_dimensions[get_column_letter(1)].width = 5    # S/N
+            ws.column_dimensions[get_column_letter(2)].width = 13   # ID
+            ws.column_dimensions[get_column_letter(3)].width = 20   # Name
+            ws.column_dimensions[get_column_letter(4)].width = 16   # Designation
+
+            for col_offset in range(num_dates):
+                ws.column_dimensions[get_column_letter(5 + col_offset)].width = 11
+
+            reg_widths = [13, 20, 12, 6, 10, 13, 13, 13, 13, 13, 13, 10, 22, 22, 28, 28]
+            for col_i, w in enumerate(reg_widths, 1):
+                ws_reg.column_dimensions[get_column_letter(col_i)].width = w
+
+            ws_rem.column_dimensions[get_column_letter(1)].width = 5
+            ws_rem.column_dimensions[get_column_letter(2)].width = 13
+            ws_rem.column_dimensions[get_column_letter(3)].width = 20
+            ws_rem.column_dimensions[get_column_letter(4)].width = 16
+            for col_offset in range(num_dates):
+                ws_rem.column_dimensions[get_column_letter(5 + col_offset)].width = 22  # wider for remarks
+
+            # ── 11. FREEZE PANES ───────────────────────────────────────────────────
+            ws.freeze_panes     = f'E{DATA_START}'
+            ws_rem.freeze_panes = f'E{REM_DATA_START}'                    
+
+            # ── 12. HTTP RESPONSE ──────────────────────────────────────────────────
+            response = HttpResponse(
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            parts = [company.name.replace(' ', '_')]
+            if location:
+                parts.append(location.name.replace(' ', '_'))
+            if department:
+                parts.append(department.name.replace(' ', '_'))
+            parts.append(start_date.strftime('%Y_%m'))
+            filename = f"{'_'.join(parts)}_attendance.xlsx"
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            wb.save(response)
+
+            self.log_action(
+                record_id=str(company.id),
+                request=self.request,
+                action='EXCEL_REPORT',
+                model_name='AttendanceRecord',
+                changes={
+                    'report_type':   'company_monthly_excel',
+                    'company_id':    str(company.id),
+                    'location_id':   location.id   if location   else '',
+                    'department_id': department.id if department else '',
+                    'file_name':     filename,
+                },
+            )
+            return response, status.HTTP_200_OK
+
+        except Exception as e:
+            return (
+                {'error': f'Error exporting company monthly attendance excel: {str(e)}'},
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+    
+    def export_company_monthly_calendar_attendance_pdf(self):
+        try:
+            # ── 1. FETCH ATTENDANCE DATA ─────────────────────────────────────────
+            raw = self.export_company_monthly_attendance()
+            if isinstance(raw, tuple):          # error tuple returned
+                return raw
+            if 'error' in raw:
+                return raw, status.HTTP_500_INTERNAL_SERVER_ERROR
+
+            result = raw['result']              # list of employee dicts
+
+            # ── 2. RE-FETCH REQUEST PARAMS ───────────────────────────────────────
+            date_str      = self.request.query_params.get('date')
+            company_id    = self.request.query_params.get('company_id')
+            location_id   = self.request.query_params.get('location_id')
+            department_id = self.request.query_params.get('department_id')
+
+            if not all([date_str, company_id]):
+                return {'error': 'Required parameters missing'}, status.HTTP_400_BAD_REQUEST
+
+            # parse date
+            if len(date_str) == 7:
+                target_date = datetime.strptime(date_str, '%Y-%m').date().replace(day=1)
+            else:
+                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+
+            year, month_num = target_date.year, target_date.month
+            start_date = date(year, month_num, 1)
+            end_date   = (
+                date(year + 1, 1, 1) if month_num == 12
+                else date(year, month_num + 1, 1)
+            ) - timedelta(days=1)
+
+            company    = Company.objects.get(id=company_id)
+            location   = (
+                CompanyLocation.objects.get(id=location_id, company=company)
+                if location_id else None
+            )
+            department = (
+                CompanyDepartment.objects.get(id=department_id, company=company)
+                if department_id else None
+            )
+
+            # all calendar days in the chosen month
+            all_dates  = [start_date + timedelta(days=i) for i in range((end_date - start_date).days + 1)]
+            num_dates  = len(all_dates)
+
+            # ── 3. PDF DOCUMENT SETUP ────────────────────────────────────────────
+            buffer = BytesIO()
+            doc    = SimpleDocTemplate(
+                buffer,
+                pagesize=landscape(A4),
+                rightMargin=0.30 * inch,
+                leftMargin=0.30 * inch,
+                topMargin=0.20 * inch,
+                bottomMargin=0.65 * inch,
+            )
+
+            styles = getSampleStyleSheet()
+            story  = []
+
+            # ── 4. COLOUR PALETTE ────────────────────────────────────────────────
+            C_DARK_GREY  = colors.white   # header row bg
+            C_LIGHT_GREY = colors.Color(0.91, 0.91, 0.91)   # odd data rows
+            C_WHITE      = colors.white                      # even data rows
+            C_YELLOW     = colors.Color(1.00, 0.94, 0.40)   # Late
+            C_RED        = colors.Color(1.00, 0.65, 0.65)   # Absent
+            C_GRID       = colors.Color(0.55, 0.55, 0.55)   # grid lines
+
+            # ── 5. PARAGRAPH STYLES ──────────────────────────────────────────────
+            def _ps(name, font='Helvetica', size=6, align=1, leading=None,
+                    color=colors.black, bold=False):
+                return ParagraphStyle(
+                    name,
+                    fontName='Helvetica-Bold' if bold else font,
+                    fontSize=size,
+                    alignment=align,
+                    leading=leading or (size + 1.5),
+                    textColor=color,
+                    wordWrap='CJK',
+                )
+
+            hdr_fix_s  = _ps('HF',  size=6.5, color=colors.black, bold=True)  # fixed-col headers
+            hdr_date_s = _ps('HD',  size=4.5, color=colors.black, bold=True)  # date-col headers
+            fix_s      = _ps('Fx',  size=6,   align=1)                        # fixed-col data
+            desig_s    = _ps('Dg',  size=5.5, align=1)                        # designation (wrappable)
+            tim_s      = _ps('Tm',  size=4,   align=1)                        # time inside split cell
+            reg_s      = _ps('Rg',  size=5.5, align=1, bold=True)             # regularised status
+
+            title_s    = _ps('Tt',  size=13,  align=1, bold=True, leading=16)
+            sub_s      = _ps('Sb',  size=9,   align=1, leading=11)
+            info_s     = _ps('If',  size=7,   align=1, leading=8.5)
+
+            # ── 6. PAGE HEADER TABLE (logo | title | nexora) ─────────────────────
+            if company.logo and os.path.exists(company.logo.path):
+                logo = Image(company.logo.path, width=72, height=72)
+            else:
+                logo = Spacer(72, 72)
+
+            nexora_logo = NumberedCanvas.get_nexora_logo()   # static method on your canvas class
+
+            loc_label  = location.name   if location   else 'All Locations'
+            dept_label = department.name if department else 'All Departments'
+
+            center_inner = Table(
+                [
+                    [Paragraph(company.name.upper(), title_s)],
+                    [Paragraph(f"Monthly Attendance Report – {start_date.strftime('%B %Y')}", sub_s)],
+                    [Paragraph(
+                        f"Period: {start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
+                        f"&nbsp;&nbsp;|&nbsp;&nbsp;Location: {loc_label}"
+                        f"&nbsp;&nbsp;|&nbsp;&nbsp;Department: {dept_label}",
+                        info_s,
+                    )],
+                ],
+                colWidths=[doc.width - 180],
+            )
+            center_inner.setStyle(TableStyle([
+                ('ALIGN',         (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
+                ('TOPPADDING',    (0, 0), (-1, -1), 2),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ('LEFTPADDING',   (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING',  (0, 0), (-1, -1), 0),
+            ]))
+
+            header_tbl = Table(
+                [[logo, center_inner, nexora_logo]],
+                colWidths=[80, doc.width - 160, 80],
+                rowHeights=[82],
+            )
+            header_tbl.setStyle(TableStyle([
+                ('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN',         (0, 0), (0, 0),   'LEFT'),
+                ('ALIGN',         (1, 0), (1, 0),   'CENTER'),
+                ('ALIGN',         (2, 0), (2, 0),   'RIGHT'),
+                ('LEFTPADDING',   (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING',  (0, 0), (-1, -1), 0),
+                ('TOPPADDING',    (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+            story.append(header_tbl)
+            story.append(Spacer(1, 6))
+
+            # ── 7. COLUMN WIDTH CALCULATIONS ────────────────────────────────────
+            #  Fixed columns: SL | ID | Name | Designation
+            FIXED_WIDTHS = [0.27*inch, 0.54*inch, 1.00*inch, 0.85*inch]
+            fixed_total  = sum(FIXED_WIDTHS)
+            # Each date column gets equal share of whatever is left; minimum 0.26"
+            date_col_w   = max((doc.width - fixed_total) / num_dates, 0.26 * inch)
+            col_widths   = FIXED_WIDTHS + [date_col_w] * num_dates
+
+            # ── 8. BUILD TABLE HEADER ROW ────────────────────────────────────────
+            header_row = [
+                Paragraph('S/N',         hdr_fix_s),
+                Paragraph('ID',          hdr_fix_s),
+                Paragraph('Name',        hdr_fix_s),
+                Paragraph('Designation', hdr_fix_s),
+            ]
+            for d in all_dates:
+                # "01/05\n2025\nMon" – three tight lines
+                header_row.append(
+                    Paragraph(
+                        f"{d.strftime('%d/%m')}<br/>{d.year}<br/>{d.strftime('%a')}",
+                        hdr_date_s,
+                    )
+                )
+
+            table_data = [header_row]
+
+            # ── 9. HELPER – SPLIT CELL (check-in / check-out) ────────────────────
+            def _split_cell(check_in: str, check_out: str) -> Table:
+                """
+                Returns a nested 2-row table that divides the outer cell
+                horizontally: top half = check-in time, bottom half = check-out time,
+                separated by a thin grey rule.
+                """
+                top_text    = '' if check_in  == '-' else check_in
+                bottom_text = '' if check_out == '-' else check_out
+                inner = Table(
+                    [[Paragraph(top_text,    tim_s)],
+                    [Paragraph(bottom_text, tim_s)]],
+                    colWidths=[date_col_w - 2],   # 1 pt padding on each side
+                )
+                inner.setStyle(TableStyle([
+                    ('ALIGN',         (0, 0), (-1, -1), 'CENTER'),
+                    ('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING',    (0, 0), (-1, -1), 0),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+                    ('LEFTPADDING',   (0, 0), (-1, -1), 0),
+                    ('RIGHTPADDING',  (0, 0), (-1, -1), 0),
+                    # thin dividing line between check-in and check-out rows
+                    ('LINEBELOW',     (0, 0), (-1, 0), 0.5, colors.Color(0.5, 0.5, 0.5)),
+                ]))
+                return inner
+
+            # ── 10. TABLE STYLE COMMANDS (global) ────────────────────────────────
+            cmd = [
+                # header row
+                ('BACKGROUND', (0, 0),  (-1, 0),  C_DARK_GREY),
+                ('TEXTCOLOR',  (0, 0),  (-1, 0),  colors.black),
+                ('ALIGN',      (0, 0),  (-1, 0),  'CENTER'),
+                ('VALIGN',     (0, 0),  (-1, 0),  'MIDDLE'),
+                # full grid
+                ('GRID',         (0, 0), (-1, -1), 0.5, C_GRID),
+                # tight padding everywhere
+                ('LEFTPADDING',  (0, 0), (-1, -1), 1),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 1),
+                ('TOPPADDING',   (0, 0), (-1, -1), 1),
+                ('BOTTOMPADDING',(0, 0), (-1, -1), 1),
+                # fixed-col data: centred, middle-aligned
+                ('ALIGN',  (0, 1), (3, -1), 'CENTER'),
+                ('VALIGN', (0, 1), (3, -1), 'MIDDLE'),
+                # date-col data: centred, middle-aligned
+                ('ALIGN',  (4, 1), (-1, -1), 'CENTER'),
+                ('VALIGN', (4, 1), (-1, -1), 'MIDDLE'),
+            ]
+
+            # ── 11. BUILD DATA ROWS ───────────────────────────────────────────────
+            for row_idx, emp in enumerate(result):
+                data_row_num = row_idx + 1          # row 0 = header
+                row_bg       = C_LIGHT_GREY if row_idx % 2 == 0 else C_WHITE
+
+                # alternating background on the four fixed columns
+                cmd.append(('BACKGROUND', (0, data_row_num), (3, data_row_num), row_bg))
+
+                # build a date → attendance lookup for this employee
+                att_by_date: dict = {a['dd/mm/yyyy']: a for a in emp.get('attendance', [])}
+
+                row = [
+                    Paragraph(str(emp.get('S/N',         '')), fix_s),
+                    Paragraph(str(emp.get('ID',          '')), fix_s),
+                    Paragraph(str(emp.get('Name',        '')), fix_s),
+                    Paragraph(str(emp.get('Designation', '')), desig_s),
+                ]
+
+                for col_offset, d in enumerate(all_dates):
+                    col_num = 4 + col_offset
+                    key     = d.strftime('%d/%m/%Y')
+                    att     = att_by_date.get(key)
+
+                    # ── no record for this date ──────────────────────────────────
+                    if att is None:
+                        row.append('')
+                        cmd.append(('BACKGROUND',
+                                    (col_num, data_row_num),
+                                    (col_num, data_row_num), C_WHITE))
+                        continue
+
+                    st     = att.get('status', '')           # e.g. 'P', 'A', 'L', 'H' …
+                    is_reg = att.get('is_regularized', False)
+
+                    # ── regularised record → single status initial, coloured ─────
+                    if is_reg:
+                        reg_info = att.get('regularized_data', {})
+                        disp_st  = reg_info.get('approved_status', st)
+
+                        if disp_st == 'L':                  # Leave → 'L', no special colour
+                            cell_color = row_bg
+                            row.append(Paragraph('L', reg_s))
+                        elif disp_st == 'Late':             # Late → yellow empty box
+                            cell_color = C_YELLOW
+                            row.append('')
+                        elif disp_st == 'A':                # Absent → red with 'A'
+                            cell_color = C_RED
+                            row.append(Paragraph('A', reg_s))
+                        else:                               # Present / other → row colour
+                            cell_color = row_bg
+                            row.append(Paragraph(disp_st, reg_s))
+
+                        cmd.append(('BACKGROUND',
+                                    (col_num, data_row_num),
+                                    (col_num, data_row_num), cell_color))
+
+                    # ── normal record → split cell (check-in / check-out) ────────
+                    else:
+                        check_in  = att.get('check-in-time',  '-')
+                        check_out = att.get('check-out-time', '-')
+
+                        if st == 'L':                               # On Leave → just show "L"
+                            row.append(Paragraph('L', reg_s))
+                            cmd.append(('BACKGROUND',
+                                        (col_num, data_row_num),
+                                        (col_num, data_row_num), C_LIGHT_GREY))
+
+                        elif check_in == '-' and check_out == '-':  # No times → status-coloured box
+                            if st == 'Late':                        # Late → yellow empty box
+                                row.append('')
+                                cmd.append(('BACKGROUND',
+                                            (col_num, data_row_num),
+                                            (col_num, data_row_num), C_YELLOW))
+                            else:                                   # Absent or other → show status initial
+                                cell_color = C_RED if st == 'A' else row_bg
+                                row.append(Paragraph(st, reg_s))
+                                cmd.append(('BACKGROUND',
+                                            (col_num, data_row_num),
+                                            (col_num, data_row_num), cell_color))
+
+                        else:                                       # Has times → split cell
+                            row.append(_split_cell(check_in, check_out))
+                            cell_color = (
+                                C_YELLOW if st == 'Late' else
+                                C_RED    if st == 'A'    else
+                                C_WHITE
+                            )
+                            cmd.append(('BACKGROUND',
+                                        (col_num, data_row_num),
+                                        (col_num, data_row_num), cell_color))
+
+                table_data.append(row)
+
+            # ── 12. ASSEMBLE & STYLE THE TABLE ───────────────────────────────────
+            main_table = Table(table_data, colWidths=col_widths, repeatRows=1)
+            main_table.setStyle(TableStyle(cmd))
+            story.append(main_table)
+
+            # ── 13. BUILD PDF ─────────────────────────────────────────────────────
+            doc.build(
+                story,
+                canvasmaker=lambda *a, **kw: NumberedCanvas(*a, request=self.request, **kw),
+            )
+
+            # ── 14. HTTP RESPONSE ─────────────────────────────────────────────────
+            buffer.seek(0)
+            response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+
+            name_parts = [company.name.replace(' ', '_')]
+            if location:
+                name_parts.append(location.name.replace(' ', '_'))
+            if department:
+                name_parts.append(department.name.replace(' ', '_'))
+            name_parts.append(start_date.strftime('%Y_%m'))
+            filename = f"{'_'.join(name_parts)}_attendance_report.pdf"
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+
+            self.log_action(
+                record_id=str(company.id),
+                request=self.request,
+                action='READ',
+                model_name='AttendanceRecord',
+                changes={
+                    'report_type':   'company_monthly_pdf',
+                    'company_id':    str(company.id),
+                    'location_id':   location.id   if location   else '',
+                    'department_id': department.id if department else '',
+                    'file_name':     filename,
+                },
+            )
+
+            return response, status.HTTP_200_OK
+
+        except Exception as e:
+            return (
+                {'error': f'Error exporting company monthly attendance pdf: {str(e)}'},
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
     def export_employee_custom_range_attendance(self):
         try:

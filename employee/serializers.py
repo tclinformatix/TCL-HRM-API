@@ -92,6 +92,28 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
             return request.build_absolute_uri(obj.employee_photo.url)
         else:
             return None
+        
+class EmployeeBasicInformationListSerializer(serializers.ModelSerializer):
+    employee_full_name = serializers.SerializerMethodField()
+    employee_department_name = serializers.SerializerMethodField()
+    employee_designation_name = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = EmployeeBasicInformation
+        fields = ['employee_id','employee_full_name','employee_department_name',
+                  'employee_designation_name']
+
+        
+    def get_employee_full_name(self, obj):
+        return obj.employee_full_name()
+    
+    def get_employee_department_name(self, obj):
+        return obj.employee_department.name if obj.employee_department else None
+    
+    def get_employee_designation_name(self, obj):
+        return obj.employee_designation.title if obj.employee_designation else None
+
+
 
 
 class EmployeePersonalInformationSerializer(serializers.ModelSerializer):

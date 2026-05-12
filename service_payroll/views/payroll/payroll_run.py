@@ -1,4 +1,3 @@
-import traceback
 from decimal import Decimal,InvalidOperation
 from django.db import transaction
 from django.db.models import Sum, Q
@@ -23,7 +22,6 @@ from business_company.models import Designation
 from collections import OrderedDict
 from business_company.models import CompanyDepartment,Designation
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
-import os
 from manage_permissions.manage_permission_decorators import require_permission
 from service_payroll.utils.utils_payroll import PayrollRunExportUtils
 from django.db.models.functions import Coalesce
@@ -212,7 +210,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     ) &
                     (
                         Q(employee_resigned_date__isnull=True) |
-                        Q(employee_resigned_date__gt=pay_period.start_date,employee_resigned_date__lt=pay_period.end_date)
+                        Q(employee_resigned_date__gte=pay_period.start_date)
                     ) &
                     (
                         Q(employee_retired_date__isnull=True) |
@@ -494,7 +492,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     ) &
                     (
                         Q(employee_resigned_date__isnull=True) |
-                        Q(employee_resigned_date__gt=payroll_run.pay_period.start_date,employee_resigned_date__lt=payroll_run.pay_period.end_date)
+                        Q(employee_resigned_date__gte=payroll_run.pay_period.start_date)
                     ) &
                     (
                         Q(employee_retired_date__isnull=True) |

@@ -12,8 +12,83 @@ from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from .attendance_lock import AttendanceLock
 from notification.utils.service import notification_service
 from system_manager.utils.private_user_data import PrivateUserData
+import os, uuid
+from django.conf import settings
+from authentication.models import HRMUser
+from attendance.utils.utils_attendance_record_export.utils_export_attendance_record import ExportAttendanceRecordUtils
 
 logger = get_task_logger(__name__)
+
+class _TaskRequest:
+    def __init__(self, params: dict, user):
+        self.query_params = params
+        self.user = user
+        self.META = {}
+
+@shared_task
+def generate_company_monthly_excel_report(date_str, company_id, location_id, department_id, requesting_user_id):
+    try:
+        user = HRMUser.objects.get(id=requesting_user_id)
+        company = Company.objects.get(id=company_id)
+
+        fake_request = _TaskRequest(
+            params={
+                'date':          date_str,
+                'company_id':    company_id,
+                'location_id':   location_id,
+                'department_id': department_id,
+            },
+            user=user,
+        )
+
+        export_utils = ExportAttendanceRecordUtils(fake_request)
+        result = export_utils.export_company_monthly_calendar_attendance_excel()
+
+        # result is (HttpResponse, status_code) on success, (dict, status_code) on error
+        if isinstance(result, tuple):
+            response_obj, status_code = result
+        else:
+            logger.error("Unexpected return from export_company_monthly_calendar_attendance_excel")
+            return
+
+        if not hasattr(response_obj, 'content'):
+            logger.error(f"Excel export failed: {response_obj}")
+            return
+
+        # ── Save file to temporary directory ──────────────────────────────────
+        token    = str(uuid.uuid4())
+        temp_dir = os.path.join(settings.MEDIA_ROOT, 'Temporary_Files')
+        os.makedirs(temp_dir, exist_ok=True)
+
+        # Derive filename from Content-Disposition header
+        content_disp = response_obj.get('Content-Disposition', '')
+        raw_filename  = content_disp.split('filename=')[-1].strip('"') if 'filename=' in content_disp else 'report.xlsx'
+        file_name     = f"{token}_{raw_filename}"
+        file_path     = os.path.join(temp_dir, file_name)
+
+        with open(file_path, 'wb') as f:
+            f.write(response_obj.content)
+
+        # ── Notification ──────────────────────────────────────────────────────
+        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
+            api_base = os.environ.get('API_DEVELOPMENT_BASE_LINK', '')
+        else:
+            api_base = os.environ.get('API_PRODUCTION_BASE_LINK', '')
+
+        download_link = f"{api_base}api/service_attendance/attendance-records/download-temp/?token={token}"
+
+        notification = notification_service.create_notification(
+            title='Monthly Attendance Excel Report Ready',
+            description='Your monthly attendance Excel report has been generated. Click to download.',
+            notification_type='info',
+            link=download_link,
+            company=company,
+            created_by=user,
+        )
+        notification_service.send_to_user(notification, user)
+
+    except Exception as e:
+        logger.error(f"[generate_company_monthly_excel_report] {str(e)}", exc_info=True)
 
 @shared_task
 def sync_biotime(company_id, start_date, end_date, location_id, sync_by):

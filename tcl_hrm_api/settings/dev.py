@@ -97,5 +97,14 @@ CACHES = {
         }
     }
 
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/2"],
+        },
+    },
+}
+
 # ERP Webhook URL
 ERP_WEBHOOK_URL=os.environ.get('DEV_ERP_WEBHOOK_URL')
