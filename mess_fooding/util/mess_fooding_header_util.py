@@ -15,6 +15,7 @@ from business_company.serializers import CompanyListSerializer
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from notification.utils.service import notification_service
+from system_manager.utils.numbered_canvas import NumberedCanvas
 import logging
 
 logger = logging.getLogger(__name__)
@@ -173,6 +174,33 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 pk=pk,
             )
             instance.delete()
+        except Exception:
+            raise
+
+    def export_context(self,pay_period_pk,mess_fooding_header_pk=None):
+        try:
+            instance = MessFoodingHeader.objects.select_related('mess_fooding','mess_fooding__location').filter(
+                pay_period__id=pay_period_pk   
+            )
+            if mess_fooding_header_pk:
+                instance = instance.filter(pk=mess_fooding_header_pk)
+            location_names = []
+            for i in instance:
+                location_names.append(i.mess_fooding.location.name)
+            company_logo = instance.first().mess_fooding.company.logo
+
+            table_data = {}
+
+            context = {
+                'header_information':{
+                    'title':'Mess Fooding Adjustment',
+                    'company_logo':company_logo,
+                    'nexora_logo':'',
+                    'locations':location_names,
+                },
+                'table_data':''
+            }
+
         except Exception:
             raise
 

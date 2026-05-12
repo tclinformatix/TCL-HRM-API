@@ -215,9 +215,6 @@ class MessFoodingDebitedUtil(AuditLogMixin):
         except Exception:
             raise
 
-    def export_content(self,):
-        pass
-
     @transaction.atomic
     def bulk_upload_debited(self):
         try:
