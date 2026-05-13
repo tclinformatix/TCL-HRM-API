@@ -386,8 +386,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             rows.append([
                 Paragraph('', data_cell_style),
                 Paragraph('', data_cell_style),
-                Paragraph('', data_cell_style),
-                Paragraph('Total', total_label_style),
+                Paragraph(f"Total Disbursement: {loc_data['total_debited']:,.2f}", total_amount_style),
+                Paragraph('Total Collection', total_label_style),
                 Paragraph(f"{loc_data['total_debited']:,.2f}", total_amount_style),
             ])
 
