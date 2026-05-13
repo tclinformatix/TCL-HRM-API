@@ -2,6 +2,7 @@ from django.db.models import Sum
 from rest_framework import serializers
 from ..models import MessFoodingCredited, MessFoodingDebited
 from .mess_fooding_header_serializer import MessFoodingHeaderListSerializer
+from .mess_fooding_credited_serializer import MessFoodingCreditedListSerializer
 from employee.serializers import EmployeeBasicInformationListSerializer
 
 
@@ -9,12 +10,16 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     pay_period_name = serializers.CharField(source='mess_fooding_header.pay_period.period_name', read_only=True)
+    credited_breakdown = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingDebited
-        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount']
+        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount','credited_breakdown']
     
-
+    def get_credited_breakdown(self,obj):
+        credited = MessFoodingCredited.objects.filter(mess_fooding_header=obj.mess_fooding_header).order_by('-date')
+        return MessFoodingCreditedListSerializer(credited,many=True).data
+    
 
 class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
     employee_information = serializers.SerializerMethodField()
@@ -65,7 +70,7 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
         date = attrs['date']
         pay_period = mess_fooding_header.pay_period
 
-        if mess_fooding_header.status in ('SUBMITTED', 'FINALIZED'):
+        if mess_fooding_header.status not in ('DRAFT'):
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )
@@ -132,7 +137,7 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
         date = attrs.get('date', self.instance.date)
         pay_period = mess_fooding_header.pay_period
 
-        if mess_fooding_header.status in ('SUBMITTED', 'FINALIZED'):
+        if mess_fooding_header.status not in ('DRAFT'):
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )

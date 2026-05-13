@@ -238,11 +238,24 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                         summary[emp_loc] = {'total_debited': 0}
                     summary[emp_loc]['total_debited'] += debit.amount
 
+                credited_entries = []
+                for sn, credit in enumerate(header.mess_fooding_credited.all().order_by('date'), start=1):
+                    credited_entries.append({
+                        'sn': sn,
+                        'date': credit.date,
+                        'amount': credit.amount,
+                    })
+
                 table_data[location_name] = {
+                    'status': header.get_status_display(),
                     'debited_entries': debited_entries,
+                    'credited_entries': credited_entries,
                     'total_credited': total_credited,
                     'total_debited': total_debited,
                 }
+
+            grand_total_credited = sum(v['total_credited'] for v in table_data.values())
+            grand_total_debited  = sum(v['total_debited']  for v in table_data.values())
 
             context = {
                 'header_information': {
@@ -253,6 +266,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 },
                 'table_data': table_data,
                 'summary': summary,
+                'grand_total_credited': grand_total_credited,
+                'grand_total_debited':  grand_total_debited,
             }
 
             return context
@@ -363,8 +378,52 @@ class MessFoodingHeaderUtil(AuditLogMixin):
         name_w = doc.width - sn_w - emp_id_w - loc_w - amount_w
 
         for location_name, loc_data in context['table_data'].items():
-            elements.append(Paragraph(f"Location: {location_name}", section_style))
+            elements.append(Paragraph(f"Location: {location_name} | Status: {loc_data['status']}", section_style))
 
+            # Credited entries table for this location
+            credited_entries = loc_data['credited_entries']
+            if credited_entries:
+                elements.append(Paragraph("Disbursement Breakdown", section_style))
+                credit_amount_w = 80
+                credit_rows = [[
+                    Paragraph('S/N',    header_cell_style),
+                    Paragraph('Date',   header_cell_style),
+                    Paragraph('Amount', header_cell_style),
+                ]]
+                for entry in credited_entries:
+                    credit_rows.append([
+                        Paragraph(str(entry['sn']),                                      data_cell_style),
+                        Paragraph(entry['date'].strftime('%d/%m/%Y'),                    data_cell_style),
+                        Paragraph(f"{entry['amount']:,.2f}",                             amount_cell_style),
+                    ])
+
+                credit_total_idx = len(credit_rows)
+                credit_rows.append([
+                    Paragraph('', data_cell_style),
+                    Paragraph('Total Disbursement', total_label_style),
+                    Paragraph(f"{loc_data['total_credited']:,.2f}", total_amount_style),
+                ])
+
+                credit_table = Table(
+                    credit_rows,
+                    colWidths=[sn_w, doc.width - sn_w - credit_amount_w, credit_amount_w],
+                    repeatRows=1,
+                )
+                credit_table.setStyle(TableStyle([
+                    ('BACKGROUND',    (0, 0),                (-1, 0),                    colors.Color(0.85, 0.85, 0.85)),
+                    ('GRID',          (0, 0),                (-1, credit_total_idx - 1), 0.5, colors.grey),
+                    ('LINEABOVE',     (0, credit_total_idx), (-1, credit_total_idx),      1, colors.grey),
+                    ('ROWBACKGROUNDS',(0, 1),                (-1, credit_total_idx - 1), [colors.white, colors.Color(0.95, 0.95, 0.95)]),
+                    ('VALIGN',        (0, 0),                (-1, -1),                   'MIDDLE'),
+                    ('TOPPADDING',    (0, 0),                (-1, -1),                   4),
+                    ('BOTTOMPADDING', (0, 0),                (-1, -1),                   4),
+                    ('LEFTPADDING',   (0, 0),                (-1, -1),                   4),
+                    ('RIGHTPADDING',  (0, 0),                (-1, -1),                   4),
+                ]))
+                elements.append(credit_table)
+                elements.append(Spacer(1, 8))
+
+            elements.append(Paragraph("Collection Breakdown", section_style))
             rows = [[
                 Paragraph('S/N',               header_cell_style),
                 Paragraph('Employee ID',        header_cell_style),
@@ -386,7 +445,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             rows.append([
                 Paragraph('', data_cell_style),
                 Paragraph('', data_cell_style),
-                Paragraph(f"Total Disbursement: {loc_data['total_debited']:,.2f}", total_amount_style),
+                Paragraph('', data_cell_style),
                 Paragraph('Total Collection', total_label_style),
                 Paragraph(f"{loc_data['total_debited']:,.2f}", total_amount_style),
             ])
@@ -412,7 +471,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
 
             summary_rows = [[
                 Paragraph('Employee Location', header_cell_style),
-                Paragraph('Total Debited',     header_cell_style),
+                Paragraph('Total Disbursement',     header_cell_style),
             ]]
             for loc_name, totals in context['summary'].items():
                 summary_rows.append([
@@ -420,9 +479,10 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                     Paragraph(f"{totals['total_debited']:,.2f}", amount_cell_style),
                 ])
 
+            summary_col_w = 120
             summary_table = Table(
                 summary_rows,
-                colWidths=[doc.width - 80, 80],
+                colWidths=[doc.width - summary_col_w, summary_col_w],
                 repeatRows=1,
             )
             summary_table.setStyle(TableStyle([
@@ -436,6 +496,34 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 ('RIGHTPADDING',  (0, 0), (-1, -1), 4),
             ]))
             elements.append(summary_table)
+            elements.append(Spacer(1, 12))
+
+        # Grand totals
+        grand_col_w = 120
+        grand_rows = [
+            [
+                Paragraph('Grand Disbursement',    total_label_style),
+                Paragraph(f"{context['grand_total_credited']:,.2f}", total_amount_style),
+            ],
+            [
+                Paragraph('Grand Collection',  total_label_style),
+                Paragraph(f"{context['grand_total_debited']:,.2f}",  total_amount_style),
+            ],
+        ]
+        grand_table = Table(
+            grand_rows,
+            colWidths=[doc.width - grand_col_w, grand_col_w],
+        )
+        grand_table.setStyle(TableStyle([
+            ('BACKGROUND',    (0, 0), (-1, -1), colors.Color(0.78, 0.87, 0.78)),
+            ('GRID',          (0, 0), (-1, -1), 0.5, colors.grey),
+            ('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING',    (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LEFTPADDING',   (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING',  (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(grand_table)
 
         doc.build(
             elements,

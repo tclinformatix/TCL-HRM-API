@@ -56,7 +56,7 @@ class MessFoodingCreditedCreateSerializer(serializers.ModelSerializer):
         date = attrs['date']
         pay_period = mess_fooding_header.pay_period
 
-        if mess_fooding_header.status in ('SUBMITTED', 'FINALIZED'):
+        if mess_fooding_header.status not in ('DRAFT'):
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )
@@ -105,7 +105,7 @@ class MessFoodingCreditedUpdateSerializer(serializers.ModelSerializer):
         mess_fooding_header = self.instance.mess_fooding_header
         date = attrs.get('date', self.instance.date if self.instance else None)
 
-        if mess_fooding_header.status in ('SUBMITTED', 'FINALIZED'):
+        if mess_fooding_header.status not in ('DRAFT'):
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )

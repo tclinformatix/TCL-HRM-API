@@ -3,6 +3,7 @@ from service_payroll.models import (PayrollSignatoryApprovalLayer,
                                     LoanRepayment,EmployeeLoan,SalaryAdvance,
                                     PayrollLineItem,OvertimeRecord,BonusRecord,
                                     AdvanceRecovery)
+from mess_fooding.models import MessFoodingHeader
 from decimal import Decimal
 from django.utils import timezone
 
@@ -75,6 +76,13 @@ class PayrollApprovalUtil:
 
         # Update overtime and bonus records
         self._update_overtime_bonus_status(payroll_run)
+
+        # Mark mess fooding headers as COLLECTED for locations in this payroll run
+        MessFoodingHeader.objects.filter(
+            status='FINALIZED',
+            pay_period=payroll_run.pay_period,
+            mess_fooding__location__in=payroll_run.location.all()
+        ).update(status='COLLECTED')
 
     def _update_overtime_bonus_status(self, payroll_run):
         """Update overtime and bonus records to PAID status"""
