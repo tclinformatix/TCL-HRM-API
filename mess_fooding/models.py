@@ -25,7 +25,8 @@ class MessFoodingHeader(models.Model):
     STATUS_CHOICES = [
         ('DRAFT','Draft'),
         ('SUBMITTED','Submitted'),
-        ('FINALIZED','Finalized')
+        ('FINALIZED','Finalized'),
+        ('COLLECTED','Collected')
     ]
 
     mess_fooding = models.ForeignKey(MessFooding,on_delete=models.PROTECT,related_name='mess_fooding_header')

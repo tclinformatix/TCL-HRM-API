@@ -81,7 +81,7 @@ class MessFoodingHeaderUpdateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        if self.instance and self.instance.status in ('SUBMITTED', 'FINALIZED'):
+        if self.instance and self.instance.status not in ('DRAFT'):
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{self.instance.status}' and cannot be edited."
             )

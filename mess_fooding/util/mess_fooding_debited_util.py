@@ -12,12 +12,13 @@ from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.audit_log import AuditLogMixin
 from django.db import transaction
-from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
+from business_company.serializers import CompanyListSerializer
 from employee.serializers import EmployeeBasicInformationListSerializer
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import PayPeriod
 from rest_framework.exceptions import ValidationError
 from service_payroll.serializers import PayPeriodListSerializer
+from ..serializer.mess_fooding_credited_serializer import MessFoodingCreditedListSerializer
 import logging
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,31 @@ class MessFoodingDebitedUtil(AuditLogMixin):
         try:
             employee = EmployeeBasicInformation.objects.filter(employee_company__id=company_id)
             return EmployeeBasicInformationListSerializer(employee,many=True).data
+        except Exception:
+            raise
+
+    def summary(self):
+        try:
+            mess_fooding_header_id = self.request.query_params.get('mess_fooding_header_id')
+            company_id = self.request.query_params.get('company_id')
+            location_id = self.request.query_params.get('location_id')
+            pay_period_id = self.request.query_params.get('pay_period_id')
+
+            qs = MessFoodingCredited.objects.filter(
+                mess_fooding_header__mess_fooding__company__in=self.companies,
+                mess_fooding_header__mess_fooding__location__in=self.locations,
+            ).order_by('-created_at')
+
+            if mess_fooding_header_id:
+                qs = qs.filter(mess_fooding_header__id=mess_fooding_header_id)
+            if pay_period_id:
+                qs = qs.filter(mess_fooding_header__pay_period__id=pay_period_id)
+            if company_id:
+                qs = qs.filter(mess_fooding_header__mess_fooding__company__id=company_id)
+            if location_id:
+                qs = qs.filter(mess_fooding_header__mess_fooding__location__id=location_id)
+            
+            return MessFoodingCreditedListSerializer(qs,many=True).data
         except Exception:
             raise
 
