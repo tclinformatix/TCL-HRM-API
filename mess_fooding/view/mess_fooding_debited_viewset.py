@@ -35,6 +35,18 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         except Exception as e:
             logger.error(f"Error listing mess fooding debited: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    @require_permission(['mess-fooding-collection'],['view'])
+    @action(detail=False, methods=["GET"], url_path="summary", permission_classes=[IsAuthenticated])
+    def summary(self, request):
+        try:
+            data = self._util(request).summary()
+            return Response(data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error listing summary for mess fooding debited: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['mess-fooding-collection'],['view'])
     @action(detail=True, methods=["GET"], url_path="details", permission_classes=[IsAuthenticated])

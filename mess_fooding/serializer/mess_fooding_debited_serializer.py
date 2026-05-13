@@ -10,15 +10,10 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     pay_period_name = serializers.CharField(source='mess_fooding_header.pay_period.period_name', read_only=True)
-    credited_breakdown = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingDebited
-        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount','credited_breakdown']
-    
-    def get_credited_breakdown(self,obj):
-        credited = MessFoodingCredited.objects.filter(mess_fooding_header=obj.mess_fooding_header).order_by('-date')
-        return MessFoodingCreditedListSerializer(credited,many=True).data
+        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount']
     
 
 class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
