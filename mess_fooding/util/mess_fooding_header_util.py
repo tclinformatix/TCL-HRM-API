@@ -555,8 +555,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             instance.save(update_fields=['status', 'updated_at'])
 
             permissions = Permission.objects.filter(
-                feature__name='attendance-regularization-request',
-                actions__name__in=['approve', 'reject']
+                feature__name='mess-fooding-collection',
+                actions__name__in=['finalize']
             )
             users = ManagePermission.get_users_with_permission(permissions)
 
