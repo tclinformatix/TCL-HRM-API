@@ -72,7 +72,7 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
 
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
-                f"Pay period '{pay_period.period_name}' is not OPEN. Debited entries can only be added to an OPEN pay period."
+                f"Pay period '{pay_period.period_name}' is not OPEN. Disbursement entries can only be added to an OPEN pay period."
             )
 
         if not (pay_period.start_date <= date <= pay_period.end_date):
@@ -87,7 +87,7 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
             date=date
         ).exists():
             raise serializers.ValidationError(
-                "A debited entry for this employee under this header and date already exists."
+                "A collection entry for this employee under this header and date already exists."
             )
 
         total_credited = MessFoodingCredited.objects.filter(
@@ -102,7 +102,7 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
         if total_debited + new_amount > total_credited:
             remaining = total_credited - total_debited
             raise serializers.ValidationError(
-                f"Adding {new_amount} would exceed the total credited amount of {total_credited} "
+                f"Adding {new_amount} would exceed the total disbursement amount of {total_credited} "
                 f"for pay period '{pay_period.period_name}'. Remaining budget: {remaining}."
             )
 
@@ -139,7 +139,7 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
 
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
-                f"Pay period '{pay_period.period_name}' is not OPEN. Debited entries can only be updated in an OPEN pay period."
+                f"Pay period '{pay_period.period_name}' is not OPEN. Collection entries can only be updated in an OPEN pay period."
             )
 
         if not (pay_period.start_date <= date <= pay_period.end_date):
@@ -160,7 +160,7 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
         if total_debited + new_amount > total_credited:
             remaining = total_credited - total_debited
             raise serializers.ValidationError(
-                f"Updating to {new_amount} would exceed the total credited amount of {total_credited} "
+                f"Updating to {new_amount} would exceed the total disbursement amount of {total_credited} "
                 f"for pay period '{pay_period.period_name}'. Remaining budget: {remaining}."
             )
 

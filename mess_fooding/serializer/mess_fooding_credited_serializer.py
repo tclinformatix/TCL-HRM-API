@@ -63,7 +63,7 @@ class MessFoodingCreditedCreateSerializer(serializers.ModelSerializer):
 
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
-                f"Pay period '{pay_period.period_name}' is not OPEN. Credited entries can only be added to an OPEN pay period."
+                f"Pay period '{pay_period.period_name}' is not OPEN. Disbursement entries can only be added to an OPEN pay period."
             )
 
         if not (pay_period.start_date <= date <= pay_period.end_date):
@@ -77,7 +77,7 @@ class MessFoodingCreditedCreateSerializer(serializers.ModelSerializer):
             date=date
         ).exists():
             raise serializers.ValidationError(
-                "A credited entry for this header and date already exists. You may update it."
+                "A disbursement entry for this header and date already exists. You may update it."
             )
         return attrs
 
@@ -115,7 +115,7 @@ class MessFoodingCreditedUpdateSerializer(serializers.ModelSerializer):
 
             if pay_period.status != 'OPEN':
                 raise serializers.ValidationError(
-                    f"Pay period '{pay_period.period_name}' is not OPEN. Credited entries can only be updated in an OPEN pay period."
+                    f"Pay period '{pay_period.period_name}' is not OPEN. Disbursement entries can only be updated in an OPEN pay period."
                 )
 
             if not (pay_period.start_date <= date <= pay_period.end_date):
@@ -134,7 +134,7 @@ class MessFoodingCreditedUpdateSerializer(serializers.ModelSerializer):
 
         if queryset.exists():
             raise serializers.ValidationError(
-                "A credited entry for this header and date already exists"
+                "A disbursement entry for this header and date already exists"
             )
 
         return attrs
