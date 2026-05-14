@@ -4185,7 +4185,7 @@ class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
     
     def get_signatory_details(self, obj):
-        return [
+        signatories = [
             {
                 'employee_id': emp.employee_id,
                 'name': emp.employee_full_name(),
@@ -4193,6 +4193,7 @@ class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
             }
             for emp in obj.signatory.signatory.all()
         ]
+        return reversed(signatories)
     
     def get_action_by(self,obj):
         if obj.action_by:

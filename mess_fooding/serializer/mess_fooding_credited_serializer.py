@@ -7,10 +7,14 @@ class MessFoodingCreditedListSerializer(serializers.ModelSerializer):
     mess_fooding_company = serializers.CharField(source='mess_fooding_header.mess_fooding.company.name', read_only=True)
     mess_fooding_location = serializers.CharField(source='mess_fooding_header.mess_fooding.location.name', read_only=True)
     pay_period_name = serializers.CharField(source='mess_fooding_header.pay_period.period_name', read_only=True)
+    header_status = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingCredited
-        fields = ['pk', 'mess_fooding_company', 'mess_fooding_location', 'pay_period_name', 'date', 'amount']
+        fields = ['pk', 'mess_fooding_company', 'mess_fooding_location', 'pay_period_name', 'date', 'amount','header_status']
+
+    def get_header_status(self,obj):
+        return obj.mess_fooding_header.get_status_display()
 
 
 class MessFoodingCreditedDetailSerializer(serializers.ModelSerializer):
@@ -52,9 +56,14 @@ class MessFoodingCreditedCreateSerializer(serializers.ModelSerializer):
         date = attrs['date']
         pay_period = mess_fooding_header.pay_period
 
+        if mess_fooding_header.status not in ('DRAFT'):
+            raise serializers.ValidationError(
+                f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
+            )
+
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
-                f"Pay period '{pay_period.period_name}' is not OPEN. Credited entries can only be added to an OPEN pay period."
+                f"Pay period '{pay_period.period_name}' is not OPEN. Disbursement entries can only be added to an OPEN pay period."
             )
 
         if not (pay_period.start_date <= date <= pay_period.end_date):
@@ -68,7 +77,7 @@ class MessFoodingCreditedCreateSerializer(serializers.ModelSerializer):
             date=date
         ).exists():
             raise serializers.ValidationError(
-                "A credited entry for this header and date already exists. You may update it."
+                "A disbursement entry for this header and date already exists. You may update it."
             )
         return attrs
 
@@ -96,12 +105,17 @@ class MessFoodingCreditedUpdateSerializer(serializers.ModelSerializer):
         mess_fooding_header = self.instance.mess_fooding_header
         date = attrs.get('date', self.instance.date if self.instance else None)
 
+        if mess_fooding_header.status not in ('DRAFT'):
+            raise serializers.ValidationError(
+                f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
+            )
+
         if mess_fooding_header and date:
             pay_period = mess_fooding_header.pay_period
 
             if pay_period.status != 'OPEN':
                 raise serializers.ValidationError(
-                    f"Pay period '{pay_period.period_name}' is not OPEN. Credited entries can only be updated in an OPEN pay period."
+                    f"Pay period '{pay_period.period_name}' is not OPEN. Disbursement entries can only be updated in an OPEN pay period."
                 )
 
             if not (pay_period.start_date <= date <= pay_period.end_date):
@@ -120,7 +134,7 @@ class MessFoodingCreditedUpdateSerializer(serializers.ModelSerializer):
 
         if queryset.exists():
             raise serializers.ValidationError(
-                "A credited entry for this header and date already exists"
+                "A disbursement entry for this header and date already exists"
             )
 
         return attrs
