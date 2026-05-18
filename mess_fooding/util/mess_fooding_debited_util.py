@@ -72,7 +72,7 @@ class MessFoodingDebitedUtil(AuditLogMixin):
 
     def _get_employee(self,company_id):
         try:
-            employee = EmployeeBasicInformation.objects.filter(employee_company__id=company_id)
+            employee = EmployeeBasicInformation.objects.filter(employee_company__id=company_id,employee_status='Active')
             return EmployeeBasicInformationListSerializer(employee,many=True).data
         except Exception:
             raise

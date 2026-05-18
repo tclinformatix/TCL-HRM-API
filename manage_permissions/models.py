@@ -66,7 +66,8 @@ class Action(models.Model):
         ('account_code_edit','Account Code Edit'),
         ('audit-view-model','Audit View Model'),
         ('submit','Submit'),
-        ('resubmit','Resubmit')
+        ('resubmit','Resubmit'),
+        ('remove','Remove')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
