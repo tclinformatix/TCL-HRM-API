@@ -417,10 +417,13 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         employee_id = request.query_params.get('employee_id', None)
         status_filter = request.query_params.get('status', 'Pending')
         policy_id = request.query_params.get('policy_id', None)
+        leave_request_id = request.query_params.get('id',None)
         search = request.query_params.get('search',None)
         
         queryset = self.get_queryset(request,filter_status=status_filter)
         
+        if leave_request_id:
+            queryset = queryset.filter(id=leave_request_id)
         if company_id:
             queryset = queryset.filter(employee__employee_company_id=company_id)
         if employee_id:
