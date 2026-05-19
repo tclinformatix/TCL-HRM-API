@@ -1,13 +1,13 @@
 from django.forms import ValidationError
 from django.shortcuts import get_object_or_404
 from django.db import transaction
-from django.http import Http404,HttpResponse
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated,AllowAny
-from django.db.models import Q,Max
+from django.db.models import Q
 from employee.models import EmployeeBasicInformation
 from openpyxl import Workbook,load_workbook
 from django.http import HttpResponse
@@ -43,6 +43,7 @@ from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 from .utils.utils_encashment_funcs import EncashmentUtils
 from .utils.util_encashment_hr_funcs import EncashmentHRUtils
 from .utils.utils_encashment_signatory import EncashmentSignatoryUtils
+from system_manager.utils.pagination import Pagination
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -424,8 +425,11 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             queryset = queryset.filter(leave_start_date__gte=start_date)
         if end_date:
             queryset = queryset.filter(leave_start_date__lte=end_date)
-            
-        serializer = LeaveRequestSerializer(queryset, many=True,context={'request': request})
+
+        paginator = Pagination()
+        page = paginator.paginate_queryset(queryset, self.request)
+        serializer = LeaveRequestSerializer(page, many=True,context={'request': request})
+        data = paginator.get_paginated_response(serializer.data)
         
         # Log the read action
         self.log_action(
@@ -435,7 +439,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             record_id='all'
         )
         
-        return Response(serializer.data)
+        return Response(data)
     
     @require_permission(['hr-leave-requests','leave-approval'],['view'])
     @action(detail=True, methods=['get'])
