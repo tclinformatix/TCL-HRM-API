@@ -355,10 +355,9 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self,request,filter_status='Pending'):
+    def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations,
-                                           status=filter_status).order_by('-pk')
+        return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).order_by('-pk')
     
     @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
@@ -415,13 +414,15 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         # Support various filters
         company_id = request.query_params.get('company_id', None)
         employee_id = request.query_params.get('employee_id', None)
-        status_filter = request.query_params.get('status', 'Pending')
+        status_filter = request.query_params.get('status',None)
         policy_id = request.query_params.get('policy_id', None)
         leave_request_id = request.query_params.get('id',None)
         search = request.query_params.get('search',None)
         
-        queryset = self.get_queryset(request,filter_status=status_filter)
+        queryset = self.get_queryset(request)
         
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
         if leave_request_id:
             queryset = queryset.filter(id=leave_request_id)
         if company_id:
