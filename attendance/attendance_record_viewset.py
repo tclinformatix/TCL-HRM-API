@@ -9,7 +9,8 @@ from django.db.models import Q
 from datetime import datetime, date, timedelta
 import uuid
 from .models import AttendanceRecord,AttendanceSettings, AttendanceRegularizationRequest
-from .serializers import AttendanceRecordSerializer,CompanyLocationSerializer
+from .serializer import AttendanceRecordSerializer,CompanyLocationSerializer
+from .serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from .biotime_service import BiotimeService
@@ -358,7 +359,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             for employee in employee_queryset:
 
                 employee_attendance = AttendanceRecord.objects.filter(date=target_date,employee=employee).first()
-                employee_attendance_data = AttendanceRecordSerializer(employee_attendance).data
+                employee_attendance_data = ManualAttendanceRecordSerializer(employee_attendance).data
                 employee_data = {
                     'employee_id': employee.employee_id,
                     'full_name': employee.employee_full_name(),

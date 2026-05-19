@@ -7,7 +7,7 @@ from django.utils import timezone
 import uuid
 
 from .models import WorkShift, Company, CompanyDepartment, CompanyLocation
-from .serializers import WorkShiftSerializer
+from .serializer import WorkShiftSerializer
 from audit.models import CRUDLog
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from employee.serializers import EmployeeBasicInformationSerializer,EmployeeWorkScheduleSerializer
