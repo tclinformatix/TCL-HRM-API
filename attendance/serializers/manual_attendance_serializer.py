@@ -55,7 +55,7 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
         return obj.status
     
     def get_leave_details(self,obj):
-        employee_leave = LeaveRequest.objects.filter(leave_start_date__lte=obj.date,leave_end_date__gte=obj.date,status='Pending').first()
+        employee_leave = LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte=obj.date,leave_end_date__gte=obj.date,status='Pending').first()
         if employee_leave:
             link = notification_service.generate_link(f'leave-management/leave-approval?id={employee_leave.pk}')
             return {
