@@ -44,6 +44,7 @@ from .utils.utils_encashment_funcs import EncashmentUtils
 from .utils.util_encashment_hr_funcs import EncashmentHRUtils
 from .utils.utils_encashment_signatory import EncashmentSignatoryUtils
 from system_manager.utils.pagination import Pagination
+from .utils.utils_hr_leave_management import HrLeaveManagementUtils
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -358,6 +359,15 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations,
                                            status=filter_status).order_by('-pk')
+    
+    @require_permission(['hr-leave-requests'],['view'])
+    @action(detail=False, methods=['get'])
+    def utils(self, request):
+        try:
+            hr_leave_management = HrLeaveManagementUtils(request)
+            return Response(hr_leave_management.utility_information(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
     @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
