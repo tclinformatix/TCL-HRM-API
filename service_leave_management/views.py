@@ -415,7 +415,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         # Support various filters
         company_id = request.query_params.get('company_id', None)
         employee_id = request.query_params.get('employee_id', None)
-        status_filter = request.query_params.get('status', None)
+        status_filter = request.query_params.get('status', 'Pending')
         policy_id = request.query_params.get('policy_id', None)
         leave_request_id = request.query_params.get('id',None)
         search = request.query_params.get('search',None)
