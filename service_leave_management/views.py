@@ -417,6 +417,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         employee_id = request.query_params.get('employee_id', None)
         status_filter = request.query_params.get('status', 'Pending')
         policy_id = request.query_params.get('policy_id', None)
+        search = request.query_params.get('search',None)
         
         queryset = self.get_queryset(request,filter_status=status_filter)
         
@@ -426,6 +427,15 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             queryset = queryset.filter(employee_id=employee_id)
         if policy_id:
             queryset = queryset.filter(leave_policy_id=policy_id)
+        if search:
+            queryset = queryset.filter(
+                Q(employee__employee_id__icontains=search)|
+                Q(employee__employee_first_name__icontains=search)|
+                Q(employee__employee_middle_name__icontains=search)|
+                Q(employee__employee_last_name__icontains=search)|
+                Q(leave_policy__leave_type__icontains=search)|
+                Q(status__icontains=search)
+            )
             
         # Optional date range filter
         start_date = request.query_params.get('start_date', None)

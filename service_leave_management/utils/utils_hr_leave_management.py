@@ -30,7 +30,7 @@ class HrLeaveManagementUtils:
 
     def _get_leave_type(self,company_id):
         try:
-            company_leave_policy = list(CompanyLeavePolicy.objects.filter(company__id=company_id).values('leave_type'))
+            company_leave_policy = list(CompanyLeavePolicy.objects.filter(company__id=company_id).values('id','leave_type'))
             return company_leave_policy
         except Exception:
             raise
