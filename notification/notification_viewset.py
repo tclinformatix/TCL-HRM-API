@@ -1,10 +1,7 @@
-from rest_framework import status, generics, permissions
-from rest_framework.decorators import api_view, permission_classes,action
+from rest_framework import status,permissions
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework import viewsets
-from django.db.models import Count, Q
-from django.utils import timezone
-from datetime import timedelta
 from .models import Notification, UserNotification, FCMDevice
 from business_company.models import Company
 from .serializers import (
