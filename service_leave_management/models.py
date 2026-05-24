@@ -7,6 +7,7 @@ from django.db.models import Q
 from datetime import timedelta
 import os
 from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
+from django.db import transaction
 
 
 class CompanyLeavePolicy(models.Model):
@@ -240,6 +241,7 @@ class LeaveRequest(models.Model):
                     )
 
     # In your LeaveRequest model's save method:
+    @transaction.atomic
     def save(self, *args, **kwargs):
 
         skip_custom_logic = kwargs.pop('skip_custom_logic', False)
@@ -376,12 +378,14 @@ class LeaveRequest(models.Model):
             if 'error' in update_or_create_attendance:
                 raise ValidationError(f"{update_or_create_attendance['error']}")
             self._update_leave_balance()
+            ServiceLeaveManagementUtils.employee_leave_email(self)
         elif action in ['Cancelled','Rejected']:
             update_or_create_attendance = ServiceLeaveManagementUtils.update_attendance_record_on_approval(action,self.leave_policy,self.employee,self.leave_start_date,
                                                                                                                self.leave_end_date)
             if 'error' in update_or_create_attendance:
                 raise ValidationError(f"{update_or_create_attendance['error']}")
             self._restore_leave_balance()
+            ServiceLeaveManagementUtils.employee_leave_email(self)
 
     def get_line_managers(self):
         if not self.employee:

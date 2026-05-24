@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from audit.utils import AuditLogMixin
 from attendance.models import AttendanceRecord
-from attendance.serializers import AttendanceRecordSerializer
+from attendance.serializer import AttendanceRecordSerializer
 from datetime import datetime, timedelta
 import pandas as pd
 import io,os

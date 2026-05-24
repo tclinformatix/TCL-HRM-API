@@ -1,4 +1,3 @@
-import traceback
 from decimal import Decimal,InvalidOperation
 from django.db import transaction
 from django.db.models import Sum, Q
@@ -23,7 +22,6 @@ from business_company.models import Designation
 from collections import OrderedDict
 from business_company.models import CompanyDepartment,Designation
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
-import os
 from manage_permissions.manage_permission_decorators import require_permission
 from service_payroll.utils.utils_payroll import PayrollRunExportUtils
 from django.db.models.functions import Coalesce
@@ -3688,7 +3686,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             if payroll_run_id:
                 # If payroll_run_id is provided, filter by specific run
                 try:
-                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company,status='PAID')
+                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company,status__in=['FINALIZED','PAID'])
                     query = Q(payroll_run=payroll_run)
                 except PayrollRun.DoesNotExist:
                     return Response(

@@ -1,0 +1,616 @@
+import io,os
+import logging
+from django.db.models import Q, Prefetch
+from django.db import transaction
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+from ..models import MessFoodingHeader, MessFooding, MessFoodingDebited
+from ..serializer.mess_fooding_header_serializer import (
+    MessFoodingHeaderListSerializer, MessFoodingHeaderDetailSerializer,
+    MessFoodingHeaderCreateSerializer, MessFoodingHeaderUpdateSerializer,
+)
+from system_manager.utils.pagination import Pagination
+from system_manager.utils.private_user_data import PrivateUserData
+from system_manager.utils.audit_log import AuditLogMixin
+from system_manager.utils.numbered_canvas import NumberedCanvas
+from service_payroll.serializers import PayPeriodListSerializer
+from service_payroll.models import PayPeriod
+from ..serializer.mess_fooding_serializer import MessFoodingListSerializer
+from business_company.serializers import CompanyListSerializer
+from manage_permissions.models import Permission
+from manage_permissions.utils.util_manage_permission import ManagePermission
+from notification.utils.service import notification_service
+from rest_framework.exceptions import ValidationError
+
+logger = logging.getLogger(__name__)
+
+
+class MessFoodingHeaderUtil(AuditLogMixin):
+
+    def __init__(self, request):
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        self.request = request
+        self.companies = companies
+        self.locations = locations
+
+    def utility_information(self):
+        try:
+            informations = {}
+            company_id = self.request.query_params.get('company_id')
+            informations['companies'] = CompanyListSerializer(self.companies,many=True).data
+
+            if company_id:
+                informations['pay_periods'] = self._get_pay_periods(company_id)
+                informations['mess_fooding'] = self._get_mess_fooding(company_id)
+            return informations
+        except Exception:
+            raise
+
+    def _get_mess_fooding(self,company_id):
+        try:
+            mess_fooding = MessFooding.objects.filter(company__id=company_id,location__in=self.locations).order_by('-created_at')
+            return MessFoodingListSerializer(mess_fooding,many=True).data
+        except Exception:
+            raise
+
+    def _get_pay_periods(self,company_id):
+        try:
+            pay_periods = PayPeriod.objects.filter(company__id=company_id).order_by('-created_at')
+            return PayPeriodListSerializer(pay_periods,many=True).data
+        except Exception:
+            raise
+
+    def fetch_mess_fooding_header(self):
+        try:
+            company_id = self.request.query_params.get('company_id')
+            mess_fooding_id = self.request.query_params.get('mess_fooding_id')
+            pay_period_id = self.request.query_params.get('pay_period_id')
+            search = self.request.query_params.get('search')
+
+            qs = MessFoodingHeader.objects.filter(
+                mess_fooding__company__in=self.companies,
+                mess_fooding__location__in=self.locations,
+            ).order_by('-created_at')
+
+            if company_id:
+                qs = qs.filter(mess_fooding__company__id=company_id)
+            if mess_fooding_id:
+                qs = qs.filter(mess_fooding__id=mess_fooding_id)
+            if pay_period_id:
+                qs = qs.filter(pay_period__id=pay_period_id)
+            if search:
+                qs = qs.filter(
+                    Q(mess_fooding__company__name__icontains=search) |
+                    Q(mess_fooding__location__name__icontains=search) |
+                    Q(pay_period__period_name__icontains=search)
+                )
+
+            paginator = Pagination()
+            page = paginator.paginate_queryset(qs, self.request)
+            serializer = MessFoodingHeaderListSerializer(page, many=True)
+            data = paginator.get_paginated_response(serializer.data)
+
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='MessFoodingHeader',
+                record_id='all'
+            )
+
+            return data
+
+        except Exception:
+            raise
+
+    def get_mess_fooding_header(self, pk):
+        try:
+            instance = MessFoodingHeader.objects.get(
+                mess_fooding__company__in=self.companies,
+                mess_fooding__location__in=self.locations,
+                pk=pk
+            )
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='MessFoodingHeader',
+                record_id=f"{pk}"
+            )
+            return MessFoodingHeaderDetailSerializer(instance).data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def create_mess_fooding_header(self):
+        try:
+            data = self.request.data.copy()
+            serializer = MessFoodingHeaderCreateSerializer(data=data)
+            serializer.is_valid(raise_exception=True)
+            instance = serializer.save()
+
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='MessFoodingHeader',
+                record_id=f'{instance.pk}'
+            )
+
+            return MessFoodingHeaderDetailSerializer(instance).data
+
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def update_mess_fooding_header(self, pk):
+        try:
+            instance = MessFoodingHeader.objects.get(
+                mess_fooding__company__in=self.companies,
+                mess_fooding__location__in=self.locations,
+                pk=pk,
+            )
+
+            data = self.request.data.copy()
+            old_data = MessFoodingHeaderDetailSerializer(instance).data
+            serializer = MessFoodingHeaderUpdateSerializer(instance, data=data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            updated = serializer.save()
+            new_data = MessFoodingHeaderDetailSerializer(instance).data
+            changes = self._get_changes(old_data, new_data)
+
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='MessFoodingHeader',
+                record_id=str(updated.pk),
+                changes=changes
+            )
+
+            return MessFoodingHeaderDetailSerializer(instance).data
+
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def delete_mess_fooding_header(self, pk):
+        try:
+            instance = MessFoodingHeader.objects.get(
+                mess_fooding__company__in=self.companies,
+                mess_fooding__location__in=self.locations,
+                pk=pk,
+            )
+            if instance.status != 'DRAFT':
+                raise ValidationError(f"Cannot delete Disbursement as current status: {instance.mess_fooding_header.get_status_display()}")
+            instance.delete()
+        except Exception:
+            raise
+
+    def export_context(self, pay_period_pk, mess_fooding_header_pk=None):
+        try:
+            debited_qs = MessFoodingDebited.objects.select_related(
+                'employee', 'employee__employee_working_location'
+            )
+
+            headers = MessFoodingHeader.objects.select_related(
+                'mess_fooding', 'mess_fooding__location', 'mess_fooding__company', 'pay_period'
+            ).prefetch_related(
+                'mess_fooding_credited',
+                Prefetch('mess_fooding_debited', queryset=debited_qs),
+            ).filter(pay_period__id=pay_period_pk)
+
+            if mess_fooding_header_pk:
+                headers = headers.filter(pk=mess_fooding_header_pk)
+
+            if not headers.exists():
+                return {}
+
+            company_logo = headers.first().mess_fooding.company.logo
+            location_names = []
+            table_data = {}
+            summary = {}  # keyed by employee's working location
+
+            for header in headers:
+                location_name = header.mess_fooding.location.name
+                location_names.append(location_name)
+
+                total_credited = sum(c.amount for c in header.mess_fooding_credited.all())
+
+                debited_entries = []
+                total_debited = 0
+                for sn, debit in enumerate(header.mess_fooding_debited.all(), start=1):
+                    emp_loc = (
+                        debit.employee.employee_working_location.name
+                        if debit.employee.employee_working_location_id
+                        else 'N/A'
+                    )
+                    debited_entries.append({
+                        'sn': sn,
+                        'employee_id': debit.employee.employee_id,
+                        'employee_name': debit.employee.employee_full_name(),
+                        'location': emp_loc,
+                        'working_location':debit.employee.employee_working_location.name,
+                        'amount': debit.amount,
+                    })
+                    total_debited += debit.amount
+
+                    if emp_loc not in summary:
+                        summary[emp_loc] = {'total_debited': 0}
+                    summary[emp_loc]['total_debited'] += debit.amount
+
+                credited_entries = []
+                for sn, credit in enumerate(header.mess_fooding_credited.all().order_by('date'), start=1):
+                    credited_entries.append({
+                        'sn': sn,
+                        'date': credit.date,
+                        'amount': credit.amount,
+                    })
+
+                table_data[location_name] = {
+                    'status': header.get_status_display(),
+                    'debited_entries': debited_entries,
+                    'credited_entries': credited_entries,
+                    'total_credited': total_credited,
+                    'total_debited': total_debited,
+                }
+
+            grand_total_credited = sum(v['total_credited'] for v in table_data.values())
+            grand_total_debited  = sum(v['total_debited']  for v in table_data.values())
+
+            context = {
+                'header_information': {
+                    'title': 'Mess Fooding Adjustment',
+                    'company_logo': company_logo,
+                    'pay_period_name': headers.first().pay_period.period_name,
+                    'locations': location_names,
+                },
+                'table_data': table_data,
+                'summary': summary,
+                'grand_total_credited': grand_total_credited,
+                'grand_total_debited':  grand_total_debited,
+            }
+
+            return context
+
+        except Exception:
+            raise
+
+    def export_pdf(self, pay_period_pk, mess_fooding_header_pk=None):
+        try:
+            context = self.export_context(pay_period_pk, mess_fooding_header_pk)
+            if not context:
+                return None
+            return self._generate_pdf(context)
+        except Exception:
+            raise
+
+    def _generate_pdf(self, context):
+        buffer = io.BytesIO()
+
+        doc = SimpleDocTemplate(
+            buffer,
+            pagesize=A4,
+            rightMargin=20,
+            leftMargin=20,
+            topMargin=10,
+            bottomMargin=50,
+        )
+
+        styles = getSampleStyleSheet()
+
+        title_style = ParagraphStyle(
+            'MFTitle', parent=styles['Heading1'],
+            fontSize=16, alignment=TA_CENTER,
+            fontName='Helvetica-Bold', spaceAfter=0,
+        )
+        subtitle_style = ParagraphStyle(
+            'MFSubtitle', parent=styles['Normal'],
+            fontSize=9, alignment=TA_CENTER,
+            textColor=colors.grey, fontName='Helvetica',
+        )
+        section_style = ParagraphStyle(
+            'MFSection', fontSize=10, alignment=TA_LEFT,
+            fontName='Helvetica-Bold', textColor=colors.black,
+            spaceBefore=10, spaceAfter=4,
+        )
+        header_cell_style = ParagraphStyle(
+            'MFHeaderCell', fontSize=8, alignment=TA_CENTER,
+            textColor=colors.black, fontName='Helvetica-Bold', leading=10,
+        )
+        data_cell_style = ParagraphStyle(
+            'MFDataCell', fontSize=8, alignment=TA_LEFT,
+            textColor=colors.black, fontName='Helvetica', leading=10,
+        )
+        amount_cell_style = ParagraphStyle(
+            'MFAmountCell', fontSize=8, alignment=TA_RIGHT,
+            textColor=colors.black, fontName='Helvetica', leading=10,
+        )
+        total_label_style = ParagraphStyle(
+            'MFTotalLabel', fontSize=8, alignment=TA_LEFT,
+            fontName='Helvetica-Bold', textColor=colors.black,
+        )
+        total_amount_style = ParagraphStyle(
+            'MFTotalAmount', fontSize=8, alignment=TA_RIGHT,
+            fontName='Helvetica-Bold', textColor=colors.black,
+        )
+        summary_title_style = ParagraphStyle(
+            'MFSummaryTitle', fontSize=11, alignment=TA_LEFT,
+            fontName='Helvetica-Bold', spaceBefore=10, spaceAfter=4,
+        )
+
+        elements = []
+
+        # Header band
+        header_info = context['header_information']
+        company_logo_field = header_info['company_logo']
+
+        if company_logo_field and hasattr(company_logo_field, 'path') and os.path.exists(company_logo_field.path):
+            company_logo_img = Image(company_logo_field.path, width=60, height=60)
+            company_logo_img.hAlign = 'LEFT'
+        else:
+            company_logo_img = Spacer(1, 60)
+
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=60, height=60)
+        title = Paragraph(header_info['title'], title_style)
+
+        header_table = Table(
+            [[company_logo_img, title, nexora_logo]],
+            colWidths=[70, doc.width - 140, 70],
+        )
+        header_table.setStyle(TableStyle([
+            ('VALIGN',       (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN',        (0, 0), (0, 0),   'LEFT'),
+            ('ALIGN',        (1, 0), (1, 0),   'CENTER'),
+            ('ALIGN',        (2, 0), (2, 0),   'RIGHT'),
+            ('LEFTPADDING',  (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ]))
+        elements.append(header_table)
+        elements.append(Spacer(1, 5))
+
+        locations_text = ', '.join(header_info['locations']) if header_info['locations'] else 'All Locations'
+        elements.append(Paragraph(f"Location(s): {locations_text}", subtitle_style))
+        elements.append(Paragraph(f"Pay Period: {context['header_information']['pay_period_name']}", subtitle_style))
+        elements.append(Spacer(1, 15))
+
+        # Per-location tables
+        sn_w, emp_id_w, loc_w, amount_w = 30, 65, 110, 75
+        name_w = doc.width - sn_w - emp_id_w - loc_w - amount_w
+
+        for location_name, loc_data in context['table_data'].items():
+            elements.append(Paragraph(f"Location: {location_name} | Status: {loc_data['status']}", section_style))
+
+            # Credited entries table for this location
+            credited_entries = loc_data['credited_entries']
+            if credited_entries:
+                elements.append(Paragraph("Disbursement Breakdown", section_style))
+                credit_amount_w = 80
+                credit_rows = [[
+                    Paragraph('S/N',    header_cell_style),
+                    Paragraph('Date',   header_cell_style),
+                    Paragraph('Amount', header_cell_style),
+                ]]
+                for entry in credited_entries:
+                    credit_rows.append([
+                        Paragraph(str(entry['sn']),                                      data_cell_style),
+                        Paragraph(entry['date'].strftime('%d/%m/%Y'),                    data_cell_style),
+                        Paragraph(f"{entry['amount']:,.2f}",                             amount_cell_style),
+                    ])
+
+                credit_total_idx = len(credit_rows)
+                credit_rows.append([
+                    Paragraph('', data_cell_style),
+                    Paragraph('Total Disbursement', total_label_style),
+                    Paragraph(f"{loc_data['total_credited']:,.2f}", total_amount_style),
+                ])
+
+                credit_table = Table(
+                    credit_rows,
+                    colWidths=[sn_w, doc.width - sn_w - credit_amount_w, credit_amount_w],
+                    repeatRows=1,
+                )
+                credit_table.setStyle(TableStyle([
+                    ('BACKGROUND',    (0, 0),                (-1, 0),                    colors.Color(0.85, 0.85, 0.85)),
+                    ('GRID',          (0, 0),                (-1, credit_total_idx - 1), 0.5, colors.grey),
+                    ('LINEABOVE',     (0, credit_total_idx), (-1, credit_total_idx),      1, colors.grey),
+                    ('ROWBACKGROUNDS',(0, 1),                (-1, credit_total_idx - 1), [colors.white, colors.Color(0.95, 0.95, 0.95)]),
+                    ('VALIGN',        (0, 0),                (-1, -1),                   'MIDDLE'),
+                    ('TOPPADDING',    (0, 0),                (-1, -1),                   4),
+                    ('BOTTOMPADDING', (0, 0),                (-1, -1),                   4),
+                    ('LEFTPADDING',   (0, 0),                (-1, -1),                   4),
+                    ('RIGHTPADDING',  (0, 0),                (-1, -1),                   4),
+                ]))
+                elements.append(credit_table)
+                elements.append(Spacer(1, 8))
+
+            elements.append(Paragraph("Collection Breakdown", section_style))
+            rows = [[
+                Paragraph('S/N',               header_cell_style),
+                Paragraph('Employee ID',        header_cell_style),
+                Paragraph('Employee Name',      header_cell_style),
+                Paragraph('Working Location',   header_cell_style),
+                Paragraph('Amount',             header_cell_style),
+            ]]
+
+            for entry in loc_data['debited_entries']:
+                rows.append([
+                    Paragraph(str(entry['sn']),          data_cell_style),
+                    Paragraph(str(entry['employee_id']), data_cell_style),
+                    Paragraph(entry['employee_name'],    data_cell_style),
+                    Paragraph(entry['location'],         data_cell_style),
+                    Paragraph(f"{entry['amount']:,.2f}", amount_cell_style),
+                ])
+
+            total_idx = len(rows)
+            rows.append([
+                Paragraph('', data_cell_style),
+                Paragraph('', data_cell_style),
+                Paragraph('', data_cell_style),
+                Paragraph('Total Collection', total_label_style),
+                Paragraph(f"{loc_data['total_debited']:,.2f}", total_amount_style),
+            ])
+
+            loc_table = Table(rows, colWidths=[sn_w, emp_id_w, name_w, loc_w, amount_w], repeatRows=1)
+            loc_table.setStyle(TableStyle([
+                ('BACKGROUND',    (0, 0),          (-1, 0),              colors.Color(0.85, 0.85, 0.85)),
+                ('GRID',          (0, 0),          (-1, total_idx - 1),  0.5, colors.grey),
+                ('LINEABOVE',     (0, total_idx),  (-1, total_idx),      1, colors.grey),
+                ('ROWBACKGROUNDS',(0, 1),          (-1, total_idx - 1),  [colors.white, colors.Color(0.95, 0.95, 0.95)]),
+                ('VALIGN',        (0, 0),          (-1, -1),             'MIDDLE'),
+                ('TOPPADDING',    (0, 0),          (-1, -1),             4),
+                ('BOTTOMPADDING', (0, 0),          (-1, -1),             4),
+                ('LEFTPADDING',   (0, 0),          (-1, -1),             4),
+                ('RIGHTPADDING',  (0, 0),          (-1, -1),             4),
+            ]))
+            elements.append(loc_table)
+            elements.append(Spacer(1, 15))
+
+        # Summary — total debited per employee's working location
+        if context['summary']:
+            elements.append(Paragraph("Summary by Employee Location", summary_title_style))
+
+            summary_rows = [[
+                Paragraph('Employee Location', header_cell_style),
+                Paragraph('Total Disbursement',     header_cell_style),
+            ]]
+            for loc_name, totals in context['summary'].items():
+                summary_rows.append([
+                    Paragraph(loc_name,                          data_cell_style),
+                    Paragraph(f"{totals['total_debited']:,.2f}", amount_cell_style),
+                ])
+
+            summary_col_w = 120
+            summary_table = Table(
+                summary_rows,
+                colWidths=[doc.width - summary_col_w, summary_col_w],
+                repeatRows=1,
+            )
+            summary_table.setStyle(TableStyle([
+                ('BACKGROUND',    (0, 0), (-1, 0), colors.Color(0.85, 0.85, 0.85)),
+                ('GRID',          (0, 0), (-1, -1), 0.5, colors.grey),
+                ('ROWBACKGROUNDS',(0, 1), (-1, -1), [colors.white, colors.Color(0.95, 0.95, 0.95)]),
+                ('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
+                ('TOPPADDING',    (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('LEFTPADDING',   (0, 0), (-1, -1), 4),
+                ('RIGHTPADDING',  (0, 0), (-1, -1), 4),
+            ]))
+            elements.append(summary_table)
+            elements.append(Spacer(1, 12))
+
+        # Grand totals
+        grand_col_w = 120
+        grand_rows = [
+            [
+                Paragraph('Grand Disbursement',    total_label_style),
+                Paragraph(f"{context['grand_total_credited']:,.2f}", total_amount_style),
+            ],
+            [
+                Paragraph('Grand Collection',  total_label_style),
+                Paragraph(f"{context['grand_total_debited']:,.2f}",  total_amount_style),
+            ],
+        ]
+        grand_table = Table(
+            grand_rows,
+            colWidths=[doc.width - grand_col_w, grand_col_w],
+        )
+        grand_table.setStyle(TableStyle([
+            ('BACKGROUND',    (0, 0), (-1, -1), colors.Color(0.78, 0.87, 0.78)),
+            ('GRID',          (0, 0), (-1, -1), 0.5, colors.grey),
+            ('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING',    (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LEFTPADDING',   (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING',  (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(grand_table)
+
+        doc.build(
+            elements,
+            canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs),
+        )
+        buffer.seek(0)
+        return buffer
+
+    @transaction.atomic
+    def submit_mess_fooding_header(self, pk):
+        try:
+            from rest_framework.serializers import ValidationError
+            instance = MessFoodingHeader.objects.get(
+                mess_fooding__company__in=self.companies,
+                mess_fooding__location__in=self.locations,
+                pk=pk,
+            )
+
+            if not MessFoodingDebited.objects.filter(mess_fooding_header=instance).exists():
+                raise ValidationError("No Employees added. Cannot submit")
+
+            if instance.status != 'DRAFT':
+                from django.core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Cannot submit. Header is already in '{instance.get_status_display()}' status."
+                )
+
+            instance.status = 'SUBMITTED'
+            instance.save(update_fields=['status', 'updated_at'])
+
+            permissions = Permission.objects.filter(
+                feature__name='mess-fooding-collection',
+                actions__name__in=['finalize']
+            )
+            users = ManagePermission.get_users_with_permission(permissions)
+
+            link = notification_service.generate_link(f'mess-fooding/mess-fooding-collection?company={instance.mess_fooding.company.pk}&pay_period_id={instance.pay_period.pk}&mess_fooding_header_id={instance.pk}&start_date={instance.pay_period.start_date}&end_date={instance.pay_period.end_date}')
+            notification_description = f"Finalize Mess Fooding Record for the pay period: {instance.pay_period.period_name}. Location: {instance.mess_fooding.location.name}"
+
+            notification = notification_service.create_notification(
+                title=f"Finalize Mess Fooding Records",
+                description=notification_description,
+                link=link,
+                company=instance.mess_fooding.company
+            )
+            notification_service.send_to_multiple_users(notification=notification, users=users)
+
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='MessFoodingHeader',
+                record_id=str(instance.pk),
+                changes={'status': {'old': 'Draft', 'new': 'Submitted'}}
+            )
+
+            return MessFoodingHeaderDetailSerializer(instance).data
+
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def finalize_mess_fooding_header(self, pk):
+        try:
+            instance = MessFoodingHeader.objects.get(
+                mess_fooding__company__in=self.companies,
+                mess_fooding__location__in=self.locations,
+                pk=pk,
+            )
+
+            if instance.status != 'SUBMITTED':
+                from django.core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Cannot finalize. Header is already in '{instance.get_status_display()}' status."
+                )
+
+            instance.status = 'FINALIZED'
+            instance.save(update_fields=['status', 'updated_at'])
+
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='MessFoodingHeader',
+                record_id=str(instance.pk),
+                changes={'status': {'old': 'Submitted', 'new': 'Finalized'}}
+            )
+
+            return MessFoodingHeaderDetailSerializer(instance).data
+
+        except Exception:
+            raise

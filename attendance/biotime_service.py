@@ -11,7 +11,7 @@ from .models import AttendanceRecord, AttendanceSettings, WorkShift,BioTime
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from business_company.models import Company,Holiday
 import os,pytz
-from .serializers import AttendanceRecordSerializer
+from .serializer import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
 from django.core.cache import cache
@@ -940,7 +940,7 @@ class BiotimeService:
                     datetime.datetime.combine(attendance_date, datetime.time(23, 59, 59))
                 )
                 if check_in_time and check_in_time > shift_end_datetime and check_in_time <= end_of_day:
-                    return check_in_time, True
+                    return end_of_day, True
                 return shift_end_datetime,True
         except Exception as e:
             self.logger.error(f"Error determining missing checkout time: {str(e)}")

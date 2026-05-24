@@ -38,6 +38,7 @@ signatory_routes = [
 
 # Admin/HR Leave Request Management routes
 hr_leave_request_routes = [
+    path('utils/',HRLeaveRequestViewSet.as_view({'get':'utils'}),name='utils'),
     path('fetch-all/', HRLeaveRequestViewSet.as_view({'get': 'fetch_all'}), name='hr-leave-request-fetch-all'),
     path('fetch-employee-special-leave-eligibility/',HRLeaveRequestViewSet.as_view({'get':'fetch_employee_special_leave_eligiblity'}),name='fetch-employee-special-leave-eligiblity'),
     path('fetch-employee-earned-leave-eligibility/',HRLeaveRequestViewSet.as_view({'get':'fetch_employee_earned_leave_eligiblity'}),name='fetch-employee-earned-leave-eligibility'),

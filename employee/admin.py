@@ -23,10 +23,10 @@ class EmployeeBasicInformationAdmin(admin.ModelAdmin):
         'employee_id',
         'employee_first_name',
         'employee_last_name',
-        'employee_company__name',          # Fixed: specify the field to search in Company model
-        'employee_working_location__name', # Fixed: specify the field to search in CompanyLocation model
-        'employee_department__name',       # Fixed: specify the field to search in CompanyDepartment model
-        'employee_designation__title',     # Fixed: specify the field to search in CompanyDesignation model
+        'employee_company__name',          
+        'employee_working_location__name',
+        'employee_department__name',       
+        'employee_designation__title',
         )
     list_filter=(
         'employee_status',
