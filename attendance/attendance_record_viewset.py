@@ -44,6 +44,7 @@ from system_manager.utils.numbered_canvas import NumberedCanvas
 from attendance.tasks import sync_biotime, generate_company_monthly_excel_report
 from django.conf import settings
 from system_manager.utils.export import Export
+from .utils.utils_attendance_record.utils_attendance_record import AttendanceRecordUtil
 
 
 WEEKLY_HOLIDAYS = 'Weekly Holidays'
@@ -107,6 +108,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         holidays = holidays.non_working_days.split(',') if "," in holidays.non_working_days else [holidays.non_working_days]
         
         return holidays
+    
+    @require_permission(['record-attendance'],['view'])
+    @action(detail=False, methods=['GET'], url_path='utils',url_name='utils')
+    def utils(self,request):
+        try:
+            attendance_record = AttendanceRecordUtil(request)
+            return Response(attendance_record.utility_information(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['record-attendance'],['view'])
+    @action(detail=False, methods=['GET'], url_path='list-attendance-records',url_name='list-attendance-records')
+    def list_attendance_records(self,request):
+        try:
+            attendance_record = AttendanceRecordUtil(request)
+            return Response(attendance_record.fetch_attendance_records(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     @require_permission(['record-attendance','attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
@@ -426,7 +445,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             end_date = request.query_params.get('end_date')
 
             if not company_id or not start_date or not end_date:
-                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
+                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_200_OK)
 
             company = Company.objects.get(pk=company_id)
             start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
