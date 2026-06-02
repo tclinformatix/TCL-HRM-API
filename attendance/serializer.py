@@ -1,12 +1,11 @@
 from rest_framework import serializers
 from business_company.serializers import *
-from . models import *
-from employee.models import EmployeeWorkSchedule,EmployeeBasicInformation
+from .models import *
+from employee.models import EmployeeWorkSchedule
 from decimal import Decimal
-import re
 from rest_framework import serializers
 from .models import AttendanceSettings, Company
-import pytz,re
+import pytz
 from service_leave_management.models import LeaveRequest
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):

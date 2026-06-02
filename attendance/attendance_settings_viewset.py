@@ -6,7 +6,7 @@ from django.utils import timezone
 import uuid
 from .models import AttendanceSettings,WorkShift
 from audit.models import CRUDLog
-from .serializers import AttendanceSettingsSerializer
+from .serializer import AttendanceSettingsSerializer
 from rest_framework.permissions import IsAuthenticated
 from decimal import Decimal
 from business_company.models import Company

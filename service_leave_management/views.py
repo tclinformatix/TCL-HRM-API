@@ -1,13 +1,13 @@
 from django.forms import ValidationError
 from django.shortcuts import get_object_or_404
 from django.db import transaction
-from django.http import Http404,HttpResponse
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated,AllowAny
-from django.db.models import Q,Max
+from django.db.models import Q
 from employee.models import EmployeeBasicInformation
 from openpyxl import Workbook,load_workbook
 from django.http import HttpResponse
@@ -43,6 +43,8 @@ from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 from .utils.utils_encashment_funcs import EncashmentUtils
 from .utils.util_encashment_hr_funcs import EncashmentHRUtils
 from .utils.utils_encashment_signatory import EncashmentSignatoryUtils
+from system_manager.utils.pagination import Pagination
+from .utils.utils_hr_leave_management import HrLeaveManagementUtils
 
 class CompanyLeavePolicyViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -353,10 +355,18 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    def get_queryset(self,request,filter_status='Pending'):
+    def get_queryset(self,request):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations,
-                                           status=filter_status).order_by('-pk')
+        return LeaveRequest.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).order_by('-pk')
+    
+    @require_permission(['hr-leave-requests'],['view'])
+    @action(detail=False, methods=['get'])
+    def utils(self, request):
+        try:
+            hr_leave_management = HrLeaveManagementUtils(request)
+            return Response(hr_leave_management.utility_information(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
     
     @require_permission(['hr-leave-requests'],['view'])
     @action(detail=False, methods=['get'])
@@ -404,17 +414,32 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
         # Support various filters
         company_id = request.query_params.get('company_id', None)
         employee_id = request.query_params.get('employee_id', None)
-        status_filter = request.query_params.get('status', 'Pending')
+        status_filter = request.query_params.get('status',None)
         policy_id = request.query_params.get('policy_id', None)
+        leave_request_id = request.query_params.get('id',None)
+        search = request.query_params.get('search',None)
         
-        queryset = self.get_queryset(request,filter_status=status_filter)
+        queryset = self.get_queryset(request)
         
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        if leave_request_id:
+            queryset = queryset.filter(id=leave_request_id)
         if company_id:
             queryset = queryset.filter(employee__employee_company_id=company_id)
         if employee_id:
             queryset = queryset.filter(employee_id=employee_id)
         if policy_id:
             queryset = queryset.filter(leave_policy_id=policy_id)
+        if search:
+            queryset = queryset.filter(
+                Q(employee__employee_id__icontains=search)|
+                Q(employee__employee_first_name__icontains=search)|
+                Q(employee__employee_middle_name__icontains=search)|
+                Q(employee__employee_last_name__icontains=search)|
+                Q(leave_policy__leave_type__icontains=search)|
+                Q(status__icontains=search)
+            )
             
         # Optional date range filter
         start_date = request.query_params.get('start_date', None)
@@ -424,8 +449,11 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             queryset = queryset.filter(leave_start_date__gte=start_date)
         if end_date:
             queryset = queryset.filter(leave_start_date__lte=end_date)
-            
-        serializer = LeaveRequestSerializer(queryset, many=True,context={'request': request})
+
+        paginator = Pagination()
+        page = paginator.paginate_queryset(queryset, self.request)
+        serializer = LeaveRequestSerializer(page, many=True,context={'request': request})
+        data = paginator.get_paginated_response(serializer.data)
         
         # Log the read action
         self.log_action(
@@ -435,7 +463,7 @@ class HRLeaveRequestViewSet(AuditLogMixin, viewsets.ViewSet):
             record_id='all'
         )
         
-        return Response(serializer.data)
+        return Response(data)
     
     @require_permission(['hr-leave-requests','leave-approval'],['view'])
     @action(detail=True, methods=['get'])
