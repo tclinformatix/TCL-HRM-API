@@ -63,7 +63,6 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
         """Return the queryset for attendance settings."""
         # Get user company and location
         companies, locations = PrivateUserData._get_user_company_and_location(request)
-        print(companies)
         if companies:
             # Filter by company and location
             return AttendanceSettings.objects.filter(company__in=companies)
