@@ -127,7 +127,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','attendance-regularization-request'],['view'])
+    @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
     def list_by_date(self, request):
         """List attendance records for a specific date with optional filters."""
@@ -4504,6 +4504,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['GET'], url_path='company-custom-range-excel')
     def company_custom_range_excel_report(self, request):
         """Generate Excel report for all employees' custom date range attendance in a company."""
+        from rest_framework import status
         try:
             # Get parameters
             start_date_str = request.query_params.get('start_date')  # Format: YYYY-MM-DD
@@ -4637,12 +4638,12 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         is_weekend = True
                         break
                 
-                is_holiday = Holiday.is_date_off(company, current_date) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,current_date)
+                is_holiday = Holiday.is_date_off(company, current_date)
                 if not (is_weekend or is_holiday):
                     working_days_count += 1
-                
+
                 current_date += timedelta(days=1)
-            
+
             # Create Excel workbook
             wb = Workbook()
             
