@@ -85,11 +85,15 @@ class AttendanceRecordUtil:
 
             # Summary stats computed on full queryset before pagination
             total_records = queryset.count()
-            status_breakdown = {}
-            for status_code, status_display in AttendanceRecord.ATTENDANCE_STATUS:
-                count = queryset.filter(status=status_code).count()
-                if count > 0:
-                    status_breakdown[status_code] = {'count': count, 'display': status_display}
+            attendance_stats = {
+                'present_count':queryset.filter(status='present').count(),
+                'late_count':queryset.filter(status='late').count(),
+                'half_day_count':queryset.filter(status='half day').count(),
+                'on_leave_count':queryset.filter(status='on leave').count(),
+                'holiday_count':queryset.filter(status='holiday').count(),
+                'exchanged_leave_count':queryset.filter(status='exchanged leave').count(),
+                'absent_count':queryset.filter(status='absent').count()
+            }
 
             department_breakdown = {}
             if not department_id:
@@ -114,7 +118,7 @@ class AttendanceRecordUtil:
                 'paginated_data': paginated_data,
                 'summary': {
                     'total_records': total_records,
-                    'status_breakdown': status_breakdown,
+                    **attendance_stats,
                     'department_breakdown': department_breakdown,
                 }
             }
