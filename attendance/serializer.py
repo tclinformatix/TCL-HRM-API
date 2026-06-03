@@ -124,7 +124,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
     leave_id = serializers.SerializerMethodField(read_only=True)
     display_notes= serializers.SerializerMethodField()
     designation = serializers.CharField(source='employee.employee_designation.title', read_only=True)
-    department = serializers.CharField(source='employee.employee_department.name', read_only=True)
+    employee_department = serializers.CharField(source='employee.employee_department.name', read_only=True)
+    employee_location = serializers.CharField(source='employee.employee_working_location.name', read_only=True)
     status = serializers.SerializerMethodField()
     
     class Meta:
@@ -157,7 +158,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'created_by',
             'updated_by',
             'designation',
-            'department'
+            'employee_department',
+            'employee_location'
         ]
         read_only_fields = ['created_at', 'updated_at']
 
