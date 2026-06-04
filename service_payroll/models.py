@@ -330,12 +330,12 @@ class SalaryStructure(models.Model):
                 '__all__': 'Cannot provide both base salary and hourly rate. Choose one.'
             })
         
-        if self.base_salary:
+        if self.salary_grade and self.base_salary:
             if not (self.salary_grade.min_salary <= self.base_salary <= self.salary_grade.max_salary):
                 raise ValidationError({
                     f'Base Salary must be with in {self.salary_grade.min_salary} and {self.salary_grade.max_salary}, according to salary grade.'
             })
-        elif self.hourly_rate:
+        elif self.salary_grade and self.hourly_rate:
             total_salary = Decimal(get_working_hours_per_month(self.company) * self.hourly_rate)
             if not (self.salary_grade.min_salary <= total_salary <= self.salary_grade.max_salary):
                 raise ValidationError({
