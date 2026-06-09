@@ -95,12 +95,12 @@ class AttendanceRecordUtil:
                 'absent_count':queryset.filter(status='absent').count()
             }
 
-            department_breakdown = {}
-            if not department_id:
-                departments = queryset.values_list('employee__employee_department__name', flat=True).distinct()
-                for dept in departments:
-                    if dept:
-                        department_breakdown[dept] = queryset.filter(employee__employee_department__name=dept).count()
+            # department_breakdown = {}
+            # if not department_id:
+            #     departments = queryset.values_list('employee__employee_department__name', flat=True).distinct()
+            #     for dept in departments:
+            #         if dept:
+            #             department_breakdown[dept] = queryset.filter(employee__employee_department__name=dept).count()
 
             # Paginate
             paginator = Pagination()
@@ -118,8 +118,8 @@ class AttendanceRecordUtil:
                 'paginated_data': paginated_data,
                 'summary': {
                     'total_records': total_records,
-                    **attendance_stats,
-                    'department_breakdown': department_breakdown,
+                    **attendance_stats
+                    # 'department_breakdown': department_breakdown,
                 }
             }
         except Exception:
