@@ -9,6 +9,7 @@ media
 # Backup files # 
 *.bak
 .claude
+.codegraph/
 
 # If you are using PyCharm # 
 # User-specific stuff
