@@ -15,6 +15,8 @@ def main():
         os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings.prod')
     elif os.environ.get('PROJECT_ENVIRONMENT')=='test':
         os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings.test')
+    elif os.environ.get('PROJECT_ENVIRONMENT')=='true_test':
+        os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings.true_test')
     else:
         os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tcl_hrm_api.settings.dev')
     try:

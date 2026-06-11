@@ -15,6 +15,10 @@ class Migration(migrations.Migration):
             name='month',
             field=models.IntegerField(default=1),
         ),
+        migrations.RunSQL(
+            sql='ALTER TABLE "salary_appraisal_companysalaryappraisalsettings" ALTER COLUMN "date" TYPE integer USING COALESCE(EXTRACT(DAY FROM "date")::integer, 1)',
+            reverse_sql=migrations.RunSQL.noop,
+        ),
         migrations.AlterField(
             model_name='companysalaryappraisalsettings',
             name='date',
