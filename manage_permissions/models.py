@@ -67,7 +67,10 @@ class Action(models.Model):
         ('audit-view-model','Audit View Model'),
         ('submit','Submit'),
         ('resubmit','Resubmit'),
-        ('remove','Remove')
+        ('remove','Remove'),
+        ('cancel','Cancel'),
+        ('publish','Publish'),
+        ('mark-as-viewed','Mark As Viewed')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
