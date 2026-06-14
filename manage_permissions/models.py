@@ -70,7 +70,8 @@ class Action(models.Model):
         ('remove','Remove'),
         ('cancel','Cancel'),
         ('publish','Publish'),
-        ('mark-as-viewed','Mark As Viewed')
+        ('mark-as-viewed','Mark As Viewed'),
+        ('re-draft','Re-Draft')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
