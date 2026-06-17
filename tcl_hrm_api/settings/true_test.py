@@ -88,6 +88,11 @@ CACHES = {
             }
         }
     }
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels.layers.InMemoryChannelLayer",
+    },
+}
 
 
 # ERP Webhook URL

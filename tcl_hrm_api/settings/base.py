@@ -32,6 +32,7 @@ SECRET_KEY = os.environ.get('SECRET_KEY')
     
 # Application definition
 INSTALLED_APPS = [
+    'daphne',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -62,6 +63,8 @@ INSTALLED_APPS = [
     'salary_appraisal',
     'sync_provider',
     'microservice_auth',
+    'mess_fooding',
+    'channels'
 ]
 
 # Service Authentication
@@ -76,6 +79,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'authentication.middleware.ActiveEmployeeMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # CRUD Logging Middleware for employee app
@@ -130,6 +134,9 @@ TEMPLATES = [
 ]
 # WSGI Application
 WSGI_APPLICATION = 'tcl_hrm_api.wsgi.application'
+
+# ASGI Application (required for Django Channels / WebSocket support)
+ASGI_APPLICATION = 'tcl_hrm_api.asgi.application'
 
 # Authentication Model
 AUTH_USER_MODEL = 'authentication.HRMUser'

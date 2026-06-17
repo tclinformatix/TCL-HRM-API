@@ -17,20 +17,19 @@ from django.core.cache import cache
 from datetime import timedelta
 from rest_framework import viewsets
 from tcl_hrm_api.settings import base as settings
-from .serializers import PasswordResetRequestSerializer, SignupSerializer, LoginSerializer, VerifyEmailSerializer, UserSerializer,PasswordResetConfirmSerializer
+from .serializers import (PasswordResetRequestSerializer, SignupSerializer, LoginSerializer, VerifyEmailSerializer, 
+                          UserSerializer,PasswordResetConfirmSerializer,
+                          UserDetailsSerializer)
 from .models import VerificationCode, AuthenticationLog
 from employee.models import EmployeeContactInformation
 from utils.services.email.automated_email_service import AutomatedEmailService
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from utils.crud_logging import log_crud_operation
 from business_company.utils_audit import AuditLogMixin
 from rest_framework.permissions import IsAuthenticated,AllowAny
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
-from django.views.decorators.cache import cache_page
-from django.views.decorators.vary import vary_on_headers
-from django.utils.decorators import method_decorator
 
 User=get_user_model()
 
@@ -1046,8 +1045,6 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
 
-    @method_decorator(vary_on_headers("Authorization"))
-    @method_decorator(cache_page(60 * 15))
     @action(detail=False,methods=['GET'])
     def get_user_details(self,request):
 
@@ -1061,7 +1058,7 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
                 })
             
             employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
-            serializer = EmployeeDetailSerializer(employee,context={'request': request})
+            serializer = UserDetailsSerializer(employee,context={'request': request})
             return Response(serializer.data)
 
         else:

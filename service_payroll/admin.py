@@ -521,7 +521,8 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         'override_rebate_requirement',
         'total_gross_pay', 'total_net_pay', 'status', 'created_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
-        'total_deductions_system_generated','total_net_pay_system_generated'
+        'total_deductions_system_generated','total_net_pay_system_generated',
+        'skip_loan_for_employee','get_skip_loan_for_employees'
     ]
     list_filter = [CompanyFilter, 'status', 'pay_period', 'created_at']
     search_fields = ['run_name', 'company__name', 'pay_period__period_name']
@@ -535,6 +536,12 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     ]
     list_per_page = 50
     inlines = [PayrollRecordInline]
+
+    @admin.display(description="Skip Loan Employees")
+    def get_skip_loan_for_employees(self, obj):
+        return ", ".join(
+            str(emp) for emp in obj.skip_loan_for_employees.all()
+        )
 
     fieldsets = (
         ('Basic Information', {
@@ -567,7 +574,7 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
 class PayrollLineItemInline(admin.TabularInline):
     model = PayrollLineItem
     extra = 0
-    fields = ['line_item_type', 'description', 'amount','explanation','formula','']
+    fields = ['line_item_type', 'description', 'amount', 'explanation', 'formula']
     readonly_fields = ['created_at', 'updated_at']
 
 

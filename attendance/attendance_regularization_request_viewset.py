@@ -9,11 +9,11 @@ from django.db.models import Q
 from datetime import datetime
 import uuid
 from .models import AttendanceRecord,AttendanceRegularizationRequest
-from .serializers import AttendanceRecordSerializer,AttendanceRegularizationRequestSerializer
+from .serializer import AttendanceRecordSerializer,AttendanceRegularizationRequestSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from business_company.models import Holiday
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from notification.utils.service import notification_service
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission

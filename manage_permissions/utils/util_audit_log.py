@@ -21,11 +21,6 @@ class AuditLogMixin:
                     model_name = 'unknown'
             record_id = None
         
-        print(f"Action: {action}")
-        print(f"Instance: {instance}")
-        print(f"Model name: {model_name}")
-        print(f"Record ID: {record_id}")
-        
         ip_address = self.request.META.get('REMOTE_ADDR')
         user_agent = self.request.META.get('HTTP_USER_AGENT', '')
         

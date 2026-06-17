@@ -10,7 +10,7 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 
 from audit.utils import AuditLogMixin
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from ..models import *
 from ..serializers import *
 

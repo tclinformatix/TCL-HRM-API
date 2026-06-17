@@ -14,7 +14,7 @@ from .serializers import (
     CompanyGroupSerializer, CompanyRelationshipSerializer
 )
 from .utils_audit import AuditLogMixin
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
 
 

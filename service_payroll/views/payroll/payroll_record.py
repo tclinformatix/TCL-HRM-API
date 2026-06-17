@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd
 from collections import OrderedDict
 from service_payroll.utils.utils_payroll import PayrollUtils
@@ -208,15 +208,13 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Payroll Record ID (!Do Not Delete This Column!)',  # Fixed capitalization
                 'S/N',
                 'Employee ID',
-                'Name', 
+                'Name',
                 'Designation',
                 'Joining Date',
-                'Gross Salary',
                 'Total Days',
                 'Holiday',
                 'Total Benefits',
                 'Overtime Hours',
-                'Gross Pay',
                 'Total Income',
                 'Adjust',
                 'Total Deductions',
@@ -369,6 +367,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Prepare record data structure
                         record_data = {
                             'id': payroll_record_id,
+                            'base_salary': float(payroll_record.base_salary or 0),
+                            'gross_salary': float(payroll_record.gross_salary or 0),
                             'allowances': current_allowances.copy(),
                             'overtime': current_overtime.copy(),
                             'bonuses': current_bonuses.copy(),
@@ -434,7 +434,31 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     if old_value != new_value:
                                         record_data['remarks'] = new_value
                                         updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
-                                
+
+                                # Handle Gross Salary (base_salary)
+                                elif column == 'Gross Salary':
+                                    old_value = record_data['base_salary']
+                                    try:
+                                        new_value = float(new_value) if pd.notna(new_value) else 0.0
+                                    except (ValueError, TypeError):
+                                        results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
+                                        continue
+                                    if old_value != new_value:
+                                        record_data['base_salary'] = new_value
+                                        updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
+
+                                # Handle Gross Pay (gross_salary)
+                                elif column == 'Gross Pay':
+                                    old_value = record_data['gross_salary']
+                                    try:
+                                        new_value = float(new_value) if pd.notna(new_value) else 0.0
+                                    except (ValueError, TypeError):
+                                        results['errors'].append(f"Row {index + 2}: Invalid decimal value for {column}")
+                                        continue
+                                    if old_value != new_value:
+                                        record_data['gross_salary'] = new_value
+                                        updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
+
                                 # Map to appropriate dictionary based on existing structure
                                 else:
                                     # Check which dictionary this column belongs to

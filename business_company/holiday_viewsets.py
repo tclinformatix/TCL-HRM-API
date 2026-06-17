@@ -10,7 +10,7 @@ from . serializers import HolidaySerializer
 from . models import Holiday
 from audit.models import CRUDLog
 from . models import Company
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import CompanyLocation
 from manage_permissions.manage_permission_decorators import require_permission
 from service_leave_management.audit_utils import AuditLogMixin
@@ -73,7 +73,7 @@ class HolidayViewset(viewsets.ModelViewSet):
         """
         List holidays with optional filtering
         """
-        queryset = self.filter_queryset(self.get_queryset(request))
+        queryset = self.filter_queryset(self.get_queryset(request).order_by('-created_at'))
         
         # Filter by company
         company_id = request.query_params.get('company')

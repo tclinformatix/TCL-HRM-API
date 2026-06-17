@@ -21,9 +21,9 @@ from .serializers import (
     DepartmentTypeSerializer, CompanySerializer
 )
 from .utils_audit import AuditLogMixin
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
-
+from system_manager.utils.private_user_data import PrivateUserData
 
 class IndustryViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -2210,19 +2210,15 @@ class EmployeeIDSettings(AuditLogMixin, viewsets.ModelViewSet):
     queryset = EmployeeIDCreationSettings.objects.all()
     serializer_class = EmployeeIDCreationSettingsSerializer
     permission_classes = [IsAuthenticated]
+
+    def _get_queryset(self,request):
+        # Get user company and location
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeIDCreationSettings.objects.filter(company__in=companies)
     
     @require_permission(['employee-id-settings'],['view'])
     def get_queryset(self):
-        queryset = super().get_queryset()
-        if self.request.user.is_superuser:
-            return queryset
-        if (hasattr(self.request.user, 'employee_profile') and 
-            self.request.user.employee_profile and 
-            self.request.user.employee_profile.employee_company):
-            return queryset.filter(company=self.request.user.employee_profile.employee_company)
-        return queryset.none()
-    
-    # CRUD Operations with Audit Logging
+        return self._get_queryset(self.request)
     
     @require_permission(['employee-id-settings'],['create'])
     def create(self, request, *args, **kwargs):

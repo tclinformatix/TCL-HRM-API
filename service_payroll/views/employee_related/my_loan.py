@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 import os
 from notification.utils.service import notification_service
 from manage_permissions.models import Permission

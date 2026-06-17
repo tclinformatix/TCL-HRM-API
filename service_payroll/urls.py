@@ -614,6 +614,7 @@ loan = [
     path('export-pdf/', LoanViewSet.as_view({'get': 'export_loans_pdf'}),name='export-loans-pdf'),
     path('export-excel/', LoanViewSet.as_view({'get': 'export_loans_excel'}),name='export-loans-excel'),
     path('export-employee-loan-periods/',LoanViewSet.as_view({'get':'export_employee_loan_period_details'}),name='export-employee-loan-period-details'),
+    path('<int:pk>/get_loan_periodic_breakdown/',LoanViewSet.as_view({'get':'get_loan_periodic_breakdown'}),name='get-loan-periodic-breakdown'),
     path('<int:pk>/export-signatory-details/',LoanViewSet.as_view({'get':'export_loan_signatory_details'}),name='export-loan-signatory-details'),
 ]
 

@@ -13,3 +13,8 @@ class EmailTemplateAdmin(admin.ModelAdmin):
     list_display = ('name', 'subject', 'purpose')
     list_filter = ('purpose',)
     search_fields = ('name', 'subject', 'body_text','body_html','purpose')
+
+@admin.register(EmailLog)
+class EmailLogAdmin(admin.ModelAdmin):
+    list_display = ('to_emails','subject','purpose','template_name',
+                    'status','error_message','retry_count')

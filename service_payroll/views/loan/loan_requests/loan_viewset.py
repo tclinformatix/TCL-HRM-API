@@ -7,10 +7,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils._utils_loan.utils_loan_creation_workflow import LoanUtils
 from ....utils.utils_loan import LoanAnalytics
+from system_manager.utils.pagination import Pagination
 
 
 class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -38,11 +39,17 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
         # Apply filters
         status_filter = request.query_params.get('status','')
+        loan_type_id = request.query_params.get('loan_type_id')
         employee_id = request.query_params.get('employee_id')
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
+        company_id = request.query_params.get('company_id')
+        search = request.query_params.get('search')
 
         queryset = self.get_queryset(request,status_filter)
+
+        if company_id:
+            queryset = queryset.filter(employee__employee_company__id=company_id)
 
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)
@@ -53,10 +60,26 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         if end_date:
             queryset = queryset.filter(loan_date__lte=end_date)
 
-        # Order by most recent first
-        queryset = queryset.order_by('-loan_date', '-created_at')
+        if loan_type_id:
+            queryset = queryset.filter(loan_type__id=loan_type_id)
 
-        serializer = EmployeeLoanSerializer(queryset, many=True)
+        if search:
+            queryset = queryset.filter(
+                Q(employee__employee_id__icontains=search)|
+                Q(loan_type__loan_name__icontains=search)|
+                Q(loan_type__loan_code__icontains=search)|
+                Q(employee__employee_first_name__icontains=search)|
+                Q(employee__employee_middle_name__icontains=search)|
+                Q(employee__employee_last_name__icontains=search)|
+                Q(status__icontains=search)
+            )
+
+        # Order by most recent first
+        queryset = queryset.order_by('-created_at')
+        paginator = Pagination()
+        page = paginator.paginate_queryset(queryset, self.request)
+        serializer = EmployeeLoanSerializer(page, many=True)
+        data = paginator.get_paginated_response(serializer.data)
 
         # Log the read action
         self.log_action(
@@ -66,7 +89,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             record_id='all'
         )
 
-        return Response(serializer.data)
+        return Response(data)
     
     @require_permission(['loan-management'],['view'])
     @action(detail=False,methods=['get'])
@@ -260,7 +283,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             location_id = request.query_params.get('location_id')
             pay_period_id = request.query_params.get('pay_period_id')
             
-            loan_analytics = LoanAnalytics()
+            loan_analytics = LoanAnalytics(request=request)
 
             if not company_id:
                 return Response(
@@ -322,3 +345,29 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return loan_utils.export_loan_signatory_details(pk)
         except Exception as e:
             return Response({'error': f'Error exporting loan signatory details: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @require_permission(['loan-management'], ['view'])
+    @action(detail=True, methods=['get'])
+    def get_loan_periodic_breakdown(self, request, pk=None):
+        try:
+            pay_period_id = request.query_params.get('pay_period_id', None)
+            if pay_period_id:
+                pay_period_id = int(pay_period_id)
+
+            loan_analytics = LoanAnalytics(request)
+            data = loan_analytics.get_single_loan_periodic_breakdown(
+                loan_id=pk,
+                pay_period_id=pay_period_id
+            )
+
+            if data is None:
+                return Response(
+                    {'error': 'Loan or pay period not found.'},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f'Error fetching loan periodic breakdown: {str(e)}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )

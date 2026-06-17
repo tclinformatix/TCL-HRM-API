@@ -31,7 +31,9 @@ from .views.employee_working_location_transfer_signatory_approval_layer_viewset 
 
 # Employee Basic Information routes
 employee_basic_info_routes = [
+    path('utils/',EmployeeBasicInformationViewSet.as_view({'get':'utils'}),name='utils'),
     path('fetch-all/', EmployeeBasicInformationViewSet.as_view({'get': 'fetch_all'}), name='employee-fetch-all'),
+    path('fetch-all-employees',EmployeeBasicInformationViewSet.as_view({'get':'fetch_all_employees'}),name='fetch-all-employees'),
     path('<str:pk>/fetch-employee/', EmployeeBasicInformationViewSet.as_view({'get': 'fetch_employee'}), name='employee-fetch'),
     path('<str:pk>/fetch-employee-detail/', EmployeeBasicInformationViewSet.as_view({'get': 'fetch_employee_detail'}), name='employee-fetch-detail'),
     path('create/', EmployeeBasicInformationViewSet.as_view({'post': 'create_employee'}), name='employee-create'),

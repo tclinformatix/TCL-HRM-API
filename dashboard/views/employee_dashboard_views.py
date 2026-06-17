@@ -348,8 +348,9 @@ class EmployeeDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
                                 total_remaining_balance += available_balance
                             else:
                                 continue
-                        available_balance = balance.get_available_balance()
-                        total_remaining_balance += available_balance
+                        else:
+                            available_balance = balance.get_available_balance()
+                            total_remaining_balance += available_balance
                         
                         leave_details.append({
                             'leave_type': balance.leave_policy.leave_type,

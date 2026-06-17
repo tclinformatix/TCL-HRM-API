@@ -1,6 +1,3 @@
-from django.db import transaction
-from django.db.models import Q, Count, Sum, Avg
-from django.shortcuts import get_object_or_404
 from django.http import HttpResponse
 from django.utils import timezone
 from django.core.exceptions import ValidationError
@@ -9,13 +6,11 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from audit.utils import AuditLogMixin
-from employee.models import EmployeeBasicInformation
 from attendance.models import AttendanceRecord
-from attendance.serializers import AttendanceRecordSerializer
-from datetime import datetime, timedelta, date
+from attendance.serializer import AttendanceRecordSerializer
+from datetime import datetime, timedelta
 import pandas as pd
-import io
-from reportlab.pdfgen import canvas
+import io,os
 from reportlab.lib.pagesizes import letter, A4
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -24,7 +19,9 @@ from reportlab.lib.units import inch
 import csv
 from attendance.models import AttendanceSettings
 from manage_permissions.manage_permission_decorators import require_permission
-
+from system_manager.utils.numbered_canvas import NumberedCanvas
+from reportlab.platypus import Image
+from reportlab.lib.enums import TA_LEFT
 
 class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
 
@@ -326,59 +323,102 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
 
     def _generate_excel_report(self, records, summary, employee, period, start_date, end_date, filename):
         """Generate Excel report"""
-        # Create Excel file in memory
         output = io.BytesIO()
-        
-        # Create status display mapping
+
         status_choices = dict(AttendanceRecord.ATTENDANCE_STATUS)
         method_choices = dict(AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
-        
-        # Create DataFrame
+
         data = []
         for record in records:
+            local_check_in = self.to_local_time(record.check_in_time)
+            local_check_out = self.to_local_time(record.check_out_time)
+            if local_check_in and local_check_out:
+                work_duration = local_check_out - local_check_in
+                work_hours = round(work_duration.total_seconds() / 3600, 1)
+            else:
+                work_hours = 0
             data.append({
-                'Date': record.date,
-                'Status': status_choices.get(record.status, record.status),
-                'Check In Time': record.check_in_time.strftime('%H:%M:%S') if record.check_in_time else '',
-                'Check Out Time': record.check_out_time.strftime('%H:%M:%S') if record.check_out_time else '',
-                'Check In Location': record.check_in_location,
-                'Check Out Location': record.check_out_location,
-                'Work Hours': record.workhours or 0,
-                'Overtime Hours': record.overtime_hours or 0,
-                'Check In Method': method_choices.get(record.check_in_method, record.check_in_method),
-                'Check Out Method': method_choices.get(record.check_out_method, record.check_out_method),
+                'Date': record.date.strftime('%d/%m/%y'),
+                'Status': status_choices.get(record.status, record.status).replace('_', ' ').title(),
+                'Check In': local_check_in.strftime('%H:%M:%S') if local_check_in else '-',
+                'Check Out': local_check_out.strftime('%H:%M:%S') if local_check_out else '-',
+                'Work Hrs': work_hours or '-',
+                'OT Hrs': record.overtime_hours or '-',
+                'Method In': method_choices.get(record.check_in_method, record.check_in_method or '-'),
+                'Method Out': method_choices.get(record.check_out_method, record.check_out_method or '-'),
                 'Regularized': 'Yes' if record.is_regularized else 'No',
-                'Notes': record.notes or ''
             })
-        
+
         df = pd.DataFrame(data)
-        
-        # Write to Excel with multiple sheets
+
         with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-            # Summary sheet
-            summary_df = pd.DataFrame([summary])
-            summary_df.to_excel(writer, sheet_name='Summary', index=False)
-            
-            # Employee info sheet
-            employee_info = pd.DataFrame([{
-                'Employee ID': employee.employee_id,
-                'Name': employee.employee_full_name(),
-                'Department': employee.employee_department.name if employee.employee_department else '',
-                'Designation': employee.employee_designation.title if employee.employee_designation else '',
-                'Period': period.title(),
-                'Start Date': start_date,
-                'End Date': end_date,
-                'Report Generated On': timezone.now().strftime('%Y-%m-%d %H:%M:%S')
-            }])
-            employee_info.to_excel(writer, sheet_name='Employee Info', index=False)
-            
-            # Attendance records sheet
+            workbook = writer.book
+
+            # --- Formats ---
+            header_fmt = workbook.add_format({
+                'bold': True, 'bg_color': '#808080', 'font_color': '#FFFFFF',
+                'border': 1, 'align': 'center', 'valign': 'vcenter'
+            })
+            label_fmt = workbook.add_format({
+                'bold': True, 'bg_color': '#D3D3D3', 'border': 1,
+                'align': 'left', 'valign': 'vcenter'
+            })
+            value_fmt = workbook.add_format({
+                'border': 1, 'align': 'left', 'valign': 'vcenter'
+            })
+            row_odd_fmt = workbook.add_format({
+                'bg_color': '#FFFFFF', 'border': 1, 'align': 'center', 'valign': 'vcenter'
+            })
+            row_even_fmt = workbook.add_format({
+                'bg_color': '#F2F2F2', 'border': 1, 'align': 'center', 'valign': 'vcenter'
+            })
+            summary_header_fmt = workbook.add_format({
+                'bold': True, 'bg_color': '#808080', 'font_color': '#FFFFFF',
+                'border': 1, 'align': 'left', 'valign': 'vcenter'
+            })
+
+            # --- Employee Info Sheet ---
+            info_sheet = workbook.add_worksheet('Employee Info')
+            info_rows = [
+                ('Employee ID', str(employee.employee_id)),
+                ('Name', employee.employee_full_name()),
+                ('Department', employee.employee_department.name if employee.employee_department else 'N/A'),
+                ('Designation', employee.employee_designation.title if employee.employee_designation else 'N/A'),
+                ('Period', period.title()),
+                ('Start Date', str(start_date)),
+                ('End Date', str(end_date)),
+                ('Generated', timezone.now().strftime('%Y-%m-%d %H:%M')),
+            ]
+            info_sheet.set_column(0, 0, 20)
+            info_sheet.set_column(1, 1, 35)
+            for row_idx, (label, value) in enumerate(info_rows):
+                info_sheet.write(row_idx, 0, label, label_fmt)
+                info_sheet.write(row_idx, 1, value, value_fmt)
+
+            # --- Summary Sheet ---
+            summary_sheet = workbook.add_worksheet('Summary')
+            summary_sheet.set_column(0, 0, 28)
+            summary_sheet.set_column(1, 1, 15)
+            summary_sheet.write(0, 0, 'Metric', summary_header_fmt)
+            summary_sheet.write(0, 1, 'Value', summary_header_fmt)
+            for row_idx, (key, value) in enumerate(summary.items(), start=1):
+                fmt = row_even_fmt if row_idx % 2 == 0 else row_odd_fmt
+                summary_sheet.write(row_idx, 0, key.replace('_', ' ').title(), fmt)
+                summary_sheet.write(row_idx, 1, str(value), fmt)
+
+            # --- Attendance Records Sheet ---
             if not df.empty:
-                df.to_excel(writer, sheet_name='Attendance Records', index=False)
-        
+                rec_sheet = workbook.add_worksheet('Attendance Records')
+                col_widths = [12, 14, 10, 10, 10, 10, 16, 16, 12]
+                for col_idx, (col_name, width) in enumerate(zip(df.columns, col_widths)):
+                    rec_sheet.set_column(col_idx, col_idx, width)
+                    rec_sheet.write(0, col_idx, col_name, header_fmt)
+                for row_idx, row in enumerate(df.itertuples(index=False), start=1):
+                    fmt = row_even_fmt if row_idx % 2 == 0 else row_odd_fmt
+                    for col_idx, value in enumerate(row):
+                        rec_sheet.write(row_idx, col_idx, value, fmt)
+
         output.seek(0)
-        
-        # Create response
         response = HttpResponse(
             output.getvalue(),
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -444,107 +484,189 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
     def _generate_pdf_report(self, records, summary, employee, period, start_date, end_date, filename):
         """Generate PDF report"""
         buffer = io.BytesIO()
-        doc = SimpleDocTemplate(buffer, pagesize=A4)
+        doc = SimpleDocTemplate(
+            buffer,
+            pagesize=A4,
+            leftMargin=0.4*inch,
+            rightMargin=0.4*inch,
+            topMargin=0.4*inch,
+            bottomMargin=0.8*inch
+        )
         styles = getSampleStyleSheet()
         story = []
-        
-        # Create status display mapping
+
         status_choices = dict(AttendanceRecord.ATTENDANCE_STATUS)
-        
-        # Title
+
+        company_logo_cell = ''
+        if employee.employee_company and employee.employee_company.logo:
+            try:
+                logo_path = employee.employee_company.logo.path
+                if os.path.exists(logo_path):
+                    company_logo = Image(logo_path, width=80, height=120)
+                    company_logo.hAlign = 'LEFT'
+                    company_logo_cell = company_logo
+            except Exception:
+                pass
+
+        nexora_logo_cell = NumberedCanvas.get_nexora_logo(width=50, height=40)
+
         title_style = ParagraphStyle(
-            'CustomTitle',
+            'HeaderTitle',
             parent=styles['Heading1'],
-            fontSize=18,
-            spaceAfter=30,
-            alignment=1  # Center alignment
+            fontSize=13,
+            alignment=1,
+            fontName='Helvetica-Bold',
+            spaceAfter=0,
         )
-        story.append(Paragraph(f"Attendance Report - {period.title()}", title_style))
-        story.append(Spacer(1, 20))
-        
-        # Employee Information
-        employee_data = [
-            ['Employee ID:', employee.employee_id],
-            ['Name:', employee.employee_full_name()],
-            ['Department:', employee.employee_department.name if employee.employee_department else 'N/A'],
-            ['Designation:', employee.employee_designation.title if employee.employee_designation else 'N/A'],
-            ['Period:', f"{start_date} to {end_date}"],
-            ['Report Generated:', timezone.now().strftime('%Y-%m-%d %H:%M:%S')]
+
+        cell_style = ParagraphStyle(
+            'Helvetica',
+            parent=styles["Normal"],
+            fontSize=8,
+            leading=11,
+            alignment=TA_LEFT
+        )
+        title_para = Paragraph(f"Attendance Report<br/><font size=9>{period.title()}: {start_date} to {end_date}</font>", title_style)
+
+        header_table = Table(
+            [[company_logo_cell, title_para, nexora_logo_cell]],
+            colWidths=[1.2*inch, None, 1.0*inch]
+        )
+        header_table.setStyle(TableStyle([
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ]))
+        story.append(header_table)
+        story.append(Spacer(1, 8))
+
+        emp_data = [
+            [Paragraph('<b>Employee ID:</b>', cell_style), Paragraph(str(employee.employee_id), cell_style)],
+            [Paragraph('<b>Name:</b>', cell_style), Paragraph(employee.employee_full_name(), cell_style)],
+            [Paragraph('<b>Department:</b>', cell_style), Paragraph(employee.employee_department.name if employee.employee_department else 'N/A', cell_style)],
+            [Paragraph('<b>Designation:</b>', cell_style), Paragraph(employee.employee_designation.title if employee.employee_designation else 'N/A', cell_style)],
         ]
-        
-        employee_table = Table(employee_data, colWidths=[2*inch, 4*inch])
-        employee_table.setStyle(TableStyle([
+        emp_table = Table(emp_data, colWidths=[1.1*inch, 1.6*inch])
+        emp_table.setStyle(TableStyle([
+            ('FONTSIZE', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ('TOPPADDING', (0, 0), (-1, -1), 3),
+            ('LEFTPADDING', (0, 0), (-1, -1), 3),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
             ('BACKGROUND', (0, 0), (0, -1), colors.lightgrey),
-            ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
-            ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-            ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 0), (-1, -1), 10),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 12),
-            ('BACKGROUND', (1, 0), (1, -1), colors.beige),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black)
         ]))
-        
-        story.append(employee_table)
-        story.append(Spacer(1, 20))
-        
-        # Summary
-        story.append(Paragraph("Summary", styles['Heading2']))
-        summary_data = [['Metric', 'Value']]
+
+        summary_data = [[Paragraph('<b>Metric</b>', cell_style), Paragraph('<b>Value</b>', cell_style)]]
         for key, value in summary.items():
-            summary_data.append([key.replace('_', ' ').title(), str(value)])
-        
-        summary_table = Table(summary_data, colWidths=[3*inch, 2*inch])
+            summary_data.append([
+                Paragraph(key.replace('_', ' ').title(), cell_style),
+                Paragraph(str(value), cell_style)
+            ])
+        summary_table = Table(summary_data, colWidths=[1.6*inch, 0.8*inch])
         summary_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
+            ('FONTSIZE', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ('TOPPADDING', (0, 0), (-1, -1), 3),
+            ('LEFTPADDING', (0, 0), (-1, -1), 3),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 14),
-            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-            ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black)
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.Color(0.95, 0.95, 0.95)]),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
         ]))
-        
-        story.append(summary_table)
-        story.append(Spacer(1, 20))
-        
-        # Attendance Records
+
+        # Place emp info and summary side by side
+        two_col = Table([[emp_table, summary_table]], colWidths=[2.9*inch, 2.6*inch])
+        two_col.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        story.append(two_col)
+        story.append(Spacer(1, 8))
+
+        # --- Attendance Records Table ---
         if records:
-            story.append(Paragraph("Attendance Records", styles['Heading2']))
-            
-            # Create table data
-            table_data = [['Date', 'Status', 'Check In', 'Check Out', 'Work Hrs', 'OT Hrs']]
-            
+            header_style = ParagraphStyle('TH', parent=styles['Normal'], fontSize=7, fontName='Helvetica-Bold', alignment=1)
+            cell_style = ParagraphStyle('TD', parent=styles['Normal'], fontSize=7, alignment=1)
+
+            table_data = [[
+                Paragraph('Date', header_style),
+                Paragraph('Status', header_style),
+                Paragraph('Check In', header_style),
+                Paragraph('Check Out', header_style),
+                Paragraph('Work Hrs', header_style),
+                Paragraph('OT Hrs', header_style),
+                Paragraph('Method In', header_style),
+                Paragraph('Method Out', header_style),
+                Paragraph('Regularized', header_style),
+            ]]
+
+            method_choices = dict(AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
+
             for record in records:
+                local_check_in = self.to_local_time(record.check_in_time)
+                local_check_out = self.to_local_time(record.check_out_time)
+                if local_check_in and local_check_out:
+                    work_duration = local_check_out - local_check_in
+                    work_hours = round(work_duration.total_seconds() / 3600, 1)
+                else:
+                    work_hours = 0
                 table_data.append([
-                    record.date.strftime('%Y-%m-%d'),
-                    status_choices.get(record.status, record.status),
-                    record.check_in_time.strftime('%H:%M') if record.check_in_time else '-',
-                    record.check_out_time.strftime('%H:%M') if record.check_out_time else '-',
-                    str(record.workhours or '-'),
-                    str(record.overtime_hours or '-')
+                    Paragraph(record.date.strftime('%d/%m/%y'), cell_style),
+                    Paragraph(status_choices.get(record.status, record.status).replace('_', ' ').title(), cell_style),
+                    Paragraph(local_check_in.strftime('%H:%M:%S') if local_check_in else '-', cell_style),
+                    Paragraph(local_check_out.strftime('%H:%M:%S') if local_check_out else '-', cell_style),
+                    Paragraph(str(work_hours or '-'), cell_style),
+                    Paragraph(str(record.overtime_hours or '-'), cell_style),
+                    Paragraph(method_choices.get(record.check_in_method, record.check_in_method or '-'), cell_style),
+                    Paragraph(method_choices.get(record.check_out_method, record.check_out_method or '-'), cell_style),
+                    Paragraph('Yes' if record.is_regularized else 'No', cell_style),
                 ])
-            
-            # Create table
-            records_table = Table(table_data, colWidths=[1.2*inch, 1.2*inch, 1*inch, 1*inch, 0.8*inch, 0.8*inch])
+
+            page_width, _ = A4
+            usable_width = page_width - (doc.leftMargin + doc.rightMargin)
+            weights = [1.0, 0.9, 0.8, 0.9, 0.8, 0.7, 1.0, 1.1, 0.9]
+            total_weight = sum(weights)
+
+            col_widths = [(w / total_weight) * usable_width for w in weights]
+            records_table = Table(table_data, colWidths=col_widths, repeatRows=1)
             records_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 10),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-                ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
-                ('FONTSIZE', (0, 1), (-1, -1), 8),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('FONTSIZE', (0, 0), (-1, -1), 7),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+                ('TOPPADDING', (0, 0), (-1, -1), 3),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.Color(0.95, 0.95, 0.95)]),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
             ]))
-            
             story.append(records_table)
-        
-        # Build PDF
-        doc.build(story)
+
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         buffer.seek(0)
-        
+
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename}.pdf"'
         return response
+    
+    def to_local_time(self,dt):
+        if not dt:
+            return None
+        
+        if isinstance(dt, datetime):
+            return timezone.localtime(dt)
+        
+        if isinstance(dt, str):
+            try:
+                dt = datetime.fromisoformat(dt) 
+                return timezone.localtime(dt)
+            except Exception:
+                return None
+        
+        return None

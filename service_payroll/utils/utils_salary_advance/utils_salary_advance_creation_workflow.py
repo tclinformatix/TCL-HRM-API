@@ -6,7 +6,7 @@ from ...serializers import (SalaryAdvanceSerializer,SalaryAdvanceSignatoryApprov
 from ...models import (SalaryAdvance,SalaryAdvanceSignatoryApprovalLayer,SalaryAdvanceSignatoryLayer,
                        PayPeriod)
 from notification.utils.service import notification_service
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import CompanyLocation,Company
 from business_company.serializers import CompanySerializer,CompanyLocationSerializer
 from employee.serializers import EmployeeBasicInformationSerializer
@@ -19,7 +19,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from django.http import HttpResponse
 
 class SalaryAdvanceUtils:
@@ -705,7 +705,7 @@ class SalaryAdvanceUtils:
                 story.append(Spacer(1, 10))
 
         # ── Build PDF ──
-        doc.build(story, canvasmaker=NumberedCanvas)
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         buffer.seek(0)
 
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')

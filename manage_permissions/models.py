@@ -61,7 +61,16 @@ class Action(models.Model):
         ('view_salary_requests','View Salary Requests'),
         ('lock_unlock_attendance','Lock Unlock Attendance'),
         ('create_hrm_user','Create HRM User'),
-        ('location-permission','Location Permission')
+        ('location-permission','Location Permission'),
+        ('audit-view','Audit View'),
+        ('account_code_edit','Account Code Edit'),
+        ('audit-view-model','Audit View Model'),
+        ('submit','Submit'),
+        ('resubmit','Resubmit'),
+        ('remove','Remove'),
+        ('cancel','Cancel'),
+        ('publish','Publish'),
+        ('re-draft','Re-Draft')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)

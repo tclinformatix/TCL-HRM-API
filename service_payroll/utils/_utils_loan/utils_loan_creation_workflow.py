@@ -6,12 +6,12 @@ from ...serializers import (EmployeeLoanSerializer,LoanSignatoryApprovalLayerSer
 from ...models import (EmployeeLoan,LoanSignatoryApprovalLayer,LoanSignatoryLayer,
                        PayPeriod,LoanType)
 from notification.utils.service import notification_service
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import CompanyLocation,Company
 from business_company.serializers import CompanySerializer,CompanyLocationSerializer
 from employee.serializers import EmployeeBasicInformationSerializer
 from django.db.models import Q
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import inch
 from reportlab.lib import colors
@@ -27,7 +27,7 @@ from django.db import transaction
 from django.db.models import Sum
 from decimal import Decimal
 from django.utils import timezone
-
+from django.utils.timezone import localtime, now
 class LoanUtils:
 
     def __init__(self,request):
@@ -60,13 +60,15 @@ class LoanUtils:
             company = Company.objects.filter(pk__in=companies_pk)
             employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
             locations = CompanyLocation.objects.filter(company__in=companies)
+            pay_periods = PayPeriod.objects.filter(company__in=companies)
             loan_types = LoanType.objects.filter(company__in=companies)
 
             data = {
                 'companies':CompanySerializer(company,many=True).data,
                 'locations':CompanyLocationSerializer(locations,many=True).data,
                 'employees':EmployeeBasicInformationSerializer(employee,many=True).data,
-                'loan_types':LoanTypeSerializer(loan_types,many=True).data
+                'loan_types':LoanTypeSerializer(loan_types,many=True).data,
+                'pay_periods':PayPeriodSerializer(pay_periods,many=True).data,
             }
             return data
 
@@ -600,7 +602,7 @@ class LoanUtils:
             response = HttpResponse(
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
-            response['Content-Disposition'] = f'attachment; filename=Employee_Loan_Template_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+            response['Content-Disposition'] = f'attachment; filename=Employee_Loan_Template_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.xlsx'
             
             wb.save(response)
             return response
@@ -1175,7 +1177,7 @@ class LoanUtils:
             
             story.append(data_table)
             
-            doc.build(story, canvasmaker=NumberedCanvas)
+            doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
             self.log_action(
                 request=self.request,
@@ -1187,7 +1189,7 @@ class LoanUtils:
             
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-            filename = f'{company.name}_Employee_Loans_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+            filename = f'{company.name}_Employee_Loans_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.pdf'
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             return response
@@ -1272,7 +1274,7 @@ class LoanUtils:
             ws['A1'].font = title_font
             ws['A1'].alignment = title_alignment
             
-            filter_info = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            filter_info = f"Generated: {localtime(now()).strftime('%Y-%m-%d %H:%M:%S')}"
             if employee_id:
                 emp = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
                 if emp:
@@ -1422,7 +1424,7 @@ class LoanUtils:
                 buffer.getvalue(),
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
-            filename = f'{company.name}_Employee_Loans_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+            filename = f'{company.name}_Employee_Loans_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.xlsx'
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             return response
@@ -1654,7 +1656,7 @@ class LoanUtils:
                 story.append(Spacer(1, 10))
 
         # ── Build PDF ──
-        doc.build(story, canvasmaker=NumberedCanvas)
+        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         buffer.seek(0)
 
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')

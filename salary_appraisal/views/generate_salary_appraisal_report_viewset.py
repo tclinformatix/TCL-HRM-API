@@ -1,4 +1,4 @@
-from attendance.attendance_record_viewset import NumberedCanvas
+from system_manager.utils.numbered_canvas import NumberedCanvas
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -454,7 +454,7 @@ class SalaryAppraisalReportViewSet(viewsets.ViewSet):
             elements.append(data_table)
         
         # Build PDF with NumberedCanvas
-        doc.build(elements, canvasmaker=NumberedCanvas)
+        doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
         buffer.seek(0)
         return buffer
     

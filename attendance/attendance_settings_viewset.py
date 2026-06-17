@@ -6,11 +6,11 @@ from django.utils import timezone
 import uuid
 from .models import AttendanceSettings,WorkShift
 from audit.models import CRUDLog
-from .serializers import AttendanceSettingsSerializer
+from .serializer import AttendanceSettingsSerializer
 from rest_framework.permissions import IsAuthenticated
 from decimal import Decimal
 from business_company.models import Company
-from system_manager.utils import PrivateUserData
+from system_manager.utils.private_user_data import PrivateUserData
 from .celery_beat import disable_company_attendance_schedule
 from manage_permissions.manage_permission_decorators import require_permission
 
@@ -63,7 +63,6 @@ class AttendanceSettingsViewSet(viewsets.ModelViewSet):
         """Return the queryset for attendance settings."""
         # Get user company and location
         companies, locations = PrivateUserData._get_user_company_and_location(request)
-        print(companies)
         if companies:
             # Filter by company and location
             return AttendanceSettings.objects.filter(company__in=companies)

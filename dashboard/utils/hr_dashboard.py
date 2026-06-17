@@ -3,9 +3,25 @@ from datetime import datetime, timedelta
 from calendar import monthrange
 from attendance.models import AttendanceRecord
 from employee.models import EmployeeBasicInformation
-
+from django.utils import timezone
 
 class HrDashboard:
+
+    def to_local_time(self,dt):
+        if not dt:
+            return None
+        
+        if isinstance(dt, datetime):
+            return timezone.localtime(dt)
+        
+        if isinstance(dt, str):
+            try:
+                dt = datetime.fromisoformat(dt) 
+                return timezone.localtime(dt)
+            except Exception:
+                return None
+        
+        return None
 
     def _get_date_range(self, target_date, period_type):
         """Calculate start and end dates based on period type"""
@@ -95,6 +111,13 @@ class HrDashboard:
         # Process employees with attendance records
         for record in employees_with_attendance:
             mapped_status = status_mapping.get(record.status)
+            local_check_in = self.to_local_time(record.check_in_time)
+            local_check_out = self.to_local_time(record.check_out_time)
+            if local_check_in and local_check_out:
+                work_duration = local_check_out - local_check_in
+                work_hours = work_duration.total_seconds() / 3600
+            else:
+                work_hours = 0
             if mapped_status:
                 employee_info = {
                     'employee_id': record.employee.employee_id,
@@ -103,9 +126,9 @@ class HrDashboard:
                     'designation': record.employee.employee_designation.title if record.employee.employee_designation else None,
                     'location': record.employee.employee_working_location.name if record.employee.employee_working_location else None,
                     'attendance_date': record.date.strftime('%Y-%m-%d'),
-                    'check_in_time': record.check_in_time.strftime('%H:%M:%S') if record.check_in_time else None,
-                    'check_out_time': record.check_out_time.strftime('%H:%M:%S') if record.check_out_time else None,
-                    'work_hours': float(record.workhours) if record.workhours else 0,
+                    'check_in_time': local_check_in.strftime('%H:%M:%S') if local_check_in else None,
+                    'check_out_time': local_check_out.strftime('%H:%M:%S') if local_check_out else None,
+                    'work_hours': work_hours,
                     'overtime_hours': float(record.overtime_hours) if record.overtime_hours else 0
                 }
                 employee_details[mapped_status].append(employee_info)
