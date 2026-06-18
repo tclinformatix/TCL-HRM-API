@@ -69,7 +69,8 @@ class Action(models.Model):
         ('resubmit','Resubmit'),
         ('remove','Remove'),
         ('cancel','Cancel'),
-        ('publish','Publish')
+        ('publish','Publish'),
+        ('re-draft','Re-Draft')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
