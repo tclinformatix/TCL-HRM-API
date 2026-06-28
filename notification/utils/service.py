@@ -79,9 +79,11 @@ class NotificationService:
             PRODUCTION_BASE_LINK = 'https://hrm.yourdomain.com/'
         '''
         if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-            link = f'{DEVELOPMENT_BASE_LINK}{url}'
+            # link = f'{DEVELOPMENT_BASE_LINK}{url}'
+            line = f'{url}'
         else:
-            link = f'{PRODUCTION_BASE_LINK}{url}'
+            # link = f'{PRODUCTION_BASE_LINK}{url}'
+            link = f'{url}'
         return link
     
     def send_to_user(self, notification: Union[Notification, int],user: Union[HRMUser, int, str]) -> UserNotification:
