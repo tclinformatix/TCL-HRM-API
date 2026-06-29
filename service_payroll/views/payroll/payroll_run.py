@@ -145,7 +145,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
         
-    @require_permission(['payroll-run-management'],['create','update'])
+    @require_permission(['payroll-run-management'], ['create', 'update'])
     @action(detail=False, methods=['post'])
     def verify_payroll_run(self, request):
         """Verify a payroll run"""
@@ -160,63 +160,52 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             pay_period = PayPeriod.objects.get(id=pay_period_id)
             locations = CompanyLocation.objects.filter(id__in=location_ids)
 
-            if not company or not pay_period or not locations:
+            if not company or not pay_period or not locations.exists():
                 return Response(
                     {"error": "Invalid data provided for verification"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            all_company_employees = (
+            # Employees in selected company/location who were employed during the payroll period
+            eligible_employee_filter = (
+                Q(employee_joining_date__lte=pay_period.end_date)
+                &
+                (
+                    Q(employee_termination_date__isnull=True)
+                    | Q(employee_termination_date__gt=pay_period.end_date)
+                )
+                &
+                (
+                    Q(employee_resigned_date__isnull=True)
+                    | Q(employee_resigned_date__gt=pay_period.end_date)
+                )
+                &
+                (
+                    Q(employee_retired_date__isnull=True)
+                    | Q(employee_retired_date__gt=pay_period.end_date)
+                )
+            )
+
+            base_queryset = (
                 EmployeeBasicInformation.objects
                 .annotate(
-                    effective_location=Coalesce('employee_salary_location', 'employee_working_location')
-                )
-                .filter(
-                    employee_company=company,
-                    effective_location__in=locations,
-                    employee_status='Active'
-                )
-                .select_related(
-                    'employee_department',
-                    'employee_designation',
-                    'employee_working_location',
-                    'employee_salary_location'
-                )
-            ) 
-            
-            # Include employees with active
-            today = timezone.now().date()
-            company_employees_with_salary_structure = (
-                EmployeeBasicInformation.objects
-                .annotate(
-                    effective_location=Coalesce('employee_salary_location', 'employee_working_location')
-                )
-                .filter(
-                    employee_company=company,
-                    effective_location__in=locations,
-                    employee_status__in=['Active','Resigned','On Leave','Retired','Terminated'],
-                    salary_assignments__isnull=False,
-                    salary_assignments__is_active=True,
-                    salary_assignments__effective_from__lte=today,
-                )
-                .filter(
-                    Q(salary_assignments__effective_to__gte=today) |
-                    Q(salary_assignments__effective_to__isnull=True)
-                ).filter(
-                    Q(employee_joining_date__lte=pay_period.end_date) &
-                    (
-                        Q(employee_termination_date__isnull=True) |
-                        Q(employee_termination_date__gt=pay_period.start_date,employee_termination_date__lt=pay_period.end_date)
-                    ) &
-                    (
-                        Q(employee_resigned_date__isnull=True) |
-                        Q(employee_resigned_date__gte=pay_period.start_date)
-                    ) &
-                    (
-                        Q(employee_retired_date__isnull=True) |
-                        Q(employee_retired_date__gt=pay_period.start_date,employee_retired_date__lt=pay_period.end_date)
+                    effective_location=Coalesce(
+                        'employee_salary_location',
+                        'employee_working_location'
                     )
                 )
+                .filter(
+                    employee_company=company,
+                    effective_location__in=locations,
+                    employee_status__in=[
+                        'Active',
+                        'Resigned',
+                        'On Leave',
+                        'Retired',
+                        'Terminated'
+                    ]
+                )
+                .filter(eligible_employee_filter)
                 .select_related(
                     'employee_department',
                     'employee_designation',
@@ -225,19 +214,49 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
                 .distinct()
             )
-            
-            company_employees_without_salary_structure = all_company_employees.exclude(
-                employee_id__in=company_employees_with_salary_structure.values_list('employee_id', flat=True)
+
+            all_company_employees = base_queryset
+
+            company_employees_with_salary_structure = (
+                base_queryset
+                .filter(
+                    salary_assignments__isnull=False,
+                    salary_assignments__is_active=True,
+                    salary_assignments__effective_from__lte=pay_period.end_date,
+                )
+                .filter(
+                    Q(salary_assignments__effective_to__isnull=True)
+                    |
+                    Q(salary_assignments__effective_to__gte=pay_period.start_date)
+                )
+                .distinct()
             )
 
-            # Updated to include department and designation
+            company_employees_without_salary_structure = (
+                all_company_employees.exclude(
+                    employee_id__in=company_employees_with_salary_structure.values_list(
+                        'employee_id',
+                        flat=True
+                    )
+                )
+            )
+
             employees_with_salary_structure = [
                 {
                     "employee_id": emp.employee_id,
                     "employee_full_name": emp.employee_full_name(),
-                    "department": emp.employee_department.name if emp.employee_department else "No Department",
-                    "designation": emp.employee_designation.title if emp.employee_designation else "No Designation",
-                    "working_location":emp.employee_working_location.name if emp.employee_working_location else "No working location"
+                    "department": (
+                        emp.employee_department.name
+                        if emp.employee_department else "No Department"
+                    ),
+                    "designation": (
+                        emp.employee_designation.title
+                        if emp.employee_designation else "No Designation"
+                    ),
+                    "working_location": (
+                        emp.employee_working_location.name
+                        if emp.employee_working_location else "No working location"
+                    )
                 }
                 for emp in company_employees_with_salary_structure
             ]
@@ -246,14 +265,22 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {
                     "employee_id": emp.employee_id,
                     "employee_full_name": emp.employee_full_name(),
-                    "department": emp.employee_department.name if emp.employee_department else "No Department",
-                    "designation": emp.employee_designation.title if emp.employee_designation else "No Designation",
-                    "working_location":emp.employee_working_location.name if emp.employee_working_location else "No working location"
+                    "department": (
+                        emp.employee_department.name
+                        if emp.employee_department else "No Department"
+                    ),
+                    "designation": (
+                        emp.employee_designation.title
+                        if emp.employee_designation else "No Designation"
+                    ),
+                    "working_location": (
+                        emp.employee_working_location.name
+                        if emp.employee_working_location else "No working location"
+                    )
                 }
                 for emp in company_employees_without_salary_structure
             ]
 
-            # Log the verify action
             self.log_action(
                 request=request,
                 action='VERIFY',
@@ -268,11 +295,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 }
             )
 
-            return Response({
-                "successful_employees": employees_with_salary_structure,
-                "unsuccessful_employees": employees_without_salary_structure
-            }, status=status.HTTP_200_OK)
-            
+            return Response(
+                {
+                    "successful_employees": employees_with_salary_structure,
+                    "unsuccessful_employees": employees_without_salary_structure
+                },
+                status=status.HTTP_200_OK
+            )
+
         except Exception as e:
             return Response(
                 {"error": f"Failed to verify payroll run: {str(e)}"},
@@ -488,15 +518,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     Q(employee_joining_date__lte=payroll_run.pay_period.end_date) &
                     (
                         Q(employee_termination_date__isnull=True) |
-                        Q(employee_termination_date__gt=payroll_run.pay_period.start_date,employee_termination_date__lt=payroll_run.pay_period.end_date)
+                        Q(employee_termination_date__gt=payroll_run.pay_period.end_date)
                     ) &
                     (
                         Q(employee_resigned_date__isnull=True) |
-                        Q(employee_resigned_date__gte=payroll_run.pay_period.start_date)
+                        Q(employee_resigned_date__gt=payroll_run.pay_period.end_date)
                     ) &
                     (
                         Q(employee_retired_date__isnull=True) |
-                        Q(employee_retired_date__gt=payroll_run.pay_period.start_date,employee_retired_date__lt=payroll_run.pay_period.end_date)
+                        Q(employee_retired_date__gt=payroll_run.pay_period.end_date)
                     )
                 )
                 
