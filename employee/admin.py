@@ -662,3 +662,19 @@ class EmployeeWorkingLocationTransferSignatoryApprovalLayerAdmin(admin.ModelAdmi
         'transfer_request__employee__last_name',
     )
 
+
+
+@admin.register(EmployeeSkillCatalogue)
+class EmployeeSkillCatalogueAdmin(admin.ModelAdmin):
+    list_display = ('name', 'code', 'category', 'company', 'is_active')
+    list_filter = ('is_active', 'category')
+    search_fields = ('name', 'code')
+    raw_id_fields = ('company',)
+
+
+@admin.register(EmployeeSkill)
+class EmployeeSkillAdmin(admin.ModelAdmin):
+    list_display = ('employee', 'skill', 'proficiency', 'proficiency_score', 'certified')
+    list_filter = ('proficiency', 'certified')
+    search_fields = ('employee__employee_id', 'skill__name')
+    raw_id_fields = ('employee', 'skill')

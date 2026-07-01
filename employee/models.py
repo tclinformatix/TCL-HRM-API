@@ -1395,3 +1395,70 @@ class EmployeeWorkingLocationTransferSignatoryApprovalLayer(models.Model):
         ).distinct().order_by(
             'employeeworkinglocationtransfersignatoryapprovallayer__signatory__signatory_layer'
         )
+
+
+# ==========================================================================
+# Skills / Competencies (consumed by ERP Resource Planning — Phase 2)
+# Minimal viable model: a per-company skill catalogue + an employee skill
+# mapping with proficiency. Exposed to the ERP via sync_provider/skills/.
+# ==========================================================================
+class EmployeeSkillCatalogue(models.Model):
+    """Company-scoped skill / competency catalogue."""
+
+    company = models.ForeignKey(
+        Company, on_delete=models.CASCADE, related_name='skill_catalogue',
+        null=True, blank=True, verbose_name="Company",
+    )
+    name = models.CharField(max_length=150, verbose_name="Skill Name")
+    code = models.CharField(max_length=50, verbose_name="Skill Code")
+    category = models.CharField(max_length=100, null=True, blank=True)
+    description = models.TextField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Employee Skill (Catalogue)"
+        verbose_name_plural = "Employee Skills (Catalogue)"
+        unique_together = [['company', 'code']]
+        ordering = ['company', 'name']
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+
+class EmployeeSkill(models.Model):
+    """An employee's proficiency in a catalogued skill."""
+
+    PROFICIENCY_CHOICES = (
+        ('beginner', 'Beginner'),
+        ('intermediate', 'Intermediate'),
+        ('advanced', 'Advanced'),
+        ('expert', 'Expert'),
+    )
+
+    employee = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.CASCADE, related_name='skills',
+        verbose_name="Employee",
+    )
+    skill = models.ForeignKey(
+        EmployeeSkillCatalogue, on_delete=models.CASCADE, related_name='employee_skills',
+        verbose_name="Skill",
+    )
+    proficiency = models.CharField(max_length=15, choices=PROFICIENCY_CHOICES, default='intermediate')
+    proficiency_score = models.SmallIntegerField(default=3, help_text="1-5 scale")
+    certified = models.BooleanField(default=False)
+    certified_until = models.DateField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Employee Skill"
+        verbose_name_plural = "Employee Skills"
+        unique_together = [['employee', 'skill']]
+        ordering = ['employee', 'skill']
+
+    def __str__(self):
+        return f"{self.employee_id} · {self.skill.name} ({self.proficiency})"

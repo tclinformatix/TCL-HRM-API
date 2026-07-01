@@ -1,6 +1,9 @@
 from rest_framework import serializers
 from business_company.models import Company, CompanyLocation
-from employee.models import EmployeeBasicInformation
+from employee.models import EmployeeBasicInformation, EmployeeSkill, EmployeeWorkSchedule
+from service_payroll.models import EmployeeSalaryStructure
+from service_leave_management.models import LeaveRequest
+from attendance.models import AttendanceRecord
 
 
 class CompanySerializer(serializers.ModelSerializer):
@@ -158,3 +161,83 @@ class EmployeeSerializer(serializers.ModelSerializer):
     def get_employee_full_name(self, obj):
         """Use the model's method to get full name"""
         return obj.employee_full_name()
+
+
+class EmployeeSkillSyncSerializer(serializers.ModelSerializer):
+    """Serialize an employee skill for sync to ERP Resource Planning."""
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    company_id = serializers.IntegerField(source='skill.company.id', allow_null=True, read_only=True)
+    skill_code = serializers.CharField(source='skill.code', read_only=True)
+    skill_name = serializers.CharField(source='skill.name', read_only=True)
+    skill_category = serializers.CharField(source='skill.category', allow_null=True, read_only=True)
+
+    class Meta:
+        model = EmployeeSkill
+        fields = [
+            'employee_id', 'company_id', 'skill_code', 'skill_name', 'skill_category',
+            'proficiency', 'proficiency_score', 'certified', 'certified_until',
+        ]
+
+
+class EmployeeSalarySyncSerializer(serializers.ModelSerializer):
+    """Serialize an employee's effective salary/rate for sync to ERP."""
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    company_id = serializers.IntegerField(source='employee.employee_company.id', allow_null=True, read_only=True)
+    base_salary = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EmployeeSalaryStructure
+        fields = [
+            'employee_id', 'company_id', 'base_salary', 'custom_hourly_rate',
+            'effective_from', 'effective_to', 'is_active',
+        ]
+
+    def get_base_salary(self, obj):
+        amount = obj.salary_amount
+        return str(amount) if amount is not None else None
+
+
+class LeaveSyncSerializer(serializers.ModelSerializer):
+    """Approved leave windows for sync to ERP availability."""
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    company_id = serializers.IntegerField(source='employee.employee_company.id', allow_null=True, read_only=True)
+    leave_type = serializers.CharField(source='leave_policy.leave_type', allow_null=True, read_only=True)
+
+    class Meta:
+        model = LeaveRequest
+        fields = [
+            'id', 'employee_id', 'company_id', 'leave_type',
+            'leave_start_date', 'leave_end_date', 'leave_days', 'status',
+        ]
+
+
+class AttendanceSyncSerializer(serializers.ModelSerializer):
+    """Attendance records for sync to ERP actual hours / availability."""
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    company_id = serializers.IntegerField(source='employee.employee_company.id', allow_null=True, read_only=True)
+
+    class Meta:
+        model = AttendanceRecord
+        fields = [
+            'id', 'employee_id', 'company_id', 'date', 'status',
+            'workhours', 'overtime_hours',
+        ]
+
+
+class ShiftSyncSerializer(serializers.ModelSerializer):
+    """Employee shift assignments for sync to ERP ResourceShift."""
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    company_id = serializers.IntegerField(source='employee.employee_company.id', allow_null=True, read_only=True)
+    shift_id = serializers.IntegerField(source='workshift.id', allow_null=True, read_only=True)
+    shift_name = serializers.CharField(source='workshift.name', allow_null=True, read_only=True)
+    start_time = serializers.TimeField(source='workshift.start_time', allow_null=True, read_only=True)
+    end_time = serializers.TimeField(source='workshift.end_time', allow_null=True, read_only=True)
+    is_night_shift = serializers.BooleanField(source='workshift.is_night_shift', allow_null=True, read_only=True)
+
+    class Meta:
+        model = EmployeeWorkSchedule
+        fields = [
+            'id', 'employee_id', 'company_id', 'shift_id', 'shift_name',
+            'start_time', 'end_time', 'is_night_shift',
+            'effective_from', 'effective_to', 'is_current',
+        ]
