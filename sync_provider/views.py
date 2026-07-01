@@ -3,14 +3,15 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
+from django.db.models import Q
 from authentication.utils.service_auth import ServiceAuthMixin
 from .authentication import ServiceAuthentication
 from .serializers import (
     CompanySerializer, CompanyLocationSerializer, EmployeeSerializer, CompanyImageSerializer,
     EmployeeSkillSyncSerializer, EmployeeSalarySyncSerializer,
-    LeaveSyncSerializer, AttendanceSyncSerializer, ShiftSyncSerializer,
+    LeaveSyncSerializer, AttendanceSyncSerializer, ShiftSyncSerializer, HolidaySyncSerializer,
 )
-from business_company.models import Company, CompanyLocation
+from business_company.models import Company, CompanyLocation, Holiday
 from employee.models import EmployeeBasicInformation, EmployeeSkill, EmployeeWorkSchedule
 from service_payroll.models import EmployeeSalaryStructure
 from service_leave_management.models import LeaveRequest
@@ -270,6 +271,35 @@ class ShiftSyncView(BaseSyncView):
         except Exception as e:
             logger.error(f"Shift sync failed: {str(e)}", exc_info=True)
             return Response({'success': False, 'error': 'Failed to fetch shifts'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class HolidaySyncView(BaseSyncView):
+    """
+    GET: Returns company holidays for sync to ERP calendar module.
+    Optional query params: company_id=<Company id>, year=<YYYY> (matches non-recurring
+    holidays falling in that year; recurring holidays are always included).
+    """
+
+    def get(self, request):
+        try:
+            qs = Holiday.objects.select_related('company').all()
+            company_id = request.query_params.get('company_id')
+            year = request.query_params.get('year')
+            if company_id:
+                qs = qs.filter(company_id=company_id)
+            if year:
+                qs = qs.filter(
+                    Q(is_recurring_weekly=True) | Q(is_recurring_monthly=True) |
+                    Q(is_recurring_yearly=True) | Q(date__year=year)
+                )
+            serializer = HolidaySyncSerializer(qs, many=True)
+            logger.info(f"Holiday sync request successful. Count: {qs.count()}")
+            return Response({'success': True, 'data': serializer.data,
+                             'count': qs.count(), 'entity_type': 'holiday'})
+        except Exception as e:
+            logger.error(f"Holiday sync failed: {str(e)}", exc_info=True)
+            return Response({'success': False, 'error': 'Failed to fetch holidays'},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 

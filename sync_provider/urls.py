@@ -11,6 +11,7 @@ from .views import (
     LeaveSyncView,
     AttendanceSyncView,
     ShiftSyncView,
+    HolidaySyncView,
 )
 
 urlpatterns = [
@@ -24,5 +25,6 @@ urlpatterns = [
     path('leave/', LeaveSyncView.as_view(), name='sync-leave'),
     path('attendance/', AttendanceSyncView.as_view(), name='sync-attendance'),
     path('shifts/', ShiftSyncView.as_view(), name='sync-shifts'),
+    path('holidays/', HolidaySyncView.as_view(), name='sync-holidays'),
     path('send-notification/',NotificationView.as_view(),name='send-notification')
 ]

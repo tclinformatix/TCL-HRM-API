@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from business_company.models import Company, CompanyLocation
+from business_company.models import Company, CompanyLocation, Holiday
 from employee.models import EmployeeBasicInformation, EmployeeSkill, EmployeeWorkSchedule
 from service_payroll.models import EmployeeSalaryStructure
 from service_leave_management.models import LeaveRequest
@@ -221,6 +221,20 @@ class AttendanceSyncSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'employee_id', 'company_id', 'date', 'status',
             'workhours', 'overtime_hours',
+        ]
+
+
+class HolidaySyncSerializer(serializers.ModelSerializer):
+    """Company holidays for sync to ERP calendar module."""
+    company_id = serializers.IntegerField(source='company.id', allow_null=True, read_only=True)
+
+    class Meta:
+        model = Holiday
+        fields = [
+            'id', 'company_id', 'name', 'date', 'end_date', 'description',
+            'is_recurring_weekly', 'is_recurring_monthly', 'is_recurring_yearly',
+            'recurring_weekly', 'recurring_monthly', 'recurring_yearly',
+            'non_working_days',
         ]
 
 
