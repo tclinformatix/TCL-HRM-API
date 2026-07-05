@@ -74,6 +74,7 @@ class Action(models.Model):
         ('revise','Revise'),
         ('freeze','Freeze'),
         ('baseline','Baseline'),
+        ('sync-actuals','Sync Actuals'),
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
