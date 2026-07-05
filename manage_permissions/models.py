@@ -73,6 +73,7 @@ class Action(models.Model):
         ('re-draft','Re-Draft'),
         ('revise','Revise'),
         ('freeze','Freeze'),
+        ('baseline','Baseline'),
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
