@@ -70,7 +70,11 @@ class Action(models.Model):
         ('remove','Remove'),
         ('cancel','Cancel'),
         ('publish','Publish'),
-        ('re-draft','Re-Draft')
+        ('re-draft','Re-Draft'),
+        ('revise','Revise'),
+        ('freeze','Freeze'),
+        ('baseline','Baseline'),
+        ('sync-actuals','Sync Actuals'),
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)

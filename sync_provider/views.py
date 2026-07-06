@@ -3,11 +3,19 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
+from django.db.models import Q
 from authentication.utils.service_auth import ServiceAuthMixin
 from .authentication import ServiceAuthentication
-from .serializers import CompanySerializer, CompanyLocationSerializer, EmployeeSerializer,CompanyImageSerializer
-from business_company.models import Company, CompanyLocation
-from employee.models import EmployeeBasicInformation
+from .serializers import (
+    CompanySerializer, CompanyLocationSerializer, EmployeeSerializer, CompanyImageSerializer,
+    EmployeeSkillSyncSerializer, EmployeeSalarySyncSerializer,
+    LeaveSyncSerializer, AttendanceSyncSerializer, ShiftSyncSerializer, HolidaySyncSerializer,
+)
+from business_company.models import Company, CompanyLocation, Holiday
+from employee.models import EmployeeBasicInformation, EmployeeSkill, EmployeeWorkSchedule
+from service_payroll.models import EmployeeSalaryStructure
+from service_leave_management.models import LeaveRequest
+from attendance.models import AttendanceRecord
 from rest_framework.permissions import AllowAny
 from notification.utils.service import notification_service
 import logging
@@ -135,6 +143,165 @@ class EmployeeSyncView(BaseSyncView):
                 'success': False,
                 'error': 'Failed to fetch employees'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+class SkillSyncView(BaseSyncView):
+    """
+    GET: Returns all employee skills for full sync to ERP Resource Planning.
+
+    Authentication: Requires valid service authentication headers.
+    """
+
+    def get(self, request):
+        try:
+            skills = EmployeeSkill.objects.select_related('employee', 'skill', 'skill__company').all()
+            serializer = EmployeeSkillSyncSerializer(skills, many=True)
+
+            logger.info(f"Skill sync request successful. Count: {skills.count()}")
+
+            return Response({
+                'success': True,
+                'data': serializer.data,
+                'count': skills.count(),
+                'entity_type': 'skill'
+            })
+
+        except Exception as e:
+            logger.error(f"Skill sync failed: {str(e)}", exc_info=True)
+            return Response({
+                'success': False,
+                'error': 'Failed to fetch employee skills'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class EmployeeSalarySyncView(BaseSyncView):
+    """
+    GET: Returns effective employee salary structures (base salary / hourly rate)
+    for sync to ERP Resource Planning rates.
+
+    Authentication: Requires valid service authentication headers.
+    """
+
+    def get(self, request):
+        try:
+            salaries = EmployeeSalaryStructure.objects.select_related(
+                'employee', 'employee__employee_company', 'salary_structure'
+            ).filter(is_active=True)
+            serializer = EmployeeSalarySyncSerializer(salaries, many=True)
+
+            logger.info(f"Employee salary sync request successful. Count: {salaries.count()}")
+
+            return Response({
+                'success': True,
+                'data': serializer.data,
+                'count': salaries.count(),
+                'entity_type': 'pay_rate'
+            })
+
+        except Exception as e:
+            logger.error(f"Employee salary sync failed: {str(e)}", exc_info=True)
+            return Response({
+                'success': False,
+                'error': 'Failed to fetch employee salaries'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class LeaveSyncView(BaseSyncView):
+    """
+    GET: Returns approved leave windows for sync to ERP availability.
+    Optional query params: from=YYYY-MM-DD, to=YYYY-MM-DD (overlap filter).
+    """
+
+    def get(self, request):
+        try:
+            qs = LeaveRequest.objects.select_related('employee', 'employee__employee_company', 'leave_policy').filter(status='Approved')
+            date_from = request.query_params.get('from')
+            date_to = request.query_params.get('to')
+            if date_from:
+                qs = qs.filter(leave_end_date__gte=date_from)
+            if date_to:
+                qs = qs.filter(leave_start_date__lte=date_to)
+            serializer = LeaveSyncSerializer(qs, many=True)
+            logger.info(f"Leave sync request successful. Count: {qs.count()}")
+            return Response({'success': True, 'data': serializer.data,
+                             'count': qs.count(), 'entity_type': 'leave'})
+        except Exception as e:
+            logger.error(f"Leave sync failed: {str(e)}", exc_info=True)
+            return Response({'success': False, 'error': 'Failed to fetch leave'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class AttendanceSyncView(BaseSyncView):
+    """
+    GET: Returns attendance records for sync to ERP actual hours / availability.
+    Optional query params: from=YYYY-MM-DD, to=YYYY-MM-DD (on the record date).
+    """
+
+    def get(self, request):
+        try:
+            qs = AttendanceRecord.objects.select_related('employee', 'employee__employee_company').all()
+            date_from = request.query_params.get('from')
+            date_to = request.query_params.get('to')
+            if date_from:
+                qs = qs.filter(date__gte=date_from)
+            if date_to:
+                qs = qs.filter(date__lte=date_to)
+            serializer = AttendanceSyncSerializer(qs, many=True)
+            logger.info(f"Attendance sync request successful. Count: {qs.count()}")
+            return Response({'success': True, 'data': serializer.data,
+                             'count': qs.count(), 'entity_type': 'attendance'})
+        except Exception as e:
+            logger.error(f"Attendance sync failed: {str(e)}", exc_info=True)
+            return Response({'success': False, 'error': 'Failed to fetch attendance'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ShiftSyncView(BaseSyncView):
+    """
+    GET: Returns current employee shift assignments for sync to ERP ResourceShift.
+    """
+
+    def get(self, request):
+        try:
+            qs = EmployeeWorkSchedule.objects.select_related(
+                'employee', 'employee__employee_company', 'workshift').filter(is_current=True)
+            serializer = ShiftSyncSerializer(qs, many=True)
+            logger.info(f"Shift sync request successful. Count: {qs.count()}")
+            return Response({'success': True, 'data': serializer.data,
+                             'count': qs.count(), 'entity_type': 'shift'})
+        except Exception as e:
+            logger.error(f"Shift sync failed: {str(e)}", exc_info=True)
+            return Response({'success': False, 'error': 'Failed to fetch shifts'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class HolidaySyncView(BaseSyncView):
+    """
+    GET: Returns company holidays for sync to ERP calendar module.
+    Optional query params: company_id=<Company id>, year=<YYYY> (matches non-recurring
+    holidays falling in that year; recurring holidays are always included).
+    """
+
+    def get(self, request):
+        try:
+            qs = Holiday.objects.select_related('company').all()
+            company_id = request.query_params.get('company_id')
+            year = request.query_params.get('year')
+            if company_id:
+                qs = qs.filter(company_id=company_id)
+            if year:
+                qs = qs.filter(
+                    Q(is_recurring_weekly=True) | Q(is_recurring_monthly=True) |
+                    Q(is_recurring_yearly=True) | Q(date__year=year)
+                )
+            serializer = HolidaySyncSerializer(qs, many=True)
+            logger.info(f"Holiday sync request successful. Count: {qs.count()}")
+            return Response({'success': True, 'data': serializer.data,
+                             'count': qs.count(), 'entity_type': 'holiday'})
+        except Exception as e:
+            logger.error(f"Holiday sync failed: {str(e)}", exc_info=True)
+            return Response({'success': False, 'error': 'Failed to fetch holidays'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
 
 class HealthCheckView(APIView):
     """

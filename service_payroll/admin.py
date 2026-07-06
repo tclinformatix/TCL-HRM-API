@@ -518,7 +518,7 @@ class PayrollRecordInline(admin.TabularInline):
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'id','run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
-        'override_rebate_requirement',
+        'override_rebate_requirement','get_apply_rebate_for_employees',
         'total_gross_pay', 'total_net_pay', 'status', 'created_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
         'total_deductions_system_generated','total_net_pay_system_generated',
@@ -542,10 +542,24 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         return ", ".join(
             str(emp) for emp in obj.skip_loan_for_employees.all()
         )
+    
+    @admin.display(description="Rebate Employees")
+    def get_apply_rebate_for_employees(self, obj):
+        return ", ".join(
+            str(emp) for emp in obj.apply_rebate_for_employees.all()
+        )
+    
+    filter_vertical = (
+        'apply_rebate_for_employees',
+        'skip_loan_for_employees',
+    )
 
     fieldsets = (
         ('Basic Information', {
-            'fields': ('company', 'location','pay_period', 'run_name','override_rebate_requirement')
+            'fields': ('company', 'location','pay_period', 'run_name','override_rebate_requirement',
+                       'apply_rebate_for_employees',
+                        'skip_loan_for_employee',
+                        'skip_loan_for_employees')
         }),
         ('Summary', {
             'fields': ('total_employees', 'total_gross_pay', 'total_deductions', 'total_net_pay'),
