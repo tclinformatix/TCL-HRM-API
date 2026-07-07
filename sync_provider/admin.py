@@ -7,8 +7,50 @@ from pathlib import Path
 from django.contrib import admin, messages
 from django.shortcuts import render, redirect
 from django.urls import path, reverse
+from django.utils import timezone
 
-from .models import EmployeeMigrationProxy
+from .models import EmployeeMigrationProxy, SyncOutbox
+
+
+@admin.register(SyncOutbox)
+class SyncOutboxAdmin(admin.ModelAdmin):
+    """
+    Monitor the HRM -> ERP push outbox and dead-letter queue.
+
+    Rows in the ``failed`` state have exhausted their automatic retries; use the
+    "Re-deliver selected events" action to requeue them (e.g. after ERP is back).
+    """
+
+    list_display = ['entity_type', 'entity_id', 'action', 'status',
+                    'attempts', 'created_at', 'delivered_at', 'next_retry_at']
+    list_filter = ['status', 'entity_type', 'action', 'created_at']
+    search_fields = ['entity_id', 'entity_type', 'last_error']
+    readonly_fields = ['id', 'entity_type', 'entity_id', 'action', 'payload',
+                       'status', 'attempts', 'max_attempts', 'last_error',
+                       'created_at', 'updated_at', 'delivered_at', 'next_retry_at']
+    ordering = ['-created_at']
+    actions = ['redeliver_events']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    @admin.action(description='Re-deliver selected events')
+    def redeliver_events(self, request, queryset):
+        from .tasks import deliver_sync_event
+
+        requeued = 0
+        for row in queryset.exclude(status=SyncOutbox.STATUS_DELIVERED):
+            row.status = SyncOutbox.STATUS_PENDING
+            row.next_retry_at = timezone.now()
+            row.save(update_fields=['status', 'next_retry_at', 'updated_at'])
+            deliver_sync_event.delay(str(row.id))
+            requeued += 1
+
+        self.message_user(
+            request, f"Re-queued {requeued} event(s) for delivery.", messages.SUCCESS)
 
 
 @admin.register(EmployeeMigrationProxy)
