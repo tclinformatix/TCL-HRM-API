@@ -5,8 +5,8 @@ import logging
 from utils.services.email.automated_email_service import AutomatedEmailService
 logger = logging.getLogger(__name__)
 
-@shared_task(bind=True,max_retries=3,autoretry_for=(Exception,),retry_backoff=True,retry_jitter=True)
-def send_payroll_email(self,to_emails, subject, template_name, context_data, purpose):
+@shared_task(bind=True, max_retries=3, autoretry_for=(Exception,), retry_backoff=True, retry_jitter=True, rate_limit='10/m')
+def send_payroll_email(self, to_emails, subject, template_name, context_data, purpose):
     try:
         success, message, log_id = AutomatedEmailService.send_email(
             to_emails=to_emails,
@@ -15,7 +15,19 @@ def send_payroll_email(self,to_emails, subject, template_name, context_data, pur
             context_data=context_data,
             purpose=purpose
         )
-        
+
+    except Exception as exc:
+        raise self.retry(exc=exc)
+
+
+@shared_task(bind=True, max_retries=3, retry_backoff=True, retry_jitter=True)
+def send_payroll_email_chunk(self, email_chunk):
+    """
+    Send a batch of payroll emails through a single reused SMTP connection.
+    email_chunk: list of email payload dicts (to_emails, subject, template_name, context_data, purpose).
+    """
+    try:
+        AutomatedEmailService.send_bulk_emails(email_chunk, delay_between=0.3)
     except Exception as exc:
         raise self.retry(exc=exc)
 

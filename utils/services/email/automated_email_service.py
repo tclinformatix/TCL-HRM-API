@@ -1,5 +1,6 @@
 import smtplib
 import logging
+import time
 import traceback
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -273,6 +274,121 @@ class AutomatedEmailService:
             
             return False, error_msg, email_log.id if email_log else None
             
+    @classmethod
+    def send_bulk_emails(cls, email_list, delay_between=0.3):
+        """
+        Send a batch of emails through a single reused SMTP connection.
+
+        email_list: list of dicts with keys:
+            to_emails (list|str), subject (str), template_name (str),
+            context_data (dict), purpose (str), from_email (str, optional)
+
+        Returns list of (success, message, log_id) — one entry per email.
+        On per-email failure the connection is probed and reconnected before
+        continuing, so one bad address does not abort the whole batch.
+        """
+        logger = logging.getLogger('email_service')
+        if not email_list:
+            return []
+
+        purpose = email_list[0].get('purpose', 'default')
+        email_account = cls.get_email_account(purpose)
+        if not email_account:
+            error_msg = "No suitable email account found"
+            return [(False, error_msg, None)] * len(email_list)
+
+        def _open_connection():
+            if email_account.use_ssl:
+                conn = smtplib.SMTP_SSL(email_account.smtp_server, email_account.smtp_port)
+            else:
+                conn = smtplib.SMTP(email_account.smtp_server, email_account.smtp_port)
+            if email_account.use_tls:
+                conn.starttls()
+            conn.login(email_account.username, email_account.password)
+            return conn
+
+        results = []
+        server = None
+        try:
+            server = _open_connection()
+
+            for idx, email_data in enumerate(email_list):
+                email_log = None
+                try:
+                    to_emails = email_data['to_emails']
+                    if isinstance(to_emails, str):
+                        to_emails = [to_emails]
+                    subject = email_data['subject']
+                    template_name = email_data.get('template_name')
+                    context_data = email_data.get('context_data')
+                    from_email = email_data.get('from_email')
+
+                    email_log = EmailLog.objects.create(
+                        to_emails=','.join(to_emails),
+                        subject=subject,
+                        purpose=purpose,
+                        template_name=template_name or '',
+                        status='PENDING',
+                    )
+
+                    text_content = None
+                    html_content = None
+                    if template_name and context_data:
+                        template = cls.get_email_template(template_name, purpose)
+                        if template:
+                            subject = cls.render_template(template.subject, context_data)
+                            text_content = cls.render_template(template.body_text, context_data)
+                            if template.body_html:
+                                html_content = cls.render_template(template.body_html, context_data)
+
+                    msg = MIMEMultipart('alternative')
+                    msg['Subject'] = subject
+                    msg['From'] = from_email or email_account.email_address
+                    msg['To'] = ', '.join(to_emails)
+                    msg.attach(MIMEText(text_content or '', 'plain'))
+                    if html_content:
+                        msg.attach(MIMEText(html_content, 'html'))
+
+                    server.sendmail(msg['From'], to_emails, msg.as_string())
+
+                    email_log.status = 'SENT'
+                    email_log.sent_at = timezone.now()
+                    email_log.save()
+
+                    results.append((True, f"Sent to {', '.join(to_emails)}", email_log.id))
+                    logger.info(f"Bulk send [{idx + 1}/{len(email_list)}] → {', '.join(to_emails)}")
+
+                    if idx < len(email_list) - 1:
+                        time.sleep(delay_between)
+
+                except Exception as e:
+                    error_msg = f"Failed to send to {email_data.get('to_emails')}: {str(e)}"
+                    logger.error(error_msg)
+                    if email_log:
+                        email_log.status = 'FAILED'
+                        email_log.error_message = error_msg
+                        email_log.save()
+                    results.append((False, error_msg, email_log.id if email_log else None))
+
+                    # Reconnect if the connection dropped mid-batch
+                    try:
+                        server.noop()
+                    except Exception:
+                        logger.warning("SMTP connection lost — reconnecting")
+                        try:
+                            server = _open_connection()
+                        except Exception as reconnect_err:
+                            logger.error(f"SMTP reconnect failed: {reconnect_err}")
+
+        finally:
+            if server:
+                try:
+                    server.quit()
+                except Exception:
+                    pass
+
+        return results
+
     @classmethod
     def retry_failed_emails(cls):
         """

@@ -5,7 +5,13 @@ from .views import (
     EmployeeSyncView,
     HealthCheckView,
     NotificationView,
-    CompanyImageView
+    CompanyImageView,
+    SkillSyncView,
+    EmployeeSalarySyncView,
+    LeaveSyncView,
+    AttendanceSyncView,
+    ShiftSyncView,
+    HolidaySyncView,
 )
 
 urlpatterns = [
@@ -14,5 +20,11 @@ urlpatterns = [
     path('companies/image/', CompanyImageView.as_view(), name='companies-image'),
     path('locations/', LocationSyncView.as_view(), name='sync-locations'),
     path('employees/', EmployeeSyncView.as_view(), name='sync-employees'),
+    path('skills/', SkillSyncView.as_view(), name='sync-skills'),
+    path('employee-salaries/', EmployeeSalarySyncView.as_view(), name='sync-employee-salaries'),
+    path('leave/', LeaveSyncView.as_view(), name='sync-leave'),
+    path('attendance/', AttendanceSyncView.as_view(), name='sync-attendance'),
+    path('shifts/', ShiftSyncView.as_view(), name='sync-shifts'),
+    path('holidays/', HolidaySyncView.as_view(), name='sync-holidays'),
     path('send-notification/',NotificationView.as_view(),name='send-notification')
 ]

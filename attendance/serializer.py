@@ -7,6 +7,7 @@ from rest_framework import serializers
 from .models import AttendanceSettings, Company
 import pytz
 from service_leave_management.models import LeaveRequest
+from notification.utils.service import notification_service
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
     """
@@ -127,6 +128,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
     employee_department = serializers.CharField(source='employee.employee_department.name', read_only=True)
     employee_location = serializers.CharField(source='employee.employee_working_location.name', read_only=True)
     status = serializers.SerializerMethodField()
+    leave_details = serializers.SerializerMethodField()
     
     class Meta:
         model = AttendanceRecord
@@ -159,7 +161,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'updated_by',
             'designation',
             'employee_department',
-            'employee_location'
+            'employee_location',
+            'leave_details',
         ]
         read_only_fields = ['created_at', 'updated_at']
 
@@ -362,6 +365,19 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             cleaned_notes = obj.notes.replace(" +06", "")
             notes_parts.append(cleaned_notes)
         return "\n\n".join(notes_parts)
+    
+    def get_leave_details(self,obj):
+        employee_leave = LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte=obj.date,leave_end_date__gte=obj.date,status='Pending').first()
+        if employee_leave:
+            link = notification_service.generate_link(f'leave-management/hr-leave-requests?id={employee_leave.pk}')
+            return {
+                'applied_for_leave':True,
+                'link': link
+            }
+        return {
+            'applied_for_leave':False,
+            'link':''
+        }
 
 class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField(read_only=True)

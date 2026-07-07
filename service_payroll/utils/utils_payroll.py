@@ -49,7 +49,12 @@ from mess_fooding.models import MessFoodingDebited
 from reportlab.lib.units import inch
 from django.core.serializers.json import DjangoJSONEncoder
 import json
-from ..tasks import send_payroll_email
+from ..tasks import send_payroll_email, send_payroll_email_chunk
+
+
+
+CHUNK_SIZE = 50
+CHUNK_STAGGER_SECONDS = 30
 
 class PayrollUtils:
 
@@ -81,7 +86,8 @@ class PayrollUtils:
             else:
                 requested_employees = payroll_employees
 
-            for employee in requested_employees:
+            email_payloads = []
+            for email_index, employee in enumerate(requested_employees):
                 payroll_record = PayrollRecord.objects.filter(payroll_run=payroll_run,employee=employee).first()
                 payroll_record_system_generated = PayrollRecordSystemGenerated.objects.filter(payroll_run=payroll_run,employee=employee).first()
                 if payroll_record.is_paid:
@@ -122,20 +128,12 @@ class PayrollUtils:
 
                 if send_emails:
                     try:
-                        employee_calc_data = {
-                            'working_data': {
-                                'total_working_days': payroll_record.total_working_days,
-                                'days_worked': payroll_record.days_worked,
-                                'days_absent': payroll_record.days_absent,
-                                'days_on_leave': payroll_record.days_on_leave,
-                                'total_workhours': payroll_record.overtime_hours
-                            }
-                        }
-                        PayrollUtils.send_payroll_email(
-                            request, payroll_record.employee, payroll_record, employee_calc_data
+                        payload = PayrollUtils._build_payroll_email_payload(
+                            request, payroll_record.employee, payroll_record
                         )
-                            
-                    except Exception as e:
+                        if payload:
+                            email_payloads.append(payload)
+                    except Exception:
                         pass
 
                 payment_method_results = {'created': 0, 'failed':0,'errors': []}
@@ -189,6 +187,14 @@ class PayrollUtils:
                         'payment_method_failed':payment_method_results['failed']
                     }
                 )
+            if email_payloads:
+                for chunk_index, chunk_start in enumerate(range(0, len(email_payloads), CHUNK_SIZE)):
+                    chunk = email_payloads[chunk_start:chunk_start + CHUNK_SIZE]
+                    send_payroll_email_chunk.apply_async(
+                        args=[chunk],
+                        countdown=chunk_index * CHUNK_STAGGER_SECONDS,
+                    )
+
             payroll_records_paid = PayrollRecord.objects.filter(payroll_run=payroll_run,is_paid=True)
             payroll_employee_counts = payroll_employees.count()
             payroll_records_paid_counts = payroll_records_paid.count()
@@ -2874,93 +2880,96 @@ class PayrollUtils:
 
 
     @staticmethod
-    def send_payroll_email(request,employee, payroll_record, employee_calc_data):
-        """Send payroll statement email to employee"""
+    def _build_payroll_email_payload(request, employee, payroll_record):
+        """
+        Build the email payload dict for a single employee payroll record.
+        Returns a dict ready for AutomatedEmailService.send_bulk_emails, or None if the
+        employee has no reachable email address.
+        """
         try:
-            # Get employee email
-            try:
-                employee_email = employee.employeecontactinformation.employee_personal_email
-                if not employee_email:
-                    employee_email = employee.employeecontactinformation.employee_office_email
-            except:
-                return False, "No email address found"
+            employee_email = employee.employeecontactinformation.employee_personal_email
+            if not employee_email:
+                employee_email = employee.employeecontactinformation.employee_office_email
+        except Exception:
+            return None
 
-            print("sending email")
-            # Get company info
-            company = employee.employee_company
-            # Get bank details
-            try:
-                bank_info = employee.employeebankinformation
-                bank_name = bank_info.bank_name or "Not Available"
-                account_number = bank_info.account_number or "Not Available"
-            except:
-                bank_name = "Not Available"
-                account_number = "Not Available"
+        if not employee_email:
+            return None
 
-            def extract_json_items(json_field):
-                if not json_field:
-                    return []
-                return [{'description': key, 'amount': value} for key, value in json_field.items()]
-            
-            attendance_data = {
+        company = employee.employee_company
+        try:
+            bank_info = employee.employeebankinformation
+            bank_name = bank_info.bank_name or "Not Available"
+            account_number = bank_info.account_number or "Not Available"
+        except Exception:
+            bank_name = "Not Available"
+            account_number = "Not Available"
+
+        def extract_json_items(json_field):
+            if not json_field:
+                return []
+            return [{'description': k, 'amount': v} for k, v in json_field.items()]
+
+        context = {
+            'company_name': company.name,
+            'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
+            'month_year': payroll_record.payroll_run.pay_period.period_name,
+            'employee_id': employee.employee_id,
+            'employee_name': employee.employee_full_name(),
+            'designation': employee.employee_designation.title if employee.employee_designation else '',
+            'department': employee.employee_department.name if employee.employee_department else '',
+            'bank_name': bank_name,
+            'account_number': account_number,
+            'attendance': {
                 'present_days': payroll_record.days_present or 0,
                 'late_days': payroll_record.days_late or 0,
                 'half_days': payroll_record.days_half_day or 0,
                 'absent_days': payroll_record.days_absent or 0,
                 'leave_days': payroll_record.days_on_leave or 0,
-            }
-            
-            # Prepare email context
-            context = {
-                'company_name': company.name,
-                'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
-                'month_year': payroll_record.payroll_run.pay_period.period_name,
-                'employee_id': employee.employee_id,
-                'employee_name': employee.employee_full_name(),
-                'designation': employee.employee_designation.title if employee.employee_designation else '',
-                'department': employee.employee_department.name if employee.employee_department else '',
-                'bank_name': bank_name,
-                'account_number': account_number,
-                
-                # Attendance data
-                'attendance': attendance_data,
-                
-                # Salary components
-                'base_salary': payroll_record.base_salary,
-                'allowances': extract_json_items(payroll_record.allowances),
-                'overtime': extract_json_items(payroll_record.overtime),
-                'bonuses': extract_json_items(payroll_record.bonuses),
-                'gross_salary': payroll_record.gross_salary,
-                
-                # Deductions
-                'deductions': extract_json_items(payroll_record.regular_deductions),
-                'loan_deductions': extract_json_items(payroll_record.loan_deductions),
-                'advance_deductions': extract_json_items(payroll_record.advance_deductions),
-                'tax_deductions': sum(payroll_record.tax_deductions.values()) if payroll_record.tax_deductions else 0,
-                'attendance_deductions':extract_json_items(payroll_record.attendance_deductions),
-                'total_deductions': payroll_record.total_deductions,
-                
-                # Net payment
-                'net_salary': payroll_record.net_salary,
-                
-                # Working data
-                'total_working_days': payroll_record.total_working_days,
-                'days_worked': payroll_record.days_worked,
-                'days_absent': payroll_record.days_absent,
-                'days_on_leave': payroll_record.days_on_leave,
-            }
-            
-            
-            json_context = json.loads(json.dumps(context, cls=DjangoJSONEncoder))
-            # Send email with DOC attachment
-            send_payroll_email.delay(
-                to_emails=[employee_email],
-                subject=f"Payroll Slip for {context['month_year']}",
-                template_name='payroll_statement',
-                context_data=json_context,
-                purpose='auth'
+            },
+            'base_salary': payroll_record.base_salary,
+            'allowances': extract_json_items(payroll_record.allowances),
+            'overtime': extract_json_items(payroll_record.overtime),
+            'bonuses': extract_json_items(payroll_record.bonuses),
+            'gross_salary': payroll_record.gross_salary,
+            'deductions': extract_json_items(payroll_record.regular_deductions),
+            'loan_deductions': extract_json_items(payroll_record.loan_deductions),
+            'advance_deductions': extract_json_items(payroll_record.advance_deductions),
+            'tax_deductions': sum(payroll_record.tax_deductions.values()) if payroll_record.tax_deductions else 0,
+            'attendance_deductions': extract_json_items(payroll_record.attendance_deductions),
+            'total_deductions': payroll_record.total_deductions,
+            'net_salary': payroll_record.net_salary,
+            'total_working_days': payroll_record.total_working_days,
+            'days_worked': payroll_record.days_worked,
+            'days_absent': payroll_record.days_absent,
+            'days_on_leave': payroll_record.days_on_leave,
+        }
+
+        return {
+            'to_emails': [employee_email],
+            'subject': f"Payroll Slip for {context['month_year']}",
+            'template_name': 'payroll_statement',
+            'context_data': json.loads(json.dumps(context, cls=DjangoJSONEncoder)),
+            'purpose': 'auth',
+        }
+
+    @staticmethod
+    def send_payroll_email(request, employee, payroll_record, employee_calc_data, email_countdown=0):
+        """Send a payroll slip to a single employee (used outside bulk mark-as-paid flows)."""
+        try:
+            payload = PayrollUtils._build_payroll_email_payload(request, employee, payroll_record)
+            if not payload:
+                return False, "No email address found"
+            send_payroll_email.apply_async(
+                kwargs={
+                    'to_emails': payload['to_emails'],
+                    'subject': payload['subject'],
+                    'template_name': payload['template_name'],
+                    'context_data': payload['context_data'],
+                    'purpose': payload['purpose'],
+                },
+                countdown=email_countdown,
             )
-            
         except Exception as e:
             print(f"Error sending payroll email: {str(e)}")
             return False, str(e)

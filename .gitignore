@@ -7,7 +7,9 @@ db.sqlite3
 media
 
 # Backup files # 
-*.bak 
+*.bak
+.claude
+.codegraph/
 
 # If you are using PyCharm # 
 # User-specific stuff
@@ -145,3 +147,6 @@ Media_Files/
 employee_files/
 
 .vscode
+
+# Mappings
+mappings/
