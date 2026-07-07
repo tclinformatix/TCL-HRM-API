@@ -75,6 +75,7 @@ class Action(models.Model):
         ('freeze','Freeze'),
         ('baseline','Baseline'),
         ('sync-actuals','Sync Actuals'),
+        ('simulate','Simulate')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
