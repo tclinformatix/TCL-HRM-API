@@ -76,7 +76,8 @@ class Action(models.Model):
         ('baseline','Baseline'),
         ('sync-actuals','Sync Actuals'),
         ('simulate','Simulate'),
-        ('close','Close')
+        ('close','Close'),
+        ('run','Run')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
