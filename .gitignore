@@ -150,3 +150,14 @@ employee_files/
 
 # Mappings
 mappings/
+
+
+# Ignore dependencies
+node_modules/
+
+# Ignore all JSON files
+*.json
+
+# But keep these files
+!package.json
+!package-lock.json
