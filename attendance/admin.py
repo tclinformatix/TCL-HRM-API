@@ -21,7 +21,6 @@ class WorkShiftAdmin(admin.ModelAdmin):
         'is_night_shift',
         'repeat_late_schedule'
     ]
-#test workflow
 
 @admin.register(AttendanceRecord)
 class AttendanceRecordAdmin(admin.ModelAdmin):
