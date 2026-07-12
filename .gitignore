@@ -151,13 +151,8 @@ employee_files/
 # Mappings
 mappings/
 
-
-# Ignore dependencies
 node_modules/
+test-results/
 
-# Ignore all JSON files
-*.json
-
-# But keep these files
-!package.json
-!package-lock.json
+node_modules/
+test-results/
