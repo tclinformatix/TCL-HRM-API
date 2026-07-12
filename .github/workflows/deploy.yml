@@ -28,21 +28,21 @@ jobs:
             ATTEMPT=0
 
             deploy() {
-              cd /root/hrm-api.tclinformatix
-              git pull origin production
+              cd /root/test-projects/api/nexora-hrm
+              git pull origin production_test
               source venv/bin/activate
               pip install -r requirements.txt --quiet
               python3 manage.py makemigrations
               python3 manage.py migrate
-              sudo systemctl restart hrm-api.tclinformatix.socket hrm-api.tclinformatix.service nginx
-              supervisorctl restart hrm-celery-worker hrm-celery-beat
-              echo "Deployment complete!"
+              sudo systemctl restart test-api-nexora-hrm.tclinformatix.socket test-api-nexora-hrm.tclinformatix.service nginx
+              supervisorctl restart test-api-nexora-hrm-celery-worker test-api-nexora-hrm-celery-beat
+              echo "Test HRM API Deployment complete!"
             }
 
             until deploy; do
               ATTEMPT=$((ATTEMPT + 1))
               if [ "$ATTEMPT" -ge "$MAX_RETRIES" ]; then
-                echo "All $MAX_RETRIES attempts failed. Deployment aborted."
+                echo "All $MAX_RETRIES attempts failed. Test HRM API Deployment aborted."
                 exit 1
               fi
               echo "Attempt $ATTEMPT failed. Retrying in 10 minutes..."

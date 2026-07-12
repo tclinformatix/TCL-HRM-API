@@ -21,6 +21,7 @@ class WorkShiftAdmin(admin.ModelAdmin):
         'is_night_shift',
         'repeat_late_schedule'
     ]
+# testing productiont test deployment
 
 @admin.register(AttendanceRecord)
 class AttendanceRecordAdmin(admin.ModelAdmin):
