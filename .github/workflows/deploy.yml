@@ -34,7 +34,7 @@ jobs:
               pip install -r requirements.txt --quiet
               python3 manage.py makemigrations
               python3 manage.py migrate
-              sudo systemctl restart test-api-nexora-hrm.tclinformatix.socket test-api-nexora-hrm.tclinformatix.service nginx
+              sudo systemctl restart test-api-nexora-hrm.socket test-api-nexora-hrm.service nginx
               supervisorctl restart test-api-nexora-hrm-celery-worker test-api-nexora-hrm-celery-beat
               echo "Test HRM API Deployment complete!"
             }
