@@ -77,7 +77,8 @@ class Action(models.Model):
         ('sync-actuals','Sync Actuals'),
         ('simulate','Simulate'),
         ('close','Close'),
-        ('run','Run')
+        ('run','Run'), 
+        ('verify','Verify')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
