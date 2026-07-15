@@ -79,7 +79,6 @@ class Action(models.Model):
         ('close','Close'),
         ('run','Run'), 
         ('verify','Verify'),
-        ('post','Post')
         # AP/AR money movement. Posting to the GL and releasing funds are distinct,
         # high-consequence capabilities and are kept separately grantable rather than
         # folded under 'approve'.
