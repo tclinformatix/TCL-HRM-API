@@ -78,7 +78,8 @@ class Action(models.Model):
         ('simulate','Simulate'),
         ('close','Close'),
         ('run','Run'), 
-        ('verify','Verify')
+        ('verify','Verify'),
+        ('post','Post')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
