@@ -77,7 +77,14 @@ class Action(models.Model):
         ('sync-actuals','Sync Actuals'),
         ('simulate','Simulate'),
         ('close','Close'),
-        ('run','Run')
+        ('run','Run'), 
+        ('verify','Verify'),
+        # AP/AR money movement. Posting to the GL and releasing funds are distinct,
+        # high-consequence capabilities and are kept separately grantable rather than
+        # folded under 'approve'.
+        ('post','Post'),
+        ('release','Release'),
+        ('allocate','Allocate')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)
