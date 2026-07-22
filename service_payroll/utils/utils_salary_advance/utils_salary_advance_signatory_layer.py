@@ -7,6 +7,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.pagination import Pagination
+from rest_framework.exceptions import ValidationError
 
 class SalaryAdvanceSignatoryLayerUtils:
 
@@ -94,8 +95,10 @@ class SalaryAdvanceSignatoryLayerUtils:
 
     def get_all_signatory(self):
         try:
-            companies= self.get_user_allowed_data(self.request)[0]
-            qs = SalaryAdvanceSignatoryLayer.objects.filter(company__in=companies).order_by('-id')
+            company_id = self.request.query_params.get('company_id')
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            qs = SalaryAdvanceSignatoryLayer.objects.filter(company__id=company_id).order_by('-id')
             paginator = Pagination()
             page = paginator.paginate_queryset(qs, self.request)
             serializer = SalaryAdvanceSignatoryLayerSerializer(page, many=True)

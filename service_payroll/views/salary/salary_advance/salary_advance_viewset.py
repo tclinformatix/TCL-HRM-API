@@ -25,6 +25,7 @@ from ....utils.utils_salary_advance.utils_salary_advance_creation_workflow impor
 from ....utils.utils_salary_advance.utils_salary_advance import AdvanceAnalytics
 from django.utils.timezone import localtime, now
 from system_manager.utils.pagination import Pagination
+from system_manager.utils.metadata_builder import MetadataBuilder
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -47,22 +48,21 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_utils(self,request):
-        try:
-            informations = {}
-            companies,locations = PrivateUserData._get_user_company_and_location(request)
-            today = timezone.now().date()
-            payperiods = PayPeriod.objects.filter(company__in=companies).order_by('start_date')
+        builder = MetadataBuilder(self.request)
+        static = self.request.query_params.get("static","false")
+        employee = self.request.query_params.get("employee","false")
+        pay_period = self.request.query_params.get("pay_period","false")
 
-            # PayPeriod.objects.filter(
-            #     company__in=companies,
-            #     end_date__gte=today
-            # ).order_by('start_date')
-            informations['companies'] = CompanyListSerializer(companies,many=True).data
-            informations['payperiods'] = PayPeriodListSerializer(payperiods,many=True).data
-            informations['employees'] = EmployeeBasicInfoSerializer(EmployeeBasicInformation.objects.filter(employee_company__in=companies),many=True).data
-            return Response(informations,status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        if static == "true":
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            builder.add_choices("status",SalaryAdvance.STATUS_CHOICES)
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+        if employee == "true":
+            builder.add_employee()
+        if pay_period == "true":
+            builder.add_pay_period()
+
+        return Response(builder.build(),status=status.HTTP_200_OK)
 
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
@@ -70,13 +70,17 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch all salary advances with optional filtering"""
 
         # Apply filters
+        company_id = request.query_params.get("company_id")
+        if not company_id:
+            return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
+        
         status_filter = request.query_params.get('status','')
         employee_id = request.query_params.get('employee_id')
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
         search = request.query_params.get('search')
 
-        queryset = self.get_queryset(request,status_filter)
+        queryset = SalaryAdvance.objects.filter(employee__employee_company__id=company_id)
 
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)
@@ -87,6 +91,9 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         if end_date:
             queryset = queryset.filter(advance_date__lte=end_date)
 
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+
         if search:
             queryset = queryset.filter(
                 Q(employee__employee_id__icontains=search)|
@@ -95,17 +102,12 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 Q(employee__employee_last_name__icontains=search)|
                 Q(status__icontains=search)
             )
-
         # Order by most recent first
-        queryset = queryset.order_by('-created_at')
-
         queryset = queryset.order_by('-created_at')
         paginator = Pagination()
         page = paginator.paginate_queryset(queryset, self.request)
         serializer = SalaryAdvanceListSerializer(page, many=True)
         data = paginator.get_paginated_response(serializer.data)
-
-        # Log the read action
         self.log_action(
             request=request,
             action='READ',
