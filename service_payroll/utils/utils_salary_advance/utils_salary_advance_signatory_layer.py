@@ -1,15 +1,12 @@
 
 from ...models import SalaryAdvanceSignatoryLayer
-from employee.models import EmployeeBasicInformation
 from rest_framework.response import Response
 from rest_framework import status
 from ...serializers import SalaryAdvanceSignatoryLayerSerializer
-from django.utils import timezone
 from system_manager.utils.private_user_data import PrivateUserData
-from business_company.models import Company
-from employee.models import EmployeeBasicInformation
-from business_company.serializers import CompanySerializer
-from employee.serializers import EmployeeBasicInformationSerializer
+from business_company.serializers import CompanyListSerializer
+from system_manager.utils.metadata_builder import MetadataBuilder
+from system_manager.utils.pagination import Pagination
 
 class SalaryAdvanceSignatoryLayerUtils:
 
@@ -20,19 +17,17 @@ class SalaryAdvanceSignatoryLayerUtils:
         return PrivateUserData._get_user_company_and_location(request)
     
     def fetch_utils(self):
-        try:
-            companies = PrivateUserData._get_user_company_and_location(self.request)[0]
-            companies_pk = [i.pk for i in companies]
-            company = Company.objects.filter(pk__in=companies_pk)
-            employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
+        builder = MetadataBuilder(self.request)
+        static = self.request.query_params.get("static","false")
+        employee = self.request.query_params.get("employee","false")
 
-            data = {
-                'companies':CompanySerializer(company,many=True).data,
-                'employees': EmployeeBasicInformationSerializer(employee,many=True).data
-            }
-            return data
-        except Exception as e:
-            return {'error':f'Error fetching utils: {e}'}
+        if static == "true":
+            companies = PrivateUserData._get_user_company_and_location(self.request)[0]
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+        if employee == "true":
+            builder.add_employee()
+
+        return builder.build()
     
     def create_salary_advance_signatory(self):
         try:
@@ -100,9 +95,11 @@ class SalaryAdvanceSignatoryLayerUtils:
     def get_all_signatory(self):
         try:
             companies= self.get_user_allowed_data(self.request)[0]
-            salary_advance_signatories = SalaryAdvanceSignatoryLayer.objects.filter(company__in=companies).order_by('-id')
-            serializer = SalaryAdvanceSignatoryLayerSerializer(salary_advance_signatories, many=True)
-            return serializer.data
-
+            qs = SalaryAdvanceSignatoryLayer.objects.filter(company__in=companies).order_by('-id')
+            paginator = Pagination()
+            page = paginator.paginate_queryset(qs, self.request)
+            serializer = SalaryAdvanceSignatoryLayerSerializer(page, many=True)
+            data = paginator.get_paginated_response(serializer.data)
+            return data
         except Exception as e:
             return {'error': f"Error retrieving salary advance signatory: {str(e)}"}

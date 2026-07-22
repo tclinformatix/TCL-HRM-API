@@ -84,7 +84,9 @@ class Action(models.Model):
         # folded under 'approve'.
         ('post','Post'),
         ('release','Release'),
-        ('allocate','Allocate')
+        ('allocate','Allocate'),
+        ('reschedule','Reshedule'),
+        ('baseline','Baseline')
     )
 
     name = models.CharField(max_length=100, choices=CHOICE_LIST, null=False, blank=False, unique=True)

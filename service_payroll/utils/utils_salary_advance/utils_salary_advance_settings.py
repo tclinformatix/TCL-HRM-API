@@ -1,10 +1,10 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import Company
-from business_company.serializers import CompanySerializer
 from ...serializers import SalaryAdvanceSettingsSerializer
 from ...models import SalaryAdvanceSettings
-from rest_framework.response import Response
-from rest_framework import status
+from system_manager.utils.metadata_builder import MetadataBuilder
+from business_company.serializers import CompanyListSerializer
+from system_manager.utils.pagination import Pagination
 
 class SalaryAdvanceSettingsUtils:
 
@@ -15,25 +15,23 @@ class SalaryAdvanceSettingsUtils:
         return PrivateUserData._get_user_company_and_location(request)
     
     def fetch_utils(self):
-        try:
-            #company
-            companies= PrivateUserData._get_user_company_and_location(self.request)[0]
-            companies_pk = [i.pk for i in companies]
-            company = Company.objects.filter(pk__in=companies_pk)
+        builder = MetadataBuilder(self.request)
+        static = self.request.query_params.get("static")
+        if static == "true":
+            companies = PrivateUserData._get_user_company_and_location(self.request)[0]
+            builder.add_serializer("companies",companies,CompanyListSerializer)
 
-            data = {
-                'companies':CompanySerializer(company,many=True).data,
-            }
-            return data
-
-        except Exception as e:
-            return {'error':f'Error fetching Salary Advance Settings Utils: {str(e)}'}
+        return builder.build()
         
     def fetch_salary_advance_settings(self):
         try:
             companies= PrivateUserData._get_user_company_and_location(self.request)[0]
-            salary_advances = SalaryAdvanceSettings.objects.filter(company__in=companies)
-            return SalaryAdvanceSettingsSerializer(salary_advances,many=True).data
+            qs = SalaryAdvanceSettings.objects.filter(company__in=companies)
+            paginator = Pagination()
+            page = paginator.paginate_queryset(qs, self.request)
+            serializer = SalaryAdvanceSettingsSerializer(page,many=True)
+            data = paginator.get_paginated_response(serializer.data)
+            return data
         except Exception as e:
             return {'error':f'Error fetching Salary Advance Settings: {str(e)}'}
 

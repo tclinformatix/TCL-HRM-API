@@ -7,6 +7,7 @@ from django.db import transaction
 from ....utils.utils_salary_advance.utils_salary_advance_signatory_layer import SalaryAdvanceSignatoryLayerUtils
 from rest_framework.response import Response
 from system_manager.utils.private_user_data import PrivateUserData
+from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
 
 
 class SalaryAdvanceSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
@@ -140,5 +141,30 @@ class SalaryAdvanceSignatoryLayerViewset(AuditLogMixin,viewsets.ModelViewSet):
         except Exception as e:
             return Response(
                 {'error': f"Error retrieving all salary advance signatory layer: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    # @require_permission(['salary-advance-signatory'],['audit-view'])
+    @action(detail=True, methods=['get'])
+    def get_salary_advance_signatory_layer_history(self, request, pk=None):
+        try:
+            history = get_instance_history(model_name='SalaryAdvanceSignatoryLayer',record_id=pk,label='Salary Advance Signatory Layer')
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching salary advance signatory layer history: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    # @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @action(detail=False, methods=['get'])
+    def get_salary_advance_signatory_layer_model_history(self, request):
+        try:
+            search = request.query_params.get('search')
+            history = get_model_history(model_name='SalaryAdvanceSignatoryLayer',search=search)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching salary advance signatory layer model history: {str(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )

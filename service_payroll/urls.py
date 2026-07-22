@@ -419,6 +419,8 @@ salary_advance_routes = [
     path('settings/create/',SalaryAdvanceSettingsViewset.as_view({'post':'create_salary_advance_settings'}),name='create-salary-advance-settings'),
     path('settings/<int:pk>/update/',SalaryAdvanceSettingsViewset.as_view({'patch':'update_salary_advance_settings'}),name='update-salary-advance-settings'),
     path('settings/<int:pk>/delete/',SalaryAdvanceSettingsViewset.as_view({'delete':'delete_salary_advance_settings'}),name='delete-salary-advance-settings'),
+    path('settings/<int:pk>/history/',SalaryAdvanceSettingsViewset.as_view({'get':'get_salary_advance_settings_history'}),name='get-salary-advance-settings-history'),
+    path('settings/history/',SalaryAdvanceSettingsViewset.as_view({'get':'get_salary_advance_settings_model_history'}),name='get-salary-advance-settings-model-history'),
 
     #signatories
     path('signatory/fetch-utils/',SalaryAdvanceSignatoryLayerViewset.as_view({'get':'fetch_utils'}),name='fetch-utils'),
@@ -427,6 +429,8 @@ salary_advance_routes = [
     path('signatory/create/',SalaryAdvanceSignatoryLayerViewset.as_view({'post':'create_salary_advance_signatory_layer'}),name='create-salary-advance-signatory-layer'),
     path('signatory/<int:pk>/update/',SalaryAdvanceSignatoryLayerViewset.as_view({'patch':'update_salary_advance_signatory_layer'}),name='update-salary-advance-signatory-layer'),
     path('signatory/<int:pk>/delete/',SalaryAdvanceSignatoryLayerViewset.as_view({'delete':'delete_salary_advance_signatory_layer'}),name='delete-salary-advance-signatory-layer'),
+    path('signatory/<int:pk>/history/',SalaryAdvanceSignatoryLayerViewset.as_view({'get':'get_salary_advance_signatory_layer_history'}),name='get-salary-advance-signatory-layer-history'),
+    path('signatory/history/',SalaryAdvanceSignatoryLayerViewset.as_view({'get':'get_salary_advance_signatory_layer_model_history'}),name='get-salary-advance-signatory-layer-model-history'),
 
 
     # Basic CRUD operations
