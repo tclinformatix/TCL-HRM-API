@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from django.db import transaction
 from ....utils.utils_salary_advance.utils_salary_advance_settings import SalaryAdvanceSettingsUtils
 from rest_framework.response import Response
+from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
 import json
 class SalaryAdvanceSettingsViewset(AuditLogMixin,viewsets.ViewSet):
 
@@ -107,3 +108,22 @@ class SalaryAdvanceSettingsViewset(AuditLogMixin,viewsets.ViewSet):
                 return Response({'success':'deleted successfully'},status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({'error': f'Error deleting salary advance settings: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+
+    # @require_permission(['salary-advance-settings'],['audit-view'])
+    @action(detail=False,methods=['get'])
+    def get_salary_advance_settings_history(self,request,pk=None):
+        try:
+            history = get_instance_history(model_name='SalaryAdvanceSettings',record_id=pk,label='Salary Advance Settings')
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error fetching salary advance settings history: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+
+    # @require_permission(['salary-advance-settings'],['audit-view-model'])
+    @action(detail=False,methods=['get'])
+    def get_salary_advance_settings_model_history(self,request):
+        try:
+            search = request.query_params.get('search')
+            history = get_model_history(model_name='SalaryAdvanceSettings',search=search)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': f'Error fetching salary advance settings model history: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)

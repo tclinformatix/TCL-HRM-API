@@ -110,4 +110,20 @@ class MetadataBuilder:
             search_fields=["title","designation_code"],
             limit=20
         )
+
+    def add_employee(self,key="employees"):
+        from employee.models import EmployeeBasicInformation
+        self.require_company()
+        queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id)
+        location_id = self.request.query_params.get('location_id')
+        if location_id:
+            queryset = queryset.filter(employee_working_location__id=location_id)
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
+            search=self.request.query_params.get("employee_search"),
+            search_fields=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
+            limit=20
+        )
     
