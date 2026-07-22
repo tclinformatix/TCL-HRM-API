@@ -405,7 +405,6 @@ from service_payroll.views.salary.salary_advance.salary_advance_settings_viewset
 salary_advance_routes = [
 
     #employee
-    path('employee/fetch-all/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('employee/fetch-employee-utils/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
     path('employee/<int:pk>/fetch_advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_advance'}),name='fetch-advance'),
     path('employee/fetch-employee-salary-advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_salary_advance'}),name='fetch-employee-salary-advance'),

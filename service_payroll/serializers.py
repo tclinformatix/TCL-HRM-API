@@ -3060,6 +3060,332 @@ class SalaryAdvanceUpdateSerializer(serializers.ModelSerializer):
         
         return approval_layers
     
+class EmployeeSalaryAdvanceSerializer(serializers.ModelSerializer):
+
+    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
+    employee_full_name = serializers.SerializerMethodField(read_only=True)
+    approved_by_name = serializers.CharField(source='approved_by.employee_first_name', read_only=True)
+    recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
+    approvals = serializers.SerializerMethodField()
+    actions = serializers.SerializerMethodField()
+    employee_details = serializers.SerializerMethodField()
+    advance_breakdown = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SalaryAdvance
+        fields = [
+            'id', 'employee', 'employee_name', 'employee_full_name',
+            'advance_amount', 'advance_date', 'recovery_start_period', 'recovery_period_name',
+            'recovery_installments', 'installment_amount', 'total_recovered',
+            'remaining_balance', 'status', 'approved_by', 'approved_by_name',
+            'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
+            'actions','approvals','employee_details',
+            'advance_breakdown'
+        ]
+        read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
+
+    def get_actions(self,obj):
+        result = {
+            'can_edit':False,
+            'can_delete':False,
+            'can_mark_as_paid':False
+        }
+        if obj.status == 'PENDING':
+            result['can_edit'] = True
+            result['can_delete'] = True
+        if obj.status == 'APPROVED':
+            result['can_mark_as_paid'] = True
+        return result
+
+    def get_employee_full_name(self, obj):
+        """Get employee's full name"""
+        if obj.employee:
+            return obj.employee.employee_full_name()
+
+    def validate_advance_amount(self, value):
+        """Validate advance amount is positive"""
+        if value <= 0:
+            raise serializers.ValidationError("Advance amount must be greater than zero.")
+        return value
+
+    def validate_recovery_installments(self, value):
+        """Validate recovery installments is positive"""
+        if value <= 0:
+            raise serializers.ValidationError("Recovery installments must be greater than zero.")
+        return value
+
+    def validate_advance_date(self, value):
+        """Validate advance date is not in the future"""
+        if value > timezone.now().date():
+            raise serializers.ValidationError("Advance date cannot be in the future.")
+        return value
+
+    def validate_recovery_start_period(self, value):
+        """Validate recovery start period"""
+        if not value:
+            raise serializers.ValidationError("Recovery start period is required.")
+
+        # Check if the pay period is not closed/finalized
+        if value.status in ['CLOSED', 'FINALIZED']:
+            raise serializers.ValidationError("Cannot set recovery for a closed or finalized pay period.")
+
+        return value
+    
+    def validate(self, data):
+        if not self.instance:
+            employee = data.get('employee')
+            if SalaryAdvance.objects.filter(employee=employee, status='PENDING').exists():
+                raise serializers.ValidationError('Pending Advance already exists')
+            if SalaryAdvance.objects.filter(employee=employee, status__in=['APPROVED', 'PAID']).exists():
+                raise serializers.ValidationError(
+                    'Employee already has an approved or paid advance. Cannot create a new advance until it is fully recovered or cancelled.'
+                )
+        return data
+
+    def get_employee_details(self,obj):
+        if obj.employee:
+            employee = obj.employee
+            return {
+                'employee_id':employee.employee_id,
+                'employee_full_name':employee.employee_full_name(),
+                'company_name':employee.employee_company.name,
+                'designation':employee.employee_designation.title,
+                'department':employee.employee_department.name
+            }
+
+    def to_internal_value(self, data):
+        request = self.context.get('request')
+        if not request.data.get('employee'):
+            if request and request.user.is_authenticated:
+                try:
+                    employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+                    data = data.copy()
+                    data['employee'] = employee.pk
+                except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.ValidationError({'employee': 'No employee matching query'})
+        else:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
+                data = data.copy()
+                data['employee'] = employee.pk
+            except EmployeeBasicInformation.DoesNotExist:
+                    raise serializers.Validation
+        return super().to_internal_value(data)
+
+
+    def get_approvals(self, obj):
+        approval_layers = []
+        
+        all_approval_layers = obj.approval_layers.all().order_by('layer_order', 'pk')
+        
+        # Group by layer_order and layer_type
+        processed_layers = set()
+        
+        for approval_layer in all_approval_layers:
+            layer_key = (approval_layer.layer_order, approval_layer.layer_type)
+            
+            if layer_key in processed_layers:
+                continue
+            
+            processed_layers.add(layer_key)
+            
+            if approval_layer.layer_type == 'LINE_MANAGER':
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='LINE_MANAGER'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for lm_layer in same_level_layers:
+                    if lm_layer.line_manager_lead:
+                        signatories.append({
+                            'employee_id': lm_layer.line_manager_lead.employee_id,
+                            'employee_name': lm_layer.line_manager_lead.employee_full_name(),
+                            'designation': lm_layer.line_manager_lead.employee_designation.title if lm_layer.line_manager_lead.employee_designation else None,
+                        })
+                    
+                    if lm_layer.status in ['Approved', 'Rejected']:
+                        layer_status = lm_layer.status
+                        comments = lm_layer.comments
+                        action_date = lm_layer.updated_at
+                        if lm_layer.action_by:
+                            action_by_data = {
+                                'employee_id': lm_layer.action_by.employee_id,
+                                'employee_name': lm_layer.action_by.employee_full_name(),
+                                'designation': lm_layer.action_by.employee_designation.title if lm_layer.action_by.employee_designation else None,
+                            }
+                
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Line Manager',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Line Manager Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            elif approval_layer.layer_type == 'DEPARTMENT_HEAD':
+                same_level_layers = all_approval_layers.filter(
+                    layer_order=approval_layer.layer_order,
+                    layer_type='DEPARTMENT_HEAD'
+                )
+                
+                signatories = []
+                action_by_data = None
+                layer_status = 'Pending'
+                comments = {}
+                action_date = None
+                
+                for dh_layer in same_level_layers:
+                    if dh_layer.department_lead:
+                        signatories.append({
+                            'employee_id': dh_layer.department_lead.employee_id,
+                            'employee_name': dh_layer.department_lead.employee_full_name(),
+                            'designation': dh_layer.department_lead.employee_designation.title if dh_layer.department_lead.employee_designation else None,
+                        })
+                    
+                    if dh_layer.status in ['Approved', 'Rejected']:
+                        layer_status = dh_layer.status
+                        comments = dh_layer.comments
+                        action_date = dh_layer.updated_at
+                        if dh_layer.action_by:
+                            action_by_data = {
+                                'employee_id': dh_layer.action_by.employee_id,
+                                'employee_name': dh_layer.action_by.employee_full_name(),
+                                'designation': dh_layer.action_by.employee_designation.title if dh_layer.action_by.employee_designation else None,
+                            }
+                
+                if all(l.status == 'Bypassed' for l in same_level_layers):
+                    layer_status = 'Bypassed'
+                
+                approval_layers.append({
+                    'layer_type': 'Department Head',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_name': 'Department Head Approval',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': layer_status,
+                    'action_by': action_by_data,
+                    'comments': comments,
+                    'action_date': action_date,
+                })
+                
+            else:  # SIGNATORY
+                if not approval_layer.signatory:
+                    continue
+                    
+                signatories = []
+                all_layer_signatories = approval_layer.signatory.signatory.all()
+                
+                for signatory_employee in all_layer_signatories:
+                    signatories.append({
+                        'employee_id': signatory_employee.employee_id,
+                        'employee_name': signatory_employee.employee_full_name(),
+                        'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                    })
+                
+                action_by_data = None
+                if approval_layer.action_by:
+                    action_by_data = {
+                        'employee_id': approval_layer.action_by.employee_id,
+                        'employee_name': approval_layer.action_by.employee_full_name(),
+                        'designation': approval_layer.action_by.employee_designation.title if approval_layer.action_by.employee_designation else None,
+                    }
+                
+                approval_layers.append({
+                    'layer_type': 'Signatory',
+                    'layer_order': approval_layer.layer_order,
+                    'layer_number': approval_layer.signatory.signatory_layer,
+                    'layer_name': f'Signatory Layer {approval_layer.signatory.signatory_layer}',
+                    'all_signatories': signatories,
+                    'total_signatories': len(signatories),
+                    'layer_status': approval_layer.status,
+                    'action_by': action_by_data,
+                    'comments': approval_layer.comments,
+                    'action_date': approval_layer.updated_at,
+                })
+        
+        return approval_layers
+
+    def get_advance_breakdown(self, obj):
+        today = timezone.now().date()
+        company = obj.employee.employee_company
+
+        current_pay_period = PayPeriod.objects.filter(
+            company=company, start_date__lte=today, end_date__gte=today
+        ).first()
+        if not current_pay_period:
+            current_pay_period = PayPeriod.objects.filter(
+                company=company, start_date__gt=today
+            ).order_by('start_date').first()
+
+        paid_in_past_periods = Decimal('0.00')
+        paid_in_current_period = Decimal('0.00')
+        installments_paid = 0
+
+        for recovery in obj.recoveries.all():
+            installments_paid += 1
+            if current_pay_period and recovery.pay_period_id == current_pay_period.id:
+                paid_in_current_period += recovery.amount_recovered
+            else:
+                paid_in_past_periods += recovery.amount_recovered
+
+        installments_remaining = max(obj.recovery_installments - installments_paid, 0)
+
+        if (obj.status in ['APPROVED', 'PAID'] and obj.remaining_balance > 0
+                and paid_in_current_period <= 0 and installments_remaining > 0):
+            due_in_current_period = min(obj.installment_amount, obj.remaining_balance)
+            installments_remaining -= 1
+        else:
+            due_in_current_period = Decimal('0.00')
+
+        remaining_after_current = obj.remaining_balance - due_in_current_period
+        if remaining_after_current < 0:
+            remaining_after_current = Decimal('0.00')
+
+        future_periods_breakdown = []
+        remaining = remaining_after_current
+        if remaining > 0 and installments_remaining > 0 and current_pay_period:
+            future_periods = PayPeriod.objects.filter(
+                company=company, start_date__gt=current_pay_period.start_date
+            ).order_by('start_date')[:installments_remaining]
+
+            for index, period in enumerate(future_periods, start=1):
+                is_last_installment = index == installments_remaining
+                amount_due = remaining if is_last_installment else min(obj.installment_amount, remaining)
+                future_periods_breakdown.append({
+                    'id': period.id,
+                    'name': period.period_name,
+                    'amount_due': amount_due,
+                })
+                remaining -= amount_due
+
+        return {
+            'paid_in_past_periods': paid_in_past_periods,
+            'current_period': {
+                'id': current_pay_period.id if current_pay_period else None,
+                'name': current_pay_period.period_name if current_pay_period else None,
+                'already_paid': paid_in_current_period,
+                'due_amount': due_in_current_period,
+            },
+            'remaining_in_future_periods': {
+                'total': remaining_after_current,
+                'unscheduled': remaining,
+                'periods': future_periods_breakdown,
+            },
+        }
+    
 class SalaryAdvanceSerializer(serializers.ModelSerializer):
     """Serializer for SalaryAdvance model with validation"""
 
@@ -3071,6 +3397,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     actions = serializers.SerializerMethodField()
     approval_actions = serializers.SerializerMethodField()
     employee_details = serializers.SerializerMethodField()
+    advance_breakdown = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
@@ -3080,7 +3407,8 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'recovery_installments', 'installment_amount', 'total_recovered',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
             'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
-            'actions','approval_actions','approvals','employee_details'
+            'actions','approval_actions','approvals','employee_details',
+            'advance_breakdown'
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
@@ -3353,6 +3681,74 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
                 })
         
         return approval_layers
+
+    def get_advance_breakdown(self, obj):
+        today = timezone.now().date()
+        company = obj.employee.employee_company
+
+        current_pay_period = PayPeriod.objects.filter(
+            company=company, start_date__lte=today, end_date__gte=today
+        ).first()
+        if not current_pay_period:
+            current_pay_period = PayPeriod.objects.filter(
+                company=company, start_date__gt=today
+            ).order_by('start_date').first()
+
+        paid_in_past_periods = Decimal('0.00')
+        paid_in_current_period = Decimal('0.00')
+        installments_paid = 0
+
+        for recovery in obj.recoveries.all():
+            installments_paid += 1
+            if current_pay_period and recovery.pay_period_id == current_pay_period.id:
+                paid_in_current_period += recovery.amount_recovered
+            else:
+                paid_in_past_periods += recovery.amount_recovered
+
+        installments_remaining = max(obj.recovery_installments - installments_paid, 0)
+
+        if (obj.status in ['APPROVED', 'PAID'] and obj.remaining_balance > 0
+                and paid_in_current_period <= 0 and installments_remaining > 0):
+            due_in_current_period = min(obj.installment_amount, obj.remaining_balance)
+            installments_remaining -= 1
+        else:
+            due_in_current_period = Decimal('0.00')
+
+        remaining_after_current = obj.remaining_balance - due_in_current_period
+        if remaining_after_current < 0:
+            remaining_after_current = Decimal('0.00')
+
+        future_periods_breakdown = []
+        remaining = remaining_after_current
+        if remaining > 0 and installments_remaining > 0 and current_pay_period:
+            future_periods = PayPeriod.objects.filter(
+                company=company, start_date__gt=current_pay_period.start_date
+            ).order_by('start_date')[:installments_remaining]
+
+            for index, period in enumerate(future_periods, start=1):
+                is_last_installment = index == installments_remaining
+                amount_due = remaining if is_last_installment else min(obj.installment_amount, remaining)
+                future_periods_breakdown.append({
+                    'id': period.id,
+                    'name': period.period_name,
+                    'amount_due': amount_due,
+                })
+                remaining -= amount_due
+
+        return {
+            'paid_in_past_periods': paid_in_past_periods,
+            'current_period': {
+                'id': current_pay_period.id if current_pay_period else None,
+                'name': current_pay_period.period_name if current_pay_period else None,
+                'already_paid': paid_in_current_period,
+                'due_amount': due_in_current_period,
+            },
+            'remaining_in_future_periods': {
+                'total': remaining_after_current,
+                'unscheduled': remaining,
+                'periods': future_periods_breakdown,
+            },
+        }
 
 class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     """Simplified serializer for list views"""

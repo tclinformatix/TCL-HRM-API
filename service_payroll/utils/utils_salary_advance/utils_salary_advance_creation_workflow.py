@@ -7,9 +7,8 @@ from ...models import (SalaryAdvance,SalaryAdvanceSignatoryApprovalLayer,SalaryA
                        PayPeriod)
 from notification.utils.service import notification_service
 from system_manager.utils.private_user_data import PrivateUserData
-from business_company.models import CompanyLocation,Company
-from business_company.serializers import CompanySerializer,CompanyLocationSerializer
-from employee.serializers import EmployeeBasicInformationSerializer
+from business_company.models import Company
+from business_company.serializers import CompanyListSerializer
 from django.db.models import Q
 from django.utils import timezone
 import io,os
@@ -21,6 +20,7 @@ from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from django.http import HttpResponse
+from system_manager.utils.metadata_builder import MetadataBuilder
 
 class SalaryAdvanceUtils:
 
@@ -31,42 +31,17 @@ class SalaryAdvanceUtils:
         return PrivateUserData._get_user_company_and_location(request)
     
     def fetch_employee_utils(self):
-        try:
+        builder = MetadataBuilder(self.request)
+        static = self.request.query_params.get("static","false")
+        pay_period = self.request.query_params.get("pay_period")
+        if static == "true":
             companies = PrivateUserData._get_user_company_and_location(self.request)[0]
-            today = timezone.now().date()
-            pay_periods = PayPeriod.objects.filter(
-                company__in=companies,
-                end_date__gte=today
-            ).order_by('start_date')
+            builder.add_choices("status",SalaryAdvance.STATUS_CHOICES)
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+        if pay_period == "true":
+            builder.add_pay_period(all=False)
 
-
-            data = {
-                'pay_periods':PayPeriodSerializer(pay_periods,many=True).data
-            }
-            return data
-
-        except Exception as e:
-            return {'error':'Error fetching employee utils'}
-    
-    def fetch_utils(self):
-        try:
-            #employee,company, locations
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            companies_pk = [i.pk for i in companies]
-
-            company = Company.objects.filter(pk__in=companies_pk)
-            employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
-            locations = CompanyLocation.objects.filter(company__in=companies)
-
-            data = {
-                'companies':CompanySerializer(company,many=True).data,
-                'locations':CompanyLocationSerializer(locations,many=True).data,
-                'employees':EmployeeBasicInformationSerializer(employee,many=True).data
-            }
-            return data
-
-        except Exception as e:
-            return {'error':'Error fetching utils'}
+        return builder.build()
 
     def create_salary_advance_request(self):
         try:

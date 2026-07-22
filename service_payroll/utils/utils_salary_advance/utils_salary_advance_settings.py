@@ -16,7 +16,7 @@ class SalaryAdvanceSettingsUtils:
     
     def fetch_utils(self):
         builder = MetadataBuilder(self.request)
-        static = self.request.query_params.get("static")
+        static = self.request.query_params.get("static","false")
         if static == "true":
             companies = PrivateUserData._get_user_company_and_location(self.request)[0]
             builder.add_serializer("companies",companies,CompanyListSerializer)

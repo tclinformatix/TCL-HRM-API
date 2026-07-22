@@ -127,9 +127,14 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_pay_period(self,key="payperiods"):
+    def add_pay_period(self,key="payperiods",all=True):
         from service_payroll.models import PayPeriod
+        from django.utils import timezone
         self.require_company()
+        queryset = PayPeriod.objects.filter(company__id=self.company_id)
+        if not all:
+            today = timezone.now().date()
+            queryset = queryset.filter(end_date__gte=today)
         self.add_queryset(
             key=key,
             queryset=PayPeriod.objects.filter(company__id=self.company_id),
