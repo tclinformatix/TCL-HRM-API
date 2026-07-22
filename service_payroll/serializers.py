@@ -3084,15 +3084,17 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
     def get_actions(self,obj):
-        if obj.status == 'PENDING':
-            return {
-                'can_edit':True,
-                'can_delete':True
-            }
-        return {
+        result = {
             'can_edit':False,
-            'can_delete':False
+            'can_delete':False,
+            'can_mark_as_paid':False
         }
+        if obj.status == 'PENDING':
+            result['can_edit'] = True
+            result['can_delete'] = True
+        if obj.status == 'APPROVED':
+            result['can_mark_as_paid'] = True
+        return result
 
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
