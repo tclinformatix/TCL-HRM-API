@@ -26,6 +26,7 @@ from ....utils.utils_salary_advance.utils_salary_advance import AdvanceAnalytics
 from django.utils.timezone import localtime, now
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.metadata_builder import MetadataBuilder
+from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -1531,3 +1532,27 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             return salary_advance_utils.export_advance_signatory_details(pk)
         except Exception as e:
             return Response({'error': f'Error exporting salary advance signatory details: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+        
+    @action(detail=True, methods=['get'])
+    def get_salary_advance_history(self, request, pk=None):
+        try:
+            history = get_instance_history(model_name='SalaryAdvance',record_id=pk,label='Salary Advance')
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching salary advance history: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    # @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @action(detail=False, methods=['get'])
+    def get_salary_advance_model_history(self, request):
+        try:
+            search = request.query_params.get('search')
+            history = get_model_history(model_name='SalaryAdvance',search=search)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching salary advance model history: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )

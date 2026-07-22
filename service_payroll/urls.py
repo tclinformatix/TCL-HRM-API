@@ -444,6 +444,8 @@ salary_advance_routes = [
     path('<int:pk>/reject/',SalaryAdvanceApprovalViewset.as_view({'post':'reject'}),name='reject'),
     path('<int:pk>/override/',SalaryAdvanceApprovalViewset.as_view({'post':'override'}),name='override'),
     path('<int:pk>/mark-paid/', SalaryAdvanceViewSet.as_view({'post': 'mark_paid'}), name='salary-advance-mark-paid'),
+    path('<int:pk>/history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_history'}),name='get-salary-advance-history'),
+    path('history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_model_history'}),name='get-salary-advance-model-history'),
 
     # path('salary-table/', SalaryAdvanceViewSet.as_view({'get': 'advance_salary_table'}), name='advance_salary-table'),
     # path('export-pdf/', SalaryAdvanceViewSet.as_view({'get': 'export_advances_pdf'}), name='export-advances-pdf'),

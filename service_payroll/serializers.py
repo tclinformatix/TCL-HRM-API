@@ -3095,8 +3095,6 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             result['can_delete'] = True
         if obj.status == 'APPROVED':
             result['can_mark_as_paid'] = True
-        if obj.status == 'REJECTED':
-            result['can_edit'] = True
         return result
     
     def get_approval_actions(self,obj):

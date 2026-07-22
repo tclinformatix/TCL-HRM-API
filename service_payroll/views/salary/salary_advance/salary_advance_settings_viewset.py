@@ -7,7 +7,7 @@ from django.db import transaction
 from ....utils.utils_salary_advance.utils_salary_advance_settings import SalaryAdvanceSettingsUtils
 from rest_framework.response import Response
 from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
-import json
+
 class SalaryAdvanceSettingsViewset(AuditLogMixin,viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
