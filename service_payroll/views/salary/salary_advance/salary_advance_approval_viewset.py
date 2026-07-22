@@ -11,84 +11,6 @@ class SalaryAdvanceApprovalViewset(AuditLogMixin,viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
 
-    @require_permission(['salary-advance-approval'],['view'])
-    @action(detail=False,methods=['get'])
-    def fetch_signatory_requests(self,request):
-        try:
-            salary_advance_utils = SalaryAdvanceUtils(request)
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='SalaryAdvanceApprovalLayer',
-                record_id='ALL',
-            )
-            fetch = salary_advance_utils.fetch_signatory_approvals()
-        
-            if isinstance(fetch, Response):
-                return fetch
-            
-            return Response(fetch, status=status.HTTP_200_OK)
-        
-        except Exception as e:
-            return Response({'error': f'Error fetching salary advance signatory approval list: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-    
-    @require_permission(['salary-advance-approval'],['view'])
-    @action(detail=True,methods=['get'])
-    def fetch_request(self,request,pk=None):
-        try:
-            salary_advance_utils = SalaryAdvanceUtils(request)
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='SalaryAdvanceApprovalLayer',
-                record_id=str(pk),
-            )
-            fetch = salary_advance_utils.fetch_a_signatory_approval(pk)
-        
-            if isinstance(fetch, Response):
-                return fetch
-            
-            return Response(fetch, status=status.HTTP_200_OK)
-        
-        except Exception as e:
-            return Response({'error': f'Error fetching salary advance approval list: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-    
-    @require_permission(['salary-advance-approval'],['override'])
-    @action(detail=False,methods=['get'])
-    def fetch_can_override(self,request):
-        try:
-            salary_advance_utils = SalaryAdvanceUtils(request)
-            self.log_action(
-                request=request,
-                action='READ',
-                record_id='ALL',
-                model_name='SalaryAdvanceApprovalLayer',
-            )
-            if salary_advance_utils.can_override():
-                return Response({'can_override':'true'},status=status.HTTP_200_OK)
-            return Response({'can_override':'false'},status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error': f'Error determining can override or not: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    @require_permission(['salary-advance-approval'],['approve','reject'])
-    @action(detail=True,methods=['get'])
-    def can_approve_or_reject(self,request,pk=None):
-        try:
-            salary_advance_utils = SalaryAdvanceUtils(request)
-            can_approve_or_reject = salary_advance_utils.can_approve_or_reject(pk)
-            self.log_action(
-                request=request,
-                action='READ',
-                record_id=str(pk),
-                model_name='SalaryAdvanceApprovalLayer',
-            )
-            if can_approve_or_reject:
-                return Response({'success':'true'},status=status.HTTP_200_OK)
-            else:
-                return Response({'success':'false'},status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error': f'Error processing can approve or can reject: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-    
     @require_permission(['salary-advance-approval'],['approve'])
     @action(detail=True,methods=['post'])
     def approve(self,request,pk=None):
@@ -154,26 +76,6 @@ class SalaryAdvanceApprovalViewset(AuditLogMixin,viewsets.ViewSet):
                     return Response({'error':f'Override failed'},status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'Error overriding salary advance: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    @require_permission(['salary-advance-approval'],['update'])
-    @action(detail=True,methods=['get'])
-    def can_update(self,request,pk=None):
-        try:
-            salary_advance_utils = SalaryAdvanceUtils(request)
-            with transaction.atomic():
-                result = salary_advance_utils.can_update_salary_advance_in_signatory(pk)
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='SalaryAdvanceApprovalLayer',
-                    record_id=str(pk)
-                )
-                if result:
-                    return Response({'success':'true'},status=status.HTTP_200_OK)
-                else:
-                    return Response({'error':'false'},status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error': f'Error checking if salary advance can be updated in signatory layer: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
         
     @require_permission(['salary-advance-approval'],['update'])
     @action(detail=True,methods=['put'])
