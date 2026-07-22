@@ -83,7 +83,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single salary advance by ID"""
         try:
             advance = get_object_or_404(SalaryAdvance, pk=pk)
-            serializer = SalaryAdvanceSerializer(advance)
+            serializer = SalaryAdvanceSerializer(advance,context={'request': self.request})
 
             # Log the read action
             self.log_action(

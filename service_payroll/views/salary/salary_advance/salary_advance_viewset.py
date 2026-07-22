@@ -123,7 +123,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single salary advance by ID"""
         try:
             advance = get_object_or_404(SalaryAdvance, pk=pk)
-            serializer = SalaryAdvanceSerializer(advance)
+            serializer = SalaryAdvanceSerializer(advance,context={'request': self.request})
 
             # Log the read action
             self.log_action(
@@ -222,13 +222,13 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            old_data = SalaryAdvanceSerializer(advance).data
+            old_data = SalaryAdvanceSerializer(advance,context={'request': self.request}).data
 
             with transaction.atomic():
                 advance.status = 'PAID'
                 advance.save()
 
-                new_data = SalaryAdvanceSerializer(advance).data
+                new_data = SalaryAdvanceSerializer(advance,context={'request': self.request}).data
                 changes = self._get_changes(old_data, new_data)
 
                 # Log the status change
@@ -240,7 +240,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     changes=changes
                 )
 
-                return Response(SalaryAdvanceSerializer(advance).data)
+                return Response(SalaryAdvanceSerializer(advance,context={'request': self.request}).data)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
@@ -259,14 +259,14 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            old_data = SalaryAdvanceSerializer(advance).data
+            old_data = SalaryAdvanceSerializer(advance,context={'request': self.request}).data
 
             serializer = SalaryAdvanceRecoverySerializer(advance, data=request.data, partial=True)
             if serializer.is_valid():
                 with transaction.atomic():
                     serializer.save()
 
-                    new_data = SalaryAdvanceSerializer(advance).data
+                    new_data = SalaryAdvanceSerializer(advance,context={'request': self.request}).data
                     changes = self._get_changes(old_data, new_data)
 
                     # Log the recovery action
@@ -278,7 +278,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                         changes=changes
                     )
 
-                    return Response(SalaryAdvanceSerializer(advance).data)
+                    return Response(SalaryAdvanceSerializer(advance,context={'request': self.request}).data)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)

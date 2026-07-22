@@ -3069,6 +3069,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
     approvals = serializers.SerializerMethodField()
     actions = serializers.SerializerMethodField()
+    approval_actions = serializers.SerializerMethodField()
     employee_details = serializers.SerializerMethodField()
 
     class Meta:
@@ -3079,7 +3080,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'recovery_installments', 'installment_amount', 'total_recovered',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
             'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
-            'actions','approvals','employee_details'
+            'actions','approval_actions','approvals','employee_details'
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
@@ -3094,6 +3095,28 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             result['can_delete'] = True
         if obj.status == 'APPROVED':
             result['can_mark_as_paid'] = True
+        return result
+    
+    def get_approval_actions(self,obj):
+        from service_payroll.models import SalaryAdvanceSignatoryApprovalLayer
+        request = self.context.get('request')
+        employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+        result = {
+            'can_approve':False,
+            'can_reject':False,
+            'can_override_approve':False,
+            'can_override_reject':False
+        }
+        if SalaryAdvanceSignatoryApprovalLayer.can_approve_or_reject(employee, obj):
+            result['can_approve'] = True
+            result['can_reject'] = True
+        if SalaryAdvanceSignatoryLayer.is_employee_in_highest_layer(employee, employee.employee_company):
+            result['can_override_approve'] = True
+            result['can_override_reject'] = True
+            if obj.status == 'APPROVED':
+                result['can_override_approve'] = False
+            if obj.status == 'REJECTEd':
+                result['can_override_reject'] = False
         return result
 
     def get_employee_full_name(self, obj):
