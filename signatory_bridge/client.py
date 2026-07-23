@@ -121,6 +121,29 @@ class ERPSignatoryClient:
         }
         return self._call('post', 'sync_consumer/hrm-signatory/create-approvals/', data=body)
 
+    def import_approvals(self, task_type, hrm_object_id, company_id, layers,
+                          submitter_employee_id=None, status='pending', payload=None):
+        """
+        One-time data-migration call: writes each layer's actual historical
+        state (status, who acted, when, comments) directly, instead of
+        create_approvals's always-fresh-Pending chain. See
+        ERP's HRMSignatoryImportApprovalsView for the exact `layers` shape:
+        [{"sequence": int, "role_type": str, "approver_employee_ids": [str],
+          "status": "Pending"|"Approved"|"Rejected"|"Bypassed",
+          "action_by_employee_id": str|None, "comments": str,
+          "action_at": iso-datetime-str|None}, ...]
+        """
+        body = {
+            'task_type': task_type,
+            'hrm_object_id': hrm_object_id,
+            'company_id': company_id,
+            'submitter_employee_id': submitter_employee_id,
+            'status': status,
+            'payload': payload or {},
+            'layers': layers,
+        }
+        return self._call('post', 'sync_consumer/hrm-signatory/import-approvals/', data=body)
+
     def approve(self, approval_pk, employee_id, comments=''):
         """approval_pk is ERP's own ERPSignatoryApproval.pk — the caller
         already knows which specific row to act on (e.g. from an earlier

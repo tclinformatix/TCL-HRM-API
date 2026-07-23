@@ -102,15 +102,9 @@ class SalaryAdvanceUtils:
                 f"employee {employee.employee_id} has no company."
             )
 
-        # TODO: once org-hierarchy resolution is wired up here, populate
-        # these from SalaryAdvanceSettings.allow_line_manager_first_signatory /
-        # allow_department_head_first_signatory + the employee's actual line
-        # manager / department head. Left blank for now — ERP's engine only
-        # inserts that layer when the corresponding list is non-empty, so
-        # this is a safe no-op until then.
-        line_manager_ids = []
-        department_head_ids = []
-
+        # line_manager_employee_ids / department_head_employee_ids are
+        # deliberately not passed — resolving who they are happens on the
+        # engine side at approval-creation time instead, not here.
         # company_id/status/payload create-or-update the HRMTaskSnapshot on
         # ERP's side synchronously as part of this same call — no dependency
         # on the async hrm_task outbox push having landed first.
@@ -119,8 +113,6 @@ class SalaryAdvanceUtils:
             hrm_object_id=salary_advance.pk,
             company_id=company.id,
             submitter_employee_id=employee.employee_id,
-            line_manager_employee_ids=line_manager_ids,
-            department_head_employee_ids=department_head_ids,
             status='pending',
             payload={
                 'advance_amount': str(salary_advance.advance_amount),
