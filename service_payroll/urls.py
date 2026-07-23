@@ -416,12 +416,14 @@ salary_advance_routes = [
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
-    # approve/reject/override are no longer salary-advance-specific — see the
-    # generic /api/signatory/ endpoints (signatory_bridge.urls), which work
-    # identically for every HRM task_type.
     path('<int:pk>/mark-paid/', SalaryAdvanceViewSet.as_view({'post': 'mark_paid'}), name='salary-advance-mark-paid'),
     path('<int:pk>/history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_history'}),name='get-salary-advance-history'),
     path('history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_model_history'}),name='get-salary-advance-model-history'),
+
+    # statistics
+    path('company-statistics/',SalaryAdvanceViewSet.as_view({'get':'company_stats'}),name='company-stats'),
+    path('employee-statistics/',SalaryAdvanceViewSet.as_view({'get':'employee_stats'}),name='employee-stats'),
+    path('pay-period-statistics/',SalaryAdvanceViewSet.as_view({'get':'pay_period_stats'}),name='pay-period-stats'),
 
     # path('salary-table/', SalaryAdvanceViewSet.as_view({'get': 'advance_salary_table'}), name='advance_salary-table'),
     # path('export-pdf/', SalaryAdvanceViewSet.as_view({'get': 'export_advances_pdf'}), name='export-advances-pdf'),

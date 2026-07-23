@@ -3180,72 +3180,9 @@ class EmployeeSalaryAdvanceSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
     def get_advance_breakdown(self, obj):
-        today = timezone.now().date()
-        company = obj.employee.employee_company
-
-        current_pay_period = PayPeriod.objects.filter(
-            company=company, start_date__lte=today, end_date__gte=today
-        ).first()
-        if not current_pay_period:
-            current_pay_period = PayPeriod.objects.filter(
-                company=company, start_date__gt=today
-            ).order_by('start_date').first()
-
-        paid_in_past_periods = Decimal('0.00')
-        paid_in_current_period = Decimal('0.00')
-        installments_paid = 0
-
-        for recovery in obj.recoveries.all():
-            installments_paid += 1
-            if current_pay_period and recovery.pay_period_id == current_pay_period.id:
-                paid_in_current_period += recovery.amount_recovered
-            else:
-                paid_in_past_periods += recovery.amount_recovered
-
-        installments_remaining = max(obj.recovery_installments - installments_paid, 0)
-
-        if (obj.status in ['APPROVED', 'PAID'] and obj.remaining_balance > 0
-                and paid_in_current_period <= 0 and installments_remaining > 0):
-            due_in_current_period = min(obj.installment_amount, obj.remaining_balance)
-            installments_remaining -= 1
-        else:
-            due_in_current_period = Decimal('0.00')
-
-        remaining_after_current = obj.remaining_balance - due_in_current_period
-        if remaining_after_current < 0:
-            remaining_after_current = Decimal('0.00')
-
-        future_periods_breakdown = []
-        remaining = remaining_after_current
-        if remaining > 0 and installments_remaining > 0 and current_pay_period:
-            future_periods = PayPeriod.objects.filter(
-                company=company, start_date__gt=current_pay_period.start_date
-            ).order_by('start_date')[:installments_remaining]
-
-            for index, period in enumerate(future_periods, start=1):
-                is_last_installment = index == installments_remaining
-                amount_due = remaining if is_last_installment else min(obj.installment_amount, remaining)
-                future_periods_breakdown.append({
-                    'id': period.id,
-                    'name': period.period_name,
-                    'amount_due': amount_due,
-                })
-                remaining -= amount_due
-
-        return {
-            'paid_in_past_periods': paid_in_past_periods,
-            'current_period': {
-                'id': current_pay_period.id if current_pay_period else None,
-                'name': current_pay_period.period_name if current_pay_period else None,
-                'already_paid': paid_in_current_period,
-                'due_amount': due_in_current_period,
-            },
-            'remaining_in_future_periods': {
-                'total': remaining_after_current,
-                'unscheduled': remaining,
-                'periods': future_periods_breakdown,
-            },
-        }
+        from .utils.utils_salary_advance.utils_salary_advance_statistics import SalaryAdvanceStatistics
+        current_pay_period = SalaryAdvanceStatistics.get_current_pay_period(obj.employee.employee_company)
+        return SalaryAdvanceStatistics.compute_advance_breakdown(obj, current_pay_period)
 
     def get_signatory_details(self, obj):
         # Employee self-service view — force all_false so nobody sees
@@ -3433,72 +3370,9 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             return None
 
     def get_advance_breakdown(self, obj):
-        today = timezone.now().date()
-        company = obj.employee.employee_company
-
-        current_pay_period = PayPeriod.objects.filter(
-            company=company, start_date__lte=today, end_date__gte=today
-        ).first()
-        if not current_pay_period:
-            current_pay_period = PayPeriod.objects.filter(
-                company=company, start_date__gt=today
-            ).order_by('start_date').first()
-
-        paid_in_past_periods = Decimal('0.00')
-        paid_in_current_period = Decimal('0.00')
-        installments_paid = 0
-
-        for recovery in obj.recoveries.all():
-            installments_paid += 1
-            if current_pay_period and recovery.pay_period_id == current_pay_period.id:
-                paid_in_current_period += recovery.amount_recovered
-            else:
-                paid_in_past_periods += recovery.amount_recovered
-
-        installments_remaining = max(obj.recovery_installments - installments_paid, 0)
-
-        if (obj.status in ['APPROVED', 'PAID'] and obj.remaining_balance > 0
-                and paid_in_current_period <= 0 and installments_remaining > 0):
-            due_in_current_period = min(obj.installment_amount, obj.remaining_balance)
-            installments_remaining -= 1
-        else:
-            due_in_current_period = Decimal('0.00')
-
-        remaining_after_current = obj.remaining_balance - due_in_current_period
-        if remaining_after_current < 0:
-            remaining_after_current = Decimal('0.00')
-
-        future_periods_breakdown = []
-        remaining = remaining_after_current
-        if remaining > 0 and installments_remaining > 0 and current_pay_period:
-            future_periods = PayPeriod.objects.filter(
-                company=company, start_date__gt=current_pay_period.start_date
-            ).order_by('start_date')[:installments_remaining]
-
-            for index, period in enumerate(future_periods, start=1):
-                is_last_installment = index == installments_remaining
-                amount_due = remaining if is_last_installment else min(obj.installment_amount, remaining)
-                future_periods_breakdown.append({
-                    'id': period.id,
-                    'name': period.period_name,
-                    'amount_due': amount_due,
-                })
-                remaining -= amount_due
-
-        return {
-            'paid_in_past_periods': paid_in_past_periods,
-            'current_period': {
-                'id': current_pay_period.id if current_pay_period else None,
-                'name': current_pay_period.period_name if current_pay_period else None,
-                'already_paid': paid_in_current_period,
-                'due_amount': due_in_current_period,
-            },
-            'remaining_in_future_periods': {
-                'total': remaining_after_current,
-                'unscheduled': remaining,
-                'periods': future_periods_breakdown,
-            },
-        }
+        from .utils.utils_salary_advance.utils_salary_advance_statistics import SalaryAdvanceStatistics
+        current_pay_period = SalaryAdvanceStatistics.get_current_pay_period(obj.employee.employee_company)
+        return SalaryAdvanceStatistics.compute_advance_breakdown(obj, current_pay_period)
 
 class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     """Simplified serializer for list views"""

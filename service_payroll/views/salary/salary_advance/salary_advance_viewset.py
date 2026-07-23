@@ -23,6 +23,7 @@ from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils.utils_salary_advance.utils_salary_advance_creation_workflow import SalaryAdvanceUtils
 from ....utils.utils_salary_advance.utils_salary_advance import AdvanceAnalytics
+from ....utils.utils_salary_advance.utils_salary_advance_statistics import SalaryAdvanceStatistics
 from django.utils.timezone import localtime, now
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.metadata_builder import MetadataBuilder
@@ -244,6 +245,90 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(SalaryAdvanceSerializer(advance,context={'request': self.request}).data)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @require_permission(['salary-advance-management'],['view'])
+    @action(detail=False, methods=['get'])
+    def company_stats(self, request):
+        """Company-wide advance taken / recovered / outstanding totals, with a status breakdown."""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            pay_period_id = request.query_params.get('pay_period_id')
+
+            stats_util = SalaryAdvanceStatistics(request)
+            data = stats_util.company_stats(
+                company_id=company_id, start_date=start_date, end_date=end_date, pay_period_id=pay_period_id
+            )
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryAdvance',
+                record_id=f'company_stats_{company_id}'
+            )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['salary-advance-management'],['view'])
+    @action(detail=False, methods=['get'])
+    def employee_stats(self, request):
+        """An employee's full advance history plus current advance's past/projected recoveries."""
+        try:
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            stats_util = SalaryAdvanceStatistics(request)
+            data = stats_util.employee_stats(employee_id=employee_id)
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryAdvance',
+                record_id=f'employee_stats_{employee_id}'
+            )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': f'No employee found with the ID: {employee_id}'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['salary-advance-management'],['view'])
+    @action(detail=False, methods=['get'])
+    def pay_period_stats(self, request):
+        """
+        Who's being recovered in a pay period and how much. Defaults to the
+        current (payroll not yet processed) pay period when none is given.
+        Past/processed periods show actual recoveries; the current/upcoming
+        one shows projected deductions.
+        """
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            pay_period_id = request.query_params.get('pay_period_id')
+
+            stats_util = SalaryAdvanceStatistics(request)
+            data = stats_util.pay_period_stats(company_id=company_id, pay_period_id=pay_period_id)
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryAdvance',
+                record_id=f'pay_period_stats_{pay_period_id or "current"}'
+            )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     # @require_permission(['restricted'],['view'])
     # @action(detail=True, methods=['post'])
