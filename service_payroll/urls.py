@@ -405,7 +405,6 @@ from service_payroll.views.salary.salary_advance.salary_advance_settings_viewset
 salary_advance_routes = [
 
     #employee
-    path('employee/fetch-all/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('employee/fetch-employee-utils/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
     path('employee/<int:pk>/fetch_advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_advance'}),name='fetch-advance'),
     path('employee/fetch-employee-salary-advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_salary_advance'}),name='fetch-employee-salary-advance'),
@@ -440,31 +439,31 @@ salary_advance_routes = [
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
-    path('salary-table/', SalaryAdvanceViewSet.as_view({'get': 'advance_salary_table'}), name='advance_salary-table'),
-    path('export-pdf/', SalaryAdvanceViewSet.as_view({'get': 'export_advances_pdf'}), name='export-advances-pdf'),
-    path('export-excel/',SalaryAdvanceViewSet.as_view({'get': 'export_advances_excel'}), name='export-advances-excel'),
-    path('export-periodic-report/',SalaryAdvanceViewSet.as_view({'get':'export_employee_advance_period_details'}),name='export-employee-advance-period-details'),
-    path('<int:pk>/export-signatory-details/',SalaryAdvanceViewSet.as_view({'get':'export_salary_advance_signatory_details'}),name='export-salary-advance-signatory-details'),
-
-    # Approval workflow operations
-    path('fetch-request/',SalaryAdvanceApprovalViewset.as_view({'get':'fetch_signatory_requests'}),name='fetch-signatory-requests'),
-    path('<int:pk>/fetch-request/',SalaryAdvanceApprovalViewset.as_view({'get':'fetch_request'}),name='fetch-request'),
-    path('can-override/',SalaryAdvanceApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
-    path('<int:pk>/can-update/',SalaryAdvanceApprovalViewset.as_view({'get':'can_update'}),name='can-update'),
-    path('<int:pk>/update-in-signatory/',SalaryAdvanceApprovalViewset.as_view({'put':'update_salary_advance_in_signatory'}),name='update-salary-advance-in-signatory'),
-    path('<int:pk>/can-approve-or-reject/',SalaryAdvanceApprovalViewset.as_view({'get':'can_approve_or_reject'}),name='can-approve-or-reject'),
     path('<int:pk>/approve/',SalaryAdvanceApprovalViewset.as_view({'post':'approve'}),name='approve'),
     path('<int:pk>/reject/',SalaryAdvanceApprovalViewset.as_view({'post':'reject'}),name='reject'),
     path('<int:pk>/override/',SalaryAdvanceApprovalViewset.as_view({'post':'override'}),name='override'),
     path('<int:pk>/mark-paid/', SalaryAdvanceViewSet.as_view({'post': 'mark_paid'}), name='salary-advance-mark-paid'),
-    
+    path('<int:pk>/history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_history'}),name='get-salary-advance-history'),
+    path('history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_model_history'}),name='get-salary-advance-model-history'),
 
+    # path('salary-table/', SalaryAdvanceViewSet.as_view({'get': 'advance_salary_table'}), name='advance_salary-table'),
+    # path('export-pdf/', SalaryAdvanceViewSet.as_view({'get': 'export_advances_pdf'}), name='export-advances-pdf'),
+    # path('export-excel/',SalaryAdvanceViewSet.as_view({'get': 'export_advances_excel'}), name='export-advances-excel'),
+    # path('export-periodic-report/',SalaryAdvanceViewSet.as_view({'get':'export_employee_advance_period_details'}),name='export-employee-advance-period-details'),
+    # path('<int:pk>/export-signatory-details/',SalaryAdvanceViewSet.as_view({'get':'export_salary_advance_signatory_details'}),name='export-salary-advance-signatory-details'),
+    # Approval workflow operations
+    # path('fetch-request/',SalaryAdvanceApprovalViewset.as_view({'get':'fetch_signatory_requests'}),name='fetch-signatory-requests'),
+    # path('<int:pk>/fetch-request/',SalaryAdvanceApprovalViewset.as_view({'get':'fetch_request'}),name='fetch-request'),
+    # path('can-override/',SalaryAdvanceApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
+    # path('<int:pk>/can-update/',SalaryAdvanceApprovalViewset.as_view({'get':'can_update'}),name='can-update'),
+    # path('<int:pk>/update-in-signatory/',SalaryAdvanceApprovalViewset.as_view({'put':'update_salary_advance_in_signatory'}),name='update-salary-advance-in-signatory'),
+    # path('<int:pk>/can-approve-or-reject/',SalaryAdvanceApprovalViewset.as_view({'get':'can_approve_or_reject'}),name='can-approve-or-reject'),
     # Recovery operations
-    path('<int:pk>/record-recovery/', SalaryAdvanceViewSet.as_view({'post': 'record_recovery'}),name='salary-advance-record-recovery'),
+    # path('<int:pk>/record-recovery/', SalaryAdvanceViewSet.as_view({'post': 'record_recovery'}),name='salary-advance-record-recovery'),
 
     # Reporting and statistics
-    path('statistics/', SalaryAdvanceViewSet.as_view({'get': 'get_statistics'}), name='salary-advance-statistics'),
-    path('pending-recoveries/', SalaryAdvanceViewSet.as_view({'get': 'pending_recoveries'}),name='salary-advance-pending-recoveries'),
+    # path('statistics/', SalaryAdvanceViewSet.as_view({'get': 'get_statistics'}), name='salary-advance-statistics'),
+    # path('pending-recoveries/', SalaryAdvanceViewSet.as_view({'get': 'pending_recoveries'}),name='salary-advance-pending-recoveries'),
 ]
 
 # PayrollRun routes

@@ -126,4 +126,21 @@ class MetadataBuilder:
             search_fields=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
             limit=20
         )
+
+    def add_pay_period(self,key="payperiods",all=True):
+        from service_payroll.models import PayPeriod
+        from django.utils import timezone
+        self.require_company()
+        queryset = PayPeriod.objects.filter(company__id=self.company_id)
+        if not all:
+            today = timezone.now().date()
+            queryset = queryset.filter(end_date__gte=today)
+        self.add_queryset(
+            key=key,
+            queryset=PayPeriod.objects.filter(company__id=self.company_id),
+            values=["id","period_name","start_date","end_date"],
+            search=self.request.query_params.get("pay_period_search"),
+            search_fields=["period_name"],
+            limit=20
+        )
     
