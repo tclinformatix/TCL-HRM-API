@@ -30,13 +30,24 @@ class SalaryAdvanceStatistics:
         paid_in_past_periods = Decimal('0.00')
         paid_in_current_period = Decimal('0.00')
         installments_paid = 0
+        past_periods_by_id = {}
 
-        for recovery in advance.recoveries.all():
+        for recovery in advance.recoveries.select_related('pay_period').order_by('recovery_date'):
             installments_paid += 1
             if current_pay_period and recovery.pay_period_id == current_pay_period.id:
                 paid_in_current_period += recovery.amount_recovered
             else:
                 paid_in_past_periods += recovery.amount_recovered
+                key = recovery.pay_period_id or f'manual-{recovery.id}'
+                if key not in past_periods_by_id:
+                    past_periods_by_id[key] = {
+                        'id': recovery.pay_period_id,
+                        'name': recovery.pay_period.period_name if recovery.pay_period else 'Manual',
+                        'amount_paid': Decimal('0.00'),
+                    }
+                past_periods_by_id[key]['amount_paid'] += recovery.amount_recovered
+
+        past_periods_breakdown = list(past_periods_by_id.values())
 
         installments_remaining = max(advance.recovery_installments - installments_paid, 0)
 
@@ -70,6 +81,7 @@ class SalaryAdvanceStatistics:
 
         return {
             'paid_in_past_periods': paid_in_past_periods,
+            'past_periods_breakdown': past_periods_breakdown,
             'current_period': {
                 'id': current_pay_period.id if current_pay_period else None,
                 'name': current_pay_period.period_name if current_pay_period else None,
