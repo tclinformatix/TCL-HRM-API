@@ -1,0 +1,194 @@
+"""
+Client HRM code calls to drive ERP's signatory engine for any task_type.
+
+Signs requests exactly the way sync_provider/delivery.py already does for the
+existing HRM -> ERP webhook channel — HMAC-SHA256 over
+``service_name:timestamp:body`` using settings.SERVICE_NAME /
+settings.SERVICE_AUTH_SECRET, verified by ERP's sync_consumer.authentication.
+ServiceAuthentication. Deliberately NOT built on microservice_auth.ServiceClient:
+that reads a separate per-service-pair secret / DB-registered Service row,
+which is a different (unrelated) auth channel from the one this project's
+sync already relies on. Reusing the working scheme means no new secret or
+DB row is needed — only SERVICE_AUTH_SECRET, already shared for sync.
+"""
+
+import hashlib
+import hmac
+import json
+import logging
+import time
+from urllib.parse import urlsplit
+
+import requests
+from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TIMEOUT = 15
+
+
+class ERPSignatoryError(Exception):
+    def __init__(self, message, response=None):
+        self.message = message
+        self.response = response
+        super().__init__(message)
+
+
+def _sign(body):
+    """Same HMAC scheme as sync_provider/delivery.py._sign — must stay identical."""
+    service_name = settings.SERVICE_NAME
+    service_secret = settings.SERVICE_AUTH_SECRET
+    timestamp = str(int(time.time()))
+    message = f"{service_name}:{timestamp}:{body}"
+    signature = hmac.new(
+        service_secret.encode(), message.encode(), hashlib.sha256
+    ).hexdigest()
+    return {
+        'Content-Type': 'application/json',
+        'X-Service-Name': service_name,
+        'X-Service-Signature': signature,
+        'X-Timestamp': timestamp,
+    }
+
+
+def _erp_api_base():
+    """
+    Derive ERP's API root from ERP_WEBHOOK_URL (already configured and
+    working for the sync channel) instead of requiring a new setting —
+    e.g. 'http://127.0.0.1:4000/api/sync_consumer/webhook/' -> 'http://127.0.0.1:4000/api/'.
+    """
+    webhook_url = getattr(settings, 'ERP_WEBHOOK_URL', None)
+    if not webhook_url:
+        raise ERPSignatoryError("ERP_WEBHOOK_URL is not configured.")
+    parts = urlsplit(webhook_url)
+    return f"{parts.scheme}://{parts.netloc}/api/"
+
+
+class ERPSignatoryClient:
+
+    def _call(self, method, endpoint, data=None, params=None):
+        url = _erp_api_base() + endpoint.lstrip('/')
+        body = json.dumps(data) if data else ''
+        headers = _sign(body)
+
+        try:
+            if method == 'get':
+                response = requests.get(url, headers=headers, params=params, timeout=DEFAULT_TIMEOUT)
+            else:
+                response = requests.post(url, data=body, headers=headers, timeout=DEFAULT_TIMEOUT)
+        except requests.exceptions.RequestException as e:
+            logger.warning("ERP signatory request transport error: %s %s -> %s", method, url, e)
+            raise ERPSignatoryError(f"Could not reach ERP: {e}")
+
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+
+        if not response.ok:
+            error = payload.get('error') if isinstance(payload, dict) else None
+            raise ERPSignatoryError(error or f"ERP responded {response.status_code}: {response.text[:500]}", response=payload)
+        if isinstance(payload, dict) and payload.get('success') is False:
+            raise ERPSignatoryError(payload.get('error', 'ERP signatory request failed'), response=payload)
+        return payload
+
+    def create_approvals(self, task_type, hrm_object_id, company_id, submitter_employee_id=None,
+                          auto_approve_by_submitter=False,
+                          line_manager_employee_ids=None, department_head_employee_ids=None,
+                          status='pending', payload=None):
+        """
+        line_manager_employee_ids / department_head_employee_ids: who HRM
+        resolved as the current line manager(s) / department head(s) for this
+        task — used only if the ERP engine has
+        allow_line_manager_first_signatory / allow_department_head_first_signatory
+        enabled, same gating as allow_project_manager_first_signatory.
+
+        company_id/status/payload create-or-update the HRMTaskSnapshot on
+        ERP's side synchronously, in this same call — there's no separate
+        "push the snapshot first" step, since that would depend on the async
+        outbox delivery landing before this call runs, which isn't guaranteed.
+        """
+        body = {
+            'task_type': task_type,
+            'hrm_object_id': hrm_object_id,
+            'company_id': company_id,
+            'submitter_employee_id': submitter_employee_id,
+            'auto_approve_by_submitter': auto_approve_by_submitter,
+            'line_manager_employee_ids': line_manager_employee_ids or [],
+            'department_head_employee_ids': department_head_employee_ids or [],
+            'status': status,
+            'payload': payload or {},
+        }
+        return self._call('post', 'sync_consumer/hrm-signatory/create-approvals/', data=body)
+
+    def import_approvals(self, task_type, hrm_object_id, company_id, layers,
+                          submitter_employee_id=None, status='pending', payload=None):
+        """
+        One-time data-migration call: writes each layer's actual historical
+        state (status, who acted, when, comments) directly, instead of
+        create_approvals's always-fresh-Pending chain. See
+        ERP's HRMSignatoryImportApprovalsView for the exact `layers` shape:
+        [{"sequence": int, "role_type": str, "approver_employee_ids": [str],
+          "status": "Pending"|"Approved"|"Rejected"|"Bypassed",
+          "action_by_employee_id": str|None, "comments": str,
+          "action_at": iso-datetime-str|None}, ...]
+        """
+        body = {
+            'task_type': task_type,
+            'hrm_object_id': hrm_object_id,
+            'company_id': company_id,
+            'submitter_employee_id': submitter_employee_id,
+            'status': status,
+            'payload': payload or {},
+            'layers': layers,
+        }
+        return self._call('post', 'sync_consumer/hrm-signatory/import-approvals/', data=body)
+
+    def approve(self, approval_pk, employee_id, comments=''):
+        """approval_pk is ERP's own ERPSignatoryApproval.pk — the caller
+        already knows which specific row to act on (e.g. from an earlier
+        get_signatory_details call)."""
+        payload = {'approval_pk': approval_pk, 'employee_id': employee_id, 'comments': comments}
+        return self._call('post', 'sync_consumer/hrm-signatory/approve/', data=payload)
+
+    def reject(self, approval_pk, employee_id, comments=''):
+        payload = {'approval_pk': approval_pk, 'employee_id': employee_id, 'comments': comments}
+        return self._call('post', 'sync_consumer/hrm-signatory/reject/', data=payload)
+
+    def override_approve(self, task_content_type_id, task_object_id, employee_id, comments=''):
+        """Same shape as ERP's own native override-approve endpoint —
+        task_content_type_id/task_object_id identify the task directly."""
+        payload = {'task_content_type_id': task_content_type_id, 'task_object_id': task_object_id,
+                   'employee_id': employee_id, 'comments': comments}
+        return self._call('post', 'sync_consumer/hrm-signatory/override-approve/', data=payload)
+
+    def override_reject(self, task_content_type_id, task_object_id, employee_id, comments=''):
+        payload = {'task_content_type_id': task_content_type_id, 'task_object_id': task_object_id,
+                   'employee_id': employee_id, 'comments': comments}
+        return self._call('post', 'sync_consumer/hrm-signatory/override-reject/', data=payload)
+
+    def get_signatory_details(self, task_type, hrm_object_id, employee_id=None, all_false=None):
+        params = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
+        if employee_id:
+            params['employee_id'] = employee_id
+        if all_false is not None:
+            params['all_false'] = 'true' if all_false else 'false'
+        return self._call('get', 'sync_consumer/hrm-signatory/signatory-details/', params=params)
+
+    def get_signatory_history(self, task_type, hrm_object_id):
+        params = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
+        return self._call('get', 'sync_consumer/hrm-signatory/signatory-history/', params=params)
+
+    def can_employee_action(self, task_type, hrm_object_id, employee_id):
+        params = {'task_type': task_type, 'hrm_object_id': hrm_object_id, 'employee_id': employee_id}
+        return self._call('get', 'sync_consumer/hrm-signatory/can-employee-action/', params=params)
+
+    def delete_approvals(self, task_type, hrm_object_id):
+        """
+        Deletes the approval chain + HRMTaskSnapshot on ERP's side. Raises
+        ERPSignatoryError if any layer was already approved — real approval
+        history isn't silently dropped just because the HRM record is being
+        deleted.
+        """
+        payload = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
+        return self._call('post', 'sync_consumer/hrm-signatory/delete-approvals/', data=payload)

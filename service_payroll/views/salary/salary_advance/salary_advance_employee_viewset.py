@@ -48,6 +48,9 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single salary advance by ID"""
         try:
             advance = get_object_or_404(SalaryAdvance, pk=pk)
+            if advance.employee.employee_id != request.user.username:
+                return Response({'error':'Permission Denied'},status=status.HTTP_401_UNAUTHORIZED)\
+                
             serializer = EmployeeSalaryAdvanceSerializer(advance,context={'request': self.request})
 
             # Log the read action
@@ -71,7 +74,6 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = EmployeeBasicInformation.objects.get(employee_id = request.user.username)
         except:
             return Response({'error':f'No employee found with the ID: {request.user.username}'},status=status.HTTP_400_BAD_REQUEST)
-
         try:
             queryset = SalaryAdvance.objects.filter(employee=employee).order_by('-pk')
 
