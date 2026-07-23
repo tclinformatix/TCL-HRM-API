@@ -399,7 +399,6 @@ loan_reporting_routes = [
 # Salary Advance routes
 from service_payroll.views.salary.salary_advance.salary_advance_viewset import SalaryAdvanceViewSet
 from service_payroll.views.salary.salary_advance.salary_advance_signatory_viewset import SalaryAdvanceSignatoryLayerViewset
-from service_payroll.views.salary.salary_advance.salary_advance_approval_viewset import SalaryAdvanceApprovalViewset
 from service_payroll.views.salary.salary_advance.salary_advance_employee_viewset import EmployeeSalaryAdvanceViewSet
 from service_payroll.views.salary.salary_advance.salary_advance_settings_viewset import SalaryAdvanceSettingsViewset
 salary_advance_routes = [
@@ -439,9 +438,9 @@ salary_advance_routes = [
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
-    path('<int:pk>/approve/',SalaryAdvanceApprovalViewset.as_view({'post':'approve'}),name='approve'),
-    path('<int:pk>/reject/',SalaryAdvanceApprovalViewset.as_view({'post':'reject'}),name='reject'),
-    path('<int:pk>/override/',SalaryAdvanceApprovalViewset.as_view({'post':'override'}),name='override'),
+    # approve/reject/override are no longer salary-advance-specific — see the
+    # generic /api/signatory/ endpoints (signatory_bridge.urls), which work
+    # identically for every HRM task_type.
     path('<int:pk>/mark-paid/', SalaryAdvanceViewSet.as_view({'post': 'mark_paid'}), name='salary-advance-mark-paid'),
     path('<int:pk>/history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_history'}),name='get-salary-advance-history'),
     path('history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_model_history'}),name='get-salary-advance-model-history'),
