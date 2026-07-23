@@ -102,9 +102,16 @@ class SalaryAdvanceUtils:
                 f"employee {employee.employee_id} has no company."
             )
 
-        # line_manager_employee_ids / department_head_employee_ids are
-        # deliberately not passed — resolving who they are happens on the
-        # engine side at approval-creation time instead, not here.
+        # HRM resolves *who* the current line manager(s) / department head(s)
+        # are (the one thing the engine can't compute itself — no reporting-
+        # hierarchy data on the ERP side); whether they're actually used as a
+        # layer is entirely the engine's call
+        # (allow_line_manager_first_signatory / allow_department_head_first_signatory).
+        line_managers = salary_advance._get_line_managers(employee) or []
+        department_heads = salary_advance._get_department_heads(employee) or []
+        line_manager_ids = [m.employee_id for m in line_managers if m.pk != employee.pk]
+        department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
+
         # company_id/status/payload create-or-update the HRMTaskSnapshot on
         # ERP's side synchronously as part of this same call — no dependency
         # on the async hrm_task outbox push having landed first.
@@ -113,6 +120,8 @@ class SalaryAdvanceUtils:
             hrm_object_id=salary_advance.pk,
             company_id=company.id,
             submitter_employee_id=employee.employee_id,
+            line_manager_employee_ids=line_manager_ids,
+            department_head_employee_ids=department_head_ids,
             status='pending',
             payload={
                 'advance_amount': str(salary_advance.advance_amount),

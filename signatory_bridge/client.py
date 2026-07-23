@@ -167,10 +167,12 @@ class ERPSignatoryClient:
                    'employee_id': employee_id, 'comments': comments}
         return self._call('post', 'sync_consumer/hrm-signatory/override-reject/', data=payload)
 
-    def get_signatory_details(self, task_type, hrm_object_id, employee_id=None):
+    def get_signatory_details(self, task_type, hrm_object_id, employee_id=None, all_false=None):
         params = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
         if employee_id:
             params['employee_id'] = employee_id
+        if all_false is not None:
+            params['all_false'] = 'true' if all_false else 'false'
         return self._call('get', 'sync_consumer/hrm-signatory/signatory-details/', params=params)
 
     def get_signatory_history(self, task_type, hrm_object_id):
