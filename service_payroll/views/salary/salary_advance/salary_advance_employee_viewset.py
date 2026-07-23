@@ -71,7 +71,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = EmployeeBasicInformation.objects.get(employee_id = request.user.username)
         except:
             return Response({'error':f'No employee found with the ID: {request.user.username}'},status=status.HTTP_400_BAD_REQUEST)
-
+        print(employee)
         try:
             queryset = SalaryAdvance.objects.filter(employee=employee).order_by('-pk')
 
