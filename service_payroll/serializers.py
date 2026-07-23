@@ -3069,7 +3069,9 @@ class EmployeeSalaryAdvanceSerializer(serializers.ModelSerializer):
     employee_full_name = serializers.SerializerMethodField(read_only=True)
     approved_by_name = serializers.CharField(source='approved_by.employee_first_name', read_only=True)
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
-    actions = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_mark_as_paid = serializers.SerializerMethodField()
     employee_details = serializers.SerializerMethodField()
     advance_breakdown = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
@@ -3082,23 +3084,25 @@ class EmployeeSalaryAdvanceSerializer(serializers.ModelSerializer):
             'recovery_installments', 'installment_amount', 'total_recovered',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
             'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
-            'actions','employee_details',
+            'can_edit','can_delete','can_mark_as_paid','employee_details',
             'advance_breakdown','signatory_details'
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
-    def get_actions(self,obj):
-        result = {
-            'can_edit':False,
-            'can_delete':False,
-            'can_mark_as_paid':False
-        }
+    def get_can_edit(self,obj):
         if obj.status == 'PENDING':
-            result['can_edit'] = True
-            result['can_delete'] = True
+            return True
+        return False
+
+    def get_can_delete(self,obj):
+        if obj.status == 'PENDING':
+            return True
+        return False
+
+    def get_can_mark_as_paid(self,obj):
         if obj.status == 'APPROVED':
-            result['can_mark_as_paid'] = True
-        return result
+            return True
+        return False
 
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
@@ -3246,9 +3250,18 @@ class EmployeeSalaryAdvanceSerializer(serializers.ModelSerializer):
     def get_signatory_details(self, obj):
         # Employee self-service view — force all_false so nobody sees
         # can_approve/can_reject/can_override_* affordances here; approving
+        # is done through the HR-facing views, not this one. employee_id is
+        # still required though — ERP's underlying get_signatory_details
+        # hard-requires a real employee (or superuser) context regardless of
+        # all_false, so it can't be omitted even though its value doesn't
+        # affect the (all-False) flags returned.
         from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+        request = self.context.get('request')
+        employee_id = request.user.username if request and request.user.is_authenticated else None
         try:
-            return ERPSignatoryClient().get_signatory_details('salary_advance', obj.pk, all_false=True)
+            return ERPSignatoryClient().get_signatory_details(
+                'salary_advance', obj.pk, employee_id=employee_id, all_false=True
+            )
         except ERPSignatoryError as e:
             logger.warning("ERP signatory-details failed for salary_advance %s: %s", obj.pk, e)
             return None
@@ -3263,8 +3276,10 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     employee_full_name = serializers.SerializerMethodField(read_only=True)
     approved_by_name = serializers.CharField(source='approved_by.employee_first_name', read_only=True)
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
-    actions = serializers.SerializerMethodField()
     employee_details = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_mark_as_paid = serializers.SerializerMethodField()
     advance_breakdown = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
@@ -3277,25 +3292,26 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'recovery_installments', 'installment_amount', 'total_recovered',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
             'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
-            'actions','employee_details',
+            'employee_details','can_edit','can_delete','can_mark_as_paid',
             'advance_breakdown','signatory_details','signatory_history'
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
-    def get_actions(self,obj):
-        result = {
-            'can_edit':False,
-            'can_delete':False,
-            'can_mark_as_paid':False
-        }
+    def get_can_edit(self,obj):
         if obj.status == 'PENDING':
-            result['can_edit'] = True
-            result['can_delete'] = True
-        if obj.status == 'APPROVED':
-            result['can_mark_as_paid'] = True
-        return result
-    
+            return True
+        return False
 
+    def get_can_delete(self,obj):
+        if obj.status == 'PENDING':
+            return True
+        return False
+
+    def get_can_mark_as_paid(self,obj):
+        if obj.status == 'APPROVED':
+            return True
+        return False
+    
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
@@ -3490,14 +3506,21 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_name = serializers.SerializerMethodField(read_only=True)
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
+    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
         fields = [
             'id', 'employee_id', 'employee_name', 'advance_amount',
             'advance_date', 'recovery_period_name', 'recovery_installments',
-            'total_recovered', 'remaining_balance', 'status', 'created_at',
+            'total_recovered', 'remaining_balance', 'status', 
+            'can_delete','created_at',
         ]
+
+    def get_can_delete(self,obj):
+        if obj.status == 'PENDING':
+            return True
+        return False
 
     def get_employee_name(self, obj):
         """Get employee's full name"""
