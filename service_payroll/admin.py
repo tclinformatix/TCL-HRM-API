@@ -518,11 +518,11 @@ class PayrollRecordInline(admin.TabularInline):
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'id','run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
-        'override_rebate_requirement','get_apply_rebate_for_employees',
+        'override_rebate_requirement',
         'total_gross_pay', 'total_net_pay', 'status', 'created_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
         'total_deductions_system_generated','total_net_pay_system_generated',
-        'skip_loan_for_employee','get_skip_loan_for_employees'
+        'skip_loan_for_employee'
     ]
     list_filter = [CompanyFilter, 'status', 'pay_period', 'created_at']
     search_fields = ['run_name', 'company__name', 'pay_period__period_name']
