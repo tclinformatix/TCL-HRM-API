@@ -9,6 +9,7 @@ from business_company.serializers import CompanyListSerializer
 from system_manager.utils.metadata_builder import MetadataBuilder
 from signatory_bridge.client import ERPSignatoryClient
 from django.db import transaction
+from rest_framework.exceptions import ValidationError
 
 class LoanUtils:
 
@@ -46,7 +47,7 @@ class LoanUtils:
             )
             return EmployeeLoanSerializer(instance,context={'request': self.request}).data
         else:
-            return serializer.errors
+            raise ValidationError(serializer.errors)
 
     def create_employee_loan_request(self):
         data = self.request.data
@@ -59,7 +60,7 @@ class LoanUtils:
             )
             return EmployeeLoanSerializer(instance,context={'request': self.request,'all_false':True}).data
         else:
-            return serializer.errors
+            raise ValidationError(serializer.errors)
 
     def _push_erp_signatory(self, employee_loan_id):
         employee_loan = EmployeeLoan.objects.select_related(
@@ -100,41 +101,37 @@ class LoanUtils:
             data['employee'] = self.request.user.username
             instance = EmployeeLoan.objects.get(pk=loan_pk)
             if instance.status != 'PENDING':
-                return {'error': 'Cannot update, as not in pending status'}
+                raise ValidationError('Cannot update, as not in pending status')
             serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request,'all_false':True})
             if serializer.is_valid():
                 serializer.save()
                 return dict(serializer.data)  
             else:
-                return {'error': serializer.errors}      
-        except EmployeeLoan.DoesNotExist:
-            return {'error': 'Employee Loan not found'}
+                raise ValidationError(serializer.errors)
         except Exception as e:
-            return {'error': f'Error updating employee loan: {str(e)}'}
+            raise ValidationError(f'Error updating employee loan: {str(e)}')
         
     def update_loan_request(self, loan_pk):
         try:
             data = self.request.data
             instance = EmployeeLoan.objects.get(pk=loan_pk)
             if instance.status != 'PENDING':
-                return {'error': 'Cannot update, as not in pending status'}
+                raise ValidationError('Cannot update, as not in pending status')
             serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request})
             if serializer.is_valid():
                 serializer.save()
                 return dict(serializer.data)  
             else:
-                return {'error': serializer.errors}      
-        except EmployeeLoan.DoesNotExist:
-            return {'error': 'Employee Loan not found'}
+                raise ValidationError(serializer.errors)  
         except Exception as e:
-            return {'error': f'Error updating loan: {str(e)}'}
+           raise ValidationError(f'Error updating loan: {str(e)}')
         
     def delete_loan_request(self,loan_pk):
         try:
             instance = EmployeeLoan.objects.get(pk=loan_pk)
             if instance.status != 'PENDING':
-                return {'error':'Cannot delete, as not in pending status'}
+                raise ValidationError('Cannot update, as not in pending status')
             instance.delete()
             return {'id':f'id:{loan_pk} deleted'}
         except Exception as e:
-            return {'error':f'Error deleting loan: {str(e)}'}
+            raise ValidationError(f'Error deleting loan: {str(e)}')
