@@ -122,9 +122,6 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             salary_advance_util = SalaryAdvanceUtils(request)
             with transaction.atomic():
                 create_data = salary_advance_util.create_salary_advance_request()
-                if 'error' in create_data or 'id' not in create_data:
-                    return Response(create_data, status=status.HTTP_400_BAD_REQUEST)
-                
                 # Log the create action
                 self.log_action(
                     request=request,
@@ -132,10 +129,8 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                     model_name='SalaryAdvance',
                     record_id=str(create_data['id'])
                 )
-
                 return Response(create_data, status=status.HTTP_201_CREATED)
         except Exception as e:
-            print(e)
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['salary-advance-management'],['update'])
@@ -147,20 +142,15 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             salary_advance_util = SalaryAdvanceUtils(request)
             with transaction.atomic():
                 update_data = salary_advance_util.update_salary_advance_request(pk)
-                if 'error' in update_data or 'id' not in update_data:
-                    return Response(update_data, status=status.HTTP_400_BAD_REQUEST)
-                
                 self.log_action(
                     request=request,
                     action='UPDATE',
                     model_name='SalaryAdvance',
                     record_id=str(update_data['id']),  
                 )
-
-
             return Response(update_data,status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
     @require_permission(['salary-advance-management'],['delete'])
     @action(detail=True, methods=['delete'])
@@ -170,10 +160,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             salary_advance_util = SalaryAdvanceUtils(request)
             # Only allow deletion of pending advances
             with transaction.atomic():
-                
                 deleted_data = salary_advance_util.delete_salary_advance_request(pk)
-                if 'error' in deleted_data or 'id' not in deleted_data:
-                    return Response(deleted_data, status=status.HTTP_400_BAD_REQUEST)
                 self.log_action(
                     request=request,
                     action='DELETE',
@@ -182,7 +169,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         
 
     @require_permission(['salary-advance-management'],['update'])

@@ -8,6 +8,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer
 from system_manager.utils.metadata_builder import MetadataBuilder
 from signatory_bridge.client import ERPSignatoryClient
+from django.db import transaction
 
 class LoanUtils:
 
@@ -40,7 +41,9 @@ class LoanUtils:
         serializer = EmployeeLoanSerializer(data=data,context={'request': self.request})
         if serializer.is_valid():
             instance = serializer.save()
-            self._push_erp_signatory(instance.id)
+            transaction.on_commit(
+                lambda: self._push_erp_signatory(instance.id)
+            )
             return EmployeeLoanSerializer(instance,context={'request': self.request}).data
         else:
             return serializer.errors
@@ -51,7 +54,9 @@ class LoanUtils:
         serializer = EmployeeLoanSerializer(data=data,context={'request': self.request,'all_false':True})
         if serializer.is_valid():
             instance = serializer.save()
-            self._push_erp_signatory(instance.id)
+            transaction.on_commit(
+                lambda: self._push_erp_signatory(instance.id)
+            )
             return EmployeeLoanSerializer(instance,context={'request': self.request,'all_false':True}).data
         else:
             return serializer.errors

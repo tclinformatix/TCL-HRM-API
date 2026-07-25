@@ -20,7 +20,7 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
     def _get_salary_advance(self, hrm_object_id):
         from ...models import SalaryAdvance
         return SalaryAdvance.objects.select_related('employee', 'employee__employee_company').filter(
-            pk=hrm_object_id
+            id=hrm_object_id
         ).first()
 
     def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
@@ -33,7 +33,7 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         if not salary_advance:
             return
         link = notification_service.generate_link(
-            f'salary-advance/salary-advance-approval?id={salary_advance.pk}'
+            f'salary/salary-advance-management/{salary_advance.pk}?company_id={salary_advance.employee.employee_company.pk}'
         )
         for approver in pending_approvers:
             notification = notification_service.create_notification(
@@ -57,7 +57,7 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         salary_advance.save(update_fields=['status'])
 
         link = notification_service.generate_link(
-            f'employees/employee-salary-advance-request?id={salary_advance.pk}'
+            f'employees/employee-salary-advance-request/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
         )
         notification = notification_service.create_notification(
             title="Salary Advance Approved",
@@ -77,7 +77,7 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         salary_advance.save(update_fields=['status'])
 
         link = notification_service.generate_link(
-            f'employees/employee-salary-advance-request?id={salary_advance.pk}'
+            f'employees/employee-salary-advance-request/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
         )
         notification = notification_service.create_notification(
             title="Salary Advance Rejected",
