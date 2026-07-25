@@ -8,26 +8,13 @@ from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
-from system_manager.utils.numbered_canvas import NumberedCanvas
-from datetime import datetime
-from django.http import HttpResponse
-from django.conf import settings
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.units import inch
-from reportlab.lib import colors
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-import io,os
-from openpyxl import Workbook
-from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils.utils_salary_advance.utils_salary_advance_creation_workflow import SalaryAdvanceUtils
-from ....utils.utils_salary_advance.utils_salary_advance import AdvanceAnalytics
 from ....utils.utils_salary_advance.utils_salary_advance_statistics import SalaryAdvanceStatistics
-from django.utils.timezone import localtime, now
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
+from system_manager.utils.error_handler import flatten_error
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -148,7 +135,8 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 return Response(create_data, status=status.HTTP_201_CREATED)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            print(e)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['salary-advance-management'],['update'])
     @action(detail=True, methods=['put'])
@@ -269,12 +257,11 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         """An employee's full advance history plus current advance's past/projected recoveries."""
         try:
             employee_id = request.query_params.get('employee_id')
-            advance_id = request.query_params.get('advance_id',None)
             if not employee_id:
                 return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
             stats_util = SalaryAdvanceStatistics(request)
-            data = stats_util.employee_stats(employee_id=employee_id,advance_id=advance_id)
+            data = stats_util.employee_stats(employee_id=employee_id)
 
             self.log_action(
                 request=request,
