@@ -2615,7 +2615,6 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_mark_as_paid = serializers.SerializerMethodField()
-    advance_breakdown = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
 
@@ -2628,7 +2627,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
             'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_edit','can_delete','can_mark_as_paid',
-            'advance_breakdown','signatory_details','signatory_history'
+            'signatory_details','signatory_history'
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
@@ -2754,11 +2753,6 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
         except Exception:
             logger.exception("Unexpected error fetching ERP signatory-history for salary_advance %s", obj.pk)
             return None
-
-    def get_advance_breakdown(self, obj):
-        from .utils.utils_salary_advance.utils_salary_advance_statistics import SalaryAdvanceStatistics
-        current_pay_period = SalaryAdvanceStatistics.get_current_pay_period(obj.employee.employee_company)
-        return SalaryAdvanceStatistics.compute_advance_breakdown(obj, current_pay_period)
 
 class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     """Simplified serializer for list views"""
