@@ -34,18 +34,6 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for managing salary advances with full CRUD operations and audit logging.
     """
     permission_classes = [IsAuthenticated]
-
-    def get_queryset(self,request,filter_status=''):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        if filter_status:
-            return SalaryAdvance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations,
-                                                status=filter_status).select_related(
-                'employee', 'recovery_start_period', 'approved_by'
-            ).all()
-        else:
-            return SalaryAdvance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
-                'employee', 'recovery_start_period', 'approved_by'
-            ).all()
         
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
@@ -300,3 +288,27 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': f'No employee found with the ID: {employee_id}'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=['get'])
+    def get_salary_advance_history(self, request, pk=None):
+        try:
+            history = get_instance_history(model_name='SalaryAdvance',record_id=pk,label='Salary Advance')
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching salary advance history: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    # @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @action(detail=False, methods=['get'])
+    def get_salary_advance_model_history(self, request):
+        try:
+            search = request.query_params.get('search')
+            history = get_model_history(model_name='SalaryAdvance',search=search)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching salary advance model history: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )

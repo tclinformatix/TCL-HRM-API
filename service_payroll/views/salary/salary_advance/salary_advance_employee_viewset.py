@@ -5,7 +5,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from service_payroll.audit_utils import AuditLogMixin
-from service_payroll.serializers import EmployeeSalaryAdvanceSerializer,SalaryAdvance,SalaryAdvanceListSerializer,SalaryAdvanceSerializer
+from service_payroll.serializers import SalaryAdvance,SalaryAdvanceListSerializer,SalaryAdvanceSerializer
 from employee.models import EmployeeBasicInformation
 from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
@@ -51,7 +51,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             if advance.employee.employee_id != request.user.username:
                 return Response({'error':'Permission Denied'},status=status.HTTP_401_UNAUTHORIZED)\
                 
-            serializer = EmployeeSalaryAdvanceSerializer(advance,context={'request': self.request})
+            serializer = SalaryAdvanceSerializer(advance,context={'request': self.request,'all_false':True})
 
             # Log the read action
             self.log_action(

@@ -539,46 +539,13 @@ tax_routes=[
     path('export-employee-tax-details/',TaxViewSet.as_view({'get':'export_employee_tax_details'}), name='export-employee-tax-details')
 ]
 
-from service_payroll.views.loan.loan_requests.loan_settings_viewset import LoanSettingsViewset
-loan_settings=[
-    path('fetch/utils/',LoanSettingsViewset.as_view({'get':'fetch_utils'}),name='fetch-utils'),
-    path('fetch/',LoanSettingsViewset.as_view({'get':'fetch_loan_settings'}),name='fetch-loan-settings'),
-    path('create/',LoanSettingsViewset.as_view({'post':'create_loan_settings'}),name='create-loan-settings'),
-    path('<int:pk>/update/',LoanSettingsViewset.as_view({'patch':'update_loan_settings'}),name='update-loan-settings'),
-    path('<int:pk>/delete/',LoanSettingsViewset.as_view({'delete':'delete_loan_settings'}),name='delete-loan-settings')
-]
-
-from service_payroll.views.loan.loan_requests.loan_signatory_viewset import LoanSignatoryLayerViewset
-loan_signatory_layer = [
-    path('fetch-utils/',LoanSignatoryLayerViewset.as_view({'get':'fetch_utils'}),name='fetch-utils'),
-    path('fetch-all/',LoanSignatoryLayerViewset.as_view({'get':'get_all_signatory_layers'}),name='get-all-signatory-layers'),
-    path('<int:pk>/fetch/',LoanSignatoryLayerViewset.as_view({'get':'get_individual_signatory_layer'}),name='get-individual-signatory-layer'),
-    path('create/',LoanSignatoryLayerViewset.as_view({'post':'create_loan_signatory_layer'}),name='create-loan-signatory-layer'),
-    path('<int:pk>/update/',LoanSignatoryLayerViewset.as_view({'patch':'update_loan_signatory_layer'}),name='update-loan-signatory-layer'),
-    path('<int:pk>/delete/',LoanSignatoryLayerViewset.as_view({'delete':'delete_loan_signatory_layer'}),name='delete-loan-signatory-layer'), 
-]
-
-from service_payroll.views.loan.loan_requests.loan_approval_viewset import LoanApprovalViewset
-loan_approval = [
-    path('fetch-signatory-requests/',LoanApprovalViewset.as_view({'get':'fetch_signatory_requests'}),name='fetch-signatory-requests'),
-    path('<int:pk>/fetch/',LoanApprovalViewset.as_view({'get':'fetch_request'}),name='fetch-request'),
-    path('<int:pk>/can-update/',LoanApprovalViewset.as_view({'get':'can_update'}),name='can-update'),
-    path('<int:pk>/update-in-signatory/',LoanApprovalViewset.as_view({'put':'update_loan_in_signatory'}),name='update-loan-in-signatory'),
-    path('can-override/',LoanApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
-    path('<int:pk>/can-approve-reject/',LoanApprovalViewset.as_view({'get':'can_approve_or_reject'}),name='can-approve-or-reject'),
-    path('<int:pk>/approve/',LoanApprovalViewset.as_view({'post':'approve'}),name='approve'),
-    path('<int:pk>/reject/',LoanApprovalViewset.as_view({'post':'reject'}),name='reject'),
-    path('<int:pk>/override/',LoanApprovalViewset.as_view({'post':'override'}),name='override'),
-]
-
 from service_payroll.views.loan.loan_requests.loan_employee_viewset import EmployeeLoanViewSet
 employee_loan = [
     path('utils/',EmployeeLoanViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
-    path('fetch/',EmployeeLoanViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
-    path('<int:pk>/fetch/',EmployeeLoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    path('<int:pk>/details/',EmployeeLoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
     path('fetch-employee-loan/',EmployeeLoanViewSet.as_view({'get':'fetch_employee_loan'}),name='fetch-employee-loan'),
     path('create/',EmployeeLoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
-    path('<int:pk>/update/',EmployeeLoanViewSet.as_view({'put':'update_loan'}),name='update-loan'),
+    path('<int:pk>/update/',EmployeeLoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),
     path('<int:pk>/delete/',EmployeeLoanViewSet.as_view({'delete':'delete_loan'}),name='delete-loan'),
 ]
 
@@ -586,18 +553,12 @@ from service_payroll.views.loan.loan_requests.loan_viewset import LoanViewSet
 loan = [
     path('utils/',LoanViewSet.as_view({'get':'fetch_loan_utils'}),name='fetch-loan-utils'),
     path('fetch/',LoanViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
-    path('<int:pk>/fetch/',LoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    path('<int:pk>/detail/',LoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
     path('create/',LoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
-    path('<int:pk>/update/',LoanViewSet.as_view({'put':'update_loan'}),name='update-loan'),
+    path('<int:pk>/update/',LoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),
     path('<int:pk>/delete/',LoanViewSet.as_view({'delete':'delete_loan'}),name='delete_loan'),
-
-    path('download-template/', LoanViewSet.as_view({'get': 'download_loan_template'}), name='download-loan-template'),
-    path('upload-bulk-loans/', LoanViewSet.as_view({'post': 'upload_bulk_loans'}), name='upload-bulk-loans'),
-    path('export-pdf/', LoanViewSet.as_view({'get': 'export_loans_pdf'}),name='export-loans-pdf'),
-    path('export-excel/', LoanViewSet.as_view({'get': 'export_loans_excel'}),name='export-loans-excel'),
-    path('export-employee-loan-periods/',LoanViewSet.as_view({'get':'export_employee_loan_period_details'}),name='export-employee-loan-period-details'),
-    path('<int:pk>/get_loan_periodic_breakdown/',LoanViewSet.as_view({'get':'get_loan_periodic_breakdown'}),name='get-loan-periodic-breakdown'),
-    path('<int:pk>/export-signatory-details/',LoanViewSet.as_view({'get':'export_loan_signatory_details'}),name='export-loan-signatory-details'),
+    path('<int:pk>/history/',LoanViewSet.as_view({'get':'get_employee_loan_history'}),name='get-employee-loan-history'),
+    path('model-history/',LoanViewSet.as_view({'get':'get_employee_loan_model_history'}),name='get-employee-loan-model-history')
 ]
 
 # Main URL patterns
@@ -640,9 +601,6 @@ urlpatterns = [
     path('tax/',include(tax_routes)),
 
     #loans
-    path('loan/settings/',include(loan_settings)),
-    path('loan/signatory-layer/',include(loan_signatory_layer)),
-    path('loan/approval/',include(loan_approval)),
     path('loan/',include(loan)),
     path('loan/employee/',include(employee_loan)),
     
