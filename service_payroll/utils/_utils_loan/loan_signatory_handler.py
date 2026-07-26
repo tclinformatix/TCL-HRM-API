@@ -18,7 +18,7 @@ class EmployeeLoanSignatoryHandler(SignatoryTaskHandler):
         if not employee_loan:
             return
         link = notification_service.generate_link(
-            f'salary-advance/salary-advance-approval?id={employee_loan.pk}'
+            f'loan/loan-management/{employee_loan.pk}?company_id={employee_loan.employee.employee_company.pk}'
         )
         for approver in pending_approvers:
             notification = notification_service.create_notification(
@@ -42,7 +42,7 @@ class EmployeeLoanSignatoryHandler(SignatoryTaskHandler):
         employee_loan.save(update_fields=['status'])
 
         link = notification_service.generate_link(
-            f'employees/employee-salary-advance-request?id={employee_loan.pk}'
+            f'employees/employee-loan-request/{employee_loan.pk}?company_id={employee_loan.employee.employee_company.pk}'
         )
         notification = notification_service.create_notification(
             title="Loan Request Approved",
@@ -62,7 +62,7 @@ class EmployeeLoanSignatoryHandler(SignatoryTaskHandler):
         employee_loan.save(update_fields=['status'])
 
         link = notification_service.generate_link(
-            f'employees/employee-salary-advance-request?id={employee_loan.pk}'
+            f'employees/employee-loan-request/{employee_loan.pk}?company_id={employee_loan.employee.employee_company.pk}'
         )
         notification = notification_service.create_notification(
             title="Loan Rejected",
