@@ -143,4 +143,15 @@ class MetadataBuilder:
             search_fields=["period_name"],
             limit=20
         )
-    
+
+    def add_loan_type(self,key="loan_types"):
+        from service_payroll.models import LoanType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=LoanType.objects.filter(company__id=self.company_id),
+            values=["id","loan_code","loan_name","max_loan_amount","interest_rate","max_repayment_period_months","repayment_type"],
+            search=self.request.query_params.get("loan_type_search"),
+            search_fields=["loan_code","loan_name"],
+            limit=20
+        )

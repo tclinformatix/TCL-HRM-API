@@ -2,7 +2,7 @@
 from django.core.exceptions import ValidationError
 from django.db.models.signals import post_save, pre_delete
 from django.dispatch import receiver
-from .models import PayrollSettings, SalaryAdvance
+from .models import PayrollSettings, SalaryAdvance, EmployeeLoan
 from .celery_beat import setup_fiscal_year_schedule
 from celery.utils.log import get_task_logger
 from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
@@ -17,16 +17,14 @@ def payroll_settings_saved(sender, instance, created, **kwargs):
 
 @receiver(pre_delete, sender=SalaryAdvance)
 def salary_advance_pre_delete(sender, instance, **kwargs):
-    """
-    Fires on every deletion path (admin, SalaryAdvanceUtils.delete_salary_advance_request,
-    shell) since it's a model signal, not something callers have to remember
-    to invoke. Raising here aborts the delete (pre_delete runs inside the
-    same transaction Model.delete() wraps itself in) — a salary advance
-    can't be removed from HRM while ERP still holds an approved signatory
-    chain for it, mirroring the same fail-loud-and-rollback approach used on
-    creation.
-    """
     try:
         ERPSignatoryClient().delete_approvals('salary_advance', instance.pk)
     except ERPSignatoryError as e:
         raise ValidationError(f"Cannot delete salary advance: ERP signatory cleanup failed: {e}")
+
+@receiver(pre_delete, sender=EmployeeLoan)
+def employee_loan_pre_delete(sender, instance, **kwargs):
+    try:
+        ERPSignatoryClient().delete_approvals('employee_loan', instance.pk)
+    except ERPSignatoryError as e:
+        raise ValidationError(f"Cannot delete employee loan: ERP signatory cleanup failed: {e}")

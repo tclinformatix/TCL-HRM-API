@@ -16,13 +16,12 @@ class SalaryAdvanceStatistics:
     def get_current_pay_period(company):
         """
         "Current" pay period = the earliest one whose payroll hasn't been
-        processed yet (payroll_processed_date is only ever set once payroll
-        actually runs for that period, see PayPeriod admin actions /
-        payroll_workflow_manager). Not calendar-date based: if March's
-        payroll is finalized, April is "current" even before April starts.
+        processed yet (payment_date is only ever set once payroll
+        actually runs for that period). Not calendar-date based: if March's
+        payroll is paid, April is "current".
         """
         return PayPeriod.objects.filter(
-            company=company, payroll_processed_date__isnull=True
+            company=company, payment_date__isnull=True
         ).order_by('start_date').first()
 
     @staticmethod
@@ -131,61 +130,86 @@ class SalaryAdvanceStatistics:
         ]
 
     def company_stats(self, company_id, start_date=None, end_date=None, pay_period_id=None):
+        pay_period_stats = None
+
         if pay_period_id:
             period = PayPeriod.objects.get(pk=pay_period_id, company_id=company_id)
             start_date, end_date = period.start_date, period.end_date
+            pay_period_stats = self._pay_period_stats(period)
 
-        advances = SalaryAdvance.objects.filter(employee__employee_company_id=company_id)
-        recoveries = AdvanceRecovery.objects.filter(advance__employee__employee_company_id=company_id)
+        advances = SalaryAdvance.objects.filter(
+            employee__employee_company_id=company_id
+        )
+        recoveries = AdvanceRecovery.objects.filter(
+            advance__employee__employee_company_id=company_id
+        )
 
         date_filtered_advances = advances
         date_filtered_recoveries = recoveries
+
         if start_date:
-            date_filtered_advances = date_filtered_advances.filter(advance_date__gte=start_date)
-            date_filtered_recoveries = date_filtered_recoveries.filter(recovery_date__gte=start_date)
+            date_filtered_advances = date_filtered_advances.filter(
+                advance_date__gte=start_date
+            )
+            date_filtered_recoveries = date_filtered_recoveries.filter(
+                recovery_date__gte=start_date
+            )
+
         if end_date:
-            date_filtered_advances = date_filtered_advances.filter(advance_date__lte=end_date)
-            date_filtered_recoveries = date_filtered_recoveries.filter(recovery_date__lte=end_date)
+            date_filtered_advances = date_filtered_advances.filter(
+                advance_date__lte=end_date
+            )
+            date_filtered_recoveries = date_filtered_recoveries.filter(
+                recovery_date__lte=end_date
+            )
 
         total_advance_taken = date_filtered_advances.filter(
             status__in=DISBURSED_STATUSES
-        ).aggregate(total=Sum('advance_amount'))['total'] or Decimal('0.00')
+        ).aggregate(
+            total=Sum("advance_amount")
+        )["total"] or Decimal("0.00")
 
         total_recovered = date_filtered_recoveries.aggregate(
-            total=Sum('amount_recovered')
-        )['total'] or Decimal('0.00')
+            total=Sum("amount_recovered")
+        )["total"] or Decimal("0.00")
 
         total_outstanding = advances.filter(
             status__in=ACTIVE_STATUSES
-        ).aggregate(total=Sum('remaining_balance'))['total'] or Decimal('0.00')
+        ).aggregate(
+            total=Sum("remaining_balance")
+        )["total"] or Decimal("0.00")
 
         status_breakdown = []
-        status_counts = date_filtered_advances.values('status').annotate(
-            count=Count('id'), amount=Sum('advance_amount')
+        status_counts = date_filtered_advances.values("status").annotate(
+            count=Count("id"),
+            amount=Sum("advance_amount")
         )
-        counts_by_status = {row['status']: row for row in status_counts}
+
+        counts_by_status = {row["status"]: row for row in status_counts}
+
         for status_code, status_label in SalaryAdvance.STATUS_CHOICES:
             row = counts_by_status.get(status_code)
             status_breakdown.append({
-                'status': status_code,
-                'label': status_label,
-                'count': row['count'] if row else 0,
-                'amount': row['amount'] if row else Decimal('0.00'),
+                "status": status_code,
+                "label": status_label,
+                "count": row["count"] if row else 0,
+                "amount": row["amount"] if row else Decimal("0.00"),
             })
 
         return {
-            'filters': {
-                'company_id': company_id,
-                'start_date': start_date,
-                'end_date': end_date,
-                'pay_period_id': pay_period_id,
+            "filters": {
+                "company_id": company_id,
+                "start_date": start_date,
+                "end_date": end_date,
+                "pay_period_id": pay_period_id,
             },
-            'totals': {
-                'total_advance_taken': total_advance_taken,
-                'total_recovered': total_recovered,
-                'total_outstanding': total_outstanding,
+            "totals": {
+                "total_advance_taken": total_advance_taken,
+                "total_recovered": total_recovered,
+                "total_outstanding": total_outstanding,
             },
-            'status_breakdown': status_breakdown,
+            "status_breakdown": status_breakdown,
+            "pay_period": pay_period_stats,   # Only populated when pay_period_id is provided
         }
 
     def employee_stats(self, employee_id):
@@ -193,11 +217,9 @@ class SalaryAdvanceStatistics:
             'employee_company', 'employee_department', 'employee_designation'
         ).get(employee_id=employee_id)
 
-        advances = SalaryAdvance.objects.filter(employee=employee).prefetch_related(
-            'recoveries__pay_period'
-        ).order_by('-advance_date')
 
         current_pay_period = self.get_current_pay_period(employee.employee_company)
+        advances = SalaryAdvance.objects.filter(employee=employee).prefetch_related('recoveries__pay_period').order_by('-advance_date')
 
         current_advance = None
         history = []
@@ -231,57 +253,66 @@ class SalaryAdvanceStatistics:
             },
         }
 
-    def pay_period_stats(self, company_id, pay_period_id=None):
-        company = Company.objects.get(pk=company_id)
-
-        if pay_period_id:
-            period = PayPeriod.objects.get(pk=pay_period_id, company=company)
-        else:
-            period = self.get_current_pay_period(company)
-            if not period:
-                return {'error': 'No upcoming pay period found for this company.'}
-
+    def _pay_period_stats(self,period):
+        company = period.company
         is_processed = period.payroll_processed_date is not None
         entries = []
 
         if is_processed:
             recoveries = AdvanceRecovery.objects.filter(
-                pay_period=period, advance__employee__employee_company=company
-            ).select_related('advance__employee__employee_department', 'advance__employee__employee_designation')
+                pay_period=period,
+                advance__employee__employee_company=company
+            ).select_related(
+                "advance__employee__employee_department",
+                "advance__employee__employee_designation",
+            )
 
             for recovery in recoveries:
                 entries.append({
-                    'employee': self._employee_summary(recovery.advance.employee),
-                    'advance_id': recovery.advance_id,
-                    'amount_recovered': recovery.amount_recovered,
-                    'balance_after': recovery.advance.remaining_balance,
+                    "employee": self._employee_summary(recovery.advance.employee),
+                    "advance_id": recovery.advance_id,
+                    "amount_recovered": recovery.amount_recovered,
+                    "balance_after": recovery.advance.remaining_balance,
                 })
-            total = sum((entry['amount_recovered'] for entry in entries), Decimal('0.00'))
+
+            total = sum(
+                (entry["amount_recovered"] for entry in entries),
+                Decimal("0.00"),
+            )
+
         else:
             active_advances = SalaryAdvance.objects.filter(
-                employee__employee_company=company, status__in=ACTIVE_STATUSES, remaining_balance__gt=0
-            ).select_related('employee__employee_department', 'employee__employee_designation')
+                employee__employee_company=company,
+                status__in=ACTIVE_STATUSES,
+                remaining_balance__gt=0,
+            ).select_related(
+                "employee__employee_department",
+                "employee__employee_designation",
+            )
 
             for advance in active_advances:
                 breakdown = self.compute_advance_breakdown(advance, period)
-                due_amount = breakdown['current_period']['due_amount']
+                due_amount = breakdown["current_period"]["due_amount"]
+
                 if due_amount > 0:
                     entries.append({
-                        'employee': self._employee_summary(advance.employee),
-                        'advance_id': advance.id,
-                        'expected_amount': due_amount,
-                        'remaining_after': advance.remaining_balance - due_amount,
+                        "employee": self._employee_summary(advance.employee),
+                        "advance_id": advance.id,
+                        "expected_amount": due_amount,
+                        "remaining_after": advance.remaining_balance - due_amount,
                     })
-            total = sum((entry['expected_amount'] for entry in entries), Decimal('0.00'))
+
+            total = sum(
+                (entry["expected_amount"] for entry in entries),
+                Decimal("0.00"),
+            )
 
         return {
-            'pay_period': {
-                'id': period.id,
-                'name': period.period_name,
-                'start_date': period.start_date,
-                'end_date': period.end_date,
-            },
-            'is_processed': is_processed,
-            'entries': entries,
-            'total': total,
+            "id": period.id,
+            "name": period.period_name,
+            "start_date": period.start_date,
+            "end_date": period.end_date,
+            "is_processed": is_processed,
+            "entries": entries,
+            "total": total,
         }
