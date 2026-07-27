@@ -1936,6 +1936,8 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
     can_delete = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
+    created_by_info = serializers.SerializerMethodField()
+    updated_by_info = serializers.SerializerMethodField()
     
     class Meta:
         model = EmployeeLoan
@@ -1945,12 +1947,32 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
             'can_edit','can_delete','signatory_details','signatory_history',
             'total_installments', 'installment_amount', 'total_paid',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name','approved_at',
-            'remarks', 'created_at', 'updated_at',
+            'remarks', 'created_at', 'updated_at','created_by_info','updated_by_info'
         ]
         read_only_fields = [
             'id', 'remaining_balance', 'approved_at', 'created_at', 'updated_at',
             'employee_name', 'loan_type_name','installment_amount'
         ]
+
+    def get_updated_by_info(self,obj):
+        if obj.updated_by:
+            return {
+                'employee_id':obj.updated_by.employee_id,
+                'employee_full_name':obj.updated_by.employee_full_name(),
+                'employee_designation':obj.updated_by.employee_designation.title,
+                'employee_department':obj.updated_by.employee_department.name,
+            }
+        return {}
+
+    def get_created_by_info(self,obj):
+        if obj.created_by:
+            return {
+                'employee_id':obj.created_by.employee_id,
+                'employee_full_name':obj.created_by.employee_full_name(),
+                'employee_designation':obj.created_by.employee_designation.title,
+                'employee_department':obj.created_by.employee_department.name,
+            }
+        return {}
 
     def get_can_edit(self,obj):
         if obj.status == 'PENDING':
@@ -2617,6 +2639,8 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     can_mark_as_paid = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
+    created_by_info = serializers.SerializerMethodField()
+    updated_by_info = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
@@ -2627,9 +2651,29 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
             'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_edit','can_delete','can_mark_as_paid',
-            'signatory_details','signatory_history'
+            'signatory_details','signatory_history','created_by_info','updated_by_info'
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
+
+    def get_updated_by_info(self,obj):
+        if obj.updated_by:
+            return {
+                'employee_id':obj.updated_by.employee_id,
+                'employee_full_name':obj.updated_by.employee_full_name(),
+                'employee_designation':obj.updated_by.employee_designation.title,
+                'employee_department':obj.updated_by.employee_department.name,
+            }
+        return {}
+
+    def get_created_by_info(self,obj):
+        if obj.created_by:
+            return {
+                'employee_id':obj.created_by.employee_id,
+                'employee_full_name':obj.created_by.employee_full_name(),
+                'employee_designation':obj.created_by.employee_designation.title,
+                'employee_department':obj.created_by.employee_department.name,
+            }
+        return {}
 
     def get_can_edit(self,obj):
         if obj.status == 'PENDING':
@@ -2852,6 +2896,15 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     location_names = serializers.SerializerMethodField(read_only=True)
     apply_rebate_for_employees = serializers.SerializerMethodField()
     skip_loan_for_employees = serializers.SerializerMethodField()
+    can_recalculate = serializers.SerializerMethodField()
+    can_update = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_calculate = serializers.SerializerMethodField()
+    can_finalize = serializers.SerializerMethodField()
+    can_mark_as_paid = serializers.SerializerMethodField()
+    signatory_details = serializers.SerializerMethodField()
+    signatory_history = serializers.SerializerMethodField()
+    
 
     class Meta:
         model = PayrollRun
@@ -2862,12 +2915,45 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
             'include_overtime','include_bonuses','include_loans','include_advances',
             'override_rebate_requirement','apply_rebate_for_employees','skip_loan_for_employee','skip_loan_for_employees',
-            'finalized_at', 'approved_by', 'approved_by_name', 'notes', 
+            'finalized_at', 'approved_by', 'approved_by_name', 'notes',
+            'can_update','can_delete','can_recalculate',
+            'can_calculate','can_finalize','can_mark_as_paid',
+            'signatory_details','signatory_history',
             'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id'
         ]
+
+    def get_can_recalculate(self,obj):
+        if obj.status in ['CALCULATED']:
+            return True
+        return False
+
+    def get_can_delete(self,obj):
+        if obj.status in ['DRAFT']:
+            return True
+        return False
+
+    def get_can_update(self,obj):
+        if obj.status in ['DRAFT', 'CALCULATED']:
+            return True
+        return False
+
+    def get_can_calculate(self,obj):
+        if obj.status in ['DRAFT']:
+            return True
+        return False
+
+    def get_can_finalize(self,obj):
+        if obj.status == 'APPROVED':
+            return True
+        return False
+
+    def get_can_mark_as_paid(self,obj):
+        if obj.status == 'CALCULATED':
+            return True
+        return False
     
     def get_skip_loan_for_employees(self,obj):
         if obj and obj.skip_loan_for_employees:
@@ -2917,6 +3003,31 @@ class PayrollRunSerializer(serializers.ModelSerializer):
                 )
 
         return data
+
+    def get_signatory_details(self, obj):
+        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+        request = self.context.get('request')
+        all_false = self.context.get('all_false',False)
+        employee_id = request.user.username if request and request.user.is_authenticated else None
+        try:
+            return ERPSignatoryClient().get_signatory_details('payroll_run', obj.pk, employee_id, all_false)
+        except ERPSignatoryError as e:
+            logger.warning("ERP signatory-details failed for payroll_run %s: %s", obj.pk, e)
+            return None
+        except Exception:
+            logger.exception("Unexpected error fetching ERP signatory-details for payroll_run %s", obj.pk)
+            return None
+
+    def get_signatory_history(self, obj):
+        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+        try:
+            return ERPSignatoryClient().get_signatory_history('payroll_run', obj.pk)
+        except ERPSignatoryError as e:
+            logger.warning("ERP signatory-history failed for payroll_run %s: %s", obj.pk, e)
+            return None
+        except Exception:
+            logger.exception("Unexpected error fetching ERP signatory-history for payroll_run %s", obj.pk)
+            return None
 
 
 class PayrollLineItemSerializer(serializers.ModelSerializer):
@@ -3061,7 +3172,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         
     def get_total(self,obj):
         #due to circular import issue, need to import here
-        from service_payroll.utils.utils_payroll import PayrollRunExportUtils
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils
         return PayrollRunExportUtils.generate_total(obj.advance_deductions) + PayrollRunExportUtils.generate_total(obj.loan_deductions) + PayrollRunExportUtils.generate_total(obj.tax_deductions) + PayrollRunExportUtils.generate_total(obj.regular_deductions) + PayrollRunExportUtils.generate_total(obj.outstanding_deductions)
     
     def get_leave(self,obj):
@@ -3213,33 +3324,22 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     location_names = serializers.SerializerMethodField(read_only=True)
     location_count = serializers.SerializerMethodField(read_only=True)
-    apply_rebate_for_employees = serializers.SerializerMethodField()
-    skip_loan_for_employees = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
         fields = [
-            'id', 'company', 'company_name', 'location', 'location_names', 
-            'location_count', 'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 
+            'id','company_name', 'location_names', 
+            'location_count','fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 
             'status', 'status_display', 'total_employees', 'total_net_pay', 
-            'override_rebate_requirement','apply_rebate_for_employees','skip_loan_for_employee','skip_loan_for_employees',
-            'include_overtime','include_bonuses','include_loans','include_advances',
+            'can_delete',
             'created_at'
         ]
-    
-    def get_skip_loan_for_employees(self,obj):
-        if obj and obj.skip_loan_for_employees:
-            return [
-                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
-                for emp in obj.skip_loan_for_employees.all()
-            ]
 
-    def get_apply_rebate_for_employees(self,obj):
-        if obj and obj.apply_rebate_for_employees:
-            return [
-                {"employee_id": emp.employee_id, "name": emp.employee_full_name()}  
-                for emp in obj.apply_rebate_for_employees.all()
-            ]
+    def get_can_delete(self,obj):
+        if obj.status in ['DRAFT']:
+            return True
+        return False
 
     def get_location_names(self, obj):
         """Get comma-separated location names"""

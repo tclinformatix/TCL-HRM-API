@@ -155,3 +155,15 @@ class MetadataBuilder:
             search_fields=["loan_code","loan_name"],
             limit=20
         )
+
+    def add_payroll_settings(self,key="payroll_setting"):
+        from service_payroll.models import PayrollSettings
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=PayrollSettings.objects.filter(company__id=self.company_id),
+            values=["id","allow_late_penalty","late_days_amount","late_days_threshold","late_penalty_percentage"],
+            search=self.request.query_params.get("payroll_setting_search"),
+            search_fields=["late_days_amount"],
+            limit=20
+        )

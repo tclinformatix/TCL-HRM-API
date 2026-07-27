@@ -41,7 +41,7 @@ class LoanUtils:
         data = self.request.data
         serializer = EmployeeLoanSerializer(data=data,context={'request': self.request})
         if serializer.is_valid():
-            instance = serializer.save()
+            instance = serializer.save(created_by_id=self.request.user.username)
             transaction.on_commit(
                 lambda: self._push_erp_signatory(instance.id)
             )
@@ -54,7 +54,7 @@ class LoanUtils:
         data['employee'] = self.request.user.username
         serializer = EmployeeLoanSerializer(data=data,context={'request': self.request,'all_false':True})
         if serializer.is_valid():
-            instance = serializer.save()
+            instance = serializer.save(created_by_id=self.request.user.username)
             transaction.on_commit(
                 lambda: self._push_erp_signatory(instance.id)
             )
@@ -104,7 +104,7 @@ class LoanUtils:
                 raise ValidationError('Cannot update, as not in pending status')
             serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request,'all_false':True})
             if serializer.is_valid():
-                serializer.save()
+                serializer.save(updated_by_id=self.request.user.username)
                 return dict(serializer.data)  
             else:
                 raise ValidationError(serializer.errors)
@@ -119,7 +119,7 @@ class LoanUtils:
                 raise ValidationError('Cannot update, as not in pending status')
             serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request})
             if serializer.is_valid():
-                serializer.save()
+                serializer.save(updated_by_id=self.request.user.username)
                 return dict(serializer.data)  
             else:
                 raise ValidationError(serializer.errors)  

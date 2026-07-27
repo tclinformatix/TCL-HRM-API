@@ -941,7 +941,9 @@ class EmployeeLoan(models.Model):
     approved_at = models.DateTimeField(null=True, blank=True)
     
     remarks = models.TextField(blank=True)
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='employee_loan_created_by')
+    updated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='employee_loan_updated_by')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -1048,7 +1050,9 @@ class SalaryAdvance(models.Model):
     
     reason = models.TextField(blank=True)
     remarks = models.TextField(blank=True)
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_created_by')
+    updated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_updated_by')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     

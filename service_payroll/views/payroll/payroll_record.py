@@ -10,9 +10,10 @@ from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd
 from collections import OrderedDict
-from service_payroll.utils.utils_payroll import PayrollUtils
+from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
 from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
 from manage_permissions.manage_permission_decorators import require_permission
+from system_manager.utils.metadata_builder import MetadataBuilder
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -20,25 +21,32 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self,request):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return PayrollRecord.objects.filter(employee__employee_company__in=companies).select_related(
-            'payroll_run', 'employee'
-        ).prefetch_related('line_items')
+    @action(detail=False, methods=['get'])
+    def utils(self,request):
+        try:
+            builder = MetadataBuilder(request)
+            payroll_setting = self.request.query_params.get('payroll_setting','false')
 
-    @require_permission(['payroll-record-management','payroll-run-management'],['view'])
+            if payroll_setting == "true":
+                builder.add_payroll_settings()
+            
+            return Response(builder.build(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch payroll records: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @require_permission(['payroll-run-management'],['update'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll records"""
         try:
-            queryset = self.get_queryset(request).order_by('employee__employee_id')
-
-            # Filter by payroll run if provided
             payroll_run_id = request.query_params.get('payroll_run_id')
-            if payroll_run_id:
-                queryset = queryset.filter(payroll_run_id=payroll_run_id)
+            if not payroll_run_id:
+                return Response({'error':"Payroll Run ID is required"},status=status.HTTP_400_BAD_REQUEST)
+            queryset = PayrollRecord.objects.filter(payroll_run__id=payroll_run_id)
 
-            # Filter by employee if provided
             employee_id = request.query_params.get('employee_id')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
@@ -84,7 +92,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
     @require_permission(['payroll-run-management'],['update'])
-    @action(detail=False, methods=['put'])
+    @action(detail=False, methods=['patch'])
     def update_payroll_record(self, request):
         try:
             payroll_records_data = request.data.get('payroll_records', [])
@@ -153,7 +161,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 
             # Recalculate payroll run totals
             if payroll_run:
-                payroll_util = PayrollUtils()
+                payroll_util = PayrollUtils(request)
                 payroll_util._recalculate_payroll_run_totals(payroll_run)
                 
                 # Validate payroll run totals as well
@@ -1073,7 +1081,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             if export_format == 'excel':
-                payroll_util = PayrollUtils()
+                payroll_util = PayrollUtils(request)
                 return payroll_util._export_hierarchical_excel(hierarchical_export_data, filename_base)
             
             # For other formats, you can adapt the data as needed
