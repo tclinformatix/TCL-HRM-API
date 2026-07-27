@@ -565,9 +565,23 @@ class PayrollUtils:
         payroll_run.status = 'FINALIZED'
         payroll_run.finalized_at = timezone.now()
         payroll_run.save()
-        transaction.on_commit(
-            lambda: self._push_erp_signatory(payroll_run.id)
+
+        # check if existing layer is there or not
+        data = ERPSignatoryClient().check_existing_layers(
+            task_type='payroll_run',
+            hrm_object_id=payroll_run.pk
         )
+        if data.get('exists') == "true":
+            ERPSignatoryClient().reset_approvals(
+                task_type='payroll_run',
+                hrm_object_id=payroll_run.pk,
+                title=f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.strftime('%B')} {payroll_run.pay_period.start_date.year}",
+                description=f"Payroll run for {payroll_run.pay_period.period_name} requires your approval."
+            ) 
+        else:
+            transaction.on_commit(
+                lambda: self._push_erp_signatory(payroll_run.id)
+            )
         return payroll_run
 
     def _push_erp_signatory(self, payroll_id):
