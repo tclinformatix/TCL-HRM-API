@@ -212,7 +212,7 @@ class SalaryAdvanceStatistics:
             "pay_period": pay_period_stats,   # Only populated when pay_period_id is provided
         }
 
-    def employee_stats(self, employee_id):
+    def employee_stats(self, employee_id, advance_id=None):
         employee = EmployeeBasicInformation.objects.select_related(
             'employee_company', 'employee_department', 'employee_designation'
         ).get(employee_id=employee_id)
@@ -220,6 +220,9 @@ class SalaryAdvanceStatistics:
 
         current_pay_period = self.get_current_pay_period(employee.employee_company)
         advances = SalaryAdvance.objects.filter(employee=employee).prefetch_related('recoveries__pay_period').order_by('-advance_date')
+
+        if advance_id:
+            advances = advances.filter(id=advance_id)
 
         current_advance = None
         history = []

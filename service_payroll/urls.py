@@ -499,7 +499,12 @@ loan = [
     path('<int:pk>/update/',LoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),
     path('<int:pk>/delete/',LoanViewSet.as_view({'delete':'delete_loan'}),name='delete_loan'),
     path('<int:pk>/history/',LoanViewSet.as_view({'get':'get_employee_loan_history'}),name='get-employee-loan-history'),
-    path('model-history/',LoanViewSet.as_view({'get':'get_employee_loan_model_history'}),name='get-employee-loan-model-history')
+    path('model-history/',LoanViewSet.as_view({'get':'get_employee_loan_model_history'}),name='get-employee-loan-model-history'),
+
+
+    # statistics
+    path('company-statistics/',LoanViewSet.as_view({'get':'company_stats'}),name='company-stats'),
+    path('employee-statistics/',LoanViewSet.as_view({'get':'employee_stats'}),name='employee-stats'),
 ]
 
 # Main URL patterns
