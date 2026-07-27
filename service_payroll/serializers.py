@@ -2852,6 +2852,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     location_names = serializers.SerializerMethodField(read_only=True)
     apply_rebate_for_employees = serializers.SerializerMethodField()
     skip_loan_for_employees = serializers.SerializerMethodField()
+    can_recalculate = serializers.SerializerMethodField()
     can_update = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_calculate = serializers.SerializerMethodField()
@@ -2871,7 +2872,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'include_overtime','include_bonuses','include_loans','include_advances',
             'override_rebate_requirement','apply_rebate_for_employees','skip_loan_for_employee','skip_loan_for_employees',
             'finalized_at', 'approved_by', 'approved_by_name', 'notes',
-            'can_update','can_delete',
+            'can_update','can_delete','can_recalculate',
             'can_calculate','can_finalize','can_mark_as_paid',
             'signatory_details','signatory_history',
             'created_at', 'updated_at'
@@ -2880,7 +2881,12 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'id'
         ]
 
-    def get_can_update(self,obj):
+    def get_can_recalculate(self,obj):
+        if obj.status in ['DRAFT','CALCULATED']:
+            return True
+        return False
+
+    def get_can_delete(self,obj):
         if obj.status in ['DRAFT']:
             return True
         return False
@@ -2891,7 +2897,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         return False
 
     def get_can_calculate(self,obj):
-        if obj.status in ['DRAFT','CALCULATED']:
+        if obj.status in ['DRAFT']:
             return True
         return False
 
@@ -3274,6 +3280,7 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     location_names = serializers.SerializerMethodField(read_only=True)
     location_count = serializers.SerializerMethodField(read_only=True)
+    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -3281,8 +3288,14 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
             'id','company_name', 'location_names', 
             'location_count','fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 
             'status', 'status_display', 'total_employees', 'total_net_pay', 
+            'can_delete',
             'created_at'
         ]
+
+    def get_can_delete(self,obj):
+        if obj.status in ['DRAFT']:
+            return True
+        return False
 
     def get_location_names(self, obj):
         """Get comma-separated location names"""
