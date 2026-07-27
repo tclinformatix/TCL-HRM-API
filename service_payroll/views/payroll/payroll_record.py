@@ -13,12 +13,29 @@ from collections import OrderedDict
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
 from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
 from manage_permissions.manage_permission_decorators import require_permission
+from system_manager.utils.metadata_builder import MetadataBuilder
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing individual payroll records with full CRUD operations and audit logging.
     """
     permission_classes = [IsAuthenticated]
+
+    @action(detail=False, methods=['get'])
+    def utils(self,request):
+        try:
+            builder = MetadataBuilder(request)
+            payroll_setting = self.request.query_params.get('payroll_setting','false')
+
+            if payroll_setting == "true":
+                builder.add_payroll_settings()
+            
+            return Response(builder.build(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch payroll records: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
     @require_permission(['payroll-run-management'],['update'])
     @action(detail=False, methods=['get'])

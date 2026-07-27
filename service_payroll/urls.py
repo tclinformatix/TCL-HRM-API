@@ -434,6 +434,7 @@ payroll_run_routes = [
 from service_payroll.views.payroll.payroll_record import PayrollRecordViewSet
 payroll_record_routes = [
     # Basic CRUD operations
+    path('utils/', PayrollRecordViewSet.as_view({'get': 'utils'}), name='utils'),
     path('fetch-all/', PayrollRecordViewSet.as_view({'get': 'fetch_all'}), name='payroll-record-fetch-all'),
     path('<int:pk>/fetch-payroll-record/', PayrollRecordViewSet.as_view({'get': 'fetch_payroll_record'}),name='payroll-record-fetch'),
     path('update/', PayrollRecordViewSet.as_view({'patch': 'update_payroll_record'}),name='payroll-record-update'),

@@ -2882,7 +2882,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         ]
 
     def get_can_recalculate(self,obj):
-        if obj.status in ['DRAFT','CALCULATED']:
+        if obj.status in ['CALCULATED']:
             return True
         return False
 

@@ -127,6 +127,21 @@ class PayrollUtils:
             company_id = self.request.query_params.get('company_id')
             pay_period_id = self.request.query_params.get('pay_period_id')
             location_ids = self.request.query_params.get('location_ids', [])
+            
+            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+            if not location_ids_raw:
+                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+                if single_val:
+                    location_ids_raw = [single_val]
+
+            location_ids = []
+            for val in location_ids_raw:
+                if val:
+                    parts = str(val).split(',')
+                    for p in parts:
+                        p_stripped = p.strip()
+                        if p_stripped:
+                            location_ids.append(p_stripped)
 
             company = Company.objects.get(id=company_id)
             pay_period = PayPeriod.objects.get(id=pay_period_id)
@@ -319,7 +334,7 @@ class PayrollUtils:
 
     def fetch_payroll_run_employees(self):
         try:
-            payroll_run_id = self.request.query_params.get('id')
+            payroll_run_id = self.request.query_params.get('payroll_run_id')
             if not payroll_run_id:
                 raise ValidationError("Payroll Run ID is required")
             
