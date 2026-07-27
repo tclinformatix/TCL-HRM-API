@@ -36,7 +36,7 @@ class SalaryAdvanceUtils:
         data = self.request.data
         serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request})
         if serializer.is_valid():
-            instance = serializer.save()
+            instance = serializer.save(created_by_id=self.request.user.username)
             transaction.on_commit(
                 lambda: self._push_erp_signatory(instance.id)
             )
@@ -49,7 +49,7 @@ class SalaryAdvanceUtils:
         data['employee'] = self.request.user.username
         serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request,'all_false':True})
         if serializer.is_valid():
-            instance = serializer.save()
+            instance = serializer.save(created_by_id=self.request.user.username)
             transaction.on_commit(
                 lambda: self._push_erp_signatory(instance.id)
             )
@@ -112,7 +112,7 @@ class SalaryAdvanceUtils:
                 raise ValidationError("Cannot update, as not in pending status")    
             serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request,'all_false':True})
             if serializer.is_valid():
-                serializer.save()
+                serializer.save(updated_by_id=self.request.user.username)
                 return dict(serializer.data)  
             else:
                 raise ValidationError(serializer.errors)    
@@ -127,7 +127,7 @@ class SalaryAdvanceUtils:
                 raise ValidationError("Cannot update, as not in pending status")    
             serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
             if serializer.is_valid():
-                serializer.save()
+                serializer.save(updated_by_id=self.request.user.username)
                 return dict(serializer.data)  
             else:
                 raise ValidationError(serializer.errors)    

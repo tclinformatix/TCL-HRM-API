@@ -1936,6 +1936,8 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
     can_delete = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
+    created_by_info = serializers.SerializerMethodField()
+    updated_by_info = serializers.SerializerMethodField()
     
     class Meta:
         model = EmployeeLoan
@@ -1945,12 +1947,32 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
             'can_edit','can_delete','signatory_details','signatory_history',
             'total_installments', 'installment_amount', 'total_paid',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name','approved_at',
-            'remarks', 'created_at', 'updated_at',
+            'remarks', 'created_at', 'updated_at','created_by_info','updated_by_info'
         ]
         read_only_fields = [
             'id', 'remaining_balance', 'approved_at', 'created_at', 'updated_at',
             'employee_name', 'loan_type_name','installment_amount'
         ]
+
+    def get_updated_by_info(self,obj):
+        if obj.updated_by:
+            return {
+                'employee_id':obj.updated_by.employee_id,
+                'employee_full_name':obj.updated_by.employee_full_name(),
+                'employee_designation':obj.updated_by.employee_designation.title,
+                'employee_department':obj.updated_by.employee_department.name,
+            }
+        return {}
+
+    def get_created_by_info(self,obj):
+        if obj.created_by:
+            return {
+                'employee_id':obj.created_by.employee_id,
+                'employee_full_name':obj.created_by.employee_full_name(),
+                'employee_designation':obj.created_by.employee_designation.title,
+                'employee_department':obj.created_by.employee_department.name,
+            }
+        return {}
 
     def get_can_edit(self,obj):
         if obj.status == 'PENDING':
@@ -2617,6 +2639,8 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     can_mark_as_paid = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
+    created_by_info = serializers.SerializerMethodField()
+    updated_by_info = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
@@ -2627,9 +2651,29 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
             'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_edit','can_delete','can_mark_as_paid',
-            'signatory_details','signatory_history'
+            'signatory_details','signatory_history','created_by_info','updated_by_info'
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
+
+    def get_updated_by_info(self,obj):
+        if obj.updated_by:
+            return {
+                'employee_id':obj.updated_by.employee_id,
+                'employee_full_name':obj.updated_by.employee_full_name(),
+                'employee_designation':obj.updated_by.employee_designation.title,
+                'employee_department':obj.updated_by.employee_department.name,
+            }
+        return {}
+
+    def get_created_by_info(self,obj):
+        if obj.created_by:
+            return {
+                'employee_id':obj.created_by.employee_id,
+                'employee_full_name':obj.created_by.employee_full_name(),
+                'employee_designation':obj.created_by.employee_designation.title,
+                'employee_department':obj.created_by.employee_department.name,
+            }
+        return {}
 
     def get_can_edit(self,obj):
         if obj.status == 'PENDING':
