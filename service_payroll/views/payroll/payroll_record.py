@@ -10,7 +10,7 @@ from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd
 from collections import OrderedDict
-from service_payroll.utils.utils_payroll import PayrollUtils
+from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
 from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
 from manage_permissions.manage_permission_decorators import require_permission
 

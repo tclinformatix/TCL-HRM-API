@@ -21,8 +21,8 @@ from datetime import timedelta
 from dateutil.relativedelta import relativedelta
 from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
 from attendance.models import AttendanceRecord
-from ..utils.utils_tax import TaxCalculationService
-from ..utils.utils_workhours import get_employee_salary_for_the_month,get_pay_period_holidays_count,get_other_holidays_count
+from ..utils_tax import TaxCalculationService
+from ..utils_workhours import get_employee_salary_for_the_month,get_pay_period_holidays_count,get_other_holidays_count
 from datetime import date
 import copy
 from rest_framework.response import Response
@@ -49,7 +49,7 @@ from mess_fooding.models import MessFoodingDebited
 from reportlab.lib.units import inch
 from django.core.serializers.json import DjangoJSONEncoder
 import json
-from ..tasks import send_payroll_email, send_payroll_email_chunk
+from ...tasks import send_payroll_email, send_payroll_email_chunk
 
 
 
@@ -57,23 +57,6 @@ CHUNK_SIZE = 50
 CHUNK_STAGGER_SECONDS = 30
 
 class PayrollUtils:
-
-
-    def payroll_loan_breakdown(self,request):
-
-        try:
-            employee_id = request.query_params.get('employee_id')
-
-            if employee_id:
-                try:
-                    employees = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-                except EmployeeBasicInformation.DoesNotExist:
-                    return Exception("No employee found with this id")
-            else:
-                employees = EmployeeBasicInformation.objects.filter()
-        except Exception as e:
-            raise Exception(f"Error fetching payroll loan break down: {str(e)}")
-
     
     def mark_as_paid(self,request,payroll_run,employee_ids,payment_date,send_emails):
         try:

@@ -3061,7 +3061,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         
     def get_total(self,obj):
         #due to circular import issue, need to import here
-        from service_payroll.utils.utils_payroll import PayrollRunExportUtils
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils
         return PayrollRunExportUtils.generate_total(obj.advance_deductions) + PayrollRunExportUtils.generate_total(obj.loan_deductions) + PayrollRunExportUtils.generate_total(obj.tax_deductions) + PayrollRunExportUtils.generate_total(obj.regular_deductions) + PayrollRunExportUtils.generate_total(obj.outstanding_deductions)
     
     def get_leave(self,obj):

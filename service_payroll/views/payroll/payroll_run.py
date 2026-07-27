@@ -11,7 +11,7 @@ from service_payroll.audit_utils import AuditLogMixin
 from service_payroll.serializers import *
 from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery
 from django.db.models import Q
-from ...utils.utils_payroll import PayrollUtils
+from ...utils.utils_payroll.utils_payroll import PayrollUtils
 from system_manager.utils.private_user_data import PrivateUserData
 from django.http import HttpResponse
 from business_company.models import CompanyDepartment
@@ -23,7 +23,7 @@ from collections import OrderedDict
 from business_company.models import CompanyDepartment,Designation
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
-from service_payroll.utils.utils_payroll import PayrollRunExportUtils
+from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils
 from django.db.models.functions import Coalesce
 from system_manager.utils.numbered_canvas import NumberedCanvas
 
@@ -73,8 +73,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
      
-    @require_permission(['analytics','employee-list','payroll-record-management',
-                         'payroll-run-management'],['view'])
+    @require_permission(['analytics','employee-list','payroll-record-management','payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""

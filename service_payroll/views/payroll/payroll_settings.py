@@ -10,18 +10,41 @@ from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 from django_celery_beat.models import PeriodicTask
 from manage_permissions.manage_permission_decorators import require_permission
+from system_manager.utils.metadata_builder import MetadataBuilder
+from business_company.serializers import CompanyListSerializer
+from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
 
 
 class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
-    """
-    ViewSet for managing payroll settings.
-    Handles company-specific payroll configurations.
-    """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self,request):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return PayrollSettings.objects.filter(company__in=companies).select_related('company')
+    def utils(self,request):
+        builder = MetadataBuilder(request)
+        static = request.query_params.get('static',"false")
+
+        if static == "true":
+            companies,locations = PrivateUserData._get_user_company_and_location(request)
+            builder.add_choices("frequency_choices",PayrollSettings.PAYROLL_FREQUENCY_CHOICES)
+            builder.add_choices("currency_choices",PayrollSettings.CURRENCY_CHOICES)
+            builder.add_choices("exemption_choices",PayrollSettings.EXEMPTION_CHOICES)
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+        return Response(builder.build(),status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'])
+    def fetch_company_payroll_settings(self, request):
+        company_id = request.query_params.get("company_id")
+        if not company_id:
+            return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
+        payroll_settings = PayrollSettings.objects.get(company__id=company_id)
+        serializer = PayrollSettingsSerializer(payroll_settings)
+        self.log_action(
+            request=request,
+            action='READ',
+            model_name='PayrollSettings',
+            record_id='all'
+        )
+
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
     @require_permission(['payroll-run-management','payroll-settings'],['view'])
     @action(detail=False, methods=['get'])
@@ -129,7 +152,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['payroll-settings'],['update'])
-    @action(detail=True, methods=['put'])
+    @action(detail=True, methods=['patch'])
     def update_payroll_settings(self, request, pk=None):
         """Update payroll settings"""
         try:
@@ -326,4 +349,27 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(
                 {"error": str(e)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['get'])
+    def get_payroll_settings_history(self, request, pk=None):
+        try:
+            history = get_instance_history(model_name='PayrollSettings',record_id=pk,label='Payroll Settings')
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching payroll settings history: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @action(detail=False, methods=['get'])
+    def get_payroll_settings_model_history(self, request):
+        try:
+            search = request.query_params.get('search')
+            history = get_model_history(model_name='PayrollSettings',search=search)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching payroll settings model history: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
             )
