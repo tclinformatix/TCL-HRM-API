@@ -20,25 +20,16 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self,request):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return PayrollRecord.objects.filter(employee__employee_company__in=companies).select_related(
-            'payroll_run', 'employee'
-        ).prefetch_related('line_items')
-
-    @require_permission(['payroll-record-management','payroll-run-management'],['view'])
+    @require_permission(['payroll-run-management'],['update'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll records"""
         try:
-            queryset = self.get_queryset(request).order_by('employee__employee_id')
-
-            # Filter by payroll run if provided
             payroll_run_id = request.query_params.get('payroll_run_id')
-            if payroll_run_id:
-                queryset = queryset.filter(payroll_run_id=payroll_run_id)
+            if not payroll_run_id:
+                return Response({'error':"Payroll Run ID is required"},status=status.HTTP_400_BAD_REQUEST)
+            queryset = PayrollRecord.objects.filter(payroll_run__id=payroll_run_id)
 
-            # Filter by employee if provided
             employee_id = request.query_params.get('employee_id')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
@@ -84,7 +75,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
     @require_permission(['payroll-run-management'],['update'])
-    @action(detail=False, methods=['put'])
+    @action(detail=False, methods=['patch'])
     def update_payroll_record(self, request):
         try:
             payroll_records_data = request.data.get('payroll_records', [])
