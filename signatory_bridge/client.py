@@ -167,6 +167,16 @@ class ERPSignatoryClient:
                    'employee_id': employee_id, 'comments': comments}
         return self._call('post', 'sync_consumer/hrm-signatory/override-reject/', data=payload)
 
+    def reset_approvals(self, task_content_type_id, task_object_id):
+        """
+        Starts a fresh approval round for resubmission — marks the current
+        round historical (retrievable via get_signatory_history) and creates
+        a new Pending round with the same layer structure. Same
+        (task_content_type_id, task_object_id) identifiers as override.
+        """
+        payload = {'task_content_type_id': task_content_type_id, 'task_object_id': task_object_id}
+        return self._call('post', 'sync_consumer/hrm-signatory/reset-approvals/', data=payload)
+
     def get_signatory_details(self, task_type, hrm_object_id, employee_id=None, all_false=None):
         params = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
         if employee_id:

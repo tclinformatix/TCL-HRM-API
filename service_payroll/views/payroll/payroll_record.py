@@ -153,7 +153,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 
             # Recalculate payroll run totals
             if payroll_run:
-                payroll_util = PayrollUtils()
+                payroll_util = PayrollUtils(request)
                 payroll_util._recalculate_payroll_run_totals(payroll_run)
                 
                 # Validate payroll run totals as well
@@ -1073,7 +1073,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             if export_format == 'excel':
-                payroll_util = PayrollUtils()
+                payroll_util = PayrollUtils(request)
                 return payroll_util._export_hierarchical_excel(hierarchical_export_data, filename_base)
             
             # For other formats, you can adapt the data as needed

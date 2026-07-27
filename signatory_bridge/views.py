@@ -165,3 +165,24 @@ class SignatoryOverrideRejectView(_SignatoryOverrideBaseView):
         except ERPSignatoryError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(result, status=status.HTTP_200_OK)
+
+
+class SignatoryResetView(_SignatoryOverrideBaseView):
+    """
+    POST /api/signatory/reset/  body: {task_content_type_id, task_object_id}
+
+    For resubmission: starts a fresh approval round in ERP (current round
+    becomes historical, a new Pending round is created with the same layer
+    structure) — use this instead of create-approvals when re-submitting an
+    already-rejected/edited task, so its approval history isn't lost.
+    """
+
+    def post(self, request):
+        task_content_type_id, task_object_id, error = self._task_ids(request)
+        if error:
+            return error
+        try:
+            result = ERPSignatoryClient().reset_approvals(task_content_type_id, task_object_id)
+        except ERPSignatoryError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_200_OK)

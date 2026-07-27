@@ -12,7 +12,7 @@ from service_payroll.models import (
     EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings,
     OutstandingDeductions,
     PayrollRecordSystemGenerated,PayrollLineItemSystemGenerated,OutstandingDeductionsSystemGenerated,
-    TaxDetails,AdvanceRecovery,PayrollSignatoryLayer,LoanRepayment
+    TaxDetails,AdvanceRecovery,PayrollSignatoryLayer
 )
 from django.http import HttpResponse
 from openpyxl.utils import get_column_letter
@@ -31,7 +31,7 @@ from reportlab.lib import colors
 from openpyxl.cell.cell import MergedCell
 from reportlab.platypus import Image
 import os
-from business_company.models import Company
+from business_company.models import Company,CompanyLocation
 import io
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, A4,A3,legal
@@ -50,13 +50,531 @@ from reportlab.lib.units import inch
 from django.core.serializers.json import DjangoJSONEncoder
 import json
 from ...tasks import send_payroll_email, send_payroll_email_chunk
-
+from system_manager.utils.metadata_builder import MetadataBuilder
+from system_manager.utils.private_user_data import PrivateUserData
+from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
+from rest_framework.exceptions import ValidationError
+from system_manager.utils.pagination import Pagination
+from django.db.models.functions import Coalesce
+from service_payroll.serializers import PayrollRunListSerializer,PayrollRunSerializer
+from service_payroll.models import LoanRepayment
+from signatory_bridge.client import ERPSignatoryClient
 
 
 CHUNK_SIZE = 50
 CHUNK_STAGGER_SECONDS = 30
 
 class PayrollUtils:
+
+    def __init__(self,request):
+        self.request = request
+
+    def utils(self):
+        builder = MetadataBuilder(self.request)
+
+        static = self.request.query_params.get("static","false")
+        pay_period = self.request.query_params.get("pay_period","false")
+        employee = self.request.query_params.get("employee","false")
+
+        if static == "true":
+            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
+            builder.add_choices("status",PayrollRun.STATUS_CHOICES)
+            builder.add_serializer("locations",locations,CompanyLocationListSerializer)
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+        if pay_period == "true":
+            builder.add_pay_period()
+        if employee == "true":
+            builder.add_employee()
+
+        return builder.build()
+
+    def fetch_all(self):
+        try:
+            company_id = self.request.query_params.get("company_id")
+            location_id = self.request.query_params.get('location_id')
+            status_filter = self.request.query_params.get('status')
+            pay_period = self.request.query_params.get('pay_period_id')
+
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            queryset = PayrollRun.objects.filter(company__id=company_id)
+            if location_id:
+                queryset = queryset.filter(location__id=location_id)
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
+            if pay_period:
+                queryset = queryset.filter(pay_period__id=pay_period)
+
+            queryset = queryset.order_by('-created_at')
+            paginator = Pagination()
+            page = paginator.paginate_queryset(queryset, self.request)
+            serializer = PayrollRunListSerializer(page, many=True)
+            data = paginator.get_paginated_response(serializer.data)
+    
+            return data
+        except Exception:
+            raise
+
+    def details(self,pk):
+        try:
+            payroll = PayrollRun.objects.get(pk=pk)
+            return PayrollRunSerializer(payroll).data
+        except Exception:
+            raise
+
+    def verify_payroll(self):
+        try:
+            company_id = self.request.query_params.get('company_id')
+            pay_period_id = self.request.query_params.get('pay_period_id')
+            location_ids = self.request.query_params.get('location_ids', [])
+
+            company = Company.objects.get(id=company_id)
+            pay_period = PayPeriod.objects.get(id=pay_period_id)
+            locations = CompanyLocation.objects.filter(id__in=location_ids)
+
+
+            if not company or not pay_period or not locations.exists():
+                raise ValidationError("Invalid data provided for verification")
+
+            eligible_employee_filter = (
+                Q(employee_joining_date__lte=pay_period.end_date)
+                &
+                (
+                    Q(employee_termination_date__isnull=True)
+                    | Q(employee_termination_date__gt=pay_period.end_date)
+                )
+                &
+                (
+                    Q(employee_resigned_date__isnull=True)
+                    | Q(employee_resigned_date__gt=pay_period.end_date)
+                )
+                &
+                (
+                    Q(employee_retired_date__isnull=True)
+                    | Q(employee_retired_date__gt=pay_period.end_date)
+                )
+            )
+
+            base_queryset = (
+                EmployeeBasicInformation.objects
+                .annotate(
+                    effective_location=Coalesce(
+                        'employee_salary_location',
+                        'employee_working_location'
+                    )
+                )
+                .filter(
+                    employee_company=company,
+                    effective_location__in=locations,
+                    employee_status__in=[
+                        'Active',
+                        'Resigned',
+                        'On Leave',
+                        'Retired',
+                        'Terminated'
+                    ]
+                )
+                .filter(eligible_employee_filter)
+                .select_related(
+                    'employee_department',
+                    'employee_designation',
+                    'employee_working_location',
+                    'employee_salary_location'
+                )
+                .distinct()
+            )
+
+            all_company_employees = base_queryset
+
+            company_employees_with_salary_structure = (
+                base_queryset
+                .filter(
+                    salary_assignments__isnull=False,
+                    salary_assignments__is_active=True,
+                    salary_assignments__effective_from__lte=pay_period.end_date,
+                )
+                .filter(
+                    Q(salary_assignments__effective_to__isnull=True)
+                    |
+                    Q(salary_assignments__effective_to__gte=pay_period.start_date)
+                )
+                .distinct()
+            )
+
+            company_employees_without_salary_structure = (
+                all_company_employees.exclude(
+                    employee_id__in=company_employees_with_salary_structure.values_list(
+                        'employee_id',
+                        flat=True
+                    )
+                )
+            )
+
+            employees_with_salary_structure = [
+                {
+                    "employee_id": emp.employee_id,
+                    "employee_full_name": emp.employee_full_name(),
+                    "department": (
+                        emp.employee_department.name
+                        if emp.employee_department else "No Department"
+                    ),
+                    "designation": (
+                        emp.employee_designation.title
+                        if emp.employee_designation else "No Designation"
+                    ),
+                    "working_location": (
+                        emp.employee_working_location.name
+                        if emp.employee_working_location else "No working location"
+                    )
+                }
+                for emp in company_employees_with_salary_structure
+            ]
+
+            employees_without_salary_structure = [
+                {
+                    "employee_id": emp.employee_id,
+                    "employee_full_name": emp.employee_full_name(),
+                    "department": (
+                        emp.employee_department.name
+                        if emp.employee_department else "No Department"
+                    ),
+                    "designation": (
+                        emp.employee_designation.title
+                        if emp.employee_designation else "No Designation"
+                    ),
+                    "working_location": (
+                        emp.employee_working_location.name
+                        if emp.employee_working_location else "No working location"
+                    )
+                }
+                for emp in company_employees_without_salary_structure
+            ]
+            return employees_with_salary_structure,employees_without_salary_structure
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def create_payroll_run(self):
+        try:
+            serializer = PayrollRunSerializer(data=self.request.data)
+            if serializer.is_valid():
+                locations = serializer.validated_data.pop('location', [])
+                payroll_run = serializer.save()
+                if locations:
+                    payroll_run.location.set(locations)
+                return payroll_run
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def update_payroll_run(self,pk):
+        try:
+            payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            if payroll_run.status not in ['DRAFT', 'CALCULATED']:
+                raise ValidationError("Cannot update Approved or Paid payroll run")
+            old_data = PayrollRunSerializer(payroll_run).data
+            serializer = PayrollRunSerializer(payroll_run, data=self.request.data, partial=True)
+
+            if serializer.is_valid():
+                locations = serializer.validated_data.get('location', None)
+                updated_payroll_run = serializer.save()
+                if locations is not None:
+                    updated_payroll_run.location.set(locations)
+                new_data = PayrollRunSerializer(updated_payroll_run).data
+                changes = self._get_changes(old_data, new_data)
+
+                return updated_payroll_run,changes
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def delete_payroll_run(self,pk):
+        try:
+            payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            if payroll_run.status not in ['DRAFT']:
+                raise ValidationError("Cannot delete Approved or Paid payroll run")
+
+            payroll_run_data = PayrollRunSerializer(payroll_run).data
+            payroll_run.delete()
+            return payroll_run_data
+        except Exception:
+            raise
+
+    def fetch_employee_with_loans(self):
+        try:
+            employees_with_loans_remaining = EmployeeLoan.objects.filter(remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation')
+            employee_with_loans = {}
+            for i,v in enumerate(employees_with_loans_remaining):
+                employee_with_loans[i] = {
+                    'emloyee_id':v.employee.employee_id,
+                    'employee_full_name':v.employee.employee_full_name(),
+                    'employee_company_name':v.employee.employee_company.name,
+                    'employee_designation_name':v.employee.employee_designation.title,
+                    'employee_department_name':v.employee.employee_department.name,
+                    'employee_working_location_name':v.employee.employee_working_location.name
+                }
+            return employee_with_loans
+        except Exception:
+            raise
+
+    def fetch_payroll_run_employees(self):
+        try:
+            payroll_run_id = self.request.query_params.get('id')
+            if not payroll_run_id:
+                raise ValidationError("Payroll Run ID is required")
+            
+            payroll_run = PayrollRun.objects.get(pk=payroll_run_id)         
+            payroll_employees = EmployeeBasicInformation.objects.filter(
+                employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee__employee_id', flat=True)
+            )
+            payroll_employee_data = {}
+            for _ in payroll_employees:
+                payroll_employee_data[_.employee_id] = {
+                    'payroll_run': payroll_run.run_name,
+                    'pay_period':payroll_run.pay_period.period_name,
+                    'employee_full_name': _.employee_full_name(),
+                    'is_paid': PayrollRecord.objects.get(payroll_run=payroll_run,employee=_).is_paid
+                    }
+            return payroll_employee_data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def calculate_payroll_run(self,pk):
+        try:
+            payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            if payroll_run.status not in ['DRAFT','CALCULATED']:
+                raise ValidationError("Payroll run must be in DRAFT/CALCULATED status to calculate")
+            errors = []
+            # Update status to processing
+            payroll_run.calculation_started_at = timezone.now() 
+            payroll_run.save()
+
+            payroll_locations = payroll_run.location.all()
+
+            # Get calculation parameters
+            calc_data = self.request.data
+            include_overtime = calc_data.get('include_overtime', True)
+            include_bonuses = calc_data.get('include_bonuses', True)
+            include_loans = calc_data.get('include_loans', True)
+            include_advances = calc_data.get('include_advances', True)
+            allowance_taxable = calc_data.get('allowance_taxable', True)
+            overtime_taxable = calc_data.get('overtime_taxable', True)
+            bonus_taxable = calc_data.get('bonus_taxable', True)
+            employee_ids = calc_data.get('employee_ids', [])
+            override_rebate_requirement = calc_data.get('override_rebate_requirement',False)
+            skip_loan_for_employee = calc_data.get('skip_loan_for_employee',False)
+
+            selected_employee_ids_for_rebate = []
+            skip_loans_for_employees = []
+
+            if override_rebate_requirement:
+                override_rebate_requirement = True
+                selected_employee_ids_for_rebate = calc_data.get('apply_rebate_for_employees',[])
+            else:
+                override_rebate_requirement = False
+
+            if skip_loan_for_employee:
+                skip_loan_for_employee = True
+                skip_loans_for_employees = calc_data.get('skip_loans_for_employees',[])
+            else:
+                skip_loan_for_employee = False
+
+
+            # Get employees to calculate
+            employee_filter = (
+                Q(employee_status__in=['Active','Resigned','On Leave','Retired','Terminated']) &
+                Q(employee_company=payroll_run.company) &
+                Q(employee_joining_date__lte=payroll_run.pay_period.end_date) &
+                (
+                    Q(employee_termination_date__isnull=True) |
+                    Q(employee_termination_date__gt=payroll_run.pay_period.end_date)
+                ) &
+                (
+                    Q(employee_resigned_date__isnull=True) |
+                    Q(employee_resigned_date__gt=payroll_run.pay_period.end_date)
+                ) &
+                (
+                    Q(employee_retired_date__isnull=True) |
+                    Q(employee_retired_date__gt=payroll_run.pay_period.end_date)
+                )
+            )
+            
+            if employee_ids:
+                employee_filter &= Q(employee_id__in=employee_ids)
+
+            employees = (
+                EmployeeBasicInformation.objects
+                .annotate(
+                    effective_location=Coalesce('employee_salary_location', 'employee_working_location')
+                )
+                .filter(
+                    employee_filter,
+                    effective_location__in=payroll_locations
+                )
+                .select_related(
+                    'employee_company'
+                )
+                .prefetch_related(
+                    'salary_assignments',
+                    'allowances__allowance_type',
+                    'deductions__deduction_type',
+                    'loans',
+                    'salary_advances'
+                )
+            )
+
+            # Reset loans
+            loan_repayments = LoanRepayment.objects.filter(
+                pay_period = payroll_run.pay_period
+            )
+            for repayment in loan_repayments:
+                loan = repayment.loan
+                loan.total_paid -= repayment.amount_paid
+                loan.remaining_balance += repayment.amount_paid
+                if loan.status == 'COMPLETED' and loan.remaining_balance > 0:
+                    loan.status = 'APPROVED'
+                loan.save()
+            loan_repayments.delete()
+
+            advance_recoveries = AdvanceRecovery.objects.filter(
+                pay_period = payroll_run.pay_period
+            )
+            for recovery in advance_recoveries:
+                advance = recovery.advance
+                advance.total_recovered -= recovery.amount_recovered
+                # remaining_balance will be recalculated by save()
+                new_remaining = advance.advance_amount - advance.total_recovered
+                if advance.status == 'RECOVERED' and new_remaining > 0:
+                    advance.status = 'PAID'
+                advance.save()
+            advance_recoveries.delete()
+
+            # Clear existing payroll records if recalculating or from scratch
+            payroll_run.payroll_records.all().delete()
+            payroll_run.payroll_records_system_generated.all().delete()
+            if TaxDetails.objects.filter(payroll_run=payroll_run).exists():
+                TaxDetails.objects.filter(payroll_run=payroll_run).delete()
+            
+
+            # Initialize totals
+            calculation_summary = {
+                'total_employees': 0,
+                'total_gross_pay': Decimal('0.00'),
+                'total_deductions': Decimal('0.00'),
+                'total_net_pay': Decimal('0.00'),
+                'calculation_errors': []
+            }
+
+            fiscal_start_year = ""
+            fiscal_end_year = ""
+            # Calculate payroll for each employee
+            for employee in employees:
+                override_rebate=False
+                skip_loan = False
+                payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
+                fiscal_start_year = payroll_settings.fiscal_start
+                fiscal_end_year = payroll_settings.fiscal_end
+                if override_rebate_requirement and employee.employee_id in selected_employee_ids_for_rebate:
+                    override_rebate = True
+                if skip_loan_for_employee and str(employee.employee_id) in skip_loans_for_employees:
+                    skip_loan = True
+                try:
+                    payroll_record= PayrollUtils._calculate_employee_payroll(
+                        payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
+                        include_loans, include_advances,allowance_taxable,overtime_taxable,
+                        bonus_taxable,override_rebate,skip_loan
+                    )
+
+                    if payroll_record:
+                        calculation_summary['total_employees'] += 1
+                        calculation_summary['total_gross_pay'] += payroll_record.gross_salary
+                        calculation_summary['total_deductions'] += payroll_record.total_deductions
+                        calculation_summary['total_net_pay'] += payroll_record.net_salary
+
+                    else:
+                        calculation_summary['calculation_errors'].append(
+                            f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
+                        )
+                        errors.append(f"No salary Structure for employee : {employee.employee_id}")
+                except Exception as e:
+                    calculation_summary['calculation_errors'].append(
+                        f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
+                    )
+            #rebate checking
+            if override_rebate_requirement:
+                payroll_run.override_rebate_requirement = True
+                payroll_run.apply_rebate_for_employees.set(EmployeeBasicInformation.objects.filter(employee_id__in=selected_employee_ids_for_rebate))
+            else:
+                payroll_run.override_rebate_requirement = False
+
+            if skip_loan_for_employee:
+                payroll_run.skip_loan_for_employee = True
+                payroll_run.skip_loan_for_employees.set(EmployeeBasicInformation.objects.filter(employee_id__in=skip_loans_for_employees))
+            else:
+                payroll_run.skip_loan_for_employee = False
+                
+            #fiscal year
+            payroll_run.fiscal_start_year = fiscal_start_year
+            payroll_run.fiscal_end_year = fiscal_end_year
+            # Update payroll run totals
+            payroll_run.total_employees = calculation_summary['total_employees']
+            payroll_run.total_gross_pay = calculation_summary['total_gross_pay']
+            payroll_run.total_deductions = calculation_summary['total_deductions']
+            payroll_run.total_net_pay = calculation_summary['total_net_pay']
+            #storing system generated copy
+            payroll_run.total_employees_system_generated = calculation_summary['total_employees']
+            payroll_run.total_gross_pay_system_generated = calculation_summary['total_gross_pay']
+            payroll_run.total_deductions_system_generated = calculation_summary['total_deductions']
+            payroll_run.total_net_pay_system_generated = calculation_summary['total_net_pay']
+
+            payroll_run.status = 'CALCULATED'
+            payroll_run.calculation_completed_at = timezone.now()
+            payroll_run.include_overtime = include_overtime
+            payroll_run.include_bonuses = include_bonuses
+            payroll_run.include_loans = include_loans
+            payroll_run.include_advances = include_advances
+            payroll_run.save()
+
+            return payroll_run,calculation_summary,calc_data,
+
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def finalize(self,pk):
+        payroll_run = get_object_or_404(PayrollRun, pk=pk)
+        if payroll_run.status != 'CALCULATED':
+            raise ValidationError("Payroll run must be calculated before finalization")
+        
+        payroll_run.status = 'FINALIZED'
+        payroll_run.finalized_at = timezone.now()
+        payroll_run.save()
+        transaction.on_commit(
+            lambda: self._push_erp_signatory(payroll_run.id)
+        )
+        return payroll_run
+
+    def _push_erp_signatory(self, payroll_id):
+        payroll = PayrollRun.objects.select_related('company','location').get(pk=payroll_id)
+        if payroll.status != 'FINALIZED':
+            return
+        company = payroll.company
+        if not company:
+            raise ValueError(
+                f"Cannot route payroll run {payroll_id} to ERP signatory engine: "
+                f"has no company."
+            )
+        employee_id = self.request.user.username
+
+        ERPSignatoryClient().create_approvals(
+            task_type='payroll_run',
+            hrm_object_id=payroll.pk,
+            company_id=company.id,
+            submitter_employee_id=employee_id,
+            status='pending'
+        )
+    
     
     def mark_as_paid(self,request,payroll_run,employee_ids,payment_date,send_emails):
         try:
@@ -112,7 +630,7 @@ class PayrollUtils:
                 if send_emails:
                     try:
                         payload = PayrollUtils._build_payroll_email_payload(
-                            request, payroll_record.employee, payroll_record
+                            self.request, payroll_record.employee, payroll_record
                         )
                         if payload:
                             email_payloads.append(payload)

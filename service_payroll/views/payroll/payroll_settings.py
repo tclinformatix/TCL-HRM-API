@@ -13,10 +13,16 @@ from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.metadata_builder import MetadataBuilder
 from business_company.serializers import CompanyListSerializer
 from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
+from system_manager.utils.error_handler import flatten_error
 
 
 class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
+
+    # TODO: REMOVE
+    def get_queryset(self,request):
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
+        return PayrollSettings.objects.filter(company__in=companies).select_related('company')
 
     def utils(self,request):
         builder = MetadataBuilder(request)
@@ -46,6 +52,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    # TODO: REMOVE
     @require_permission(['payroll-run-management','payroll-settings'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -63,6 +70,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    # TODO: REMOVE
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_settings(self, request, pk=None):
@@ -85,7 +93,8 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": "Payroll settings not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
-
+        
+    # TODO: REMOVE
     @require_permission(['tax-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_by_company(self, request):
@@ -140,12 +149,12 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response(serializer.data, status=status.HTTP_201_CREATED)
             except ValidationError as e:
                 return Response(
-                    {"error": str(e)},
+                    {"error": flatten_error(e)},
                     status=status.HTTP_400_BAD_REQUEST
                 )
             except Exception as e:
                 return Response(
-                    {"error": "Failed to create payroll settings"},
+                    {"error": f"Failed to create payroll settings: {flatten_error(e)}"},
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR
                 )
 
@@ -183,7 +192,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response(
-                {"error": "Payroll settings not found"},
+                {"error": f"Error updating Payroll settings: {flatten_error(e)}"},
                 status=status.HTTP_404_NOT_FOUND
             )
 
@@ -221,10 +230,11 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
         except Exception as e:
             return Response(
-                {"error": "Payroll settings not found"},
+                {"error": f"Error deleting Payroll Settings: {flatten_error(e)}"},
                 status=status.HTTP_404_NOT_FOUND
             )
-
+        
+    # TODO: REMOVE
     @require_permission(['payroll-settings'],['view'])
     @action(detail=False, methods=['get'])
     def get_frequency_choices(self, request):
@@ -243,6 +253,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             "choices": [{"value": choice[0], "label": choice[1]} for choice in choices]
         }, status=status.HTTP_200_OK)
 
+    # TODO: REMOVE
     @require_permission(['payroll-settings'],['view'])
     @action(detail=False, methods=['get'])
     def get_currency_choices(self, request):
@@ -261,6 +272,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             "choices": [{"value": choice[0], "label": choice[1]} for choice in choices]
         }, status=status.HTTP_200_OK)
 
+    # TODO: REMOVE
     @require_permission(['payroll-settings'],['view'])
     @action(detail=False, methods=['get'])
     def get_companies_without_settings(self, request):
@@ -285,6 +297,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(list(companies_without_settings), status=status.HTTP_200_OK)
 
+    # TODO: REMOVE/ NOT SURE IF WANT THIS FEATURE
     @require_permission(['payroll-settings'],['create'])
     @action(detail=False, methods=['post'])
     def clone_settings(self, request, pk=None):
@@ -358,7 +371,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
-                {'error': f"Error fetching payroll settings history: {str(e)}"},
+                {'error': f"Error fetching payroll settings history: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -370,6 +383,6 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
-                {'error': f"Error fetching payroll settings model history: {str(e)}"},
+                {'error': f"Error fetching payroll settings model history: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
