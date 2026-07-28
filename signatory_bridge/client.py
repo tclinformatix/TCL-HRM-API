@@ -167,20 +167,35 @@ class ERPSignatoryClient:
                    'employee_id': employee_id, 'comments': comments}
         return self._call('post', 'sync_consumer/hrm-signatory/override-reject/', data=payload)
 
-    def check_existing_layers(self, task_content_type_id, task_object_id):
-        payload = {'task_content_type_id': task_content_type_id, 'task_object_id': task_object_id}
-        return self._call('post', 'sync_consumer/hrm-signatory/check-existing-layers/', data=payload)
+    def check_existing_layers(self, task_type, hrm_object_id):
+        """
+        Returns True/False — whether an approval chain already exists for
+        this task. Same (task_type, hrm_object_id) identifiers as
+        create_approvals (not task_content_type_id/task_object_id — those
+        are ERP-internal ids that don't exist until after a first
+        create_approvals call). Use this to branch create_approvals vs
+        reset_approvals on resubmission, e.g.:
 
-    def reset_approvals(self, task_content_type_id, task_object_id,
-                        title,description):
+            if client.check_existing_layers('payroll_run', payroll_run.pk):
+                client.reset_approvals('payroll_run', payroll_run.pk)
+            else:
+                client.create_approvals('payroll_run', payroll_run.pk, ...)
+        """
+        params = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
+        result = self._call('get', 'sync_consumer/hrm-signatory/check-existing-layers/', params=params)
+        return bool(result.get('exists'))
+
+    def reset_approvals(self, task_type, hrm_object_id):
         """
         Starts a fresh approval round for resubmission — marks the current
         round historical (retrievable via get_signatory_history) and creates
         a new Pending round with the same layer structure. Same
-        (task_content_type_id, task_object_id) identifiers as override.
+        (task_type, hrm_object_id) identifiers as create_approvals — not
+        title/description; ERP notifies HRM's registered handler
+        (on_layer_advanced) on success, which builds its own notification
+        content, same as after a normal create_approvals/approve/reject.
         """
-        payload = {'task_content_type_id': task_content_type_id, 'task_object_id': task_object_id,
-                   'title':title,'description':description}
+        payload = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
         return self._call('post', 'sync_consumer/hrm-signatory/reset-approvals/', data=payload)
 
     def get_signatory_details(self, task_type, hrm_object_id, employee_id=None, all_false=None):
