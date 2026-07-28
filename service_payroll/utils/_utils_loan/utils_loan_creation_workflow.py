@@ -56,13 +56,12 @@ class LoanUtils:
         else:
             raise ValidationError(serializer.errors)
 
+    @transaction.atomic
     def submit(self,loan_id,all_false=False):
         instance = EmployeeLoan.objects.get(pk=loan_id)
         if instance.status != 'DRAFT':
             raise ValidationError('Only draft status can be submitted')
-        transaction.on_commit(
-            lambda: self._push_erp_signatory(instance.pk)
-        )
+        self._push_erp_signatory(instance.pk)
         return EmployeeLoanSerializer(instance,context={'request': self.request,'all_false':all_false}).data
 
     def _push_erp_signatory(self, employee_loan_id):

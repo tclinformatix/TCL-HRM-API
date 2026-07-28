@@ -70,7 +70,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                     Q(fiscal_start_year__lte=end_date) & Q(fiscal_end_year__gte=start_date)
                 ).distinct()
 
-            serializer = PayrollRunSerializer(queryset, many=True)
+            serializer = PayrollRunSerializer(queryset, many=True,context={'request':self.request})
             return Response(serializer.data, status=status.HTTP_200_OK)
 
         except Exception as e:

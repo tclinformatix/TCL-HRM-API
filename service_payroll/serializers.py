@@ -2959,12 +2959,12 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         return False
 
     def get_can_finalize(self,obj):
-        if obj.status == 'APPROVED':
+        if obj.status == 'CALCULATED':
             return True
         return False
 
     def get_can_mark_as_paid(self,obj):
-        if obj.status == 'CALCULATED':
+        if obj.status == 'APPROVED':
             return True
         return False
     

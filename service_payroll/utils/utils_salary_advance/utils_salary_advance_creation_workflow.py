@@ -51,6 +51,7 @@ class SalaryAdvanceUtils:
         else:
             raise ValidationError(serializer.errors)
 
+    @transaction.atomic
     def submit(self,salary_advance_id,all_false=False):
         salary_advance = SalaryAdvance.objects.select_related(
             'employee', 'employee__employee_company'
@@ -58,9 +59,7 @@ class SalaryAdvanceUtils:
 
         if salary_advance.status != 'DRAFT':
             raise ValidationError("Only draft status can be submitted")
-        transaction.on_commit(
-            lambda: self._push_erp_signatory(salary_advance.pk)
-        )
+        self._push_erp_signatory(salary_advance.pk)
         return SalaryAdvanceSerializer(salary_advance, context={'request': self.request,'all_false':all_false}).data
 
     def _push_erp_signatory(self, salary_advance_id):

@@ -118,7 +118,7 @@ class PayrollUtils:
     def details(self,pk):
         try:
             payroll = PayrollRun.objects.get(pk=pk)
-            return PayrollRunSerializer(payroll).data
+            return PayrollRunSerializer(payroll,context={'request':self.request}).data
         except Exception:
             raise
 
@@ -271,7 +271,7 @@ class PayrollUtils:
     @transaction.atomic
     def create_payroll_run(self):
         try:
-            serializer = PayrollRunSerializer(data=self.request.data)
+            serializer = PayrollRunSerializer(data=self.request.data,context={'request':self.request})
             if serializer.is_valid():
                 locations = serializer.validated_data.pop('location', [])
                 payroll_run = serializer.save()
@@ -287,15 +287,15 @@ class PayrollUtils:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
             if payroll_run.status not in ['DRAFT', 'CALCULATED']:
                 raise ValidationError("Cannot update Approved or Paid payroll run")
-            old_data = PayrollRunSerializer(payroll_run).data
-            serializer = PayrollRunSerializer(payroll_run, data=self.request.data, partial=True)
+            old_data = PayrollRunSerializer(payroll_run,context={'request':self.request}).data
+            serializer = PayrollRunSerializer(payroll_run, data=self.request.data, partial=True,context={'request':self.request})
 
             if serializer.is_valid():
                 locations = serializer.validated_data.get('location', None)
                 updated_payroll_run = serializer.save()
                 if locations is not None:
                     updated_payroll_run.location.set(locations)
-                new_data = PayrollRunSerializer(updated_payroll_run).data
+                new_data = PayrollRunSerializer(updated_payroll_run,context={'request':self.request}).data
                 changes = self._get_changes(old_data, new_data)
 
                 return updated_payroll_run,changes
@@ -309,7 +309,7 @@ class PayrollUtils:
             if payroll_run.status not in ['DRAFT']:
                 raise ValidationError("Cannot delete Approved or Paid payroll run")
 
-            payroll_run_data = PayrollRunSerializer(payroll_run).data
+            payroll_run_data = PayrollRunSerializer(payroll_run,context={'request':self.request}).data
             payroll_run.delete()
             return payroll_run_data
         except Exception:
@@ -565,27 +565,21 @@ class PayrollUtils:
         payroll_run.status = 'FINALIZED'
         payroll_run.finalized_at = timezone.now()
         payroll_run.save()
-
-        # check if existing layer is there or not
-        data = ERPSignatoryClient().check_existing_layers(
+        exists = ERPSignatoryClient().check_existing_layers(
             task_type='payroll_run',
-            hrm_object_id=payroll_run.pk
+            hrm_object_id=payroll_run.pk,
         )
-        if data.get('exists') == "true":
+        if exists:
             ERPSignatoryClient().reset_approvals(
                 task_type='payroll_run',
                 hrm_object_id=payroll_run.pk,
-                title=f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.strftime('%B')} {payroll_run.pay_period.start_date.year}",
-                description=f"Payroll run for {payroll_run.pay_period.period_name} requires your approval."
-            ) 
-        else:
-            transaction.on_commit(
-                lambda: self._push_erp_signatory(payroll_run.id)
             )
+        else:
+            self._push_erp_signatory(payroll_run.id)
         return payroll_run
 
     def _push_erp_signatory(self, payroll_id):
-        payroll = PayrollRun.objects.select_related('company','location').get(pk=payroll_id)
+        payroll = PayrollRun.objects.select_related('company').get(pk=payroll_id)
         if payroll.status != 'FINALIZED':
             return
         company = payroll.company

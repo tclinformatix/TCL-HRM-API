@@ -120,10 +120,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 action='CREATE',
                 model_name='PayrollRun',
                 record_id=str(payroll_run.id),
-                changes=PayrollRunSerializer(payroll_run).data
+                changes=PayrollRunSerializer(payroll_run,context={'request':self.request}).data
             )
 
-            return Response(PayrollRunSerializer(payroll_run).data, status=status.HTTP_201_CREATED)
+            return Response(PayrollRunSerializer(payroll_run,context={'request':self.request}).data, status=status.HTTP_201_CREATED)
         except Exception as e:
             return Response(
                 {"error": f"Failed to create payroll run: {flatten_error(e)}"},
@@ -387,7 +387,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single payroll run with details"""
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
-            serializer = PayrollRunSerializer(payroll_run)
+            serializer = PayrollRunSerializer(payroll_run,context={'request':self.request})
 
             # Log the read action
             self.log_action(
