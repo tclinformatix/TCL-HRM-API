@@ -490,6 +490,7 @@ employee_loan = [
     path('create/',EmployeeLoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
     path('<int:pk>/update/',EmployeeLoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),
     path('<int:pk>/delete/',EmployeeLoanViewSet.as_view({'delete':'delete_loan'}),name='delete-loan'),
+    path('<int:pk>/submit/',EmployeeLoanViewSet.as_view({'post':'submit'}),name='submit'),
 ]
 
 from service_payroll.views.loan.loan_requests.loan_viewset import LoanViewSet
@@ -502,6 +503,7 @@ loan = [
     path('<int:pk>/delete/',LoanViewSet.as_view({'delete':'delete_loan'}),name='delete_loan'),
     path('<int:pk>/history/',LoanViewSet.as_view({'get':'get_employee_loan_history'}),name='get-employee-loan-history'),
     path('model-history/',LoanViewSet.as_view({'get':'get_employee_loan_model_history'}),name='get-employee-loan-model-history'),
+    path('<int:pk>/submit/',LoanViewSet.as_view({'post':'submit'}),name='submit'),
 
 
     # statistics

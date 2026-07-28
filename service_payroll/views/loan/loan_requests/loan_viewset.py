@@ -138,6 +138,25 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['loan-management'],['submit'])
+    @action(detail=True, methods=['post'])
+    def submit(self, request,pk=None):
+        try:
+            loan_util = LoanUtils(request)
+            with transaction.atomic():
+                data = loan_util.submit(loan_id=pk,all_false=False)
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EmployeeLoan',
+                    record_id=str(data['id'])
+                )
+
+                return Response(data, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['loan-management'],['update'])
     @action(detail=True, methods=['patch'])
     def update_loan(self, request, pk=None):

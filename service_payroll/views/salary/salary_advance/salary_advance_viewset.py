@@ -139,7 +139,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             salary_advance_util = SalaryAdvanceUtils(request)
             with transaction.atomic():
-                data = salary_advance_util.submit(pk,all_false=False)
+                data = salary_advance_util.submit(salary_advance_id=pk,all_false=False)
                 # Log the create action
                 self.log_action(
                     request=request,
