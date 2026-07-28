@@ -155,15 +155,15 @@ class ERPSignatoryClient:
         payload = {'approval_pk': approval_pk, 'employee_id': employee_id, 'comments': comments}
         return self._call('post', 'sync_consumer/hrm-signatory/reject/', data=payload)
 
-    def override_approve(self, task_content_type_id, task_object_id, employee_id, comments=''):
+    def override_approve(self, task_type, task_content_type_id, task_object_id, employee_id, comments=''):
         """Same shape as ERP's own native override-approve endpoint —
         task_content_type_id/task_object_id identify the task directly."""
-        payload = {'task_content_type_id': task_content_type_id, 'task_object_id': task_object_id,
+        payload = {'task_type':task_type,'task_content_type_id': task_content_type_id, 'task_object_id': task_object_id,
                    'employee_id': employee_id, 'comments': comments}
         return self._call('post', 'sync_consumer/hrm-signatory/override-approve/', data=payload)
 
-    def override_reject(self, task_content_type_id, task_object_id, employee_id, comments=''):
-        payload = {'task_content_type_id': task_content_type_id, 'task_object_id': task_object_id,
+    def override_reject(self, task_type, task_content_type_id, task_object_id, employee_id, comments=''):
+        payload = {'task_type':task_type,'task_content_type_id': task_content_type_id, 'task_object_id': task_object_id,
                    'employee_id': employee_id, 'comments': comments}
         return self._call('post', 'sync_consumer/hrm-signatory/override-reject/', data=payload)
 

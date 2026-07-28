@@ -121,19 +121,20 @@ class _SignatoryOverrideBaseView(_SignatoryActionBaseView):
         data = request.data
         task_content_type_id = data.get('task_content_type_id')
         task_object_id = data.get('task_object_id')
-        if not task_content_type_id or not task_object_id:
-            return None, None, Response(
-                {'error': "'task_content_type_id' and 'task_object_id' are required."},
+        task_type = data.get('task_type')
+        if not task_content_type_id or not task_object_id or not task_type:
+            return None, None, None,Response(
+                {'error': "'task_content_type_id' and 'task_object_id' and 'task_type' are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return task_content_type_id, task_object_id, None
+        return task_content_type_id, task_object_id, task_type, None
 
 
 class SignatoryOverrideApproveView(_SignatoryOverrideBaseView):
     """POST /api/signatory/override-approve/  body: {task_content_type_id, task_object_id, comments?}"""
 
     def post(self, request):
-        task_content_type_id, task_object_id, error = self._task_ids(request)
+        task_content_type_id, task_object_id, task_type, error = self._task_ids(request)
         if error:
             return error
         employee = self._employee(request)
@@ -141,7 +142,7 @@ class SignatoryOverrideApproveView(_SignatoryOverrideBaseView):
             return Response({'error': 'No employee matches the current user.'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             result = ERPSignatoryClient().override_approve(
-                task_content_type_id, task_object_id, employee.employee_id, self._comments(request)
+                task_type, task_content_type_id, task_object_id, employee.employee_id, self._comments(request)
             )
         except ERPSignatoryError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -152,7 +153,7 @@ class SignatoryOverrideRejectView(_SignatoryOverrideBaseView):
     """POST /api/signatory/override-reject/  body: {task_content_type_id, task_object_id, comments?}"""
 
     def post(self, request):
-        task_content_type_id, task_object_id, error = self._task_ids(request)
+        task_content_type_id, task_object_id, task_type, error = self._task_ids(request)
         if error:
             return error
         employee = self._employee(request)
@@ -160,7 +161,7 @@ class SignatoryOverrideRejectView(_SignatoryOverrideBaseView):
             return Response({'error': 'No employee matches the current user.'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             result = ERPSignatoryClient().override_reject(
-                task_content_type_id, task_object_id, employee.employee_id, self._comments(request)
+                task_type,task_content_type_id, task_object_id, employee.employee_id, self._comments(request)
             )
         except ERPSignatoryError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -178,7 +179,7 @@ class SignatoryResetView(_SignatoryOverrideBaseView):
     """
 
     def post(self, request):
-        task_content_type_id, task_object_id, error = self._task_ids(request)
+        task_content_type_id, task_object_id, task_type, error = self._task_ids(request)
         if error:
             return error
         try:
