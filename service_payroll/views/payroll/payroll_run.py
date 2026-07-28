@@ -99,8 +99,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             employees_with_salary_structure,employees_without_salary_structure = self.utils.verify_payroll()
             return Response(
                 {
-                    "successful_employees": employees_with_salary_structure,
-                    "unsuccessful_employees": employees_without_salary_structure
+                    "included_employees": employees_with_salary_structure,
+                    "excluded_employees": employees_without_salary_structure,
+                    "excluded_reason":"No Salary Structure"
                 },
                 status=status.HTTP_200_OK
             )
