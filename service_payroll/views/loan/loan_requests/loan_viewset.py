@@ -12,6 +12,7 @@ from ....utils._utils_loan.utils_loan_creation_workflow import LoanUtils
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
 from system_manager.utils.error_handler import flatten_error
+from ....utils._utils_loan.utils_loan_statistics import EmployeeLoanStatistics
 
 
 class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -33,7 +34,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             return Response(utils.utils(),status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({'error':'Error fetching loan utils'},status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error':f'Error fetching loan utils: {flatten_error(e)}'},status=status.HTTP_400_BAD_REQUEST)
         
     @require_permission(['loan-management'],['view'])
     @action(detail=False, methods=['get'])
@@ -115,7 +116,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return Response(serializer.data)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
     @require_permission(['loan-management'],['create'])
     @action(detail=False, methods=['post'])
@@ -177,6 +178,56 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['loan-management'],['view'])
+    @action(detail=False, methods=['get'])
+    def company_stats(self, request):
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            pay_period_id = request.query_params.get('pay_period_id')
+
+            stats_util = EmployeeLoanStatistics(request)
+            data = stats_util.company_stats(
+                company_id=company_id, start_date=start_date, end_date=end_date, pay_period_id=pay_period_id
+            )
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'company_stats_{company_id}'
+            )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['view'])
+    @action(detail=False, methods=['get'])
+    def employee_stats(self, request):
+        try:
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            stats_util = EmployeeLoanStatistics(request)
+            data = stats_util.employee_stats(employee_id=employee_id)
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'employee_stats_{employee_id}'
+            )
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['audit-view'])
     @action(detail=True, methods=['get'])
     def get_employee_loan_history(self, request, pk=None):
         try:
@@ -184,11 +235,11 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
-                {'error': f"Error fetching employee loan history: {str(e)}"},
+                {'error': f"Error fetching employee loan history: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-    # @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @require_permission(['loan-management'],['audit-view-model'])
     @action(detail=False, methods=['get'])
     def get_employee_loan_model_history(self, request):
         try:
@@ -197,6 +248,6 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
-                {'error': f"Error fetching employee loan model history: {str(e)}"},
+                {'error': f"Error fetching employee loan model history: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )

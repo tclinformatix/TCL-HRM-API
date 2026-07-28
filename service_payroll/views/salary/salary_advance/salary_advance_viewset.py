@@ -112,7 +112,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return Response(serializer.data)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
     @require_permission(['salary-advance-management'],['create'])
     @action(detail=False, methods=['post'])
@@ -207,7 +207,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 return Response(SalaryAdvanceSerializer(advance,context={'request': self.request}).data)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
@@ -236,7 +236,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
@@ -261,8 +261,9 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except EmployeeBasicInformation.DoesNotExist:
             return Response({'error': f'No employee found with the ID: {employee_id}'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-advance-signatory'],['audit-view'])
     @action(detail=True, methods=['get'])
     def get_salary_advance_history(self, request, pk=None):
         try:
@@ -270,11 +271,11 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
-                {'error': f"Error fetching salary advance history: {str(e)}"},
+                {'error': f"Error fetching salary advance history: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-    # @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @require_permission(['salary-advance-signatory'],['audit-view-model'])
     @action(detail=False, methods=['get'])
     def get_salary_advance_model_history(self, request):
         try:
@@ -283,6 +284,6 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
-                {'error': f"Error fetching salary advance model history: {str(e)}"},
+                {'error': f"Error fetching salary advance model history: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
