@@ -42,9 +42,6 @@ class LoanUtils:
         serializer = EmployeeLoanSerializer(data=data,context={'request': self.request})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
-            transaction.on_commit(
-                lambda: self._push_erp_signatory(instance.id)
-            )
             return EmployeeLoanSerializer(instance,context={'request': self.request}).data
         else:
             raise ValidationError(serializer.errors)
@@ -55,20 +52,29 @@ class LoanUtils:
         serializer = EmployeeLoanSerializer(data=data,context={'request': self.request,'all_false':True})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
-            transaction.on_commit(
-                lambda: self._push_erp_signatory(instance.id)
-            )
             return EmployeeLoanSerializer(instance,context={'request': self.request,'all_false':True}).data
         else:
             raise ValidationError(serializer.errors)
+
+    def submit(self,loan_id,all_false=False):
+        instance = EmployeeLoan.objects.get(pk=loan_id)
+        if instance.status != 'DRAFT':
+            raise ValidationError('Only draft status can be submitted')
+        transaction.on_commit(
+            lambda: self._push_erp_signatory(instance.pk)
+        )
+        return EmployeeLoanSerializer(instance,context={'request': self.request,'all_false':all_false}).data
 
     def _push_erp_signatory(self, employee_loan_id):
         employee_loan = EmployeeLoan.objects.select_related(
             'employee', 'employee__employee_company'
         ).get(pk=employee_loan_id)
 
-        if employee_loan.status != 'PENDING':
+        if employee_loan.status != 'DRAFT':
             return
+
+        employee_loan.status = 'PENDING'
+        employee_loan.save(update_fields=['status'])
 
         employee = employee_loan.employee
         company = employee.employee_company
@@ -100,8 +106,8 @@ class LoanUtils:
             data = self.request.data
             data['employee'] = self.request.user.username
             instance = EmployeeLoan.objects.get(pk=loan_pk)
-            if instance.status != 'PENDING':
-                raise ValidationError('Cannot update, as not in pending status')
+            if instance.status != 'DRAFT':
+                raise ValidationError('Cannot update, as not in draft status')
             serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request,'all_false':True})
             if serializer.is_valid():
                 serializer.save(updated_by_id=self.request.user.username)
@@ -115,8 +121,8 @@ class LoanUtils:
         try:
             data = self.request.data
             instance = EmployeeLoan.objects.get(pk=loan_pk)
-            if instance.status != 'PENDING':
-                raise ValidationError('Cannot update, as not in pending status')
+            if instance.status != 'DRAFT':
+                raise ValidationError('Cannot update, as not in draft status')
             serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request})
             if serializer.is_valid():
                 serializer.save(updated_by_id=self.request.user.username)
@@ -129,8 +135,8 @@ class LoanUtils:
     def delete_loan_request(self,loan_pk):
         try:
             instance = EmployeeLoan.objects.get(pk=loan_pk)
-            if instance.status != 'PENDING':
-                raise ValidationError('Cannot update, as not in pending status')
+            if instance.status != 'DRAFT':
+                raise ValidationError('Cannot delete, as not in draft status')
             instance.delete()
             return {'id':f'id:{loan_pk} deleted'}
         except Exception as e:

@@ -366,6 +366,7 @@ salary_advance_routes = [
     path('employee/create/',EmployeeSalaryAdvanceViewSet.as_view({'post':'create_advance'}),name='create-advance'),
     path('employee/<int:pk>/update/',EmployeeSalaryAdvanceViewSet.as_view({'put':'update_advance'}),name='update-advance'),
     path('employee/<int:pk>/delete/',EmployeeSalaryAdvanceViewSet.as_view({'delete':'delete_advance'}),name='delete-advance'),
+    path('employee/<int:pk>/submit/',EmployeeSalaryAdvanceViewSet.as_view({'post':'submit_advance'}),name='submit-advance'),
 
     # Basic CRUD operations
     path('utils/',SalaryAdvanceViewSet.as_view({'get':'fetch_utils'}),name='fetch-utils'),
@@ -375,6 +376,7 @@ salary_advance_routes = [
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
     path('<int:pk>/mark-paid/', SalaryAdvanceViewSet.as_view({'post': 'mark_paid'}), name='salary-advance-mark-paid'),
+    path('<int:pk>/submit/', SalaryAdvanceViewSet.as_view({'post': 'submit_advance'}), name='submit-advance'),
     path('<int:pk>/history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_history'}),name='get-salary-advance-history'),
     path('history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_model_history'}),name='get-salary-advance-model-history'),
 
@@ -488,6 +490,7 @@ employee_loan = [
     path('create/',EmployeeLoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
     path('<int:pk>/update/',EmployeeLoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),
     path('<int:pk>/delete/',EmployeeLoanViewSet.as_view({'delete':'delete_loan'}),name='delete-loan'),
+    path('<int:pk>/submit/',EmployeeLoanViewSet.as_view({'post':'submit'}),name='submit'),
 ]
 
 from service_payroll.views.loan.loan_requests.loan_viewset import LoanViewSet
@@ -500,6 +503,7 @@ loan = [
     path('<int:pk>/delete/',LoanViewSet.as_view({'delete':'delete_loan'}),name='delete_loan'),
     path('<int:pk>/history/',LoanViewSet.as_view({'get':'get_employee_loan_history'}),name='get-employee-loan-history'),
     path('model-history/',LoanViewSet.as_view({'get':'get_employee_loan_model_history'}),name='get-employee-loan-model-history'),
+    path('<int:pk>/submit/',LoanViewSet.as_view({'post':'submit'}),name='submit'),
 
 
     # statistics

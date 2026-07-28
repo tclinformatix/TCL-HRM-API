@@ -309,6 +309,10 @@ class SalaryAdvanceStatistics:
                 (entry["expected_amount"] for entry in entries),
                 Decimal("0.00"),
             )
+            total_remaining = sum(
+                (entry["remaining_after"] for entry in entries),
+                Decimal('0.00'),
+            )
 
         return {
             "id": period.id,
@@ -318,4 +322,5 @@ class SalaryAdvanceStatistics:
             "is_processed": is_processed,
             "entries": entries,
             "total": total,
+            "total_remaining":total_remaining
         }

@@ -551,7 +551,7 @@ class PayrollUtils:
             payroll_run.include_advances = include_advances
             payroll_run.save()
 
-            return payroll_run,calculation_summary,calc_data,
+            return payroll_run,calculation_summary,calc_data,errors
 
         except Exception:
             raise
