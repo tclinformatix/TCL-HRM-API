@@ -20,6 +20,10 @@ class EmployeeLoanSignatoryHandler(SignatoryTaskHandler):
         link = notification_service.generate_link(
             f'loan/loan-management/{employee_loan.pk}?company_id={employee_loan.employee.employee_company.pk}'
         )
+        if employee_loan.status == 'REJECTED':
+            employee_loan.status = 'PENDING'
+            employee_loan.save(update_fields=['status'])
+            
         for approver in pending_approvers:
             notification = notification_service.create_notification(
                 title="Approval Required for Loan Request",

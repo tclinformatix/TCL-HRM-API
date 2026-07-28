@@ -35,6 +35,10 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         link = notification_service.generate_link(
             f'salary/salary-advance-management/{salary_advance.pk}?company_id={salary_advance.employee.employee_company.pk}'
         )
+        if salary_advance.status == 'REJECTED':
+            salary_advance.status = 'PENDING'
+            salary_advance.save(update_fields=['status'])
+
         for approver in pending_approvers:
             notification = notification_service.create_notification(
                 title="Approval Required for Salary Advance Request",

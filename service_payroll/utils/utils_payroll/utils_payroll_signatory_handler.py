@@ -24,6 +24,10 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
             ''
             # f'salary/salary-advance-management/{salary_advance.pk}?company_id={salary_advance.employee.employee_company.pk}'
         )
+        if payroll.status == 'CALCULATED':
+            payroll.status = 'FINALIZED'
+            payroll.save(update_fields=['status'])
+
         for approver in pending_approvers:
             notification = notification_service.create_notification(
                 title=f"Payroll Approval Required - Month: {payroll.pay_period.start_date.strftime('%B')} {payroll.pay_period.start_date.year}",
