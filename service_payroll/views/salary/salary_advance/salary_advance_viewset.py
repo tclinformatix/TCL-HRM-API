@@ -133,6 +133,24 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-advance-management'],['submit'])
+    @action(detail=True, methods=['post'])
+    def submit_advance(self, request,pk=None):
+        try:
+            salary_advance_util = SalaryAdvanceUtils(request)
+            with transaction.atomic():
+                data = salary_advance_util.submit(pk,all_false=False)
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='SalaryAdvance',
+                    record_id=str(data['id'])
+                )
+                return Response(data, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['salary-advance-management'],['update'])
     @action(detail=True, methods=['put'])
     def update_advance(self, request, pk=None):

@@ -2634,6 +2634,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
     approved_by_name = serializers.CharField(source='approved_by.employee_first_name', read_only=True)
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
     employee_details = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_mark_as_paid = serializers.SerializerMethodField()
@@ -2650,7 +2651,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'recovery_installments', 'installment_amount', 'total_recovered',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
             'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
-            'employee_details','can_edit','can_delete','can_mark_as_paid',
+            'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info'
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
@@ -2675,13 +2676,18 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             }
         return {}
 
+    def get_can_submit(self,obj):
+        if obj.status == 'DRAFT':
+            return True
+        return False
+
     def get_can_edit(self,obj):
-        if obj.status == 'PENDING':
+        if obj.status == 'DRAFT':
             return True
         return False
 
     def get_can_delete(self,obj):
-        if obj.status == 'PENDING':
+        if obj.status == 'DRAFT':
             return True
         return False
 
@@ -2816,7 +2822,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
         ]
 
     def get_can_delete(self,obj):
-        if obj.status == 'PENDING':
+        if obj.status == 'DRAFT':
             return True
         return False
 

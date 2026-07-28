@@ -166,3 +166,21 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @require_permission(['employee-salary-advance-request'],['submit'])
+    @action(detail=True, methods=['post'])
+    def submit_advance(self, request,pk=None):
+        try:
+            salary_advance_util = SalaryAdvanceUtils(request)
+            with transaction.atomic():
+                data = salary_advance_util.submit(pk,all_false=True)
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='SalaryAdvance',
+                    record_id=str(data['id'])
+                )
+                return Response(data, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)

@@ -1020,6 +1020,7 @@ class SalaryAdvanceSettings(models.Model):
 class SalaryAdvance(models.Model):
     """Salary advances given to employees"""
     STATUS_CHOICES = [
+        ('DRAFT','Draft'),
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),
         ('PAID', 'Paid'),
@@ -1042,7 +1043,7 @@ class SalaryAdvance(models.Model):
     total_recovered = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
     
     approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
                                    related_name='approved_advances')

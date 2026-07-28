@@ -37,9 +37,6 @@ class SalaryAdvanceUtils:
         serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
-            transaction.on_commit(
-                lambda: self._push_erp_signatory(instance.id)
-            )
             return SalaryAdvanceSerializer(instance, context={'request': self.request}).data
         else:
             raise ValidationError(serializer.errors)
@@ -50,32 +47,28 @@ class SalaryAdvanceUtils:
         serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request,'all_false':True})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
-            transaction.on_commit(
-                lambda: self._push_erp_signatory(instance.id)
-            )
             return SalaryAdvanceSerializer(instance, context={'request': self.request,'all_false':True}).data
         else:
             raise ValidationError(serializer.errors)
 
-    def _push_erp_signatory(self, salary_advance_id):
-        """
-        Create this salary advance's approval chain in ERP's signatory
-        engine, which is the sole authority for approve/reject/override
-        decisions from here on (see the generic /api/signatory/ endpoints in
-        signatory_bridge.views) — no local SalaryAdvanceSignatoryApprovalLayer
-        rows are created or consulted anywhere in this flow anymore.
-
-        Raises on failure (does not swallow) — a salary advance that fails to
-        get an ERP approval chain must not silently exist in 'PENDING' with
-        no way to ever be approved; the caller lets this abort the creation
-        transaction instead.
-        """
+    def submit(self,salary_advance_id,all_false=False):
         salary_advance = SalaryAdvance.objects.select_related(
             'employee', 'employee__employee_company'
         ).get(pk=salary_advance_id)
-        print(salary_advance)
 
-        if salary_advance.status != 'PENDING':
+        if salary_advance.status != 'DRAFT':
+            raise ValidationError("Only draft status can be submitted")
+        transaction.on_commit(
+            lambda: self._push_erp_signatory(salary_advance.pk)
+        )
+        return SalaryAdvanceSerializer(salary_advance, context={'request': self.request,'all_false':all_false}).data
+
+    def _push_erp_signatory(self, salary_advance_id):
+        salary_advance = SalaryAdvance.objects.select_related(
+            'employee', 'employee__employee_company'
+        ).get(pk=salary_advance_id)
+
+        if salary_advance.status != 'DRAFT':
             return
 
         employee = salary_advance.employee
@@ -85,6 +78,9 @@ class SalaryAdvanceUtils:
                 f"Cannot route salary advance {salary_advance_id} to ERP signatory engine: "
                 f"employee {employee.employee_id} has no company."
             )
+        salary_advance.status = 'PENDING'
+        salary_advance.save(update_fields=['status'])
+
         line_managers = salary_advance._get_line_managers(employee) or []
         department_heads = salary_advance._get_department_heads(employee) or []
         line_manager_ids = [m.employee_id for m in line_managers if m.pk != employee.pk]
@@ -108,8 +104,8 @@ class SalaryAdvanceUtils:
             data = self.request.data
             data['employee'] = self.request.user.username
             instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
-            if instance.status != 'PENDING':
-                raise ValidationError("Cannot update, as not in pending status")    
+            if instance.status != 'DRAFT':
+                raise ValidationError("Cannot update, as not in draft status")    
             serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request,'all_false':True})
             if serializer.is_valid():
                 serializer.save(updated_by_id=self.request.user.username)
@@ -123,8 +119,8 @@ class SalaryAdvanceUtils:
         try:
             data = self.request.data
             instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
-            if instance.status != 'PENDING':
-                raise ValidationError("Cannot update, as not in pending status")    
+            if instance.status != 'DRAFT':
+                raise ValidationError("Cannot update, as not in draft status")    
             serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
             if serializer.is_valid():
                 serializer.save(updated_by_id=self.request.user.username)
@@ -137,8 +133,8 @@ class SalaryAdvanceUtils:
     def delete_salary_advance_request(self,salary_advance_pk):
         try:
             instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
-            if instance.status != 'PENDING':
-                raise ValidationError("Cannot update, as not in pending status")    
+            if instance.status != 'DRAFT':
+                raise ValidationError("Cannot delete, as not in draft status")    
             instance.delete()
             return {'id':f'id:{salary_advance_pk} deleted'}
         except Exception as e:
