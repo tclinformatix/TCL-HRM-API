@@ -370,6 +370,10 @@ class EmployeeLoanStatistics:
                 (entry["expected_amount"] for entry in entries),
                 Decimal("0.00"),
             )
+            total_remaining = sum(
+                (entry["remaining_after"] for entry in entries),
+                Decimal('0.00'),
+            )
 
         skipped_total = sum(
             (entry["would_be_due"] for entry in skipped_entries),
@@ -384,6 +388,7 @@ class EmployeeLoanStatistics:
             "is_processed": is_processed,
             "entries": entries,
             "total": total,
+            "total_remaining":total_remaining,
             "loan_deduction_skipped_for_run": bool(payroll_run and payroll_run.skip_loan_for_employee),
             "skipped_entries": skipped_entries,
             "skipped_total": skipped_total,
