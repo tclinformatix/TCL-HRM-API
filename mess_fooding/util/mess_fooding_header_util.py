@@ -556,7 +556,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
 
             permissions = Permission.objects.filter(
                 feature__name='mess-fooding-collection',
-                actions__name__in=['finalize']
+                action__name__in=['finalize']
             )
             users = ManagePermission.get_users_with_permission(permissions)
 

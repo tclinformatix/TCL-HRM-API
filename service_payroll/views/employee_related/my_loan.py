@@ -290,7 +290,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                         changes=serializer.data
                     )
 
-                    permissions = Permission.objects.filter(feature__name='employee-loans',actions__name__in=['approve', 'reject'])
+                    permissions = Permission.objects.filter(feature__name='employee-loans',action__name__in=['approve', 'reject'])
                     users = ManagePermission.get_users_with_permission(permissions)
 
                     link = notification_service.generate_link('employees/employee-loans')

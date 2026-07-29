@@ -79,39 +79,39 @@ class HierarchicalPermissionMixin:
         return child_features
     
     def create_parent_view_permissions(self, feature, companies, granted_by=None):
-        """Create view permissions for all parent features"""
+        """
+        Ensure a `view` permission exists on every ancestor of `feature`, so a
+        grant deep in the tree doesn't leave the user unable to reach it.
+
+        Previously this filtered on `permission_name__startswith='[Auto]'` but
+        created rows without ever setting `permission_name`, so the filter never
+        matched and a fresh row was created on every call. `(feature, action)` is
+        now unique, so get_or_create is both correct and idempotent.
+        """
         parent_features = self.get_parent_features(feature)
         created_permissions = []
-        
+
         if not parent_features:
             return created_permissions
-        
-        # Get or create the 'view' action
-        view_action, _ = Action.objects.get_or_create(name='view')
-        
+
+        view_action, _ = Action.objects.get_or_create(
+            name='view', defaults={'display_name': 'View'}
+        )
+
         for parent_feature in parent_features:
-            # Check if a view permission already exists for this parent feature
-            existing_permission = Permission.objects.filter(
-                feature=parent_feature,
-                actions=view_action,
-                permission_name__startswith='[Auto]'
-            ).first()
-            
-            if not existing_permission:
-                
-                with transaction.atomic():
-                    permission,created = Permission.objects.get_or_create(
-                        feature=parent_feature,
-                        is_active=True
-                    )
-                    permission.actions.add(view_action)
-                    permission.company.set(companies)
-                    created_permissions.append(permission)
-            else:
-                # Update existing permission with new companies if needed
-                existing_permission.company.add(*companies)
-                created_permissions.append(existing_permission)
-        
+            with transaction.atomic():
+                permission, created = Permission.objects.get_or_create(
+                    feature=parent_feature,
+                    action=view_action,
+                    defaults={
+                        'is_active': True,
+                        'permission_name': f"[Auto] {parent_feature.name}:view",
+                    },
+                )
+                if companies:
+                    permission.company.add(*companies)
+                created_permissions.append(permission)
+
         return created_permissions
     
     def assign_parent_permissions_to_user(self, user, feature, companies, assigned_by=None, effective_from=None, effective_to=None):
