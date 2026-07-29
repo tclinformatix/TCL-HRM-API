@@ -111,10 +111,12 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_employee(self,key="employees"):
+    def add_employee(self,key="employees",status=[]):
         from employee.models import EmployeeBasicInformation
         self.require_company()
         queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id)
+        if status != []:
+            queryset = queryset.filter(employee_status__in=status)
         location_id = self.request.query_params.get('location_id')
         if location_id:
             queryset = queryset.filter(employee_working_location__id=location_id)

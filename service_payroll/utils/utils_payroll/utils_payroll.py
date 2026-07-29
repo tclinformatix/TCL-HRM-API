@@ -64,7 +64,7 @@ from signatory_bridge.client import ERPSignatoryClient
 CHUNK_SIZE = 50
 CHUNK_STAGGER_SECONDS = 30
 
-class PayrollUtils:
+class PayrollUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
@@ -84,7 +84,7 @@ class PayrollUtils:
         if pay_period == "true":
             builder.add_pay_period()
         if employee == "true":
-            builder.add_employee()
+            builder.add_employee(status=['Active'])
 
         return builder.build()
 
