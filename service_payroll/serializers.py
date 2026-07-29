@@ -2917,6 +2917,8 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     can_mark_as_paid = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
+    created_by_info = serializers.SerializerMethodField()
+    updated_by_info = serializers.SerializerMethodField()
     
 
     class Meta:
@@ -2932,11 +2934,33 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'can_update','can_delete','can_recalculate',
             'can_calculate','can_finalize','can_mark_as_paid',
             'signatory_details','signatory_history',
-            'created_at', 'updated_at'
+            'created_at', 'updated_at','created_by_info',
+            'updated_by_info'
+
         ]
         read_only_fields = [
             'id'
         ]
+
+    def get_updated_by_info(self,obj):
+        if obj.updated_by:
+            return {
+                'employee_id':obj.updated_by.employee_id,
+                'employee_full_name':obj.updated_by.employee_full_name(),
+                'employee_designation':obj.updated_by.employee_designation.title,
+                'employee_department':obj.updated_by.employee_department.name,
+            }
+        return {}
+
+    def get_created_by_info(self,obj):
+        if obj.created_by:
+            return {
+                'employee_id':obj.created_by.employee_id,
+                'employee_full_name':obj.created_by.employee_full_name(),
+                'employee_designation':obj.created_by.employee_designation.title,
+                'employee_department':obj.created_by.employee_department.name,
+            }
+        return {}
 
     def get_can_recalculate(self,obj):
         if obj.status in ['CALCULATED']:

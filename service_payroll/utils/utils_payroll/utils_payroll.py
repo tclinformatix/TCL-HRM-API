@@ -274,7 +274,7 @@ class PayrollUtils:
             serializer = PayrollRunSerializer(data=self.request.data,context={'request':self.request})
             if serializer.is_valid():
                 locations = serializer.validated_data.pop('location', [])
-                payroll_run = serializer.save()
+                payroll_run = serializer.save(created_by_id=self.request.user.username)
                 if locations:
                     payroll_run.location.set(locations)
                 return payroll_run
@@ -292,7 +292,7 @@ class PayrollUtils:
 
             if serializer.is_valid():
                 locations = serializer.validated_data.get('location', None)
-                updated_payroll_run = serializer.save()
+                updated_payroll_run = serializer.save(updated_by_id=self.request.user.username)
                 if locations is not None:
                     updated_payroll_run.location.set(locations)
                 new_data = PayrollRunSerializer(updated_payroll_run,context={'request':self.request}).data
@@ -556,26 +556,39 @@ class PayrollUtils:
         except Exception:
             raise
 
-    @transaction.atomic
     def finalize(self,pk):
-        payroll_run = get_object_or_404(PayrollRun, pk=pk)
-        if payroll_run.status != 'CALCULATED':
-            raise ValidationError("Payroll run must be calculated before finalization")
-        
-        payroll_run.status = 'FINALIZED'
-        payroll_run.finalized_at = timezone.now()
-        payroll_run.save()
-        exists = ERPSignatoryClient().check_existing_layers(
-            task_type='payroll_run',
-            hrm_object_id=payroll_run.pk,
-        )
-        if exists:
-            ERPSignatoryClient().reset_approvals(
+        with transaction.atomic():
+            payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            if payroll_run.status != 'CALCULATED':
+                raise ValidationError("Payroll run must be calculated before finalization")
+
+            payroll_run.status = 'FINALIZED'
+            payroll_run.finalized_at = timezone.now()
+            payroll_run.save()
+
+        # ERP calls are made outside the DB transaction so the connection
+        # isn't held open across a slow/blocking external HTTP call. On
+        # failure, explicitly revert the status in its own transaction.
+        try:
+            exists = ERPSignatoryClient().check_existing_layers(
                 task_type='payroll_run',
                 hrm_object_id=payroll_run.pk,
             )
-        else:
-            self._push_erp_signatory(payroll_run.id)
+            if exists:
+                ERPSignatoryClient().reset_approvals(
+                    task_type='payroll_run',
+                    hrm_object_id=payroll_run.pk,
+                )
+            else:
+                self._push_erp_signatory(payroll_run.id)
+        except Exception:
+            with transaction.atomic():
+                payroll_run.refresh_from_db()
+                payroll_run.status = 'CALCULATED'
+                payroll_run.finalized_at = None
+                payroll_run.save()
+            raise
+
         return payroll_run
 
     def _push_erp_signatory(self, payroll_id):
