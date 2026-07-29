@@ -97,3 +97,6 @@ CHANNEL_LAYERS = {
 
 # ERP Webhook URL
 ERP_WEBHOOK_URL=os.environ.get('DEV_ERP_WEBHOOK_URL')
+
+# Frontend URL
+HRM_SITE_URL=os.environ.get(key='HRM_SITE_URL_TRUE_TEST')

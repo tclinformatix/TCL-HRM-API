@@ -72,6 +72,22 @@ SERVICE_AUTH_SECRET = os.environ.get('SERVICE_AUTH_SECRET')
 _raw_services=_as_list(os.getenv('ALLOWED_SERVICES'))
 ALLOWED_SERVICES = [h for h in _raw_services if h]
 
+# Sources `manage.py reconcile_permissions` reads to decide what should be
+# grantable. Both are optional: a missing one is reported and falls back to the
+# last stored snapshot rather than failing the run.
+#
+# The menu tree, served by the frontend's existing /api/menu-initialize route.
+# Set per environment; without it, reconcile needs --menu-file.
+HRM_SITE_URL = os.environ.get('HRM_SITE_URL')
+
+# Sibling services whose decorators declare features of their own — their
+# requirements cannot be seen from this process, so they are fetched over HTTP.
+# Left empty deliberately: `service_client.service_base_urls()` derives ERP's
+# base from the ERP_WEBHOOK_URL that every environment already configures for
+# the sync outbox, so this only needs filling in to override that or to add a
+# third service.
+PERMISSION_REGISTRY_SERVICES = {}
+
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'corsheaders.middleware.CorsMiddleware',

@@ -313,7 +313,7 @@ class AttendanceRegularizationRecordViewSet(viewsets.ModelViewSet):
                 # Send notifications
                 permissions = Permission.objects.filter(
                     feature__name='attendance-regularization-request',
-                    actions__name__in=['approve', 'reject']
+                    action__name__in=['approve', 'reject']
                 )
                 users = ManagePermission.get_users_with_permission(permissions)
 

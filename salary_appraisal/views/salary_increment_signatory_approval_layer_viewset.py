@@ -546,7 +546,7 @@ class SalaryIncrementSignatoryApprovalLayerViewSet(AuditLogMixin, viewsets.ViewS
             else:
                 link = f'?'
 
-            permissions = Permission.objects.filter(feature__name='salary-appraisal',actions__name__in=['approve'])
+            permissions = Permission.objects.filter(feature__name='salary-appraisal',action__name__in=['approve'])
             users = ManagePermission.get_users_with_permission(permissions)
 
             for user in users:
