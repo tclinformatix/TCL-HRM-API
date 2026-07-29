@@ -162,7 +162,7 @@ class MetadataBuilder:
         self.add_queryset(
             key=key,
             queryset=PayrollSettings.objects.filter(company__id=self.company_id),
-            values=["id","allow_late_penalty","late_days_amount","late_days_threshold","late_penalty_percentage"],
+            values=["id","allow_late_penalty","late_days_amount","late_days_threshold","late_penalty_percentage","use_fixed_30_days"],
             search=self.request.query_params.get("payroll_setting_search"),
             search_fields=["late_days_amount"],
             limit=20
