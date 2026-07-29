@@ -35,7 +35,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             builder.add_choices("status",SalaryAdvance.STATUS_CHOICES)
             builder.add_serializer("companies",companies,CompanyListSerializer)
         if employee == "true":
-            builder.add_employee()
+            builder.add_employee(status=['Active'])
         if pay_period == "true":
             builder.add_pay_period()
 

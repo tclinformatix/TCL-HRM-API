@@ -29,7 +29,7 @@ class LoanUtils:
             builder.add_choices("status",EmployeeLoan.STATUS_CHOICES)
             builder.add_serializer("companies",companies,CompanyListSerializer)
         if employee == "true":
-            builder.add_employee()
+            builder.add_employee(status=['Active'])
         if pay_period == "true":
             builder.add_pay_period()
         if loan_type == "true":
