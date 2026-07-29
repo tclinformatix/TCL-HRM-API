@@ -1157,11 +1157,11 @@ class PayrollRun(models.Model):
 
     #rebate requirements
     override_rebate_requirement = models.BooleanField(default=False)
-    apply_rebate_for_employees = models.ManyToManyField(EmployeeBasicInformation) 
+    apply_rebate_for_employees = models.ManyToManyField(EmployeeBasicInformation, blank=True)
 
     #skipping
     skip_loan_for_employee = models.BooleanField(default=False)
-    skip_loan_for_employees = models.ManyToManyField(EmployeeBasicInformation,related_name='skip_loan_for_employees')
+    skip_loan_for_employees = models.ManyToManyField(EmployeeBasicInformation,related_name='skip_loan_for_employees', blank=True)
     
     # Processing timestamps
     calculation_started_at = models.DateTimeField(null=True, blank=True)
@@ -1174,7 +1174,9 @@ class PayrollRun(models.Model):
                                    related_name='approved_payroll_runs')
     
     notes = models.TextField(blank=True)
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_by_payroll_runs')
+    updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='updated_by_payroll_runs')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     

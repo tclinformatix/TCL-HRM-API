@@ -22,11 +22,21 @@ from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
 from .utils.util_hierarchical_permissions import HierarchicalPermissionMixin
 from .utils.util_audit_log import AuditLogMixin
+from .utils.util_permission_audit import PermissionAuditService
+from .constants import humanise_action
 from .utils.util_manage_permission import FeatureUtils,PermissionCheckUtils
+from .matrix_actions import (
+    EffectiveAccessMixin, FeatureRegistrySyncMixin, HistoryActionsMixin,
+    PermissionMatrixMixin, RoleMatrixMixin, UserMatrixMixin, UserRoleBulkMixin,
+)
+from authentication.utils.service_auth import ServiceAuthentication
 
 
 
-class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
+class FeatureViewSet(FeatureRegistrySyncMixin, HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
+    history_model = Feature
+    history_label = 'Feature'
+
     """
     ViewSet for Feature model providing CRUD operations.
     Manages system features/modules that can have permissions.
@@ -46,7 +56,7 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
                 'parent_feature__parent_feature',
                 'parent_feature__parent_feature__parent_feature',
             )
-            .annotate(children_count_val=Count('feature'))
+            .annotate(children_count_val=Count('children'))
             .order_by('name')
         )
         features_list = list(features)
@@ -81,8 +91,17 @@ class FeatureViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': 'Feature name must be unique'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
-    @action(detail=False,methods=['POST'],url_name='bulk-create',url_path='bulk-create',permission_classes=[permissions.AllowAny])
-    def bulk_create(self,request):
+    @action(detail=False, methods=['POST'], url_name='bulk-create', url_path='bulk-create',
+            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+    def bulk_create(self, request):
+        """
+        Ingest the frontend menu tree.
+
+        Was `AllowAny` with no signature check, so any unauthenticated caller
+        could rewrite or re-parent the entire feature tree. Now requires a valid
+        HMAC service signature (see `manage.py sync_menu_features` for the
+        offline equivalent).
+        """
         feature_data = request.data
         if feature_data:
             FeatureUtils.recurse_features(feature_data)
@@ -217,7 +236,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': 'Action not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
-class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
+class PermissionViewSet(PermissionMatrixMixin, AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for Permission model providing CRUD operations.
     Manages specific permissions (feature + actions combination).
@@ -233,17 +252,15 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         if request.user.is_superuser:
             permissions = Permission.objects.filter(is_active=True).select_related(
-                'feature' 
+                'feature', 'action'
             ).prefetch_related(
-                'actions', 
-                'company'  
+                'company'
             ).order_by('feature__name', 'permission_name')
         else:
             permissions = Permission.objects.filter(is_active=True,company__in=companies).select_related(
-                'feature' 
+                'feature', 'action'
             ).prefetch_related(
-                'actions', 
-                'company'  
+                'company'
             ).order_by('feature__name', 'permission_name')
         
         serializer = PermissionSerializer(permissions, many=True)
@@ -269,9 +286,6 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             try:
                 with transaction.atomic():
                     instance = serializer.save()
-                    # Handle many-to-many relationships
-                    if 'actions' in request.data:
-                        instance.actions.set(request.data['actions'])
                     if 'company' in request.data:
                         instance.company.set(request.data['company'])
                     self.log_action('CREATE', instance, serializer.data)
@@ -291,9 +305,6 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                 with transaction.atomic():
                     changes = self.get_changes_dict(permission, serializer.validated_data)
                     instance = serializer.save()
-                    # Handle many-to-many relationships
-                    if 'actions' in request.data:
-                        instance.actions.set(request.data['actions'])
                     if 'company' in request.data:
                         instance.company.set(request.data['company'])
                     self.log_action('UPDATE', instance, changes)
@@ -341,7 +352,10 @@ class PermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
-class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
+class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
+    history_model = Role
+    history_label = 'Role'
+
     """
     ViewSet for Role model providing CRUD operations.
     Manages user roles with associated permissions.
@@ -471,31 +485,31 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
             
             permission_ids = [p['id'] for p in permissions_list]
             
-            # Get actions for all permissions in two efficient queries
-            # Using separate queries to avoid cartesian product performance issues
+            # A permission now carries exactly one action, so this is a plain
+            # column read rather than a separate M2M query.
             actions_query = Permission.objects.filter(
                 id__in=permission_ids
-            ).values(
-                'id', 'actions__id', 'actions__name'
-            ).exclude(actions__isnull=True).order_by('id', 'actions__name')
-            
+            ).values('id', 'action__id', 'action__name', 'action__display_name')
+
             companies_query = Permission.objects.filter(
                 id__in=permission_ids
             ).values(
                 'id', 'company__id', 'company__name'
             ).exclude(company__isnull=True).order_by('id', 'company__name')
-            
+
             # Build efficient lookup dictionaries using defaultdict for better performance
             from collections import defaultdict
-            
+
             actions_lookup = defaultdict(list)
             for action in actions_query:
+                if not action['action__id']:
+                    continue
                 actions_lookup[action['id']].append({
-                    'id': action['actions__id'],
-                    'name': action['actions__name'],
-                    'display_name': dict(Action.CHOICE_LIST).get(action['actions__name'], action['actions__name'])
+                    'id': action['action__id'],
+                    'name': action['action__name'],
+                    'display_name': action['action__display_name'] or humanise_action(action['action__name']),
                 })
-            
+
             companies_lookup = defaultdict(list)
             for company in companies_query:
                 companies_lookup[company['id']].append({
@@ -551,7 +565,7 @@ class RoleViewSet(AuditLogMixin, viewsets.ViewSet):
             }, status=status.HTTP_404_NOT_FOUND)
 
 
-class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
+class RolePermissionViewSet(RoleMatrixMixin, AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
     """
     ViewSet for RolePermission model providing CRUD operations.
     Links roles with their permissions.
@@ -608,7 +622,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
             permissions = Permission.objects.filter(
                 pk__in=permission_ids,
                 is_active=True
-            ).select_related('feature').prefetch_related('actions', 'company')
+            ).select_related('feature', 'action').prefetch_related('company')
             
             if len(permissions) != len(permission_ids):
                 found_ids = [p.id for p in permissions]
@@ -657,7 +671,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                         # Check if role already has parent view permission
                         has_parent_permission = role_permission.permission.filter(
                             feature=feature.parent_feature,
-                            actions__name='view',
+                            action__name='view',
                             company__id__in=company_ids
                         ).exists()
                         
@@ -700,7 +714,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                             'id': p.id,
                             'name': p.permission_name or f"{p.feature.name}",
                             'feature': p.feature.name,
-                            'actions': [a.get_name_display() for a in p.actions.all()],
+                            'actions': [p.action.get_name_display()] if p.action_id else [],
                             'companies': [c.name for c in p.company.all()]
                         } for p in permissions
                     ],
@@ -765,7 +779,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
             # Validate permissions to remove
             permissions_to_remove = Permission.objects.filter(
                 pk__in=permission_ids
-            ).select_related('feature').prefetch_related('actions')
+            ).select_related('feature', 'action')
             
             if len(permissions_to_remove) != len(permission_ids):
                 found_ids = [p.id for p in permissions_to_remove]
@@ -835,7 +849,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                         # Get child permissions assigned to this role in single query
                         child_permissions = role_permission.permission.filter(
                             feature_id__in=child_feature_ids
-                        ).select_related('feature').prefetch_related('actions')
+                        ).select_related('feature', 'action')
                         
                         for child_perm in child_permissions:
                             if child_perm not in all_permissions_to_remove:
@@ -845,7 +859,7 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                                     'permission_name': child_perm.permission_name or f"{child_perm.feature.name}",
                                     'feature_name': child_perm.feature.name,
                                     'parent_feature': permission.feature.name,
-                                    'actions': [action.get_name_display() for action in child_perm.actions.all()]
+                                    'actions': [child_perm.action.get_name_display()] if child_perm.action_id else []
                                 })
                 
                 # Remove all permissions (original + children) using bulk operation
@@ -876,11 +890,17 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                 if not role_permission_deleted:
                     self.log_action('UPDATE', role_permission, log_data)
                 else:
-                    # Log deletion separately since role_permission is deleted
-                    self.log_action('DELETE', None, {
+                    # The RolePermission row is gone, so log against the Role —
+                    # passing None left record_id null and made the entry
+                    # unreachable from any record's history.
+                    self.log_action('DELETE', role, {
                         **log_data,
                         'role_permission_id': role_permission_id
                     })
+
+                PermissionAuditService.log_role_permission_change(
+                    request, role, revoked=all_permissions_list,
+                )
             
             return Response({
                 'success': True,
@@ -910,7 +930,11 @@ class RolePermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
+class UserRoleViewSet(UserRoleBulkMixin, HistoryActionsMixin, AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
+    history_model = HRMUser
+    history_label = 'Role Assignment'
+    history_by_user = True
+
     """
     ViewSet for UserRole model providing CRUD operations.
     Assigns roles to users.
@@ -930,10 +954,15 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
     @require_permission(['employee-role-assign'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
     def fetch_user_roles(self, request, user_id=None):
-        """Retrieves all roles for a specific user."""
+        """Retrieves all roles for a specific user (username, employee id, or pk)."""
+        from .matrix_actions import _resolve_user
+        user = _resolve_user(user_id)
+        if user is None:
+            return Response({'error': f'User not found: {user_id}'},
+                            status=status.HTTP_404_NOT_FOUND)
         current_time = timezone.now()
         user_roles = UserRole.objects.filter(
-            user_id=user_id,
+            user=user,
             is_active=True,
             effective_from__lte=current_time
         ).filter(
@@ -952,7 +981,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
             
             with transaction.atomic():
                 user_role.is_active = True
-                user_role.effective_from = timezone.now().isoformat()
+                user_role.effective_from = timezone.now()
                 user_role.effective_to = None
                 user_role.save()
                 
@@ -962,7 +991,7 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
                 })
             
             return Response({
-                'message': 'User role deactivated successfully'
+                'message': 'User role activated successfully'
             }, status=status.HTTP_200_OK)
             
         except UserRole.DoesNotExist:
@@ -1076,7 +1105,11 @@ class UserRoleViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewS
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
-class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
+class UserPermissionViewSet(UserMatrixMixin, HistoryActionsMixin, AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
+    history_model = HRMUser
+    history_label = 'Access'
+    history_by_user = True
+
     """
     ViewSet for UserPermission model providing CRUD operations.
     Direct permission assignments to users (overrides role permissions).
@@ -1139,7 +1172,7 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
             permissions = Permission.objects.filter(
                 pk__in=permission_ids,
                 is_active=True
-            ).select_related('feature').prefetch_related('actions', 'company')
+            ).select_related('feature', 'action').prefetch_related('company')
             
             if len(permissions) != len(permission_ids):
                 found_ids = [p.id for p in permissions]
@@ -1213,7 +1246,7 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                                 is_active=True,
                                 permission_type='GRANT',
                                 permission__feature=feature.parent_feature,
-                                permission__actions__name='view',
+                                permission__action__name='view',
                                 permission__company__id__in=company_ids
                             ).exists()
                             
@@ -1358,7 +1391,7 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                         ).filter(
                             # Check if any user permission contains these
                             id__in=user_permissions.values_list('permission__id', flat=True)
-                        ).select_related('feature').prefetch_related('actions')
+                        ).select_related('feature', 'action')
                         
                         for child_perm in child_permissions:
                             if child_perm not in all_permissions_to_remove:
@@ -1368,7 +1401,7 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
                                     'permission_name': child_perm.permission_name or f"{child_perm.feature.name}",
                                     'feature_name': child_perm.feature.name,
                                     'parent_feature': permission.feature.name,
-                                    'actions': [action.get_name_display() for action in child_perm.actions.all()]
+                                    'actions': [child_perm.action.get_name_display()] if child_perm.action_id else []
                                 })
                 
                 # Remove permissions efficiently using bulk operations
@@ -1428,10 +1461,15 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
     def fetch_user_permissions(self, request, user_id=None):
-        """Retrieves all direct permissions for a specific user."""
+        """Retrieves all direct permissions for a specific user (username, employee id, or pk)."""
+        from .matrix_actions import _resolve_user
+        user = _resolve_user(user_id)
+        if user is None:
+            return Response({'error': f'User not found: {user_id}'},
+                            status=status.HTTP_404_NOT_FOUND)
         current_time = timezone.now()
         user_permissions = UserPermission.objects.filter(
-            user_id=user_id,
+            user=user,
             is_active=True,
             effective_from__lte=current_time
         ).filter(
@@ -1442,15 +1480,17 @@ class UserPermissionViewSet(AuditLogMixin, HierarchicalPermissionMixin, viewsets
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
-class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets.ViewSet):
+class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
     """
     ViewSet for checking user permissions.
     Provides comprehensive permission checking functionality with hierarchical support.
     """
-    # authentication_classes = [ServiceAuthentication]
+    # Service auth is applied per-action below; interactive endpoints on this
+    # viewset still use the default session/JWT authentication.
     permission_classes = [IsAuthenticated]
     
-    @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission',permission_classes=[AllowAny])
+    @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission',
+            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
     def check_user_permission(self, request):
         """
         Checks if a user has a specific permission with hierarchical support.
@@ -1473,11 +1513,11 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             }, status=status.HTTP_400_BAD_REQUEST)
         
         try:
-            from authentication.models import HRMUser
-            try:
-                user = HRMUser.objects.get(employee_profile_employee_id=user_id)
-            except:
-                user = HRMUser.objects.get(username = user_id)
+            from .matrix_actions import _resolve_user
+            user = _resolve_user(user_id)
+            if user is None:
+                return Response({'error': f'User not found: {user_id}'},
+                                status=status.HTTP_404_NOT_FOUND)
             if user.is_superuser:           
                 return Response({
                     'user': user.username,
@@ -1527,7 +1567,8 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
         
     # @require_permission(['employee-permissions'],['view'])
-    @action(detail=False, methods=['POST'], url_path='get-user-companies-locations', url_name='get-user-companies-locations',permission_classes=[AllowAny])
+    @action(detail=False, methods=['POST'], url_path='get-user-companies-locations', url_name='get-user-companies-locations',
+            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
     def get_user_allowed_companies_and_locations(self, request, user_id=None):
         try:
             user_id = request.data.get('user_id')
@@ -1544,7 +1585,8 @@ class PermissionCheckViewSet(AuditLogMixin,HierarchicalPermissionMixin, viewsets
         except Exception as e:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
-    @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check',permission_classes=[AllowAny])
+    @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check',
+            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
     def bulk_permission_check(self, request):
         """
         Checks multiple permissions for a user at once with hierarchical support.

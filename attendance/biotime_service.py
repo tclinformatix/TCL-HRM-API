@@ -1051,7 +1051,7 @@ class BiotimeService:
         try:
             permissions = Permission.objects.filter(
                 feature__name='overtime-records',
-                actions__name__in=['approve']
+                action__name__in=['approve']
             )
             users = ManagePermission.get_users_with_permission(permissions)
 

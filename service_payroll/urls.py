@@ -459,16 +459,6 @@ payment_method_routes = [
     path('<int:pk>/set-primary/', PaymentMethodViewSet.as_view({'post': 'set_as_primary'}),name='payment-method-set-primary'),
 ]
 
-from service_payroll.views.payroll.payroll_approval import PayrollApprovalViewSet
-payroll_approval = [
-
-    path('fetch-all-approval-status/',PayrollApprovalViewSet.as_view({'get':'fetch_all_payroll_approval_status'}),name='fetch-all-payroll-approval-status'),
-    path('fetch-all/',PayrollApprovalViewSet.as_view({'get':'fetch_all'},name='fetch-all')),
-    path('<int:pk>/fetch-approval/',PayrollApprovalViewSet.as_view({'get':'fetch_approval'}),name='fetch-approval'),
-    path('<int:pk>/approve/',PayrollApprovalViewSet.as_view({'post':'approve'}),name='approve'),
-    path('<int:pk>/reject/',PayrollApprovalViewSet.as_view({'post':'reject'}),name='reject')
-]
-
 from service_payroll.views.tax.tax_viewset import TaxViewSet
 tax_routes=[
     path('fetch-all/',TaxViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
@@ -541,8 +531,6 @@ urlpatterns = [
     path('payroll-runs/', include(payroll_run_routes)),
     # Payroll Record URLs
     path('payroll-records/', include(payroll_record_routes)),
-    #payroll Approval urls
-    path('payroll-approval/',include(payroll_approval)),
     # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management

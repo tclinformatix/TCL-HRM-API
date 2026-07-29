@@ -42,7 +42,7 @@ def apply_company_salary_increment_policy(self,company_id=None,policy=None):
 
         permissions = Permission.objects.filter(
             feature__name='company-salary-appraisal-request',
-            actions__name__in=['approve', 'reject']
+            action__name__in=['approve', 'reject']
         )
         users = ManagePermission.get_users_with_permission(permissions)
 

@@ -12,21 +12,14 @@ from .models import (
 from django import forms
 
 class PermissionAdminForm(forms.ModelForm):
+    """
+    The "only one action" rule this form used to enforce is now a database
+    constraint on (feature, action), so the form-level check is gone. Company
+    scope stays multi-valued.
+    """
     class Meta:
         model = Permission
         fields = '__all__'
-
-    def clean_actions(self):
-        actions = self.cleaned_data.get('actions')
-        if actions and actions.count() > 1:
-            raise forms.ValidationError("Only one action can be selected.")
-        return actions
-
-    def clean_company(self):
-        companies = self.cleaned_data.get('company')
-        if companies and companies.count() > 1:
-            raise forms.ValidationError("Only one company can be selected.")
-        return companies
 
 @admin.register(Feature)
 class FeatureAdmin(admin.ModelAdmin):
@@ -77,22 +70,18 @@ class FeatureAdmin(admin.ModelAdmin):
 
 @admin.register(Action)
 class ActionAdmin(admin.ModelAdmin):
-    list_display = ['name', 'get_display_name', 'get_permissions_count', 'is_active', 'created_at']
-    list_filter = ['is_active', 'name', 'created_at']
-    search_fields = ['name']
+    list_display = ['name', 'display_name', 'get_permissions_count', 'is_active', 'created_at']
+    list_filter = ['is_active', 'created_at']
+    search_fields = ['name', 'display_name']
     ordering = ['name']
     list_editable = ['is_active']
-    
-    def get_display_name(self, obj):
-        return obj.get_name_display()
-    get_display_name.short_description = 'Display Name'
-    
+
     def get_permissions_count(self, obj):
         count = obj.permissions.count()
         if count > 0:
             url = reverse('admin:manage_permissions_permission_changelist')
             return format_html(
-                '<a href="{}?actions__id__exact={}">{} permissions</a>',
+                '<a href="{}?action__id__exact={}">{} permissions</a>',
                 url, obj.id, count
             )
         return "0"
@@ -102,17 +91,18 @@ class ActionAdmin(admin.ModelAdmin):
 class PermissionAdmin(admin.ModelAdmin):
     form = PermissionAdminForm
     
-    list_display = ['pk', 'get_permission_name', 'feature', 'get_actions_display', 'get_companies_display', 'get_auto_generated_status', 'is_active', 'created_at']
-    list_filter = ['is_active', 'feature', 'actions', 'company', 'created_at']
+    list_display = ['pk', 'get_permission_name', 'feature', 'action', 'get_companies_display', 'get_auto_generated_status', 'is_active', 'created_at']
+    list_filter = ['is_active', 'feature', 'action', 'company', 'created_at']
     search_fields = ['permission_name', 'feature__name', 'description', 'company__name']
-    autocomplete_fields = ['feature']
-    filter_horizontal = ['actions', 'company']
+    autocomplete_fields = ['feature', 'action']
+    filter_horizontal = ['company']
     ordering = ['feature__name', 'permission_name']
     list_editable = ['is_active']
     fieldsets = (
         ('Permission Definition', {
-            'fields': ('feature', 'actions'),
-            'description': 'Define what feature and actions this permission covers.'
+            'fields': ('feature', 'action'),
+            'description': 'One feature and one action. Rows are normally created by '
+                           '`manage.py sync_permissions` from the decorator registry.'
         }),
         ('Company Scope', {
             'fields': ('company',),
@@ -129,17 +119,6 @@ class PermissionAdmin(admin.ModelAdmin):
             return format_html('<span style="color: #888; font-style: italic;">{}</span>', name)
         return name
     get_permission_name.short_description = 'Permission Name'
-    
-    def get_actions_display(self, obj):
-        try:
-            actions = obj.actions.all()[:3]  # Show first 3 actions
-            action_names = [action.get_name_display() for action in actions]
-            if obj.actions.count() > 3:
-                action_names.append(f"... (+{obj.actions.count() - 3} more)")
-            return ", ".join(action_names) if action_names else "No actions"
-        except:
-            return "Error loading actions"
-    get_actions_display.short_description = 'Actions'
     
     def get_companies_display(self, obj):
         try:
@@ -159,7 +138,7 @@ class PermissionAdmin(admin.ModelAdmin):
     get_auto_generated_status.short_description = 'Type'
     
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('feature').prefetch_related('actions', 'company')
+        return super().get_queryset(request).select_related('feature', 'action').prefetch_related('company')
 
 @admin.register(Role)
 class RoleAdmin(admin.ModelAdmin):
