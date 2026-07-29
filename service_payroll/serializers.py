@@ -2910,7 +2910,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     apply_rebate_for_employees = serializers.SerializerMethodField()
     skip_loan_for_employees = serializers.SerializerMethodField()
     can_recalculate = serializers.SerializerMethodField()
-    can_update = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_calculate = serializers.SerializerMethodField()
     can_finalize = serializers.SerializerMethodField()
@@ -2931,7 +2931,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'include_overtime','include_bonuses','include_loans','include_advances',
             'override_rebate_requirement','apply_rebate_for_employees','skip_loan_for_employee','skip_loan_for_employees',
             'finalized_at', 'approved_by', 'approved_by_name', 'notes',
-            'can_update','can_delete','can_recalculate',
+            'can_edit','can_delete','can_recalculate',
             'can_calculate','can_finalize','can_mark_as_paid',
             'signatory_details','signatory_history',
             'created_at', 'updated_at','created_by_info',
@@ -2972,7 +2972,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             return True
         return False
 
-    def get_can_update(self,obj):
+    def get_can_edit(self,obj):
         if obj.status in ['DRAFT', 'CALCULATED']:
             return True
         return False
