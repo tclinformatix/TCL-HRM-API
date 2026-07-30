@@ -2910,6 +2910,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     apply_rebate_for_employees = serializers.SerializerMethodField()
     skip_loan_for_employees = serializers.SerializerMethodField()
     can_recalculate = serializers.SerializerMethodField()
+    can_view_payroll_records = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_calculate = serializers.SerializerMethodField()
@@ -2933,6 +2934,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'finalized_at', 'approved_by', 'approved_by_name', 'notes',
             'can_edit','can_delete','can_recalculate',
             'can_calculate','can_finalize','can_mark_as_paid',
+            'can_view_payroll_records',
             'signatory_details','signatory_history',
             'created_at', 'updated_at','created_by_info',
             'updated_by_info'
@@ -2941,6 +2943,11 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id'
         ]
+
+    def get_can_view_payroll_records(self,obj):
+        if obj.status !=' DRAFT':
+            return True
+        return False
 
     def get_locations(self, obj):
         if obj.location:
