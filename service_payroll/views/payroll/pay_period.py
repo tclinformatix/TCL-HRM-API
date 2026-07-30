@@ -23,7 +23,7 @@ class PayPeriodViewSet(viewsets.ViewSet):
     def payperiod_utils(self):
         return PayPeriodUtils(self.request)
 
-    @require_permission(['pay-period',],['view'])
+    @require_permission(['pay-period'],['view'])
     @action(detail=False, methods=['get'])
     def utils(self,request):
         try:
