@@ -620,7 +620,7 @@ class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'employee', 'payroll_run', 'base_salary', 'allowances','overtime','bonuses','remaining_amount_after_company_tax_policy',
         'net_salary', 'is_paid', 'payment_date','regular_deductions','tax_deductions','loan_deductions',
-        'advance_deductions','outstanding_deductions','attendance_deductions'
+        'advance_deductions','outstanding_deductions','attendance_deductions','leave_breakdown'
     ]
     list_filter = [
         'is_paid', 'payroll_run__company', 'payroll_run__status',

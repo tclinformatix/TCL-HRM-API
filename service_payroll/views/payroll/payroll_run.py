@@ -762,17 +762,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payment_method = PaymentMethod.objects.filter(employee=employee_obj).first()
 
                 employee_joining_date = employee_obj.employee_joining_date
-                
-                leave_categories = {}
-                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company)
-                for _ in all_leave_categories:
-                    if _.leave_type not in leave_categories:
-                        leave_categories[_.leave_type] = 0
-                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(employee=employee_obj,leave_start_date__gte=record.payroll_run.pay_period.start_date,leave_end_date__lte=record.payroll_run.pay_period.end_date,
-                                                              status='Approved')
-                for _ in employee_leaves:
-                    leave_categories[_.leave_policy.leave_type] += _.leave_days
-
+                leave_categories = record.leave_breakdown
                 deduction_categories = {}
                 deduction_total = Decimal('0.00')
                 for _,k in record.regular_deductions.items():

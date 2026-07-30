@@ -3213,18 +3213,14 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         return PayrollRunExportUtils.generate_total(obj.advance_deductions) + PayrollRunExportUtils.generate_total(obj.loan_deductions) + PayrollRunExportUtils.generate_total(obj.tax_deductions) + PayrollRunExportUtils.generate_total(obj.regular_deductions) + PayrollRunExportUtils.generate_total(obj.outstanding_deductions)
     
     def get_leave(self,obj):
-        from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
-        leave = {}
-        if obj:
-            all_leave_categories = CompanyLeavePolicy.objects.filter(company=obj.employee.employee_company)
-            for _ in all_leave_categories:
-                if _.leave_type not in leave:
-                    leave[_.leave_type] = 0
-            employee_leaves = LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__gte=obj.payroll_run.pay_period.start_date,leave_end_date__lte=obj.payroll_run.pay_period.end_date,
-                                                        status='Approved')
-            for _ in employee_leaves:
-                leave[_.leave_policy.leave_type] += _.leave_days
-        return leave
+        if not obj:
+            return {}
+        if obj.leave_breakdown:
+            return obj.leave_breakdown
+
+        # Fallback for records created before leave_breakdown was persisted
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+        return PayrollUtils._calculate_leave_breakdown(obj.employee, obj.payroll_run)
     
     def get_benefits(self,obj):
         return obj.total_allowances

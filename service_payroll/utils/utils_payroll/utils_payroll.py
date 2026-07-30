@@ -41,7 +41,7 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from django.http import HttpResponse
 from io import BytesIO
 from django.shortcuts import get_object_or_404
-from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
+from openpyxl.styles import Font, PatternFill, Border, Side, Alignment, Protection
 from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from service_payroll.audit_utils import AuditLogMixin
@@ -912,30 +912,46 @@ class PayrollUtils(AuditLogMixin):
                         top=Side(style='thin'), bottom=Side(style='thin'))
             center_align = Alignment(horizontal='center', vertical='center')
             
-            # Style header row
+            # Style header row (headers are always locked - not user-editable)
             for col_num in range(1, len(ordered_columns) + 1):
                 cell = worksheet.cell(row=1, column=col_num)
                 cell.font = header_font
                 cell.fill = header_fill
                 cell.border = border
                 cell.alignment = center_align
-            
-            # Style data cells and mark non-editable ones
+                cell.protection = Protection(locked=True)
+
+            # Style data cells, mark non-editable ones, and actually lock them
             for row_num in range(2, len(hierarchical_data) + 2):
                 for col_num in range(1, len(ordered_columns) + 1):
                     cell = worksheet.cell(row=row_num, column=col_num)
                     col_name = ordered_columns[col_num - 1]
-                    
+
                     # Check if column is non-editable
-                    is_non_editable = (col_name in non_editable_columns or 
+                    is_non_editable = (col_name in non_editable_columns or
                                     any(pattern in col_name for pattern in non_editable_patterns))
-                    
+
                     if is_non_editable:
                         cell.fill = non_editable_fill
                     else:
                         cell.fill = editable_fill
-                    
+
                     cell.border = border
+                    # Locking only takes effect once sheet protection is enabled below
+                    cell.protection = Protection(locked=is_non_editable)
+
+            # Enforce the lock: without enabling sheet protection, openpyxl's
+            # default locked=True on every cell is purely cosmetic and Excel/
+            # LibreOffice/Numbers on any OS will let users edit "read-only" cells.
+            worksheet.protection.sheet = True
+            worksheet.protection.enable()
+            worksheet.protection.formatCells = False
+            worksheet.protection.formatColumns = False
+            worksheet.protection.formatRows = False
+            worksheet.protection.sort = False
+            worksheet.protection.autoFilter = False
+            worksheet.protection.selectLockedCells = False
+            worksheet.protection.selectUnlockedCells = False
             
             # Auto-adjust column widths
             for col_num in range(1, worksheet.max_column + 1):
@@ -1645,6 +1661,7 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.days_worked = working_data['days_worked']
                 payroll_record.days_absent = working_data['days_absent']
                 payroll_record.days_on_leave = working_data['days_on_leave']
+                payroll_record.leave_breakdown = PayrollUtils._calculate_leave_breakdown(employee, payroll_run)
                 payroll_record.days_present = working_data['days_present']
                 payroll_record.days_late = working_data['days_late']
                 payroll_record.days_half_day = working_data['days_half_day']
@@ -2213,6 +2230,8 @@ class PayrollUtils(AuditLogMixin):
                 # STEP 4: CREATE PAYROLL RECORD WITH BOTH ORIGINAL AND PAID AMOUNTS
                 # ============================================================================
 
+                leave_breakdown = PayrollUtils._calculate_leave_breakdown(employee, payroll_run)
+
                 # Create payroll record with both original and paid deduction tracking
                 payroll_record = PayrollRecord(
                     payroll_run=payroll_run,
@@ -2224,7 +2243,7 @@ class PayrollUtils(AuditLogMixin):
                     remaining_amount_after_company_tax_policy=remaining_tax_amount_dict,
                     total_allowances=Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     gross_salary=max(0, Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
-                    
+
                     # EXISTING FIELDS (what was actually paid/deducted)
                     regular_deductions=regular_deduction_dict,
                     tax_deductions=tax_dict,
@@ -2233,7 +2252,7 @@ class PayrollUtils(AuditLogMixin):
                     outstanding_deductions=outstanding_deduction_dict,
                     outstanding_deductions_for_current_month=outstanding_dict,
                     attendance_deductions=attendance_dict,
-                    
+
                     total_deductions=Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     net_salary=max(0, Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
                     total_days_in_the_month=working_data['total_days_in_the_month'],
@@ -2243,6 +2262,7 @@ class PayrollUtils(AuditLogMixin):
                     days_worked=working_data['days_worked'],
                     days_absent=working_data['days_absent'],
                     days_on_leave=working_data['days_on_leave'],
+                    leave_breakdown=leave_breakdown,
                     days_present=working_data['days_present'],
                     days_late=working_data['days_late'],
                     days_half_day=working_data['days_half_day'],
@@ -2289,13 +2309,14 @@ class PayrollUtils(AuditLogMixin):
                     days_worked=working_data['days_worked'],
                     days_absent=working_data['days_absent'],
                     days_on_leave=working_data['days_on_leave'],
+                    leave_breakdown=leave_breakdown,
                     days_present=working_data['days_present'],
                     days_late=working_data['days_late'],
                     days_half_day=working_data['days_half_day'],
                     overtime_hours=overtime_data['overtime_hours']
                 )
 
-                
+
                 payroll_record_system_generated.original_regular_deductions = original_regular_deduction_dict
                 payroll_record_system_generated.original_loan_deductions = original_loan_dict
                 payroll_record_system_generated.original_advance_deductions = original_advance_dict
@@ -2464,6 +2485,36 @@ class PayrollUtils(AuditLogMixin):
             'total_overtime_hours': totals['total_overtime'] or Decimal('0.00'),
             'note':'Total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
         }
+
+    @staticmethod
+    def _calculate_leave_breakdown(employee, payroll_run):
+        """Calculate approved leave days per leave type for a payroll run's pay period.
+
+        Computed once at record generation/update time and frozen onto the
+        payroll record, so it stays accurate for that pay period even if a
+        CompanyLeavePolicy is later deactivated, renamed, or deleted.
+        """
+        from service_leave_management.models import CompanyLeavePolicy, LeaveRequest
+
+        leave = {}
+
+        all_leave_categories = CompanyLeavePolicy.objects.filter(company=employee.employee_company,
+                                                                 is_active=True)
+        for category in all_leave_categories:
+            leave.setdefault(category.leave_type, 0)
+
+        employee_leaves = LeaveRequest.objects.filter(
+            employee=employee,
+            leave_start_date__gte=payroll_run.pay_period.start_date,
+            leave_end_date__lte=payroll_run.pay_period.end_date,
+            status='Approved'
+        ).select_related('leave_policy')
+
+        for leave_request in employee_leaves:
+            leave_type = leave_request.leave_policy.leave_type
+            leave[leave_type] = leave.get(leave_type, 0) + leave_request.leave_days
+
+        return leave
 
     @staticmethod
     def _calculate_allowances(employee,annual_salary,monthly_salary,company,pay_period,
@@ -3480,6 +3531,7 @@ class PayrollUtils(AuditLogMixin):
             'days_worked': payroll_record.days_worked,
             'days_absent': payroll_record.days_absent,
             'days_on_leave': payroll_record.days_on_leave,
+            'leave_breakdown':payroll_record.leave_breakdown
         }
 
         return {
@@ -5348,8 +5400,7 @@ class PayrollRunExportUtils:
 
         # Title and metadata
         title = Paragraph(f"{totals_data['company'].upper()}", title_style)
-        sub_heading = Paragraph(f"Payroll Export Report - {str(totals_data['payroll_name'])} (Total Days - {totals_data['total_days_in_the_month']})", subtitle_style)
-        info = Paragraph(f"Generated on: {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}", subtitle_style)
+        sub_heading = Paragraph(f"{str(totals_data['payroll_name'])} (Total Days - {totals_data['total_days_in_the_month']})", subtitle_style) 
         locations_text = Paragraph(f"<b>Locations:</b> {totals_data['location_list_names']}", location_style)
 
         locations_table = Table(
@@ -5383,7 +5434,6 @@ class PayrollRunExportUtils:
         elements.append(header_table)
         elements.append(Spacer(1, 2))
         elements.append(sub_heading)
-        elements.append(info)
         elements.append(Spacer(1, 10))
         elements.append(locations_table)
         
