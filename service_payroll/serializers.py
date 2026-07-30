@@ -3347,8 +3347,8 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
                 'employee_id':employee.employee_id,
                 'employee_full_name':employee.employee_full_name(),
                 'company_name':employee.employee_company.name,
-                'designation':employee.employee_designation.title,
-                'department':employee.employee_department.name
+                'designation':employee.employee_designation.title if employee.employee_designation else None,
+                'department':employee.employee_department.name if employee.employee_department else None
             }
 
     def to_internal_value(self, data):
