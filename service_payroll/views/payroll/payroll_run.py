@@ -285,7 +285,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_ids = request.data.get('employee_ids',[])
             payment_date = request.data.get('payment_date', timezone.now().date())
             send_emails = request.data.get('send_emails', True)
-
+            send_emails = False
             with transaction.atomic():
                 
                 payroll_utils = PayrollUtils(request)
