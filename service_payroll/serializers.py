@@ -2945,7 +2945,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         ]
 
     def get_can_view_payroll_records(self,obj):
-        if obj.status !=' DRAFT':
+        if obj.status !='DRAFT':
             return True
         return False
 
