@@ -2906,7 +2906,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     approved_by_name = serializers.SerializerMethodField()
-    location_names = serializers.SerializerMethodField(read_only=True)
+    locations = serializers.SerializerMethodField()
     apply_rebate_for_employees = serializers.SerializerMethodField()
     skip_loan_for_employees = serializers.SerializerMethodField()
     can_recalculate = serializers.SerializerMethodField()
@@ -2924,7 +2924,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = PayrollRun
         fields = [
-            'id', 'company', 'company_name', 'location', 'location_names',
+            'id', 'company', 'company_name', 'locations',
             'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 'total_employees', 
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
@@ -2941,6 +2941,17 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id'
         ]
+
+    def get_locations(self, obj):
+        if obj.location:
+            return [
+                {
+                    "id": location.id,
+                    "name": location.name,
+                }
+                for location in obj.location.all()
+            ]
+        return []
 
     def get_updated_by_info(self,obj):
         if obj.updated_by:
@@ -3011,10 +3022,6 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         if obj.approved_by:
             return f"{obj.approved_by.employee_first_name} {obj.approved_by.employee_last_name}"
         return None
-
-    def get_location_names(self, obj):
-        """Get comma-separated location names"""
-        return ", ".join([loc.name for loc in obj.location.all()])
 
     def validate(self, data):
         company = data.get('company')
