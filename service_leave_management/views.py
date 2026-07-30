@@ -2402,7 +2402,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({"error": "Invalid end_date format. Use YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
             
             # Generate PDF
-            pdf_generator = LeaveSummaryPDFGenerator()
+            pdf_generator = LeaveSummaryPDFGenerator(request=request)
             response = pdf_generator.generate_leave_summary_pdf(
                 leave_status=leave_status,
                 selected_date=selected_date,
@@ -3134,4 +3134,3 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
     
 
         
-
