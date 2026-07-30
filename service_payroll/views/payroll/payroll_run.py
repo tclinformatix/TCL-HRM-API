@@ -558,12 +558,26 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get query parameters
             export_format = request.query_params.get('type', 'excel').lower()
             company_id = request.query_params.get('company')
-            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
             payroll_run_id = request.query_params.get('payroll_run')
             employee_id = request.query_params.get('employee_id')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             system_generated = request.query_params.get('system_generated',False)
+
+            if not location_ids_raw:
+                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+                if single_val:
+                    location_ids_raw = [single_val]
+
+            location_ids = []
+            for val in location_ids_raw:
+                if val:
+                    parts = str(val).split(',')
+                    for p in parts:
+                        p_stripped = p.strip()
+                        if p_stripped:
+                            location_ids.append(p_stripped)
 
             if system_generated == 'false':
                 system_generated = False
@@ -1076,7 +1090,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -1086,6 +1100,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             export_format = request.query_params.get('type', 'excel').lower()
             system_generated = request.query_params.get('system_generated',False)
             designation_id = request.query_params.get('designation')
+
+            if not location_ids_raw:
+                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+                if single_val:
+                    location_ids_raw = [single_val]
+
+            location_ids = []
+            for val in location_ids_raw:
+                if val:
+                    parts = str(val).split(',')
+                    for p in parts:
+                        p_stripped = p.strip()
+                        if p_stripped:
+                            location_ids.append(p_stripped)
 
             if not company_id:
                 return Response({'error':'Company Id is required'})
@@ -1763,7 +1791,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -1771,6 +1799,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             include_inactive_locations = request.query_params.get('include_inactive_locations', 'false').lower() == 'true'
             export_format = request.query_params.get('type', '').lower()
             system_generated = request.query_params.get('system_generated', 'false').lower() == 'true'
+
+            if not location_ids_raw:
+                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+                if single_val:
+                    location_ids_raw = [single_val]
+
+            location_ids = []
+            for val in location_ids_raw:
+                if val:
+                    parts = str(val).split(',')
+                    for p in parts:
+                        p_stripped = p.strip()
+                        if p_stripped:
+                            location_ids.append(p_stripped)
 
             # Validate export format if provided
             if export_format and export_format not in ['csv', 'excel', 'pdf']:
@@ -2300,7 +2342,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -2311,6 +2353,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             include_zero_tax = request.query_params.get('include_zero_tax', 'false').lower() == 'true'
             export_format = request.query_params.get('export_format', 'excel').lower()
             system_generated = request.query_params.get('system_generated',False)
+
+            if not location_ids_raw:
+                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+                if single_val:
+                    location_ids_raw = [single_val]
+
+            location_ids = []
+            for val in location_ids_raw:
+                if val:
+                    parts = str(val).split(',')
+                    for p in parts:
+                        p_stripped = p.strip()
+                        if p_stripped:
+                            location_ids.append(p_stripped)
 
             if system_generated == 'false':
                 system_generated = False
