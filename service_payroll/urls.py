@@ -27,20 +27,22 @@ payroll_settings_routes = [
 # PayPeriod routes
 from service_payroll.views.payroll.pay_period import PayPeriodViewSet
 pay_period_routes = [
+
+    # old to be removed
     path('fetch-all/', PayPeriodViewSet.as_view({'get': 'fetch_all'}), name='pay-period-fetch-all'),
+
+
+    ############### new ###########
+    path('utils/', PayPeriodViewSet.as_view({'get': 'utils'}), name='utils'),
+    path('fetch/', PayPeriodViewSet.as_view({'get': 'fetch'}), name='fetch'),
     path('<int:pk>/fetch-pay-period/', PayPeriodViewSet.as_view({'get': 'fetch_pay_period'}), name='pay-period-fetch'),
-    path('fetch-by-company/', PayPeriodViewSet.as_view({'get': 'fetch_by_company'}), name='pay-period-fetch-by-company'),
-    path('fetch-by-status/', PayPeriodViewSet.as_view({'get': 'fetch_by_status'}), name='pay-period-fetch-by-status'),
     path('create/', PayPeriodViewSet.as_view({'post': 'create_pay_period'}), name='pay-period-create'),
     path('<int:pk>/update/', PayPeriodViewSet.as_view({'put': 'update_pay_period'}), name='pay-period-update'),
-    path('<int:pk>/partial-update/', PayPeriodViewSet.as_view({'patch': 'partial_update_pay_period'}), name='pay-period-partial-update'),
     path('<int:pk>/delete/', PayPeriodViewSet.as_view({'delete': 'delete_pay_period'}), name='pay-period-delete'),
-    path('<int:pk>/update-status/', PayPeriodViewSet.as_view({'post': 'update_status'}), name='pay-period-update-status'),
-    path('status-choices/', PayPeriodViewSet.as_view({'get': 'get_status_choices'}), name='pay-period-status-choices'),
-    path('active-periods/', PayPeriodViewSet.as_view({'get': 'get_active_periods'}), name='pay-period-active'),
-    path('current-period/', PayPeriodViewSet.as_view({'get': 'get_current_period'}), name='pay-period-current'),
     path('generate-periods/', PayPeriodViewSet.as_view({'post': 'generate_periods'}), name='pay-period-generate'),
-    path('bulk-status-update/', PayPeriodViewSet.as_view({'post': 'bulk_status_update'}), name='pay-period-bulk-status-update'),
+    path('bulk-status-update/', PayPeriodViewSet.as_view({'patch': 'bulk_status_update'}), name='pay-period-bulk-status-update'),
+    path('<int:pk>/history/', PayPeriodViewSet.as_view({'get': 'get_history'}), name='get-history'),
+    path('model-history/', PayPeriodViewSet.as_view({'get': 'get_model_history'}), name='get-model-history'),
 ]
 
 # SalaryGrade routes
@@ -505,6 +507,7 @@ loan = [
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
     path('pay-periods/', include(pay_period_routes)),
+
     path('salary-grades/', include(salary_grade_routes)),
     path('allowance-types/', include(allowance_type_routes)),
     path('deduction-types/', include(deduction_type_routes)),
@@ -527,11 +530,9 @@ urlpatterns = [
     path('calculator/', include(loan_calculator_routes)),
     path('reports/', include(loan_reporting_routes)),
     path('salary-advances/', include(salary_advance_routes)),
-    # Payroll Run URLs
+
     path('payroll-runs/', include(payroll_run_routes)),
-    # Payroll Record URLs
     path('payroll-records/', include(payroll_record_routes)),
-    # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),

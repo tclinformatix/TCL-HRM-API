@@ -154,6 +154,7 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
 class PayPeriodSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     company_short_name = serializers.CharField(source='company.short_name', read_only=True)
+    can_delete = serializers.SerializerMethodField()
     
     class Meta:
         model = PayPeriod
@@ -170,9 +171,15 @@ class PayPeriodSerializer(serializers.ModelSerializer):
             'payroll_processed_date',
             'payroll_finalized_date',
             'created_at',
-            'updated_at'
+            'updated_at',
+            'can_delete'
         ]
         read_only_fields = ['id', 'company_name', 'company_short_name', 'created_at', 'updated_at']
+
+    def get_can_delete(self,obj):
+        if obj.status in ['PROCESSING', 'CLOSED', 'FINALIZED']:
+            return False
+        return True
     
     def validate_period_name(self, value):
         """Validate period name uniqueness within company"""
@@ -281,6 +288,7 @@ class PayPeriodListSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     company_short_name = serializers.CharField(source='company.short_name', read_only=True)
     days_count = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
     
     class Meta:
         model = PayPeriod
@@ -296,7 +304,8 @@ class PayPeriodListSerializer(serializers.ModelSerializer):
             'status',
             'days_count',
             'created_at',
-            'updated_at'
+            'updated_at',
+            'can_delete'
         ]
         read_only_fields = ['id', 'company_name', 'company_short_name', 'days_count', 'created_at', 'updated_at']
     
@@ -305,6 +314,11 @@ class PayPeriodListSerializer(serializers.ModelSerializer):
         if obj.start_date and obj.end_date:
             return (obj.end_date - obj.start_date).days + 1
         return 0
+
+    def get_can_delete(self,obj):
+        if obj.status in ['PROCESSING', 'CLOSED', 'FINALIZED']:
+            return False
+        return True
 
 class PayPeriodStatusUpdateSerializer(serializers.ModelSerializer):
     """Specialized serializer for status updates"""
