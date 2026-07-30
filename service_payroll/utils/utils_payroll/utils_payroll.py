@@ -75,9 +75,13 @@ class PayrollUtils(AuditLogMixin):
         static = self.request.query_params.get("static","false")
         pay_period = self.request.query_params.get("pay_period","false")
         employee = self.request.query_params.get("employee","false")
+        payroll_run = self.request.query_params.get("payroll_run","false")
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
+            builder.add_choices("export_type",{'payroll_report':"Payroll Report",'disbursement_report':"Disbursement Report",
+                                               'location_wise_report':"Location Breakdown Report",'tax_breakdown':"Tax Breakdown",
+                                               'compare_payroll':"Compare Payrolls"})
             builder.add_choices("status",PayrollRun.STATUS_CHOICES)
             builder.add_serializer("locations",locations,CompanyLocationListSerializer)
             builder.add_serializer("companies",companies,CompanyListSerializer)
@@ -85,6 +89,8 @@ class PayrollUtils(AuditLogMixin):
             builder.add_pay_period()
         if employee == "true":
             builder.add_employee(status=['Active'])
+        if payroll_run == "true":
+            builder.add_payroll_run()
 
         return builder.build()
 
