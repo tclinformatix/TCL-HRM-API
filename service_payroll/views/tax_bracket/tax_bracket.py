@@ -45,7 +45,7 @@ class TaxBracketViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_tax_bracket(self, request):
         try:
-            return Response(self.tax_utils.create(request.data), status=status.HTTP_201_CREATED)
+            return Response(self.tax_utils.create(), status=status.HTTP_201_CREATED)
         except Exception as e:
             return Response({'error': f'Failed to create tax bracket: {flatten_error(e)}'},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
