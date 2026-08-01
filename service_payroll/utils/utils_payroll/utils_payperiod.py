@@ -36,8 +36,10 @@ class PayPeriodUtils(AuditLogMixin):
                 raise ValidationError("Company ID is required")
 
             queryset = PayPeriod.objects.filter(company__id=company_id).order_by('-created_at')
-
+            status = self.request.query_params.get("status")
             search = self.request.query_params.get("search")
+            if status:
+                queryset = queryset.filter(status=status)
             if search:
                 queryset = queryset.filter(
                     Q(period_name__icontains=search)
@@ -95,17 +97,17 @@ class PayPeriodUtils(AuditLogMixin):
             pay_period = get_object_or_404(PayPeriod, id=pk)
             old_data = PayPeriodSerializer(pay_period).data
             serializer = PayPeriodSerializer(pay_period, data=self.request.data)
-            if serializer.is_valid():
-                serializer.save()
-                new_data = serializer.data
-                changes = self._get_changes(old_data, new_data)
-                self.log_action(
-                    request=self.request,
-                    action='UPDATE',
-                    model_name='PayPeriod',
-                    record_id=str(pk),
-                    changes=changes
-                    )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            new_data = serializer.data
+            changes = self._get_changes(old_data, new_data)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='PayPeriod',
+                record_id=str(pk),
+                changes=changes
+                )
             return PayPeriodSerializer(pay_period).data
         except Exception:
             raise
