@@ -45,7 +45,7 @@ class ManualTaxUtils(AuditLogMixin):
 
             queryset = EmployeeTax.objects.filter(company__id=company_id).order_by('-created_at')
             if employee_id:
-                queryset = queryset.filter(employee__id=employee_id)
+                queryset = queryset.filter(employee__employee_id=employee_id)
             if search:
                 queryset = queryset.filter(Q(employee__employee_first_name__icontains=search) |
                                            Q(employee__employee_last_name__icontains=search) |
