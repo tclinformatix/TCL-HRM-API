@@ -239,16 +239,14 @@ employee_salary_management_routes = [
 from service_payroll.views.tax_bracket.tax_bracket import TaxBracketViewSet
 tax_bracket_routes = [
     # Basic CRUD operations
+    path('utils/', TaxBracketViewSet.as_view({'get': 'utils'}), name='tax-bracket-utils'),
     path('fetch-all/', TaxBracketViewSet.as_view({'get': 'fetch_all'}), name='tax-bracket-fetch-all'),
-    path('<int:pk>/fetch-tax-bracket/', TaxBracketViewSet.as_view({'get': 'fetch_tax_bracket'}), name='tax-bracket-fetch'),
+    path('<int:pk>/details/', TaxBracketViewSet.as_view({'get': 'fetch_tax_bracket'}), name='tax-bracket-fetch'),
     path('create/', TaxBracketViewSet.as_view({'post': 'create_tax_bracket'}), name='tax-bracket-create'),
-    path('<int:pk>/update/', TaxBracketViewSet.as_view({'put': 'update_tax_bracket'}), name='tax-bracket-update'),
+    path('<int:pk>/update/', TaxBracketViewSet.as_view({'patch': 'update_tax_bracket'}), name='tax-bracket-update'),
     path('<int:pk>/delete/', TaxBracketViewSet.as_view({'delete': 'delete_tax_bracket'}), name='tax-bracket-delete'),
-    
-    # Additional operations
-    path('<int:pk>/toggle-status/', TaxBracketViewSet.as_view({'patch': 'toggle_active_status'}), name='tax-bracket-toggle-status'),
-    path('company-tax-brackets/', TaxBracketViewSet.as_view({'get': 'fetch_company_tax_brackets'}), name='tax-bracket-by-company'),
-    path('bulk-create/', TaxBracketViewSet.as_view({'post': 'bulk_create_tax_brackets'}), name='tax-bracket-bulk-create'),
+    path('<int:pk>/history/', TaxBracketViewSet.as_view({'get': 'get_tax_bracket_history'}), name='tax-bracket-history'),
+    path('model-history/', TaxBracketViewSet.as_view({'get': 'get_tax_bracket_model_history'}), name='tax-bracket-model-history'),
 ]
 
 # Overtime Type routes
