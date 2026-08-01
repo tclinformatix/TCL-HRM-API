@@ -249,6 +249,18 @@ tax_bracket_routes = [
     path('model-history/', TaxBracketViewSet.as_view({'get': 'get_tax_bracket_model_history'}), name='tax-bracket-model-history'),
 ]
 
+from service_payroll.views.tax_manual.tax_manual import ManualTaxViewSet
+manual_tax_routes = [
+    path('utils/', ManualTaxViewSet.as_view({'get': 'utils'}), name='manual-tax-utils'),
+    path('fetch-all/', ManualTaxViewSet.as_view({'get': 'fetch_all'}), name='manual-tax-fetch-all'),
+    path('<int:pk>/details/', ManualTaxViewSet.as_view({'get': 'fetch_manual_tax'}), name='manual-tax-fetch'),
+    path('create/', ManualTaxViewSet.as_view({'post': 'create_manual_tax'}), name='manual-tax-create'),
+    path('<int:pk>/update/', ManualTaxViewSet.as_view({'patch': 'update_manual_tax'}), name='manual-tax-update'),
+    path('<int:pk>/delete/', ManualTaxViewSet.as_view({'delete': 'delete_manual_tax'}), name='manual-tax-delete'),
+    path('<int:pk>/history/', ManualTaxViewSet.as_view({'get': 'get_manual_tax_history'}), name='manual-tax-history'),
+    path('model-history/', ManualTaxViewSet.as_view({'get': 'get_manual_tax_model_history'}), name='manual-tax-model-history'),
+]
+
 # Overtime Type routes
 from service_payroll.views.overtime.overtime_type import OvertimeTypeViewSet
 overtime_type_routes = [
@@ -534,6 +546,7 @@ urlpatterns = [
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),
+    path('manual-tax/',include(manual_tax_routes)),
 
     #loans
     path('loan/',include(loan)),

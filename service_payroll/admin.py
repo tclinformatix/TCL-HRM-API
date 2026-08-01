@@ -960,6 +960,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
+        'auto_calculate_tax',
         'use_fixed_30_days',
         'created_at',
         'fiscal_start',
@@ -971,6 +972,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
+        'auto_calculate_tax',
         'auto_calculate_statutory_deductions',
         'allow_negative_pay',
         'round_to_nearest_cent',
@@ -1014,6 +1016,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         ('Tax and Deduction Settings', {
             'fields': (
                 'tax_calculation_enabled',
+                'auto_calculate_tax',
                 'auto_calculate_statutory_deductions',
                 'company_tax_percentage'
             )

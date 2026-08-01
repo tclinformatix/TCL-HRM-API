@@ -46,8 +46,7 @@ class TaxBracketUtil(AuditLogMixin):
                 queryset = queryset.filter(gender=gender)
             if search:
                 queryset = queryset.filter(Q(bracket_name__icontains=search) |
-                                           Q(gender__icontains=search) |
-                                           Q(description__icontains=search))
+                                           Q(gender__icontains=search))
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)

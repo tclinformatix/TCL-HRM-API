@@ -39,6 +39,7 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'standard_working_hours_per_day',
             'overtime_multiplier',
             'tax_calculation_enabled',
+            'auto_calculate_tax',
             'auto_calculate_statutory_deductions',
             'allow_negative_pay',
             'allow_late_penalty',
@@ -135,6 +136,7 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'allow_late_penalty',
             'round_to_nearest_cent',
             'tax_calculation_enabled',
+            'auto_calculate_tax',
             'overtime_multiplier',
             'fiscal_start',
             'fiscal_end',
@@ -3592,4 +3594,48 @@ class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     def get_action_by(self,obj):
         if obj.action_by:
             return f"{obj.action_by.employee_id} - {obj.action_by.employee_full_name()}"
-    
+
+class EmployeeTaxListSerializer(serializers.ModelSerializer):
+
+    employee_name = serializers.SerializerMethodField()
+    company_name = serializers.CharField(source='company.name', read_only=True)
+
+    class Meta:
+        model = EmployeeTax
+        fields = [
+            'id', 'company', 'company_name', 'employee', 'employee_name', 
+            'amount','created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_employee_name(self, obj):
+        return obj.employee.employee_full_name()
+
+class EmployeeTaxCreateUpdateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = EmployeeTax
+        fields = [
+            'id', 'company', 'employee', 'amount','effective_from'
+        ]
+        read_only_fields = ['id']
+
+    def validate_amount(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Tax amount cannot be negative.")
+        return value
+
+    def validate(self, data):
+        company = data.get('company')
+        employee = data.get('employee')
+
+        if employee and company and employee.employee_company != company:
+            raise serializers.ValidationError(
+                "The selected employee does not belong to the specified company."
+            )
+        if EmployeeTax.objects.filter(company=company, employee=employee).exists():
+            raise serializers.ValidationError(
+                "A tax record for this employee already exists."
+            )
+        
+        return data

@@ -12,7 +12,7 @@ from service_payroll.models import (
     EmployeeDeduction,OvertimeRecord,BonusRecord,PayrollSettings,
     OutstandingDeductions,
     PayrollRecordSystemGenerated,PayrollLineItemSystemGenerated,OutstandingDeductionsSystemGenerated,
-    TaxDetails,AdvanceRecovery,PayrollSignatoryLayer
+    TaxDetails,AdvanceRecovery,PayrollSignatoryLayer,EmployeeTax
 )
 from django.http import HttpResponse
 from openpyxl.utils import get_column_letter
@@ -1177,8 +1177,14 @@ class PayrollUtils(AuditLogMixin):
                 user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
                 user_absent_late_deductions = record_data.get('attendance_deductions',{})
                 
-                tax_deductions_dict = record_data.get('tax_deductions', {}) if payroll_settings.tax_calculation_enabled else {}
-                remaining_tax_dict = record_data.get('remaining_amount_after_company_tax_policy', {}) if payroll_settings.tax_calculation_enabled else {}
+                if payroll_settings.tax_calculation_enabled and not payroll_settings.auto_calculate_tax:
+                    fixed_tax_record = EmployeeTax.objects.filter(company=payroll_run.company, employee=employee).first()
+                    fixed_tax_amount = fixed_tax_record.amount if fixed_tax_record else Decimal('0.00')
+                    tax_deductions_dict = {'Monthly Tax': float(fixed_tax_amount)}
+                    remaining_tax_dict = {}
+                else:
+                    tax_deductions_dict = record_data.get('tax_deductions', {}) if payroll_settings.tax_calculation_enabled else {}
+                    remaining_tax_dict = record_data.get('remaining_amount_after_company_tax_policy', {}) if payroll_settings.tax_calculation_enabled else {}
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
                 remarks = record_data.get('remarks','')
@@ -1552,44 +1558,68 @@ class PayrollUtils(AuditLogMixin):
                         employee=employee
                     ).delete()
 
-                    override_rebate=False
-                    if payroll_run.apply_rebate_for_employees.filter(employee_id=employee).exists():
-                        override_rebate=True
-                    
-                    # Recalculate full tax breakdown
-                    tax_data = PayrollUtils._calculate_tax(
-                        annual_salary=annual_salary, 
-                        company=payroll_run.company, 
-                        employee=employee,
-                        monthly_salary=monthly_salary, 
-                        payroll_run=payroll_run, 
-                        taxable=True, 
-                        fiscal_start_year=fiscal_start_year, 
-                        fiscal_end_year=fiscal_end_year, 
-                        months_in_fiscal_year=months_in_fiscal_year, 
-                        annual=True,
-                        override_rebate=override_rebate
-                    )
+                    if payroll_settings.auto_calculate_tax:
+                        override_rebate=False
+                        if payroll_run.apply_rebate_for_employees.filter(employee_id=employee).exists():
+                            override_rebate=True
 
-                    original_tax_dict = {}
-                    original_tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
-                    
-                    # Override with user-specified amounts if provided
-                    if tax_deductions_dict:
-                        monthly_tax = Decimal(str(tax_deductions_dict.get('Monthly Tax')))
-                        remaining_tax = Decimal(str(remaining_tax_dict.get('Remaining Tax After Company Policy', tax_data['monthly_remaining_tax'])))
-                        
-                        # Update the final tax line items with user amounts
-                        for item in tax_data['line_items']:
-                            if item['line_item_type'].startswith('MONTHLY-TAX-'):
-                                item['amount'] = monthly_tax
-                                item['explanation'] += ' (User Modified)'
-                            elif item['line_item_type'].startswith('MONTHLY-REMAINING-TAX-'):
-                                item['amount'] = remaining_tax  
-                                item['explanation'] += ' (User Modified)'
+                        # Recalculate full tax breakdown
+                        tax_data = PayrollUtils._calculate_tax(
+                            annual_salary=annual_salary,
+                            company=payroll_run.company,
+                            employee=employee,
+                            monthly_salary=monthly_salary,
+                            payroll_run=payroll_run,
+                            taxable=True,
+                            fiscal_start_year=fiscal_start_year,
+                            fiscal_end_year=fiscal_end_year,
+                            months_in_fiscal_year=months_in_fiscal_year,
+                            annual=True,
+                            override_rebate=override_rebate
+                        )
+
+                        original_tax_dict = {}
+                        original_tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
+
+                        # Override with user-specified amounts if provided
+                        if tax_deductions_dict:
+                            monthly_tax = Decimal(str(tax_deductions_dict.get('Monthly Tax')))
+                            remaining_tax = Decimal(str(remaining_tax_dict.get('Remaining Tax After Company Policy', tax_data['monthly_remaining_tax'])))
+
+                            # Update the final tax line items with user amounts
+                            for item in tax_data['line_items']:
+                                if item['line_item_type'].startswith('MONTHLY-TAX-'):
+                                    item['amount'] = monthly_tax
+                                    item['explanation'] += ' (User Modified)'
+                                elif item['line_item_type'].startswith('MONTHLY-REMAINING-TAX-'):
+                                    item['amount'] = remaining_tax
+                                    item['explanation'] += ' (User Modified)'
+                        else:
+                            monthly_tax = tax_data['monthly_tax']
+                            remaining_tax = tax_data['monthly_remaining_tax']
                     else:
-                        monthly_tax = tax_data['monthly_tax']
-                        remaining_tax = tax_data['monthly_remaining_tax']
+                        # Auto tax calculation disabled: use the fixed amount configured for this employee
+                        fixed_tax_record = EmployeeTax.objects.filter(company=payroll_run.company, employee=employee).first()
+                        fixed_tax_amount = fixed_tax_record.amount if fixed_tax_record else Decimal('0.00')
+
+                        monthly_tax = fixed_tax_amount
+                        remaining_tax = Decimal('0.00')
+
+                        tax_data = {
+                            'total_tax': fixed_tax_amount,
+                            'monthly_tax': fixed_tax_amount,
+                            'monthly_remaining_tax': Decimal('0.00'),
+                            'line_items': [{
+                                'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                'description': 'Monthly Tax Deduction From Salary',
+                                'amount': fixed_tax_amount,
+                                'explanation': 'Fixed monthly tax amount configured for this employee (auto tax calculation disabled).',
+                                'formula': f'Fixed amount = {fixed_tax_amount:,.2f}',
+                                'created_at': timezone.now()
+                            }]
+                        }
+
+                        original_tax_dict = {'Monthly Tax': float(fixed_tax_amount)}
 
                     # Create new tax details record
                     temp_line_items = copy.deepcopy(tax_data['line_items'])
@@ -1860,34 +1890,62 @@ class PayrollUtils(AuditLogMixin):
                 # ============================================================================
 
                 if payroll_settings.tax_calculation_enabled:
-                    tax_data = PayrollUtils._calculate_tax(
-                        annual_salary=annual_salary, company=payroll_run.company, employee=employee,
-                        monthly_salary=monthly_salary, payroll_run=payroll_run, taxable=True, 
-                        fiscal_start_year=fiscal_start_year, fiscal_end_year=fiscal_end_year, 
-                        months_in_fiscal_year=months_in_fiscal_year, annual=True,
-                        override_rebate=override_rebate)
+                    if payroll_settings.auto_calculate_tax:
+                        tax_data = PayrollUtils._calculate_tax(
+                            annual_salary=annual_salary, company=payroll_run.company, employee=employee,
+                            monthly_salary=monthly_salary, payroll_run=payroll_run, taxable=True, 
+                            fiscal_start_year=fiscal_start_year, fiscal_end_year=fiscal_end_year, 
+                            months_in_fiscal_year=months_in_fiscal_year, annual=True,
+                            override_rebate=override_rebate)
 
-                    temp_line_items = copy.deepcopy(tax_data['line_items'])
-                    for item in temp_line_items:
-                        item['amount'] = str(item['amount'])
-                        item['created_at'] = str(item['created_at'])
-                        if 'allowance_type' in item:
-                            item['allowance_type'] = str(item['allowance_type'].allowance_name)
-                        if 'deduction_type' in item:
-                            item['deduction_type'] = str(item['deduction_type'].deduction_name)
-                        if 'overtime_record' in item:
-                            item['overtime_record'] = str(item['overtime_record'].overtime_type.overtime_name)
-                        if 'bonus_record' in item and item['bonus_record']:
-                            item['bonus_record'] = str(item['bonus_record'].bonus_type.bonus_name)
-                        if 'loan' in item:
-                            item['loan'] = str(item['loan'].loan_type.loan_name)
-                        if 'advance' in item:
-                            item['advance'] = str(f"Recovered advance for Advance Amount Taken: {item['advance'].advance_amount}")
-                    TaxDetails.objects.create(
-                        payroll_run = payroll_run,
-                        employee = employee,
-                        tax_details = temp_line_items
-                    )
+                        temp_line_items = copy.deepcopy(tax_data['line_items'])
+                        for item in temp_line_items:
+                            item['amount'] = str(item['amount'])
+                            item['created_at'] = str(item['created_at'])
+                            if 'allowance_type' in item:
+                                item['allowance_type'] = str(item['allowance_type'].allowance_name)
+                            if 'deduction_type' in item:
+                                item['deduction_type'] = str(item['deduction_type'].deduction_name)
+                            if 'overtime_record' in item:
+                                item['overtime_record'] = str(item['overtime_record'].overtime_type.overtime_name)
+                            if 'bonus_record' in item and item['bonus_record']:
+                                item['bonus_record'] = str(item['bonus_record'].bonus_type.bonus_name)
+                            if 'loan' in item:
+                                item['loan'] = str(item['loan'].loan_type.loan_name)
+                            if 'advance' in item:
+                                item['advance'] = str(f"Recovered advance for Advance Amount Taken: {item['advance'].advance_amount}")
+                        TaxDetails.objects.create(
+                            payroll_run = payroll_run,
+                            employee = employee,
+                            tax_details = temp_line_items
+                        )
+                    else:
+                        fixed_tax_record = EmployeeTax.objects.filter(company=payroll_run.company, employee=employee).first()
+                        fixed_tax_amount = fixed_tax_record.amount if fixed_tax_record else Decimal('0.00')
+
+                        tax_data = {
+                            'total_tax': fixed_tax_amount,
+                            'monthly_tax': fixed_tax_amount,
+                            'monthly_remaining_tax': Decimal('0.00'),
+                            'line_items': [{
+                                'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                'description': 'Monthly Tax Deduction From Salary',
+                                'amount': fixed_tax_amount,
+                                'explanation': 'Fixed monthly tax amount configured for this employee (auto tax calculation disabled).',
+                                'formula': f'Fixed amount = {fixed_tax_amount:,.2f}',
+                                'created_at': timezone.now()
+                            }]
+                        }
+
+                        temp_line_items = copy.deepcopy(tax_data['line_items'])
+                        for item in temp_line_items:
+                            item['amount'] = str(item['amount'])
+                            item['created_at'] = str(item['created_at'])
+                        TaxDetails.objects.create(
+                            payroll_run = payroll_run,
+                            employee = employee,
+                            tax_details = temp_line_items
+                        )
                 else:
                     tax_data = {'monthly_tax': Decimal('0.00'), 'monthly_remaining_tax': Decimal('0.00'), 'line_items': []}
 
