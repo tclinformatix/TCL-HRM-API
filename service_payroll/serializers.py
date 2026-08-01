@@ -3616,7 +3616,7 @@ class EmployeeTaxCreateUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = EmployeeTax
         fields = [
-            'id', 'company', 'employee', 'amount','effective_from'
+            'id', 'company', 'employee', 'amount'
         ]
         read_only_fields = ['id']
 
