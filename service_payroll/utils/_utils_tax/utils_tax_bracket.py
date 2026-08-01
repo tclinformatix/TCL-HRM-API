@@ -1,6 +1,5 @@
 import logging
-
-from pytz import timezone
+from django.utils import timezone
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer
 from system_manager.utils.metadata_builder import MetadataBuilder
@@ -83,16 +82,16 @@ class TaxBracketUtil(AuditLogMixin):
     def create(self):
         try:
             serializer = TaxBracketCreateUpdateSerializer(data=self.request.data)
-            if serializer.is_valid():
-                tax_bracket = serializer.save()
-                self.log_action(
-                    request=self.request,
-                    action='CREATE',
-                    model_name='TaxBracket',
-                    record_id=str(tax_bracket.id),
-                    changes=serializer.data
-                )
-                return TaxBracketDetailSerializer(tax_bracket).data
+            serializer.is_valid(raise_exception=True)
+            tax_bracket = serializer.save()
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='TaxBracket',
+                record_id=str(tax_bracket.id),
+                changes=serializer.data
+            )
+            return TaxBracketDetailSerializer(tax_bracket).data
         except Exception:
             raise
 
@@ -102,22 +101,22 @@ class TaxBracketUtil(AuditLogMixin):
             tax_bracket = get_object_or_404(TaxBracket, id=pk)
             old_data = TaxBracketSerializer(tax_bracket).data
             serializer = TaxBracketCreateUpdateSerializer(tax_bracket, data=self.request.data)
-            if serializer.is_valid():
-                updated_tax_bracket = serializer.save()
-                updated_tax_bracket.updated_at = timezone.now()
-                updated_tax_bracket.save()
-                new_data = TaxBracketSerializer(updated_tax_bracket).data
-                changes = self._get_changes(old_data, new_data)
+            serializer.is_valid(raise_exception=True)
+            updated_tax_bracket = serializer.save()
+            updated_tax_bracket.updated_at = timezone.now()
+            updated_tax_bracket.save()
+            new_data = TaxBracketSerializer(updated_tax_bracket).data
+            changes = self._get_changes(old_data, new_data)
 
-                # Log the update action
-                self.log_action(
-                    request=self.request,
-                    action='UPDATE',
-                    model_name='TaxBracket',
-                    record_id=str(pk),
-                    changes=changes
-                )
-                return TaxBracketDetailSerializer(updated_tax_bracket).data
+            # Log the update action
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='TaxBracket',
+                record_id=str(pk),
+                changes=changes
+            )
+            return TaxBracketDetailSerializer(updated_tax_bracket).data
         except Exception:
             raise
 
