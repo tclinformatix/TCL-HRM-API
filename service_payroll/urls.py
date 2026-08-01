@@ -253,7 +253,7 @@ from service_payroll.views.tax_manual.tax_manual import ManualTaxViewSet
 manual_tax_routes = [
     path('utils/', ManualTaxViewSet.as_view({'get': 'utils'}), name='manual-tax-utils'),
     path('fetch-all/', ManualTaxViewSet.as_view({'get': 'fetch_all'}), name='manual-tax-fetch-all'),
-    path('<int:pk>/details/', ManualTaxViewSet.as_view({'get': 'fetch_manual_tax'}), name='manual-tax-fetch'),
+    path('<int:pk>/details/', ManualTaxViewSet.as_view({'get': 'get_detail'}), name='manual-tax-fetch'),
     path('create/', ManualTaxViewSet.as_view({'post': 'create_manual_tax'}), name='manual-tax-create'),
     path('<int:pk>/update/', ManualTaxViewSet.as_view({'patch': 'update_manual_tax'}), name='manual-tax-update'),
     path('<int:pk>/delete/', ManualTaxViewSet.as_view({'delete': 'delete_manual_tax'}), name='manual-tax-delete'),

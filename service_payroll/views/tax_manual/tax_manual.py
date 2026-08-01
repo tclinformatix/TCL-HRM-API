@@ -34,7 +34,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
 
     # @require_permission(['manual-tax'],['view'])
     @action(detail=True, methods=['get'])
-    def detail(self, request, pk=None):
+    def get_detail(self, request, pk=None):
         """Fetch a single manual tax by ID"""
         try:
             return Response(self.manual_tax_utils.detail(pk), status=status.HTTP_200_OK)
