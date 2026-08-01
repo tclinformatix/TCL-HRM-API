@@ -16,7 +16,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
     def manual_tax_utils(self):
         return ManualTaxUtils(self.request)
 
-    # @require_permission(['manual-tax'],['view'])
+    @require_permission(['manual-tax'],['view'])
     @action(detail=False, methods=['get'])
     def utils(self, request):
         try:
@@ -24,7 +24,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Failed to fetch manual taxes: {flatten_error(e)}'},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission(['manual-tax'],['view'])
+    @require_permission(['manual-tax'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         try:
@@ -32,7 +32,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Failed to fetch manual taxes: {flatten_error(e)}'},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission(['manual-tax'],['view'])
+    @require_permission(['manual-tax'],['view'])
     @action(detail=True, methods=['get'])
     def detail(self, request, pk=None):
         """Fetch a single manual tax by ID"""
@@ -41,7 +41,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Manual tax not found: {flatten_error(e)}'},status=status.HTTP_404_NOT_FOUND)
 
-    # @require_permission(['manual-tax'],['create'])
+    @require_permission(['manual-tax'],['create'])
     @action(detail=False, methods=['post'])
     def create_manual_tax(self, request):
         try:
@@ -49,7 +49,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Failed to create manual tax: {flatten_error(e)}'},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission(['manual-tax'],['update'])
+    @require_permission(['manual-tax'],['update'])
     @action(detail=True, methods=['patch'])
     def update_manual_tax(self, request, pk=None):
         try:
@@ -57,7 +57,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Failed to update manual tax: {flatten_error(e)}'},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission(['manual-tax'],['delete'])
+    @require_permission(['manual-tax'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_manual_tax(self, request, pk=None):
         try:
@@ -68,7 +68,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    # @require_permission(['manual-tax'],['audit-view'])
+    @require_permission(['manual-tax'],['audit-view'])
     @action(detail=True, methods=['get'])
     def get_manual_tax_history(self, request, pk=None):
         try:
@@ -78,7 +78,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
             return Response(
                 {'error': f"Error fetching manual tax history: {flatten_error(e)}"},status=status.HTTP_400_BAD_REQUEST)
         
-    # @require_permission(['manual-tax'],['audit-view-model'])
+    @require_permission(['manual-tax'],['audit-view-model'])
     @action(detail=False, methods=['get'])
     def get_manual_tax_model_history(self, request):
         try:
