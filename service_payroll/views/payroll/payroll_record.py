@@ -220,6 +220,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Designation',
                 'Joining Date',
                 'Total Days',
+                'Work Days',
                 'Holiday',
                 'Total Benefits',
                 'Overtime Hours',
@@ -642,6 +643,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     )
                                     results['failed'] += 1
                                     continue
+
+                                updated_record = PayrollUtils.update_payroll_record_calculation(record_data)
+                                payroll_run = updated_record.payroll_run
                                 
                                 results['updated_records'].append({
                                     'payroll_record_id': payroll_record_id,
@@ -672,6 +676,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     except Exception as e:
                         results['errors'].append(f"Row {index + 2}: Unexpected error: {str(e)}")
                         results['failed'] += 1
+
+                if payroll_run:
+                    payroll_util = PayrollUtils(request)
+                    payroll_util._recalculate_payroll_run_totals(payroll_run)
             
             # Log the bulk update action
             self.log_action(

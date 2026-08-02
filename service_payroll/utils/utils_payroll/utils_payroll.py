@@ -740,6 +740,7 @@ class PayrollUtils(AuditLogMixin):
         # Define non-editable columns for bulk update
         non_editable_columns = {
             'S/N', 'Employee ID', 'Name', 'Designation', 'Joining Date',
+            'Work Days',
             'Gross Salary', 'Total Days', 'Holiday', 'Overtime Hours',
             'Total Benefits', 'Gross Pay', 'Total Income', 'Adjust',
             'Total Deductions', 'Net Wages', 'Total Leave', 'Total Outstanding'
