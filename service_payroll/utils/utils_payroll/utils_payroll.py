@@ -128,150 +128,155 @@ class PayrollUtils(AuditLogMixin):
         except Exception:
             raise
 
+    def _resolve_payroll_verification_context(self):
+        company_id = self.request.query_params.get('company_id')
+        pay_period_id = self.request.query_params.get('pay_period_id')
+
+        location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+        if not location_ids_raw:
+            single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+            if single_val:
+                location_ids_raw = [single_val]
+
+        location_ids = []
+        for val in location_ids_raw:
+            if val:
+                parts = str(val).split(',')
+                for p in parts:
+                    p_stripped = p.strip()
+                    if p_stripped:
+                        location_ids.append(p_stripped)
+
+        company = Company.objects.get(id=company_id)
+        pay_period = PayPeriod.objects.get(id=pay_period_id)
+        locations = CompanyLocation.objects.filter(id__in=location_ids)
+
+        if not company or not pay_period or not locations.exists():
+            raise ValidationError("Invalid data provided for verification")
+
+        eligible_employee_filter = (
+            Q(employee_joining_date__lte=pay_period.end_date)
+            &
+            (
+                Q(employee_termination_date__isnull=True)
+                | Q(employee_termination_date__gt=pay_period.end_date)
+            )
+            &
+            (
+                Q(employee_resigned_date__isnull=True)
+                | Q(employee_resigned_date__gt=pay_period.end_date)
+            )
+            &
+            (
+                Q(employee_retired_date__isnull=True)
+                | Q(employee_retired_date__gt=pay_period.end_date)
+            )
+        )
+
+        base_queryset = (
+            EmployeeBasicInformation.objects
+            .annotate(
+                effective_location=Coalesce(
+                    'employee_salary_location',
+                    'employee_working_location'
+                )
+            )
+            .filter(
+                employee_company=company,
+                effective_location__in=locations,
+                employee_status__in=[
+                    'Active',
+                    'Resigned',
+                    'On Leave',
+                    'Retired',
+                    'Terminated'
+                ]
+            )
+            .filter(eligible_employee_filter)
+            .select_related(
+                'employee_department',
+                'employee_designation',
+                'employee_working_location',
+                'employee_salary_location'
+            )
+            .distinct()
+        )
+
+        company_employees_with_salary_structure = (
+            base_queryset
+            .filter(
+                salary_assignments__isnull=False,
+                salary_assignments__is_active=True,
+                salary_assignments__effective_from__lte=pay_period.end_date,
+            )
+            .filter(
+                Q(salary_assignments__effective_to__isnull=True)
+                |
+                Q(salary_assignments__effective_to__gte=pay_period.start_date)
+            )
+            .distinct()
+        )
+
+        return company, company_employees_with_salary_structure
+
+    @staticmethod
+    def _serialize_verification_employee(emp):
+        return {
+            "employee_id": emp.employee_id,
+            "employee_full_name": emp.employee_full_name(),
+            "department": (
+                emp.employee_department.name
+                if emp.employee_department else "No Department"
+            ),
+            "designation": (
+                emp.employee_designation.title
+                if emp.employee_designation else "No Designation"
+            ),
+            "working_location": (
+                emp.employee_working_location.name
+                if emp.employee_working_location else "No working location"
+            )
+        }
+
     def verify_payroll(self):
         try:
-            company_id = self.request.query_params.get('company_id')
-            pay_period_id = self.request.query_params.get('pay_period_id')
-            location_ids = self.request.query_params.get('location_ids', [])
-            
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
+            _, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
 
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
+            employees_with_salary_structure = [
+                self._serialize_verification_employee(emp)
+                for emp in company_employees_with_salary_structure
+            ]
+            return employees_with_salary_structure
+        except Exception:
+            raise
 
-            company = Company.objects.get(id=company_id)
-            pay_period = PayPeriod.objects.get(id=pay_period_id)
-            locations = CompanyLocation.objects.filter(id__in=location_ids)
-
-
-            if not company or not pay_period or not locations.exists():
-                raise ValidationError("Invalid data provided for verification")
-
-            eligible_employee_filter = (
-                Q(employee_joining_date__lte=pay_period.end_date)
-                &
-                (
-                    Q(employee_termination_date__isnull=True)
-                    | Q(employee_termination_date__gt=pay_period.end_date)
-                )
-                &
-                (
-                    Q(employee_resigned_date__isnull=True)
-                    | Q(employee_resigned_date__gt=pay_period.end_date)
-                )
-                &
-                (
-                    Q(employee_retired_date__isnull=True)
-                    | Q(employee_retired_date__gt=pay_period.end_date)
-                )
-            )
-
-            base_queryset = (
-                EmployeeBasicInformation.objects
-                .annotate(
-                    effective_location=Coalesce(
-                        'employee_salary_location',
-                        'employee_working_location'
-                    )
-                )
-                .filter(
-                    employee_company=company,
-                    effective_location__in=locations,
-                    employee_status__in=[
-                        'Active',
-                        'Resigned',
-                        'On Leave',
-                        'Retired',
-                        'Terminated'
-                    ]
-                )
-                .filter(eligible_employee_filter)
-                .select_related(
-                    'employee_department',
-                    'employee_designation',
-                    'employee_working_location',
-                    'employee_salary_location'
-                )
-                .distinct()
-            )
-
-            all_company_employees = base_queryset
-
-            company_employees_with_salary_structure = (
-                base_queryset
-                .filter(
-                    salary_assignments__isnull=False,
-                    salary_assignments__is_active=True,
-                    salary_assignments__effective_from__lte=pay_period.end_date,
-                )
-                .filter(
-                    Q(salary_assignments__effective_to__isnull=True)
-                    |
-                    Q(salary_assignments__effective_to__gte=pay_period.start_date)
-                )
-                .distinct()
-            )
+    def verify_payroll_excluded(self):
+        try:
+            company, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
 
             employee_ids_with_salary_structure = set(
                 company_employees_with_salary_structure.values_list('employee_id', flat=True)
             )
 
-            company_employees = EmployeeBasicInformation.objects.filter(employee_company=company)
-            company_employees_excluded = [
-                emp for emp in company_employees
-                if emp.employee_id not in employee_ids_with_salary_structure
-            ]
+            company_employees_excluded = (
+                EmployeeBasicInformation.objects
+                .filter(employee_company=company)
+                .exclude(employee_id__in=employee_ids_with_salary_structure)
+                .select_related(
+                    'employee_department',
+                    'employee_designation',
+                    'employee_working_location'
+                )
+                .order_by('employee_id')
+            )
 
-            employees_with_salary_structure = [
-                {
-                    "employee_id": emp.employee_id,
-                    "employee_full_name": emp.employee_full_name(),
-                    "department": (
-                        emp.employee_department.name
-                        if emp.employee_department else "No Department"
-                    ),
-                    "designation": (
-                        emp.employee_designation.title
-                        if emp.employee_designation else "No Designation"
-                    ),
-                    "working_location": (
-                        emp.employee_working_location.name
-                        if emp.employee_working_location else "No working location"
-                    )
-                }
-                for emp in company_employees_with_salary_structure
-            ]
-
+            paginator = Pagination()
+            page = paginator.paginate_queryset(company_employees_excluded, self.request)
             excluded_employees = [
-                {
-                    "employee_id": emp.employee_id,
-                    "employee_full_name": emp.employee_full_name(),
-                    "department": (
-                        emp.employee_department.name
-                        if emp.employee_department else "No Department"
-                    ),
-                    "designation": (
-                        emp.employee_designation.title
-                        if emp.employee_designation else "No Designation"
-                    ),
-                    "working_location": (
-                        emp.employee_working_location.name
-                        if emp.employee_working_location else "No working location"
-                    )
-                }
-                for emp in company_employees_excluded
+                self._serialize_verification_employee(emp)
+                for emp in page
             ]
-            return employees_with_salary_structure,excluded_employees
+            return paginator.get_paginated_response(excluded_employees)
         except Exception:
             raise
 
