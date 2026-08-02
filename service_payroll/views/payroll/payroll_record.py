@@ -11,7 +11,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd
 from collections import OrderedDict
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
-from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
+from service_leave_management.models import CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.metadata_builder import MetadataBuilder
 
@@ -881,11 +881,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             all_attendance_deductions = set()
             
             for record in payroll_records:
-                # Collect leave types
-                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company)
-                for leave_policy in all_leave_categories:
-                    all_leave_types.add(leave_policy.leave_type)
-                
+                # Collect leave types from each record's frozen leave breakdown
+                if record.leave_breakdown:
+                    all_leave_types.update(record.leave_breakdown.keys())
+
                 # Collect allowances
                 if record.allowances:
                     all_allowances.update(record.allowances.keys())
@@ -921,22 +920,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_obj = record.employee
                 payment_method = PaymentMethod.objects.filter(employee=employee_obj).first()
                 
-                # Get leave data
-                leave_data = {}
-                for leave_type in all_leave_types:
-                    leave_data[leave_type] = 0
-                
-                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(
-                    employee=employee_obj,
-                    leave_start_date__gte=record.payroll_run.pay_period.start_date,
-                    leave_end_date__lte=record.payroll_run.pay_period.end_date,
-                    status='Approved'
-                )
-                
-                total_leave = 0
-                for leave_req in employee_leaves:
-                    leave_data[leave_req.leave_policy.leave_type] += leave_req.leave_days
-                    total_leave += leave_req.leave_days
+                # Get leave data from the record's frozen leave breakdown
+                leave_data = record.leave_breakdown or {}
+                total_leave = sum(leave_data.values())
                 
                 # Calculate paid outstanding totals for Adjust column
                 paid_outstanding_total = 0

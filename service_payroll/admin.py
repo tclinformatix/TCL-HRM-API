@@ -620,7 +620,7 @@ class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'employee', 'payroll_run', 'base_salary', 'allowances','overtime','bonuses','remaining_amount_after_company_tax_policy',
         'net_salary', 'is_paid', 'payment_date','regular_deductions','tax_deductions','loan_deductions',
-        'advance_deductions','outstanding_deductions','attendance_deductions'
+        'advance_deductions','outstanding_deductions','attendance_deductions','leave_breakdown'
     ]
     list_filter = [
         'is_paid', 'payroll_run__company', 'payroll_run__status',
@@ -960,6 +960,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
+        'auto_calculate_tax',
         'use_fixed_30_days',
         'created_at',
         'fiscal_start',
@@ -971,6 +972,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
+        'auto_calculate_tax',
         'auto_calculate_statutory_deductions',
         'allow_negative_pay',
         'round_to_nearest_cent',
@@ -1014,6 +1016,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         ('Tax and Deduction Settings', {
             'fields': (
                 'tax_calculation_enabled',
+                'auto_calculate_tax',
                 'auto_calculate_statutory_deductions',
                 'company_tax_percentage'
             )

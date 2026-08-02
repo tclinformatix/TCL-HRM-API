@@ -169,3 +169,15 @@ class MetadataBuilder:
             search_fields=["late_days_amount"],
             limit=20
         )
+
+    def add_payroll_run(self,key="payroll_run"):
+        from service_payroll.models import PayrollRun
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=PayrollRun.objects.filter(company__id=self.company_id),
+            values=["id","pay_period__period_name","run_name"],
+            search=self.request.query_params.get("payroll_run_search"),
+            search_fields=["run_name"],
+            limit=20
+        )

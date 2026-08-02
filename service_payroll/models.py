@@ -65,6 +65,7 @@ class PayrollSettings(models.Model):
     
     # Tax settings
     tax_calculation_enabled = models.BooleanField(default=True)
+    auto_calculate_tax = models.BooleanField(default=True)
     auto_calculate_statutory_deductions = models.BooleanField(default=True)
 
     fiscal_start = models.DateField(default=f"2024-06-01")
@@ -559,6 +560,22 @@ class TaxBracket(models.Model):
     
     def __str__(self):
         return f"{self.company.name} - {self.bracket_name}"
+
+class EmployeeTax(models.Model):
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='employee_tax_brackets')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='employee_tax_brackets')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)],help_text="Fixed tax amount for this employee")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Employee Tax Bracket"
+        verbose_name_plural = "Employee Tax Brackets"
+
+    def __str__(self):
+        return f"{self.company.name} - {self.employee.employee_id} - {self.amount}"
 
 class OvertimeType(models.Model):
     """Types of overtime work"""
@@ -1236,19 +1253,20 @@ class PayrollRecordSystemGenerated(models.Model):
     days_late = models.IntegerField(default=0)
     days_half_day = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
-    
+    leave_breakdown = models.JSONField(default=dict, null=True, blank=True)
+
     # Overtime information
-    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0) 
-    
+    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+
     # Status and notes
     is_paid = models.BooleanField(default=False)
     payment_date = models.DateField(null=True, blank=True)
-    
+
     remarks = models.TextField(blank=True)
-    
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
     class Meta:
         verbose_name = "Payroll Record System Generated"
         verbose_name_plural = "Payroll Records System Generated"
@@ -1364,19 +1382,20 @@ class PayrollRecord(models.Model):
     days_late = models.IntegerField(default=0)
     days_half_day = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
-    
+    leave_breakdown = models.JSONField(default=dict, null=True, blank=True)
+
     # Overtime information
-    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0) 
-    
+    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+
     # Status and notes
     is_paid = models.BooleanField(default=False)
     payment_date = models.DateField(null=True, blank=True)
-    
+
     remarks = models.TextField(blank=True)
-    
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
     class Meta:
         verbose_name = "Payroll Record"
         verbose_name_plural = "Payroll Records"

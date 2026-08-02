@@ -27,20 +27,22 @@ payroll_settings_routes = [
 # PayPeriod routes
 from service_payroll.views.payroll.pay_period import PayPeriodViewSet
 pay_period_routes = [
+
+    # old to be removed
     path('fetch-all/', PayPeriodViewSet.as_view({'get': 'fetch_all'}), name='pay-period-fetch-all'),
+
+
+    ############### new ###########
+    path('utils/', PayPeriodViewSet.as_view({'get': 'utils'}), name='utils'),
+    path('fetch/', PayPeriodViewSet.as_view({'get': 'fetch'}), name='fetch'),
     path('<int:pk>/fetch-pay-period/', PayPeriodViewSet.as_view({'get': 'fetch_pay_period'}), name='pay-period-fetch'),
-    path('fetch-by-company/', PayPeriodViewSet.as_view({'get': 'fetch_by_company'}), name='pay-period-fetch-by-company'),
-    path('fetch-by-status/', PayPeriodViewSet.as_view({'get': 'fetch_by_status'}), name='pay-period-fetch-by-status'),
     path('create/', PayPeriodViewSet.as_view({'post': 'create_pay_period'}), name='pay-period-create'),
     path('<int:pk>/update/', PayPeriodViewSet.as_view({'put': 'update_pay_period'}), name='pay-period-update'),
-    path('<int:pk>/partial-update/', PayPeriodViewSet.as_view({'patch': 'partial_update_pay_period'}), name='pay-period-partial-update'),
     path('<int:pk>/delete/', PayPeriodViewSet.as_view({'delete': 'delete_pay_period'}), name='pay-period-delete'),
-    path('<int:pk>/update-status/', PayPeriodViewSet.as_view({'post': 'update_status'}), name='pay-period-update-status'),
-    path('status-choices/', PayPeriodViewSet.as_view({'get': 'get_status_choices'}), name='pay-period-status-choices'),
-    path('active-periods/', PayPeriodViewSet.as_view({'get': 'get_active_periods'}), name='pay-period-active'),
-    path('current-period/', PayPeriodViewSet.as_view({'get': 'get_current_period'}), name='pay-period-current'),
     path('generate-periods/', PayPeriodViewSet.as_view({'post': 'generate_periods'}), name='pay-period-generate'),
-    path('bulk-status-update/', PayPeriodViewSet.as_view({'post': 'bulk_status_update'}), name='pay-period-bulk-status-update'),
+    path('bulk-status-update/', PayPeriodViewSet.as_view({'patch': 'bulk_status_update'}), name='pay-period-bulk-status-update'),
+    path('<int:pk>/history/', PayPeriodViewSet.as_view({'get': 'get_history'}), name='get-history'),
+    path('model-history/', PayPeriodViewSet.as_view({'get': 'get_model_history'}), name='get-model-history'),
 ]
 
 # SalaryGrade routes
@@ -237,16 +239,26 @@ employee_salary_management_routes = [
 from service_payroll.views.tax_bracket.tax_bracket import TaxBracketViewSet
 tax_bracket_routes = [
     # Basic CRUD operations
+    path('utils/', TaxBracketViewSet.as_view({'get': 'utils'}), name='tax-bracket-utils'),
     path('fetch-all/', TaxBracketViewSet.as_view({'get': 'fetch_all'}), name='tax-bracket-fetch-all'),
-    path('<int:pk>/fetch-tax-bracket/', TaxBracketViewSet.as_view({'get': 'fetch_tax_bracket'}), name='tax-bracket-fetch'),
+    path('<int:pk>/details/', TaxBracketViewSet.as_view({'get': 'fetch_tax_bracket'}), name='tax-bracket-fetch'),
     path('create/', TaxBracketViewSet.as_view({'post': 'create_tax_bracket'}), name='tax-bracket-create'),
-    path('<int:pk>/update/', TaxBracketViewSet.as_view({'put': 'update_tax_bracket'}), name='tax-bracket-update'),
+    path('<int:pk>/update/', TaxBracketViewSet.as_view({'patch': 'update_tax_bracket'}), name='tax-bracket-update'),
     path('<int:pk>/delete/', TaxBracketViewSet.as_view({'delete': 'delete_tax_bracket'}), name='tax-bracket-delete'),
-    
-    # Additional operations
-    path('<int:pk>/toggle-status/', TaxBracketViewSet.as_view({'patch': 'toggle_active_status'}), name='tax-bracket-toggle-status'),
-    path('company-tax-brackets/', TaxBracketViewSet.as_view({'get': 'fetch_company_tax_brackets'}), name='tax-bracket-by-company'),
-    path('bulk-create/', TaxBracketViewSet.as_view({'post': 'bulk_create_tax_brackets'}), name='tax-bracket-bulk-create'),
+    path('<int:pk>/history/', TaxBracketViewSet.as_view({'get': 'get_tax_bracket_history'}), name='tax-bracket-history'),
+    path('model-history/', TaxBracketViewSet.as_view({'get': 'get_tax_bracket_model_history'}), name='tax-bracket-model-history'),
+]
+
+from service_payroll.views.tax_manual.tax_manual import ManualTaxViewSet
+manual_tax_routes = [
+    path('utils/', ManualTaxViewSet.as_view({'get': 'utils'}), name='manual-tax-utils'),
+    path('fetch-all/', ManualTaxViewSet.as_view({'get': 'fetch_all'}), name='manual-tax-fetch-all'),
+    path('<int:pk>/details/', ManualTaxViewSet.as_view({'get': 'get_detail'}), name='manual-tax-fetch'),
+    path('create/', ManualTaxViewSet.as_view({'post': 'create_manual_tax'}), name='manual-tax-create'),
+    path('<int:pk>/update/', ManualTaxViewSet.as_view({'patch': 'update_manual_tax'}), name='manual-tax-update'),
+    path('<int:pk>/delete/', ManualTaxViewSet.as_view({'delete': 'delete_manual_tax'}), name='manual-tax-delete'),
+    path('<int:pk>/history/', ManualTaxViewSet.as_view({'get': 'get_manual_tax_history'}), name='manual-tax-history'),
+    path('model-history/', ManualTaxViewSet.as_view({'get': 'get_manual_tax_model_history'}), name='manual-tax-model-history'),
 ]
 
 # Overtime Type routes
@@ -461,6 +473,7 @@ payment_method_routes = [
 
 from service_payroll.views.tax.tax_viewset import TaxViewSet
 tax_routes=[
+    path('utils/',TaxViewSet.as_view({'get':'utils'}),name='utils'),
     path('fetch-all/',TaxViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('fiscal-year-summary/',TaxViewSet.as_view({'get':'fiscal_year_summary'}),name='fiscal-year-summary'),
     path('<int:pk>/payroll-run-summary/',TaxViewSet.as_view({'get':'payroll_run_summary'}),name='payroll-run-summary'),
@@ -505,6 +518,7 @@ loan = [
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
     path('pay-periods/', include(pay_period_routes)),
+
     path('salary-grades/', include(salary_grade_routes)),
     path('allowance-types/', include(allowance_type_routes)),
     path('deduction-types/', include(deduction_type_routes)),
@@ -514,7 +528,6 @@ urlpatterns = [
     path('employee-allowances/', include(employee_allowance_routes)),
     path('employee-deductions/', include(employee_deduction_routes)),
     path('employee-salary-management/', include(employee_salary_management_routes)),
-    path('tax-brackets/', include(tax_bracket_routes)),
     path('overtime-types/', include(overtime_type_routes)),
     path('overtime-records/', include(overtime_record_routes)),
     path('bonus-types/', include(bonus_type_routes)),
@@ -527,14 +540,14 @@ urlpatterns = [
     path('calculator/', include(loan_calculator_routes)),
     path('reports/', include(loan_reporting_routes)),
     path('salary-advances/', include(salary_advance_routes)),
-    # Payroll Run URLs
+
     path('payroll-runs/', include(payroll_run_routes)),
-    # Payroll Record URLs
     path('payroll-records/', include(payroll_record_routes)),
-    # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),
+    path('tax-brackets/', include(tax_bracket_routes)),
+    path('manual-tax/',include(manual_tax_routes)),
 
     #loans
     path('loan/',include(loan)),

@@ -39,6 +39,7 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'standard_working_hours_per_day',
             'overtime_multiplier',
             'tax_calculation_enabled',
+            'auto_calculate_tax',
             'auto_calculate_statutory_deductions',
             'allow_negative_pay',
             'allow_late_penalty',
@@ -135,6 +136,7 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
             'allow_late_penalty',
             'round_to_nearest_cent',
             'tax_calculation_enabled',
+            'auto_calculate_tax',
             'overtime_multiplier',
             'fiscal_start',
             'fiscal_end',
@@ -154,6 +156,7 @@ class PayrollSettingsListSerializer(serializers.ModelSerializer):
 class PayPeriodSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     company_short_name = serializers.CharField(source='company.short_name', read_only=True)
+    can_delete = serializers.SerializerMethodField()
     
     class Meta:
         model = PayPeriod
@@ -170,9 +173,15 @@ class PayPeriodSerializer(serializers.ModelSerializer):
             'payroll_processed_date',
             'payroll_finalized_date',
             'created_at',
-            'updated_at'
+            'updated_at',
+            'can_delete'
         ]
         read_only_fields = ['id', 'company_name', 'company_short_name', 'created_at', 'updated_at']
+
+    def get_can_delete(self,obj):
+        if obj.status in ['PROCESSING', 'CLOSED', 'FINALIZED']:
+            return False
+        return True
     
     def validate_period_name(self, value):
         """Validate period name uniqueness within company"""
@@ -281,6 +290,7 @@ class PayPeriodListSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     company_short_name = serializers.CharField(source='company.short_name', read_only=True)
     days_count = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
     
     class Meta:
         model = PayPeriod
@@ -296,7 +306,8 @@ class PayPeriodListSerializer(serializers.ModelSerializer):
             'status',
             'days_count',
             'created_at',
-            'updated_at'
+            'updated_at',
+            'can_delete'
         ]
         read_only_fields = ['id', 'company_name', 'company_short_name', 'days_count', 'created_at', 'updated_at']
     
@@ -305,6 +316,11 @@ class PayPeriodListSerializer(serializers.ModelSerializer):
         if obj.start_date and obj.end_date:
             return (obj.end_date - obj.start_date).days + 1
         return 0
+
+    def get_can_delete(self,obj):
+        if obj.status in ['PROCESSING', 'CLOSED', 'FINALIZED']:
+            return False
+        return True
 
 class PayPeriodStatusUpdateSerializer(serializers.ModelSerializer):
     """Specialized serializer for status updates"""
@@ -2906,10 +2922,11 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     approved_by_name = serializers.SerializerMethodField()
-    location_names = serializers.SerializerMethodField(read_only=True)
+    locations = serializers.SerializerMethodField()
     apply_rebate_for_employees = serializers.SerializerMethodField()
     skip_loan_for_employees = serializers.SerializerMethodField()
     can_recalculate = serializers.SerializerMethodField()
+    can_view_payroll_records = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_calculate = serializers.SerializerMethodField()
@@ -2924,7 +2941,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = PayrollRun
         fields = [
-            'id', 'company', 'company_name', 'location', 'location_names',
+            'id', 'company', 'company_name', 'locations',
             'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 'total_employees', 
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
@@ -2933,6 +2950,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'finalized_at', 'approved_by', 'approved_by_name', 'notes',
             'can_edit','can_delete','can_recalculate',
             'can_calculate','can_finalize','can_mark_as_paid',
+            'can_view_payroll_records',
             'signatory_details','signatory_history',
             'created_at', 'updated_at','created_by_info',
             'updated_by_info'
@@ -2941,6 +2959,22 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id'
         ]
+
+    def get_can_view_payroll_records(self,obj):
+        if obj.status !='DRAFT':
+            return True
+        return False
+
+    def get_locations(self, obj):
+        if obj.location:
+            return [
+                {
+                    "id": location.id,
+                    "name": location.name,
+                }
+                for location in obj.location.all()
+            ]
+        return []
 
     def get_updated_by_info(self,obj):
         if obj.updated_by:
@@ -3011,10 +3045,6 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         if obj.approved_by:
             return f"{obj.approved_by.employee_first_name} {obj.approved_by.employee_last_name}"
         return None
-
-    def get_location_names(self, obj):
-        """Get comma-separated location names"""
-        return ", ".join([loc.name for loc in obj.location.all()])
 
     def validate(self, data):
         company = data.get('company')
@@ -3213,18 +3243,14 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         return PayrollRunExportUtils.generate_total(obj.advance_deductions) + PayrollRunExportUtils.generate_total(obj.loan_deductions) + PayrollRunExportUtils.generate_total(obj.tax_deductions) + PayrollRunExportUtils.generate_total(obj.regular_deductions) + PayrollRunExportUtils.generate_total(obj.outstanding_deductions)
     
     def get_leave(self,obj):
-        from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
-        leave = {}
-        if obj:
-            all_leave_categories = CompanyLeavePolicy.objects.filter(company=obj.employee.employee_company)
-            for _ in all_leave_categories:
-                if _.leave_type not in leave:
-                    leave[_.leave_type] = 0
-            employee_leaves = LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__gte=obj.payroll_run.pay_period.start_date,leave_end_date__lte=obj.payroll_run.pay_period.end_date,
-                                                        status='Approved')
-            for _ in employee_leaves:
-                leave[_.leave_policy.leave_type] += _.leave_days
-        return leave
+        if not obj:
+            return {}
+        if obj.leave_breakdown:
+            return obj.leave_breakdown
+
+        # Fallback for records created before leave_breakdown was persisted
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+        return PayrollUtils._calculate_leave_breakdown(obj.employee, obj.payroll_run)
     
     def get_benefits(self,obj):
         return obj.total_allowances
@@ -3568,4 +3594,48 @@ class PayrollSignatoryApprovalLayerSerializer(serializers.ModelSerializer):
     def get_action_by(self,obj):
         if obj.action_by:
             return f"{obj.action_by.employee_id} - {obj.action_by.employee_full_name()}"
-    
+
+class EmployeeTaxListSerializer(serializers.ModelSerializer):
+
+    employee_name = serializers.SerializerMethodField()
+    company_name = serializers.CharField(source='company.name', read_only=True)
+
+    class Meta:
+        model = EmployeeTax
+        fields = [
+            'id', 'company', 'company_name', 'employee', 'employee_name', 
+            'amount','created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_employee_name(self, obj):
+        return obj.employee.employee_full_name()
+
+class EmployeeTaxCreateUpdateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = EmployeeTax
+        fields = [
+            'id', 'company', 'employee', 'amount'
+        ]
+        read_only_fields = ['id']
+
+    def validate_amount(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Tax amount cannot be negative.")
+        return value
+
+    def validate(self, data):
+        company = data.get('company')
+        employee = data.get('employee')
+
+        if employee and company and employee.employee_company != company:
+            raise serializers.ValidationError(
+                "The selected employee does not belong to the specified company."
+            )
+        if EmployeeTax.objects.filter(company=company, employee=employee).exists():
+            raise serializers.ValidationError(
+                "A tax record for this employee already exists."
+            )
+        
+        return data
