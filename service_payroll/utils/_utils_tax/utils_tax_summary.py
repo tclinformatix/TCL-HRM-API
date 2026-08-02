@@ -30,15 +30,17 @@ class TaxSummaryUtils(AuditLogMixin):
         static = self.request.query_params.get('static', 'false')
         employee = self.request.query_params.get('employee', 'false')
         payroll_run = self.request.query_params.get('payroll_run', 'false')
+        location = self.request.query_params.get('location', 'false')
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_serializer("companies",companies,CompanyListSerializer)
-            builder.add_serializer("locations",locations,CompanyLocationListSerializer)
         if employee == "true":
             builder.add_employee()
         if payroll_run == "true":
             builder.add_payroll_run()
+        if location == "true":
+            builder.add_location()
 
         return builder.build()
 
