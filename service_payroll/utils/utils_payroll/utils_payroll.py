@@ -88,7 +88,7 @@ class PayrollUtils(AuditLogMixin):
         if pay_period == "true":
             builder.add_pay_period()
         if employee == "true":
-            builder.add_employee(status=['Active'])
+            builder.add_employee()
         if payroll_run == "true":
             builder.add_payroll_run()
 

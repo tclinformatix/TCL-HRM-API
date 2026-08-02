@@ -395,7 +395,7 @@ salary_advance_routes = [
     # export
     path('export-pdf/',SalaryAdvanceViewSet.as_view({'get':'export_advances_pdf'}),name='export-advances-pdf'),
     path('export-excel/',SalaryAdvanceViewSet.as_view({'get':'export_advances_excel'}),name='export-advances-excel'),
-    path('export-employee-advance-breakdown/',SalaryAdvanceViewSet.as_view({'get':'export_employee_advance_breakdown'}),name='export-employee-advance-breakdown'),
+    path('export-employee-advance-breakdown/',SalaryAdvanceViewSet.as_view({'get':'export_employee_advance_period_details'}),name='export-employee-advance-breakdown'),
 
     # statistics
     path('company-statistics/',SalaryAdvanceViewSet.as_view({'get':'company_stats'}),name='company-stats'),

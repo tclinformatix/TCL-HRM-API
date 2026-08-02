@@ -2936,12 +2936,14 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
+    employee_details = serializers.SerializerMethodField()
     
 
     class Meta:
         model = PayrollRun
         fields = [
-            'id', 'company', 'company_name', 'locations','location',
+            'id', 'company', 'company_name', 'locations','location','employees',
+            'employee_details',
             'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 'total_employees', 
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
@@ -2959,6 +2961,19 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id'
         ]
+
+    def get_employee_details(self,obj):
+        if obj.employees:
+            return [
+                {
+                    "employee_id": emp.employee_id,
+                    "name": emp.employee_full_name(),
+                    "designation": emp.employee_designation.title if emp.employee_designation else None,
+                    "department": emp.employee_department.name if emp.employee_department else None,
+                }
+                for emp in obj.employees.all()
+            ]
+        return []
 
     def get_can_view_payroll_records(self,obj):
         if obj.status !='DRAFT':
