@@ -185,7 +185,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['payroll-run-management'],['update'])
+    @require_permission(['payroll-run-management'],['bulk-upload'])
     @action(detail=False, methods=['post'])
     def bulk_update_from_excel(self, request):
 
@@ -711,7 +711,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['payroll-run-management'],['update'])
+    @require_permission(['payroll-run-management'],['bulk-upload'])
     @action(detail=False, methods=['get'])
     def export_template(self, request):
         """
