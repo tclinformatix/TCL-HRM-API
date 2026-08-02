@@ -226,8 +226,9 @@ class PayrollUtils(AuditLogMixin):
                 company_employees_with_salary_structure.values_list('employee_id', flat=True)
             )
 
-            company_employees_without_salary_structure = [
-                emp for emp in all_company_employees
+            company_employees = EmployeeBasicInformation.objects.filter(employee_company=company)
+            company_employees_excluded = [
+                emp for emp in company_employees
                 if emp.employee_id not in employee_ids_with_salary_structure
             ]
 
@@ -251,7 +252,7 @@ class PayrollUtils(AuditLogMixin):
                 for emp in company_employees_with_salary_structure
             ]
 
-            exluded_employees = [
+            excluded_employees = [
                 {
                     "employee_id": emp.employee_id,
                     "employee_full_name": emp.employee_full_name(),
@@ -268,9 +269,9 @@ class PayrollUtils(AuditLogMixin):
                         if emp.employee_working_location else "No working location"
                     )
                 }
-                for emp in company_employees_without_salary_structure
+                for emp in company_employees_excluded
             ]
-            return employees_with_salary_structure,exluded_employees
+            return employees_with_salary_structure,excluded_employees
         except Exception:
             raise
 
