@@ -222,14 +222,14 @@ class PayrollUtils(AuditLogMixin):
                 .distinct()
             )
 
-            company_employees_without_salary_structure = (
-                all_company_employees.exclude(
-                    employee_id__in=company_employees_with_salary_structure.values_list(
-                        'employee_id',
-                        flat=True
-                    )
-                )
+            employee_ids_with_salary_structure = set(
+                company_employees_with_salary_structure.values_list('employee_id', flat=True)
             )
+
+            company_employees_without_salary_structure = [
+                emp for emp in all_company_employees
+                if emp.employee_id not in employee_ids_with_salary_structure
+            ]
 
             employees_with_salary_structure = [
                 {
@@ -251,7 +251,7 @@ class PayrollUtils(AuditLogMixin):
                 for emp in company_employees_with_salary_structure
             ]
 
-            employees_without_salary_structure = [
+            exluded_employees = [
                 {
                     "employee_id": emp.employee_id,
                     "employee_full_name": emp.employee_full_name(),
@@ -270,7 +270,7 @@ class PayrollUtils(AuditLogMixin):
                 }
                 for emp in company_employees_without_salary_structure
             ]
-            return employees_with_salary_structure,employees_without_salary_structure
+            return employees_with_salary_structure,exluded_employees
         except Exception:
             raise
 
@@ -382,7 +382,6 @@ class PayrollUtils(AuditLogMixin):
             allowance_taxable = calc_data.get('allowance_taxable', True)
             overtime_taxable = calc_data.get('overtime_taxable', True)
             bonus_taxable = calc_data.get('bonus_taxable', True)
-            employee_ids = calc_data.get('employee_ids', [])
             override_rebate_requirement = calc_data.get('override_rebate_requirement',False)
             skip_loan_for_employee = calc_data.get('skip_loan_for_employee',False)
 
@@ -401,50 +400,7 @@ class PayrollUtils(AuditLogMixin):
             else:
                 skip_loan_for_employee = False
 
-
-            # Get employees to calculate
-            employee_filter = (
-                Q(employee_status__in=['Active','Resigned','On Leave','Retired','Terminated']) &
-                Q(employee_company=payroll_run.company) &
-                Q(employee_joining_date__lte=payroll_run.pay_period.end_date) &
-                (
-                    Q(employee_termination_date__isnull=True) |
-                    Q(employee_termination_date__gt=payroll_run.pay_period.end_date)
-                ) &
-                (
-                    Q(employee_resigned_date__isnull=True) |
-                    Q(employee_resigned_date__gt=payroll_run.pay_period.end_date)
-                ) &
-                (
-                    Q(employee_retired_date__isnull=True) |
-                    Q(employee_retired_date__gt=payroll_run.pay_period.end_date)
-                )
-            )
-            
-            if employee_ids:
-                employee_filter &= Q(employee_id__in=employee_ids)
-
-            employees = (
-                EmployeeBasicInformation.objects
-                .annotate(
-                    effective_location=Coalesce('employee_salary_location', 'employee_working_location')
-                )
-                .filter(
-                    employee_filter,
-                    effective_location__in=payroll_locations
-                )
-                .select_related(
-                    'employee_company'
-                )
-                .prefetch_related(
-                    'salary_assignments',
-                    'allowances__allowance_type',
-                    'deductions__deduction_type',
-                    'loans',
-                    'salary_advances'
-                )
-            )
-
+            employees = payroll_run.employees.all()
             # Reset loans
             loan_repayments = LoanRepayment.objects.filter(
                 pay_period = payroll_run.pay_period

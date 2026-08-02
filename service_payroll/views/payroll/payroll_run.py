@@ -96,11 +96,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def verify_payroll_run(self,request):
         try:
-            employees_with_salary_structure,employees_without_salary_structure = self.utils.verify_payroll()
+            employees_with_salary_structure,excluded_employees = self.utils.verify_payroll()
             return Response(
                 {
                     "included_employees": employees_with_salary_structure,
-                    "excluded_employees": employees_without_salary_structure,
+                    "excluded_employees": excluded_employees,
                     "excluded_reason":"No Salary Structure"
                 },
                 status=status.HTTP_200_OK
