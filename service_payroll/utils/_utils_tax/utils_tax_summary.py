@@ -1,6 +1,7 @@
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime
+from django.utils import timezone
 from employee.models import EmployeeBasicInformation
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
@@ -350,11 +351,7 @@ class TaxSummaryUtils(AuditLogMixin):
                 raise ValidationError("Format must be 'excel' or 'pdf'")
 
             # Get fiscal year summary data
-            fiscal_response = self.fiscal_year_summary(self.request)
-            if fiscal_response.status_code != 200:
-                return fiscal_response
-
-            fiscal_data = fiscal_response.data
+            fiscal_data = self.fiscal_year_summary()
 
             # Prepare export data
             export_data = []
