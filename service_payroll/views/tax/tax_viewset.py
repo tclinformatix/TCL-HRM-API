@@ -25,7 +25,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
     def tax_summary_util(self):
         return TaxSummaryUtils(self.request)
 
-    @require_permission(['tax-management'],['view'])
+    @require_permission(['tax-summary'],['view'])
     @action(detail=False, methods=['GET'])
     def utils(self, request):
         try:
@@ -33,7 +33,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f'Failed to fetch tax summary utils: {flatten_error(e)}'},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['tax-management'],['view'])
+    @require_permission(['tax-summary'],['view'])
     @action(detail=False, methods=['GET'])
     def fetch_all(self, request):
         try:
@@ -44,7 +44,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['tax-management'],['view'])
+    @require_permission(['tax-summary'],['view'])
     @action(detail=False, methods=['GET'])
     def fiscal_year_summary(self, request):
         try:
@@ -55,7 +55,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['tax-management'],['view'])
+    @require_permission(['tax-summary'],['view'])
     @action(detail=True, methods=['GET'])
     def payroll_run_summary(self, request, pk=None):
         try:
@@ -66,7 +66,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['tax-management'],['view'])
+    @require_permission(['tax-summary'],['view'])
     @action(detail=False, methods=['GET'])
     def employees_with_tax(self, request):
         try:
@@ -77,7 +77,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['tax-management'],['view'])
+    @require_permission(['tax-summary'],['view'])
     @action(detail=False, methods=['GET'])
     def employee_tax_details(self, request):
         try:
@@ -88,7 +88,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['tax-management'],['view','excel_export'])
+    @require_permission(['tax-summary'],['view','excel_export'])
     @action(detail=False, methods=['GET'])
     def export_fiscal_year_summary(self, request):
         try:
@@ -99,7 +99,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['tax-management'],['view','excel_export'])
+    @require_permission(['tax-summary'],['view','excel_export'])
     @action(detail=True, methods=['GET'])
     def export_payroll_run_summary(self, request, pk=None):
         try:
@@ -110,7 +110,7 @@ class TaxViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['tax-management'],['view','excel_export'])
+    @require_permission(['tax-summary'],['view','excel_export'])
     @action(detail=False, methods=['GET'])
     def export_employee_tax_details(self, request):
         try:
