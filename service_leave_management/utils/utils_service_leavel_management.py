@@ -227,7 +227,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
     @staticmethod
     def can_take_earned_leave(employee,leave_policy):
 
-        current_date = timezone.now().year
+        current_date = timezone.now().date()
         joining_date = employee.employee_joining_date
         months_completed = (
             (current_date.year - joining_date.year) * 12
