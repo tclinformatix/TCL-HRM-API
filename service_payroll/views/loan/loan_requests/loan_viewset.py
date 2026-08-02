@@ -13,6 +13,7 @@ from system_manager.utils.pagination import Pagination
 from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
 from system_manager.utils.error_handler import flatten_error
 from ....utils._utils_loan.utils_loan_statistics import EmployeeLoanStatistics
+from service_payroll.utils.utils_loan import LoanAnalytics
 
 
 class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -269,4 +270,111 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(
                 {'error': f"Error fetching employee loan model history: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission(['loan-management'],['export'])
+    @action(detail=False, methods=['get'], url_path='export-pdf')
+    def export_loans_pdf(self, request):
+        """Export employee loans as PDF report"""
+        try:
+            loan_util = LoanUtils(request)
+            response = loan_util.export_loan_pdf()
+            self.log_action(
+                request=self.request,
+                action='EXPORT',
+                model_name='EmployeeLoan',
+                record_id=f"excel_export_company_{self.request.query_params.get('company_id')}",
+                changes={'filters': self.request.query_params.dict()}
+            )
+            return response
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @require_permission(['loan-management'],['excel_export'])
+    @action(detail=False, methods=['get'], url_path='export-excel')
+    def export_loans_excel(self, request):
+        """Export employee loans as Excel spreadsheet"""
+        try:
+            loan_util = LoanUtils(request)
+            response = loan_util.export_loan_excel()
+            self.log_action(
+                request=self.request,
+                action='EXPORT',
+                model_name='EmployeeLoan',
+                record_id=f"excel_export_company_{self.request.query_params.get('company_id')}",
+                changes={'filters': self.request.query_params.dict()}
+            )
+            return response
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+    @require_permission(['loan-management'],['export'])
+    @action(detail=False, methods=['get'], url_path='export-employee-loan-periods')
+    def export_employee_loan_period_details(self, request):
+        try:
+            export_type = request.query_params.get('export_type', 'PDF').upper()
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            status_filter = request.query_params.get('status')
+            location_id = request.query_params.get('location_id')
+            pay_period_id = request.query_params.get('pay_period_id')
+            
+            loan_analytics = LoanAnalytics(request=request)
+
+            if not company_id:
+                return Response(
+                    {"error": "company_id parameter is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response(
+                    {"error": f"Company with ID {company_id} not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            if export_type == 'PDF':
+                response = loan_analytics.export_employee_loan_period_details_pdf(
+                    company=company,
+                    employee_id=employee_id,
+                    status_filter=status_filter,
+                    location_id=location_id,
+                    pay_period_id=pay_period_id
+                )
+            elif export_type == 'EXCEL':
+                response = loan_analytics.export_employee_loan_period_details_excel(
+                    company=company,
+                    employee_id=employee_id,
+                    status_filter=status_filter,
+                    location_id=location_id,
+                    pay_period_id=pay_period_id
+                )
+            else:
+                return Response(
+                    {"error": "export_type must be 'PDF' or 'EXCEL'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='LoanAnalytics',
+                record_id=f'period_details_export_{export_type.lower()}_company_{company_id}',
+                changes={'filters': request.query_params.dict()}
+            )
+            
+            return response
+            
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
