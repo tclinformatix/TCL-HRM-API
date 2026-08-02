@@ -473,6 +473,7 @@ payment_method_routes = [
 
 from service_payroll.views.tax.tax_viewset import TaxViewSet
 tax_routes=[
+    path('utils/',TaxViewSet.as_view({'get':'utils'}),name='utils'),
     path('fetch-all/',TaxViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('fiscal-year-summary/',TaxViewSet.as_view({'get':'fiscal_year_summary'}),name='fiscal-year-summary'),
     path('<int:pk>/payroll-run-summary/',TaxViewSet.as_view({'get':'payroll_run_summary'}),name='payroll-run-summary'),
@@ -527,7 +528,6 @@ urlpatterns = [
     path('employee-allowances/', include(employee_allowance_routes)),
     path('employee-deductions/', include(employee_deduction_routes)),
     path('employee-salary-management/', include(employee_salary_management_routes)),
-    path('tax-brackets/', include(tax_bracket_routes)),
     path('overtime-types/', include(overtime_type_routes)),
     path('overtime-records/', include(overtime_record_routes)),
     path('bonus-types/', include(bonus_type_routes)),
@@ -546,6 +546,7 @@ urlpatterns = [
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),
+    path('tax-brackets/', include(tax_bracket_routes)),
     path('manual-tax/',include(manual_tax_routes)),
 
     #loans
