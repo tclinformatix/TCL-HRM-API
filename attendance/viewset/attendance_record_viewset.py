@@ -8,12 +8,12 @@ from django.utils import timezone
 from django.db.models import Q
 from datetime import datetime, date, timedelta
 import uuid
-from .models import AttendanceRecord,AttendanceSettings, AttendanceRegularizationRequest
-from .serializer import AttendanceRecordSerializer,CompanyLocationSerializer
-from .serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
+from ..models import AttendanceRecord,AttendanceSettings, AttendanceRegularizationRequest
+from ..serializer import AttendanceRecordSerializer,CompanyLocationSerializer
+from ..serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
-from .biotime_service import BiotimeService
+from ..biotime_service import BiotimeService
 from business_company.models import Company, Holiday,CompanyDepartment,CompanyLocation
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
 import pytz
@@ -36,7 +36,7 @@ from reportlab.platypus import Image, Spacer, Paragraph
 from reportlab.lib.units import inch
 from manage_permissions.manage_permission_decorators import require_permission
 import calendar
-from .attendance_lock import AttendanceLock
+from ..attendance_lock import AttendanceLock
 from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 from attendance.tasks import sync_biotime
 from attendance.utils.utils_attendance_record_export.utils_export_attendance_record import ExportAttendanceRecordUtils
@@ -44,7 +44,7 @@ from system_manager.utils.numbered_canvas import NumberedCanvas
 from attendance.tasks import sync_biotime, generate_company_monthly_excel_report
 from django.conf import settings
 from system_manager.utils.export import Export
-from .utils.utils_attendance_record.utils_attendance_record import AttendanceRecordUtil
+from ..utils.utils_attendance_record.utils_attendance_record import AttendanceRecordUtil
 from system_manager.utils.error_handler import flatten_error
 
 
