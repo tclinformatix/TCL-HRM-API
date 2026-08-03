@@ -21,8 +21,7 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
         if not payroll:
             return
         link = notification_service.generate_link(
-            ''
-            # f'salary/salary-advance-management/{salary_advance.pk}?company_id={salary_advance.employee.employee_company.pk}'
+            f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
         )
         if payroll.status == 'CALCULATED':
             payroll.status = 'FINALIZED'
