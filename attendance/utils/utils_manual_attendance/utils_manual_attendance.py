@@ -27,6 +27,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         location = self.request.query_params.get("location","false")
         department = self.request.query_params.get("department","false")
         employee = self.request.query_params.get("employee","false")
+        leave = self.request.query_params.get("leave","false")
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
@@ -38,6 +39,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             builder.add_department()
         if employee == "true":
             builder.add_employee(status=['Active'])
+        if leave == "true":
+            builder.add_leave()
         return builder.build()
 
     def fetch_employees(self):
@@ -49,6 +52,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             location_id = self.request.query_params.get('location_id')
             department_id = self.request.query_params.get('department_id')
             employee_id = self.request.query_params.get('employee_id')
+            status_ = self.request.query_params.get('status')
             date_str = self.request.query_params.get('date')
             search = self.request.query_params.get('search')
 
@@ -74,14 +78,20 @@ class ManualAttendanceUtils(AuditLogMixin):
                 queryset = queryset.filter(employee_department__id=department_id)
             if search:
                 queryset = queryset.filter(employee_id__icontains=search)
+            if employee_id:
+                queryset = queryset.filter(employee_id=employee_id)
             queryset = queryset.order_by('employee_id')
 
             paginator = Pagination()
             paginated_qs = paginator.paginate_queryset(queryset, self.request)
 
             employees_data = []
+            attendance_records = AttendanceRecord.objects.filter(date=target_date)
+            if status_:
+                attendance_records = attendance_records.filter(status=status_)
+
             for employee in paginated_qs:
-                employee_attendance = AttendanceRecord.objects.filter(date=target_date,employee=employee).first()
+                employee_attendance = attendance_records.filter(employee=employee).first()
                 employee_attendance_data = ManualAttendanceRecordSerializer(employee_attendance).data
                 employee_data = {
                     'employee_id': employee.employee_id,

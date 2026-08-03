@@ -126,6 +126,18 @@ class MetadataBuilder:
             limit=20
         )
 
+    def add_leave(self,key='leave'):
+        from service_leave_management.models import CompanyLeavePolicy
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=CompanyLeavePolicy.objects.filter(company__id=self.company_id),
+            values=["id","leave_type"],
+            search=self.request.query_params.get("leave_search"),
+            search_fields=["leave_type"],
+            limit=20
+        )
+
     def add_pay_period(self,key="payperiods",all=True):
         from service_payroll.models import PayPeriod
         from django.utils import timezone
