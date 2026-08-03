@@ -248,7 +248,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission(['loan-management'],['view'])
+    @require_permission(['loan-management'],['export'])
     @action(detail=False, methods=['get'])
     def company_loan_report(self, request):
         """PDF: all loans for a company, optionally filtered by date range and status."""
@@ -274,7 +274,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission(['loan-management'],['view'])
+    @require_permission(['loan-management'],['export'])
     @action(detail=False, methods=['get'])
     def pay_period_loan_report(self, request):
         """PDF: loan deduction summary for a single pay period."""
@@ -297,7 +297,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission(['loan-management'],['view'])
+    @require_permission(['loan-management'],['export'])
     @action(detail=True, methods=['get'])
     def loan_detail_report(self, request, pk=None):
         """PDF: statement for a single loan — past repayments and future deduction schedule."""
@@ -313,7 +313,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission(['loan-management'],['view'])
+    @require_permission(['loan-management'],['export'])
     @action(detail=False, methods=['get'])
     def employee_loan_report(self, request):
         """PDF: full loan report for an employee — every loan, its repayments and future schedule."""

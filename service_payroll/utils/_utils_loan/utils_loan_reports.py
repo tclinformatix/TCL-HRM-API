@@ -771,7 +771,7 @@ class LoanReportDataBuilder:
             })
 
         return {
-            'title': f'Loan Statement - Loan #{loan.id}',
+            'title': f'Loan Statement',
             'company': company,
             'summary': summary,
             'sections': sections,
