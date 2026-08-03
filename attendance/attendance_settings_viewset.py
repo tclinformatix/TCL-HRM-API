@@ -32,7 +32,7 @@ class AttendanceSettingsViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     @require_permission(['attendance-settings'],['create'])
-    @action(detail=False, methods=['post'], url_path='create-attendance-settings')
+    @action(detail=False, methods=['post'], url_path='create')
     def create_attendance_settings(self, request):
         """Create new attendance settings for a company."""
         try:
@@ -52,13 +52,13 @@ class AttendanceSettingsViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_attendance_settings(self, request, pk=None):
         try:
-            return Response(self.attendance_settings_utils.delete_attendance_settings(),status=status.HTTP_200_OK)
+            return Response(self.attendance_settings_utils.delete_attendance_settings(pk),status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
                 {"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['attendance-settings'],['audit-view'])
-    @action(detail=False, methods=['get'],url_path='history')
+    @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
             history = get_instance_history(model_name='AttendanceSettings',record_id=pk,label='Attendance Settings')

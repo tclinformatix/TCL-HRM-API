@@ -3,11 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.db import transaction
-from django.utils import timezone
-import uuid
-
 from .models import WorkShift, Company, CompanyDepartment, CompanyLocation
-from .serializer import WorkShiftSerializer
 from audit.models import CRUDLog
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from employee.serializers import EmployeeBasicInformationSerializer,EmployeeWorkScheduleSerializer
@@ -17,59 +13,8 @@ from .signals import disable_company_attendance_schedule,disable_company_auto_lo
 from manage_permissions.manage_permission_decorators import require_permission
 
 class WorkShiftViewSet(viewsets.GenericViewSet):
-    """
-    Custom ViewSet for WorkShift model with specified actions and CRUD logging.
-    Does not use default ModelViewSet actions.
-    """
-    queryset = WorkShift.objects.all()
-    serializer_class = WorkShiftSerializer
-    permission_classes = [IsAuthenticated]
-    
-    def get_client_info(self, request):
-        """Get client IP and user agent for logging."""
-        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            ip = x_forwarded_for.split(',')[0]
-        else:
-            ip = request.META.get('REMOTE_ADDR')
-            
-        return {
-            'ip_address': ip,
-            'user_agent': request.META.get('HTTP_USER_AGENT', '')
-        }
-    
-    def create_log(self, request, action, model_name, record_id=None, changes=None):
-        """Create a CRUD log entry."""
-        client_info = self.get_client_info(request)
-        
-        # Only log if user is authenticated
-        user = request.user if request.user.is_authenticated else None
-        
-        try:
-            CRUDLog.objects.create(
-                id=uuid.uuid4(),
-                user=user,
-                action=action,
-                model_name=model_name,
-                record_id=str(record_id) if record_id else None,
-                timestamp=timezone.now(),
-                ip_address=client_info['ip_address'],
-                user_agent=client_info['user_agent'],
-                changes=changes
-            )
-        except Exception as e:
-            # Don't fail if logging fails - just print to console
-            print(f"Error creating CRUD log: {str(e)}")
 
-    def get_queryset(self):
-        """Return the queryset for attendance settings."""
-        # Get user company and location
-        request = self.request
-        companies, locations = PrivateUserData._get_user_company_and_location(request)
-        print(companies)
-        if companies and locations:
-            return WorkShift.objects.filter(company__in=companies,location__in=locations)
-        return WorkShift.objects.none()
+    permission_classes = [IsAuthenticated]
     
     @require_permission(['workshifts','employee-list','add-employee'],['view'])
     @action(detail=False, methods=['get'], url_path='get-workshifts')
