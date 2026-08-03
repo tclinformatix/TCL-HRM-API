@@ -99,9 +99,6 @@ class MetadataBuilder:
         from business_company.models import Designation
         self.require_company()
         queryset = Designation.objects.filter(company__id=self.company_id).order_by('-created_at')
-        department_id = self.request.query_params.get("department_id")
-        if department_id:
-            queryset = queryset.filter(department__id=department_id)
         self.add_queryset(
             key=key,
             queryset=queryset,
