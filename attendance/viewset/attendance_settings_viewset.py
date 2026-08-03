@@ -3,7 +3,7 @@ from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from manage_permissions.manage_permission_decorators import require_permission
-from .utils.utils_attendance_settings.utils_attendance_settings import AttendanceSettingsUtils
+from ..utils.utils_attendance_settings.utils_attendance_settings import AttendanceSettingsUtils
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
 

@@ -119,6 +119,22 @@ class WorkShiftUtils(AuditLogMixin):
         except Exception:
             raise
 
+    def fetch_employees_in_workshift(self,pk):
+        try:
+            workshift = get_object_or_404(WorkShift, id=pk)
+            employee_work_schedule = EmployeeWorkSchedule.objects.select_related('employee').filter(workshift=workshift)
+            employees = []
+            for em in employee_work_schedule:
+                employees.append(em.employee)
+
+            paginator = Pagination()
+            page = paginator.paginate_queryset(employees, self.request)
+            serializer = EmployeeBasicInformationListSerializer(page, many=True)
+            data = paginator.get_paginated_response(serializer.data)
+            return data
+        except Exception:
+            raise
+
     @transaction.atomic
     def delete(self,pk):
         try:

@@ -1,7 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from .attendance_settings_viewset import AttendanceSettingsViewSet
-from .workshift_views import WorkShiftViewSet
+from .viewset.attendance_settings_viewset import AttendanceSettingsViewSet
+from .viewset.workshift_views import WorkShiftViewSet
 from .attendance_record_viewset import AttendanceRecordViewSet
 from .attendance_regularization_request_viewset import AttendanceRegularizationRecordViewSet
 

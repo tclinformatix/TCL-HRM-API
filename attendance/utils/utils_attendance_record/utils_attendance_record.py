@@ -7,14 +7,15 @@ from business_company.models import CompanyLocation,CompanyDepartment,Company,Ho
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from datetime import datetime
+from system_manager.utils.metadata_builder import MetadataBuilder
 
 class AttendanceRecordUtil:
 
     def __init__(self,request):
         self.request = request
-        self.companies, self.locations = PrivateUserData._get_user_company_and_location(request)
 
     def utility_information(self):
+
         try:
             information = {}
             company_id = self.request.query_params.get('company_id')
@@ -95,13 +96,6 @@ class AttendanceRecordUtil:
                 'absent_count':queryset.filter(status='absent').count()
             }
 
-            # department_breakdown = {}
-            # if not department_id:
-            #     departments = queryset.values_list('employee__employee_department__name', flat=True).distinct()
-            #     for dept in departments:
-            #         if dept:
-            #             department_breakdown[dept] = queryset.filter(employee__employee_department__name=dept).count()
-
             # Paginate
             paginator = Pagination()
             paginated_qs = paginator.paginate_queryset(queryset, self.request)
@@ -119,7 +113,6 @@ class AttendanceRecordUtil:
                 'summary': {
                     'total_records': total_records,
                     **attendance_stats
-                    # 'department_breakdown': department_breakdown,
                 }
             }
         except Exception:

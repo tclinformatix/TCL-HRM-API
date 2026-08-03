@@ -4,9 +4,9 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
-from .models import WorkShift
-from .serializers.workshift_serializer import WorkShiftSerializer
-from .utils.utils_workshift.utils_workshift import WorkShiftUtils
+from ..models import WorkShift
+from ..serializers.workshift_serializer import WorkShiftSerializer
+from ..utils.utils_workshift.utils_workshift import WorkShiftUtils
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
 
 class WorkShiftViewSet(viewsets.GenericViewSet):
@@ -24,7 +24,8 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             return Response(self.work_shift_utils.utils(),status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
+
+    # TODO: Remove it later
     @require_permission(['workshifts','employee-list','add-employee'],['view'])
     @action(detail=False, methods=['get'], url_path='get-workshifts')
     def list_workshifts(self, request):
@@ -69,6 +70,14 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
     def details(self, request,pk=None):
         try:
             return Response(self.work_shift_utils.detail(pk),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['workshifts'],['view'])
+    @action(detail=False, methods=['post'], url_path='fetch-workshift-employees')
+    def fetch_employees_in_workshift(self, request):
+        try:
+            return Response(self.work_shift_utils.fetch_employees_in_workshift(),status=status.HTTP_201_CREATED)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     
