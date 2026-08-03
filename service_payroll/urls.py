@@ -515,10 +515,10 @@ loan = [
     path('<int:pk>/submit/',LoanViewSet.as_view({'post':'submit'}),name='submit'),
 
     # export
-    path('export-pdf/',LoanViewSet.as_view({'get':'export_loans_pdf'}),name='export-loans-pdf'),
-    path('export-excel/',LoanViewSet.as_view({'get':'export_loans_excel'}),name='export-loans-excel'),
-    path('export-employee-loan-breakdown/',LoanViewSet.as_view({'get':'export_employee_loan_period_details'}),name='export-employee-loan-breakdown'),
-
+    path('reports/company/',LoanViewSet.as_view({'get':'company_loan_report'}),name='loan-report-company'),
+    path('reports/pay-period/',LoanViewSet.as_view({'get':'pay_period_loan_report'}),name='loan-report-pay-period'),
+    path('reports/employee/',LoanViewSet.as_view({'get':'employee_loan_report'}),name='loan-report-employee'),
+    path('reports/<int:pk>/loan-detail/',LoanViewSet.as_view({'get':'loan_detail_report'}),name='loan-report-detail'),
 
     # statistics
     path('company-statistics/',LoanViewSet.as_view({'get':'company_stats'}),name='company-stats'),
