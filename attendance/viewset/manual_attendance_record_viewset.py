@@ -33,6 +33,22 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['manual-attendance'],['create'])
+    @action(detail=False, methods=['POST'], url_path='create',url_name='create')
+    def create_attendance_record(self,request):
+        try:
+            return Response(self.manual_attendance_utils.create_attendance_record(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['manual-attendance'],['update'])
+    @action(detail=False, methods=['PATCH'], url_path='update',url_name='update')
+    def update_attendance_record(self,request):
+        try:
+            return Response(self.manual_attendance_utils.update_attendance_record(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     
 
     

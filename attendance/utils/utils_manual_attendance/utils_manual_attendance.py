@@ -1,5 +1,6 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
+from system_manager.utils.pagination import Pagination
 from rest_framework.exceptions import ValidationError
 from ...models import AttendanceRecord,AttendanceSettings
 from service_payroll.audit_utils import AuditLogMixin
@@ -10,10 +11,9 @@ from ...serializers.manual_attendance_serializer import ManualAttendanceRecordSe
 from business_company.models import Company,Holiday
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance,LeaveRequest
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
-import datetime
 from django.utils import timezone
 import pytz
-from datetime import timedelta
+from datetime import timedelta,datetime
 
 class ManualAttendanceUtils(AuditLogMixin):
 
@@ -26,6 +26,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         static = self.request.query_params.get("static","false")
         location = self.request.query_params.get("location","false")
         department = self.request.query_params.get("department","false")
+        employee = self.request.query_params.get("employee","false")
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
@@ -35,6 +36,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             builder.add_location()
         if department == "true":
             builder.add_department()
+        if employee == "true":
+            builder.add_employee(status=['Active'])
         return builder.build()
 
     def fetch_employees(self):
@@ -45,7 +48,9 @@ class ManualAttendanceUtils(AuditLogMixin):
 
             location_id = self.request.query_params.get('location_id')
             department_id = self.request.query_params.get('department_id')
+            employee_id = self.request.query_params.get('employee_id')
             date_str = self.request.query_params.get('date')
+            search = self.request.query_params.get('search')
 
             if not date_str:
                 raise ValidationError("Date is required")
@@ -67,10 +72,15 @@ class ManualAttendanceUtils(AuditLogMixin):
                 queryset = queryset.filter(employee_location__id=location_id)
             if department_id:
                 queryset = queryset.filter(employee_department__id=department_id)
+            if search:
+                queryset = queryset.filter(employee_id__icontains=search)
             queryset = queryset.order_by('employee_id')
 
+            paginator = Pagination()
+            paginated_qs = paginator.paginate_queryset(queryset, self.request)
+
             employees_data = []
-            for employee in queryset:
+            for employee in paginated_qs:
                 employee_attendance = AttendanceRecord.objects.filter(date=target_date,employee=employee).first()
                 employee_attendance_data = ManualAttendanceRecordSerializer(employee_attendance).data
                 employee_data = {
@@ -90,10 +100,12 @@ class ManualAttendanceUtils(AuditLogMixin):
                     'is_holiday': Holiday.is_date_off(employee.employee_company,target_date,employee.employee_working_location)
                 }
                 employees_data.append(employee_data)
-            
+
+            paginated_data = paginator.get_paginated_response(employees_data)
+
             return {
-                'total_employees': len(employees_data),
-                'employees': employees_data
+                'total_employees': paginated_data['count'],
+                'paginated_data': paginated_data
             }
         except Exception:
             raise
@@ -103,7 +115,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         try:
             date_str = self.request.data.get('date')
             employees_data = self.request.data.get('employees', [])
-            company_id = self.request.query_params.get('company_id')
+            company_id = self.request.data.get('company_id')
 
             if not company_id:
                 raise ValidationError("Company ID is required")
@@ -321,7 +333,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             raise
 
     @transaction.atomic
-    def update_attendance_record(self,pk):
+    def update_attendance_record(self):
         try:
             employee_id = self.request.data.get('employee_id')
             date_str = self.request.data.get('date')
