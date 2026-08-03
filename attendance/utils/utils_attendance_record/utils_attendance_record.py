@@ -85,14 +85,6 @@ class AttendanceRecordUtil:
                 'absent_count':queryset.filter(status='absent').count()
             }
 
-            # Breakdown by department and location computed on full queryset before pagination
-            department_breakdown = self._get_status_breakdown(
-                queryset, 'employee__employee_department__id', 'employee__employee_department__name'
-            )
-            location_breakdown = self._get_status_breakdown(
-                queryset, 'employee__employee_working_location__id', 'employee__employee_working_location__name'
-            )
-
             # Paginate
             paginator = Pagination()
             paginated_qs = paginator.paginate_queryset(queryset, self.request)
@@ -111,51 +103,9 @@ class AttendanceRecordUtil:
                     'total_records': total_records,
                     **attendance_stats
                 },
-                'department_breakdown': department_breakdown,
-                'location_breakdown': location_breakdown,
             }
         except Exception:
             raise
-
-    def _get_status_breakdown(self, queryset, id_field, name_field):
-        rows = queryset.values(id_field, name_field, 'status').annotate(count=Count('id')).order_by(id_field)
-
-        breakdown = {}
-        for row in rows:
-            group_id = row[id_field]
-            group_name = row[name_field]
-            status = row['status']
-
-            key = str(group_id) if group_id is not None else 'unassigned'
-            if key not in breakdown:
-                breakdown[key] = {
-                    'id': group_id,
-                    'name': group_name or 'Unassigned',
-                    'total': 0,
-                    'present_count': 0,
-                    'late_count': 0,
-                    'half_day_count': 0,
-                    'on_leave_count': 0,
-                    'holiday_count': 0,
-                    'exchanged_leave_count': 0,
-                    'absent_count': 0,
-                }
-
-            status_key_map = {
-                'present': 'present_count',
-                'late': 'late_count',
-                'half day': 'half_day_count',
-                'on leave': 'on_leave_count',
-                'holiday': 'holiday_count',
-                'exchanged leave': 'exchanged_leave_count',
-                'absent': 'absent_count',
-            }
-            count = row['count']
-            breakdown[key]['total'] += count
-            if status in status_key_map:
-                breakdown[key][status_key_map[status]] += count
-
-        return list(breakdown.values())
 
     def _get_holiday(self, company_id, date, location_id=None):
         try:

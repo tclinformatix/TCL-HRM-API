@@ -9,7 +9,7 @@ from ..utils.utils_manual_attendance.utils_manual_attendance import ManualAttend
 from rest_framework.response import Response
 
 
-class AttendanceRecordViewSet(viewsets.ViewSet):
+class ManualAttendanceViewSet(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated] 
 
@@ -25,6 +25,7 @@ class AttendanceRecordViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['manual-attendance'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-employees',url_name='list-employees')
     def list_employees(self,request):
         try:
