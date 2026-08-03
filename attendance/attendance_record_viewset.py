@@ -440,23 +440,23 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     
     
     # @require_permission(['record-attendance'],['lock_unlock_attendance'])
-    @action(detail=False, methods=['GET'], url_path='check-lock-attendance')
-    def check_attendance_lock_status(self,request):
-        try:
-            company_id = request.query_params.get('company_id')
-            start_date = request.query_params.get('start_date')
-            end_date = request.query_params.get('end_date')
+    # @action(detail=False, methods=['GET'], url_path='check-lock-attendance')
+    # def check_attendance_lock_status(self,request):
+    #     try:
+    #         company_id = request.query_params.get('company_id')
+    #         start_date = request.query_params.get('start_date')
+    #         end_date = request.query_params.get('end_date')
 
-            if not company_id or not start_date or not end_date:
-                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_200_OK)
+    #         if not company_id or not start_date or not end_date:
+    #             return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_200_OK)
 
-            company = Company.objects.get(pk=company_id)
-            start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
-            end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
-            is_locked = AttendanceLock.is_period_locked(company,start_date, end_date)
-            return Response({'is_locked':is_locked},status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error':flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
+    #         company = Company.objects.get(pk=company_id)
+    #         start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+    #         end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+    #         is_locked = AttendanceLock.is_period_locked(company,start_date, end_date)
+    #         return Response({'is_locked':is_locked},status=status.HTTP_200_OK)
+    #     except Exception as e:
+    #         return Response({'error':flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
     
     # @require_permission(['record-attendance'],['lock_unlock_attendance'])
     @action(detail=False, methods=['PATCH'], url_path='lock-attendance')
