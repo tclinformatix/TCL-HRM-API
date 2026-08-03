@@ -1,9 +1,10 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.pagination import Pagination
-from business_company.serializers import (CompanyListSerializer,CompanyLocationListSerializer,CompanyDepartmentListSerializer)
+from business_company.serializers import (CompanyListSerializer)
 from ...models import AttendanceRecord
 from ...serializer import AttendanceRecordSerializer
-from business_company.models import CompanyLocation,CompanyDepartment,Company,Holiday
+from business_company.models import CompanyLocation,Company,Holiday
+from employee.models import EmployeeBasicInformation
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from datetime import datetime
@@ -23,6 +24,7 @@ class AttendanceRecordUtil:
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
+            builder.add_choices("employee_status",EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST)
             builder.add_choices("status",AttendanceRecord.ATTENDANCE_STATUS)
             builder.add_choices("method_choide",AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
             builder.add_serializer("companies",companies,CompanyListSerializer)
@@ -38,10 +40,11 @@ class AttendanceRecordUtil:
             company_id = self.request.query_params.get('company_id')
             date = self.request.query_params.get('date')
 
-            location_id = self.request.query_params.get('location_id', None)
-            department_id = self.request.query_params.get('department_id', None)
-            status_filter = self.request.query_params.get('status', None)
-            search = self.request.query_params.get('search', None)
+            location_id = self.request.query_params.get('location_id')
+            department_id = self.request.query_params.get('department_id')
+            status_filter = self.request.query_params.get('status')
+            employee_status = self.request.query_params.get("employee_status")
+            search = self.request.query_params.get('search')
 
             if not company_id:
                 raise ValidationError("Company ID is required")
@@ -59,6 +62,8 @@ class AttendanceRecordUtil:
                 queryset = queryset.filter(employee__employee_department__id=department_id)
             if status_filter:
                 queryset = queryset.filter(status=status_filter.lower())
+            if employee_status:
+                queryset = queryset.filter(employee__employee_status=employee_status)
             if search:
                 queryset = queryset.filter(
                     Q(employee__employee_first_name__icontains=search) |

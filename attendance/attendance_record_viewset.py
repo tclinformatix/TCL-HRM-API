@@ -45,6 +45,7 @@ from attendance.tasks import sync_biotime, generate_company_monthly_excel_report
 from django.conf import settings
 from system_manager.utils.export import Export
 from .utils.utils_attendance_record.utils_attendance_record import AttendanceRecordUtil
+from system_manager.utils.error_handler import flatten_error
 
 
 WEEKLY_HOLIDAYS = 'Weekly Holidays'
@@ -109,25 +110,26 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         
         return holidays
     
-    @require_permission(['record-attendance'],['view'])
+    # @require_permission(['record-attendance'],['view'])
     @action(detail=False, methods=['GET'], url_path='utils',url_name='utils')
     def utils(self,request):
         try:
             attendance_record = AttendanceRecordUtil(request)
             return Response(attendance_record.utility_information(),status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance'],['view'])
+    # @require_permission(['record-attendance'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-attendance-records',url_name='list-attendance-records')
     def list_attendance_records(self,request):
         try:
             attendance_record = AttendanceRecordUtil(request)
             return Response(attendance_record.fetch_attendance_records(),status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
-    @require_permission(['attendance-regularization-request'],['view'])
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    # TODO: Remove to regularization
+    # @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
     def list_by_date(self, request):
         """List attendance records for a specific date with optional filters."""
@@ -291,8 +293,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
-    @require_permission(['manual-attendance'],['view'])
+
+    # TODO: Remove to manual attendance
+    # @require_permission(['manual-attendance'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-employees',url_name='list-employees')
     def list_employees(self, request):
         """List employees for a company and location with optional department filter."""
@@ -436,7 +439,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     
-    @require_permission(['record-attendance'],['lock_unlock_attendance'])
+    # @require_permission(['record-attendance'],['lock_unlock_attendance'])
     @action(detail=False, methods=['GET'], url_path='check-lock-attendance')
     def check_attendance_lock_status(self,request):
         try:
@@ -453,10 +456,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             is_locked = AttendanceLock.is_period_locked(company,start_date, end_date)
             return Response({'is_locked':is_locked},status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({'error':'Error checking attendance lock status'},status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error':flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance'],['lock_unlock_attendance'])
-    @action(detail=False, methods=['POST'], url_path='lock-attendance')
+    # @require_permission(['record-attendance'],['lock_unlock_attendance'])
+    @action(detail=False, methods=['PATCH'], url_path='lock-attendance')
     def lock_attendance(self,request):
         try:
             company_id = request.data.get('company_id')
@@ -473,10 +476,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             updated_count = AttendanceLock.lock_specific_period(company, start_date, end_date, request.user)
             return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({'error':'Error locking attendance'},status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error':flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance'],['lock_unlock_attendance'])
-    @action(detail=False, methods=['POST'], url_path='unlock-attendance')
+    # @require_permission(['record-attendance'],['lock_unlock_attendance'])
+    @action(detail=False, methods=['PATCH'], url_path='unlock-attendance')
     def unlock_attendance(self,request):
         try:
 
@@ -499,7 +502,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({'error':'Error unlocking attendance'},status=status.HTTP_400_BAD_REQUEST)
      
-    @require_permission(['manual-attendance'],['create'])
+    # TODO: remove to manual attendance
+    # @require_permission(['manual-attendance'],['create'])
     @action(detail=False, methods=['POST'], url_path='create-manual-attendance')
     def create_manual_attendance(self, request):
         """Create manual attendance records for multiple employees for a specific date."""
@@ -860,7 +864,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['manual-attendance'],['update'])
+    # TODO: remove to manual attendance
+    # @require_permission(['manual-attendance'],['update'])
     @action(detail=False, methods=['PATCH'], url_path='edit-manual-attendance',url_name='edit-manual-attendance')
     def edit_manual_attendance(self, request):
         """Edit an existing manual attendance record."""
@@ -1235,7 +1240,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance'],['update'])
+    # @require_permission(['record-attendance'],['update'])
     @action(detail=False, methods=['POST'], url_path='sync-biotime')
     def sync_from_biotime(self, request):
         """Manually trigger sync from BioTime for a specific date."""
@@ -1244,17 +1249,18 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             end_date_str = request.data.get('end_date')
             company_id = request.data.get('company_id',None)
             location_id = request.data.get('location_id',None)
-                
+
+            if not company_id:
+                return Response({"error": "Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
             if not start_date_str:
-                return Response({"detail": "Start Date is required."},status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": "Start Date is required."},status=status.HTTP_400_BAD_REQUEST)
             if not end_date_str:
-                return Response({"detail": "End Date is required."},status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": "End Date is required."},status=status.HTTP_400_BAD_REQUEST)
             
             sync_by = str(request.user.username)
             sync_biotime.delay(company_id,start_date_str,end_date_str,location_id,sync_by)
 
             message = f"Sync in Process. You will be notified when it is completed."
-            # Log the sync action
             self.create_log(
                 request=request,
                 action='SYNC',
@@ -1272,7 +1278,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance'],['update'])
+    # TODO: remove
+    # @require_permission(['record-attendance'],['update'])
     @action(detail=True, methods=['patch'], url_path='update-status')
     def update_attendance_status(self, request, pk=None):
         """Update attendance status for a specific record."""
@@ -1334,7 +1341,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-report')
     def employee_monthly_report(self, request):
         """Get detailed monthly attendance report for an employee."""
@@ -1781,7 +1788,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['analytics'],['view'])
+    # @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['GET'], url_path='my-monthly-report')
     def my_monthly_report(self, request):
         try:
@@ -2229,7 +2236,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
     
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-weekly-report')
     def employee_weekly_report(self, request):
         """Get weekly attendance report for an employee."""
@@ -2626,7 +2633,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['analytics'],['view'])
+    # @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['GET'], url_path='my-weekly-report')
     def my_weekly_report(self, request):
         try:
@@ -3023,7 +3030,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
      
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-daily-report')
     def employee_daily_report(self, request):
         """Get daily attendance report with all punch times for an employee."""
@@ -3200,7 +3207,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['analytics'],['view'])
+    # @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['GET'], url_path='my-daily-report')
     def my_daily_report(self, request):
         try:
@@ -3377,7 +3384,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
   
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-daily-pdf')
     def employee_daily_pdf(self, request):
         """Generate PDF for daily attendance report."""
@@ -3391,7 +3398,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
             
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-daily-excel')
     def employee_daily_excel(self, request):
         """Generate Excel report for daily attendance report."""
@@ -3407,7 +3414,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-weekly-pdf')
     def employee_weekly_pdf(self, request):
         """Generate PDF for weekly attendance report."""
@@ -3423,7 +3430,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-weekly-excel')
     def employee_weekly_excel(self, request):
         """Generate Excel report for weekly attendance report."""
@@ -3439,7 +3446,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-pdf')
     def employee_monthly_pdf(self, request):
         """Generate PDF for monthly attendance report - Single Page Layout."""
@@ -3455,7 +3462,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-excel')
     def employee_monthly_excel_report(self, request):
         """Generate Excel report for a single employee's monthly attendance."""
@@ -3471,7 +3478,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
             
-    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='company-daily-excel')
     def company_daily_excel_report(self, request):
         """Generate Excel report for all employees' daily attendance in a company with optional status filtering."""
@@ -3488,7 +3495,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='company-daily-pdf')
     def company_daily_pdf_report(self, request):
         try:
@@ -3503,7 +3510,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-calendar-excel')
     def company_monthly_excel_report(self, request):
         date_str      = request.query_params.get('date')
@@ -3523,7 +3530,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             status=status.HTTP_202_ACCEPTED,
         )
     
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-calendar-pdf')
     def company_monthly_pdf_report(self, request):
         """Generate PDF report for all employees' monthly attendance in a company."""
@@ -3537,7 +3544,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-summary-excel')
     def company_monthly_summary_excel_report(self, request):
         try:
@@ -3552,7 +3559,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-summary-pdf')
     def company_monthly_summary_pdf_report(self, request):
         try:
@@ -3565,7 +3572,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
            
-    @require_permission(['restricted'],['view'])
+    # @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-report')
     def company_custom_range_report(self, request):
         """Get custom date range attendance report for all employees in a company."""
@@ -4069,7 +4076,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['restricted'],['view'])
+    # @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-report')
     def employee_custom_range_report(self, request):
         """Get custom date range attendance report for a single employee."""
@@ -4500,7 +4507,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard'],['excel_report'])
+    # @require_permission(['record-attendance','hr-dashboard'],['excel_report'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-excel')
     def company_custom_range_excel_report(self, request):
         """Generate Excel report for all employees' custom date range attendance in a company."""
@@ -4513,7 +4520,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['record-attendance','hr-dashboard'],['view'])
+    # @require_permission(['record-attendance','hr-dashboard'],['view'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-pdf')
     def company_custom_range_pdf_report(self, request):
         """Generate PDF report for all employees' custom date range attendance in a company."""
@@ -4526,7 +4533,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-pdf')
     def employee_custom_range_pdf(self, request):
         """Generate PDF report for custom date range attendance for a single employee."""
@@ -4543,7 +4550,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-excel')
     def employee_custom_range_excel_report(self, request):
         """Generate Excel report for a single employee's custom date range attendance."""
@@ -4646,7 +4653,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
 
         return "\n\n".join(notes_parts)
     
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False,methods=['GET'],url_path='employee-bulk-attendance-report-pdf')
     def employee_bulk_attendance_report_pdf(self, request):
         """

@@ -9,7 +9,8 @@ class WorkShiftListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = WorkShift
-        fields = ['id','company','department','location','start_time','end_time','created_at']
+        fields = ['id','company','department','location','start_time','end_time','created_at',
+                  'name']
 
     def get_company(self,obj):
         if obj.company:
