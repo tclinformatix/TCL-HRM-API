@@ -88,7 +88,7 @@ class PayrollUtils(AuditLogMixin):
         if pay_period == "true":
             builder.add_pay_period()
         if employee == "true":
-            builder.add_employee(status=['Active'])
+            builder.add_employee()
         if payroll_run == "true":
             builder.add_payroll_run()
 
@@ -128,149 +128,155 @@ class PayrollUtils(AuditLogMixin):
         except Exception:
             raise
 
-    def verify_payroll(self):
-        try:
-            company_id = self.request.query_params.get('company_id')
-            pay_period_id = self.request.query_params.get('pay_period_id')
-            location_ids = self.request.query_params.get('location_ids', [])
-            
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
+    def _resolve_payroll_verification_context(self):
+        company_id = self.request.query_params.get('company_id')
+        pay_period_id = self.request.query_params.get('pay_period_id')
 
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
+        location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+        if not location_ids_raw:
+            single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+            if single_val:
+                location_ids_raw = [single_val]
 
-            company = Company.objects.get(id=company_id)
-            pay_period = PayPeriod.objects.get(id=pay_period_id)
-            locations = CompanyLocation.objects.filter(id__in=location_ids)
+        location_ids = []
+        for val in location_ids_raw:
+            if val:
+                parts = str(val).split(',')
+                for p in parts:
+                    p_stripped = p.strip()
+                    if p_stripped:
+                        location_ids.append(p_stripped)
 
+        company = Company.objects.get(id=company_id)
+        pay_period = PayPeriod.objects.get(id=pay_period_id)
+        locations = CompanyLocation.objects.filter(id__in=location_ids)
 
-            if not company or not pay_period or not locations.exists():
-                raise ValidationError("Invalid data provided for verification")
+        if not company or not pay_period or not locations.exists():
+            raise ValidationError("Invalid data provided for verification")
 
-            eligible_employee_filter = (
-                Q(employee_joining_date__lte=pay_period.end_date)
-                &
-                (
-                    Q(employee_termination_date__isnull=True)
-                    | Q(employee_termination_date__gt=pay_period.end_date)
-                )
-                &
-                (
-                    Q(employee_resigned_date__isnull=True)
-                    | Q(employee_resigned_date__gt=pay_period.end_date)
-                )
-                &
-                (
-                    Q(employee_retired_date__isnull=True)
-                    | Q(employee_retired_date__gt=pay_period.end_date)
+        eligible_employee_filter = (
+            Q(employee_joining_date__lte=pay_period.end_date)
+            &
+            (
+                Q(employee_termination_date__isnull=True)
+                | Q(employee_termination_date__gt=pay_period.end_date)
+            )
+            &
+            (
+                Q(employee_resigned_date__isnull=True)
+                | Q(employee_resigned_date__gt=pay_period.end_date)
+            )
+            &
+            (
+                Q(employee_retired_date__isnull=True)
+                | Q(employee_retired_date__gt=pay_period.end_date)
+            )
+        )
+
+        base_queryset = (
+            EmployeeBasicInformation.objects
+            .annotate(
+                effective_location=Coalesce(
+                    'employee_salary_location',
+                    'employee_working_location'
                 )
             )
+            .filter(
+                employee_company=company,
+                effective_location__in=locations,
+                employee_status__in=[
+                    'Active',
+                    'Resigned',
+                    'On Leave',
+                    'Retired',
+                    'Terminated'
+                ]
+            )
+            .filter(eligible_employee_filter)
+            .select_related(
+                'employee_department',
+                'employee_designation',
+                'employee_working_location',
+                'employee_salary_location'
+            )
+            .distinct()
+        )
 
-            base_queryset = (
+        company_employees_with_salary_structure = (
+            base_queryset
+            .filter(
+                salary_assignments__isnull=False,
+                salary_assignments__is_active=True,
+                salary_assignments__effective_from__lte=pay_period.end_date,
+            )
+            .filter(
+                Q(salary_assignments__effective_to__isnull=True)
+                |
+                Q(salary_assignments__effective_to__gte=pay_period.start_date)
+            )
+            .distinct()
+        )
+
+        return company, company_employees_with_salary_structure
+
+    @staticmethod
+    def _serialize_verification_employee(emp):
+        return {
+            "employee_id": emp.employee_id,
+            "employee_full_name": emp.employee_full_name(),
+            "department": (
+                emp.employee_department.name
+                if emp.employee_department else "No Department"
+            ),
+            "designation": (
+                emp.employee_designation.title
+                if emp.employee_designation else "No Designation"
+            ),
+            "working_location": (
+                emp.employee_working_location.name
+                if emp.employee_working_location else "No working location"
+            )
+        }
+
+    def verify_payroll(self):
+        try:
+            _, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
+
+            employees_with_salary_structure = [
+                self._serialize_verification_employee(emp)
+                for emp in company_employees_with_salary_structure
+            ]
+            return employees_with_salary_structure
+        except Exception:
+            raise
+
+    def verify_payroll_excluded(self):
+        try:
+            company, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
+
+            employee_ids_with_salary_structure = set(
+                company_employees_with_salary_structure.values_list('employee_id', flat=True)
+            )
+
+            company_employees_excluded = (
                 EmployeeBasicInformation.objects
-                .annotate(
-                    effective_location=Coalesce(
-                        'employee_salary_location',
-                        'employee_working_location'
-                    )
-                )
-                .filter(
-                    employee_company=company,
-                    effective_location__in=locations,
-                    employee_status__in=[
-                        'Active',
-                        'Resigned',
-                        'On Leave',
-                        'Retired',
-                        'Terminated'
-                    ]
-                )
-                .filter(eligible_employee_filter)
+                .filter(employee_company=company)
+                .exclude(employee_id__in=employee_ids_with_salary_structure)
                 .select_related(
                     'employee_department',
                     'employee_designation',
-                    'employee_working_location',
-                    'employee_salary_location'
+                    'employee_working_location'
                 )
-                .distinct()
+                .order_by('employee_id')
             )
 
-            all_company_employees = base_queryset
-
-            company_employees_with_salary_structure = (
-                base_queryset
-                .filter(
-                    salary_assignments__isnull=False,
-                    salary_assignments__is_active=True,
-                    salary_assignments__effective_from__lte=pay_period.end_date,
-                )
-                .filter(
-                    Q(salary_assignments__effective_to__isnull=True)
-                    |
-                    Q(salary_assignments__effective_to__gte=pay_period.start_date)
-                )
-                .distinct()
-            )
-
-            company_employees_without_salary_structure = (
-                all_company_employees.exclude(
-                    employee_id__in=company_employees_with_salary_structure.values_list(
-                        'employee_id',
-                        flat=True
-                    )
-                )
-            )
-
-            employees_with_salary_structure = [
-                {
-                    "employee_id": emp.employee_id,
-                    "employee_full_name": emp.employee_full_name(),
-                    "department": (
-                        emp.employee_department.name
-                        if emp.employee_department else "No Department"
-                    ),
-                    "designation": (
-                        emp.employee_designation.title
-                        if emp.employee_designation else "No Designation"
-                    ),
-                    "working_location": (
-                        emp.employee_working_location.name
-                        if emp.employee_working_location else "No working location"
-                    )
-                }
-                for emp in company_employees_with_salary_structure
+            paginator = Pagination()
+            page = paginator.paginate_queryset(company_employees_excluded, self.request)
+            excluded_employees = [
+                self._serialize_verification_employee(emp)
+                for emp in page
             ]
-
-            employees_without_salary_structure = [
-                {
-                    "employee_id": emp.employee_id,
-                    "employee_full_name": emp.employee_full_name(),
-                    "department": (
-                        emp.employee_department.name
-                        if emp.employee_department else "No Department"
-                    ),
-                    "designation": (
-                        emp.employee_designation.title
-                        if emp.employee_designation else "No Designation"
-                    ),
-                    "working_location": (
-                        emp.employee_working_location.name
-                        if emp.employee_working_location else "No working location"
-                    )
-                }
-                for emp in company_employees_without_salary_structure
-            ]
-            return employees_with_salary_structure,employees_without_salary_structure
+            return paginator.get_paginated_response(excluded_employees)
         except Exception:
             raise
 
@@ -382,7 +388,6 @@ class PayrollUtils(AuditLogMixin):
             allowance_taxable = calc_data.get('allowance_taxable', True)
             overtime_taxable = calc_data.get('overtime_taxable', True)
             bonus_taxable = calc_data.get('bonus_taxable', True)
-            employee_ids = calc_data.get('employee_ids', [])
             override_rebate_requirement = calc_data.get('override_rebate_requirement',False)
             skip_loan_for_employee = calc_data.get('skip_loan_for_employee',False)
 
@@ -401,50 +406,7 @@ class PayrollUtils(AuditLogMixin):
             else:
                 skip_loan_for_employee = False
 
-
-            # Get employees to calculate
-            employee_filter = (
-                Q(employee_status__in=['Active','Resigned','On Leave','Retired','Terminated']) &
-                Q(employee_company=payroll_run.company) &
-                Q(employee_joining_date__lte=payroll_run.pay_period.end_date) &
-                (
-                    Q(employee_termination_date__isnull=True) |
-                    Q(employee_termination_date__gt=payroll_run.pay_period.end_date)
-                ) &
-                (
-                    Q(employee_resigned_date__isnull=True) |
-                    Q(employee_resigned_date__gt=payroll_run.pay_period.end_date)
-                ) &
-                (
-                    Q(employee_retired_date__isnull=True) |
-                    Q(employee_retired_date__gt=payroll_run.pay_period.end_date)
-                )
-            )
-            
-            if employee_ids:
-                employee_filter &= Q(employee_id__in=employee_ids)
-
-            employees = (
-                EmployeeBasicInformation.objects
-                .annotate(
-                    effective_location=Coalesce('employee_salary_location', 'employee_working_location')
-                )
-                .filter(
-                    employee_filter,
-                    effective_location__in=payroll_locations
-                )
-                .select_related(
-                    'employee_company'
-                )
-                .prefetch_related(
-                    'salary_assignments',
-                    'allowances__allowance_type',
-                    'deductions__deduction_type',
-                    'loans',
-                    'salary_advances'
-                )
-            )
-
+            employees = payroll_run.employees.all()
             # Reset loans
             loan_repayments = LoanRepayment.objects.filter(
                 pay_period = payroll_run.pay_period
@@ -778,6 +740,7 @@ class PayrollUtils(AuditLogMixin):
         # Define non-editable columns for bulk update
         non_editable_columns = {
             'S/N', 'Employee ID', 'Name', 'Designation', 'Joining Date',
+            'Work Days',
             'Gross Salary', 'Total Days', 'Holiday', 'Overtime Hours',
             'Total Benefits', 'Gross Pay', 'Total Income', 'Adjust',
             'Total Deductions', 'Net Wages', 'Total Leave', 'Total Outstanding'

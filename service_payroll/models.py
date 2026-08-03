@@ -1148,6 +1148,7 @@ class PayrollRun(models.Model):
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='payroll_runs')
     location = models.ManyToManyField(CompanyLocation)
+    employees = models.ManyToManyField(EmployeeBasicInformation, blank=True, related_name='payroll_runs')
     
     pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE)
     fiscal_start_year = models.DateField(null=True,blank=True)

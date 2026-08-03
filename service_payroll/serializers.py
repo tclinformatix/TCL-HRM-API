@@ -2941,7 +2941,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = PayrollRun
         fields = [
-            'id', 'company', 'company_name', 'locations',
+            'id', 'company', 'company_name', 'locations','location','employees',
             'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 'total_employees', 
             'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 

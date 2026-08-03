@@ -96,18 +96,28 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def verify_payroll_run(self,request):
         try:
-            employees_with_salary_structure,employees_without_salary_structure = self.utils.verify_payroll()
+            employees_with_salary_structure = self.utils.verify_payroll()
             return Response(
                 {
                     "included_employees": employees_with_salary_structure,
-                    "excluded_employees": employees_without_salary_structure,
-                    "excluded_reason":"No Salary Structure"
                 },
                 status=status.HTTP_200_OK
             )
         except Exception as e:
             return Response(
                 {"error": f"Failed to verify payroll run: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def verify_payroll_run_excluded(self,request):
+        try:
+            data = self.utils.verify_payroll_excluded()
+            data["excluded_reason"] = "No Salary Structure"
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch excluded payroll employees: {flatten_error(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 

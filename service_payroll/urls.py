@@ -392,6 +392,11 @@ salary_advance_routes = [
     path('<int:pk>/history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_history'}),name='get-salary-advance-history'),
     path('history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_model_history'}),name='get-salary-advance-model-history'),
 
+    # export
+    path('export-pdf/',SalaryAdvanceViewSet.as_view({'get':'export_advances_pdf'}),name='export-advances-pdf'),
+    path('export-excel/',SalaryAdvanceViewSet.as_view({'get':'export_advances_excel'}),name='export-advances-excel'),
+    path('export-employee-advance-breakdown/',SalaryAdvanceViewSet.as_view({'get':'export_employee_advance_period_details'}),name='export-employee-advance-breakdown'),
+
     # statistics
     path('company-statistics/',SalaryAdvanceViewSet.as_view({'get':'company_stats'}),name='company-stats'),
     path('employee-statistics/',SalaryAdvanceViewSet.as_view({'get':'employee_stats'}),name='employee-stats'),
@@ -405,6 +410,7 @@ payroll_run_routes = [
     path('fetch/', PayrollRunViewSet.as_view({'get': '_fetch_all'}), name='_fetch-all'),
     path('<int:pk>/detail/', PayrollRunViewSet.as_view({'get': '_details'}), name='_fetch-all'),
     path('verify/', PayrollRunViewSet.as_view({'get': 'verify_payroll_run'}), name='verify-payroll-run'),
+    path('verify/excluded/', PayrollRunViewSet.as_view({'get': 'verify_payroll_run_excluded'}), name='verify-payroll-run-excluded'),
     path('create/', PayrollRunViewSet.as_view({'post': 'create_payroll_run'}), name='payroll-run-create'),
     path('<int:pk>/update/', PayrollRunViewSet.as_view({'patch': 'update_payroll_run'}), name='payroll-run-update'),
     path('<int:pk>/delete/', PayrollRunViewSet.as_view({'delete': 'delete_payroll_run'}), name='payroll-run-delete'),
@@ -507,6 +513,11 @@ loan = [
     path('<int:pk>/history/',LoanViewSet.as_view({'get':'get_employee_loan_history'}),name='get-employee-loan-history'),
     path('model-history/',LoanViewSet.as_view({'get':'get_employee_loan_model_history'}),name='get-employee-loan-model-history'),
     path('<int:pk>/submit/',LoanViewSet.as_view({'post':'submit'}),name='submit'),
+
+    # export
+    path('export-pdf/',LoanViewSet.as_view({'get':'export_loans_pdf'}),name='export-loans-pdf'),
+    path('export-excel/',LoanViewSet.as_view({'get':'export_loans_excel'}),name='export-loans-excel'),
+    path('export-employee-loan-breakdown/',LoanViewSet.as_view({'get':'export_employee_loan_period_details'}),name='export-employee-loan-breakdown'),
 
 
     # statistics
