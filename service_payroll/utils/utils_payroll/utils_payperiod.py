@@ -78,8 +78,8 @@ class PayPeriodUtils(AuditLogMixin):
     def create(self):
         try:
             serializer = PayPeriodSerializer(data=self.request.data)
-            if serializer.is_valid():
-                pay_period = serializer.save()
+            serializer.is_valid(raise_exception=True)
+            pay_period = serializer.save()
             self.log_action(
                 request=self.request,
                 action='CREATE',
