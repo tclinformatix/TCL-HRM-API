@@ -71,6 +71,18 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         )
         notification_service.send_to_user(notification, salary_advance.employee.employee_id)
 
+        if salary_advance.created_by != salary_advance.employee:
+            link = notification_service.generate_link(
+                f'salary/salary-advance-management/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
+            )
+            notification = notification_service.create_notification(
+                title="Salary Advance Approved",
+                description=f"Salary Advance of Amount {salary_advance.advance_amount} has been Approved for the Employee: {salary_advance.employee.employee_full_name}({salary_advance.employee.employee_id}).",
+                link=link,
+                company=salary_advance.employee.employee_company,
+            )
+            notification_service.send_to_user(notification, salary_advance.created_by.employee_id)
+
     def on_rejected(self, hrm_object_id, payload):
         from ...models import SalaryAdvance
         salary_advance = self._get_salary_advance(hrm_object_id)
@@ -93,6 +105,17 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
             company=salary_advance.employee.employee_company,
         )
         notification_service.send_to_user(notification, salary_advance.employee.employee_id)
+        if salary_advance.created_by != salary_advance.employee:
+            link = notification_service.generate_link(
+                f'salary/salary-advance-management/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
+            )
+            notification = notification_service.create_notification(
+                title="Salary Advance Rejected",
+                description=f"Salary Advance of Amount {salary_advance.advance_amount} has been Rejected for the Employee: {salary_advance.employee.employee_full_name}({salary_advance.employee.employee_id}).",
+                link=link,
+                company=salary_advance.employee.employee_company,
+            )
+            notification_service.send_to_user(notification, salary_advance.created_by.employee_id)
 
 
 def register():
