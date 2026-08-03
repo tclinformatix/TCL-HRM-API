@@ -52,7 +52,7 @@ class AttendanceSettingsViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_attendance_settings(self, request, pk=None):
         try:
-            return Response(self.attendance_settings_utils.delete_attendance_settings(),status=status.HTTP_200_OK)
+            return Response(self.attendance_settings_utils.delete_attendance_settings(pk),status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
                 {"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)

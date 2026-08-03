@@ -7,6 +7,7 @@ from service_payroll.audit_utils import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from ...serializers.workshift_serializer import WorkShiftSerializer,WorkShiftListSerializer
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 
 class WorkShiftUtils(AuditLogMixin):
@@ -40,6 +41,17 @@ class WorkShiftUtils(AuditLogMixin):
 
             location_id = self.request.query_params.get('location_id')
             department_id = self.request.query_params.get('department_id')
+            search = self.request.query_params.get('search')
+
+            if location_id:
+                queryset = queryset.filter(location__id=location_id)
+            if department_id:
+                queryset = queryset.filter(department__id=department_id)
+            if search:
+                queryset = queryset.filter(
+                    Q(name__icontains=search)|
+                    Q()
+                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
