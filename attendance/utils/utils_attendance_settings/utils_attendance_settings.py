@@ -1,6 +1,5 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
-from system_manager.utils.pagination import Pagination
 from rest_framework.exceptions import ValidationError
 from django.db.models import Q
 from attendance.serializers.attendance_settings_serializer import AttendanceSettingsSerializer
