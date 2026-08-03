@@ -9,6 +9,7 @@ from ...serializers.workshift_serializer import WorkShiftSerializer,WorkShiftLis
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from ...signals import disable_company_attendance_schedule
 
 class WorkShiftUtils(AuditLogMixin):
 
@@ -71,6 +72,65 @@ class WorkShiftUtils(AuditLogMixin):
     def detail(self,pk):
         try:
             workshift = get_object_or_404(WorkShift, id=pk)
-            
+            return WorkShiftSerializer(workshift).data
         except Exception:
             raise
+
+    @transaction.atomic
+    def create(self):
+        try:
+            serializer = WorkShiftSerializer(data=self.request.data)
+            serializer.is_valid(raise_exception=True)
+            workshift = serializer.save()
+
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='WorkShift',
+                record_id=str(workshift.id),
+                changes=serializer.data
+            )
+            return WorkShiftSerializer(workshift).data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def update(self,pk):
+        try:
+            workshift = get_object_or_404(WorkShift, id=pk)
+            old_data = WorkShiftSerializer(workshift).data
+            serializer = WorkShiftSerializer(workshift, data=self.request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            new_data = serializer.data
+            changes = self._get_changes(old_data, new_data)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='WorkShift',
+                record_id=str(pk),
+                changes=changes
+                )
+            return WorkShiftSerializer(workshift).data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def delete(self,pk):
+        try:
+            workshift = get_object_or_404(WorkShift, id=pk)
+            workshift_data = WorkShiftSerializer(workshift).data
+            companies = list(workshift.company.all()) 
+            for company in companies:
+                disable_company_attendance_schedule(company.id,workshift.pk)
+            workshift.delete()
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='WorkShift',
+                record_id=str(pk),
+                changes=workshift_data
+            )
+            return {'success':"Deleted Successfully"}
+        except Exception:
+            raise 

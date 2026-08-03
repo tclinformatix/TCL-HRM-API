@@ -63,7 +63,7 @@ class AttendanceSettingsUtils(AuditLogMixin):
     def update_attendance_settings(self,pk):
         try:
             attendance_settings = get_object_or_404(AttendanceSettings, id=pk)
-            old_data = AttendanceSettings(attendance_settings).data
+            old_data = AttendanceSettingsSerializer(attendance_settings).data
             serializer = AttendanceSettingsSerializer(attendance_settings, data=self.request.data)
             serializer.is_valid(raise_exception=True)
             serializer.save()
