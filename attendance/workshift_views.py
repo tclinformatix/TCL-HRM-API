@@ -17,7 +17,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
     def work_shift_utils(self):
         return WorkShiftUtils(self.request)
 
-    # @require_permission(['workshifts'],['view'])
+    @require_permission(['workshifts'],['view'])
     @action(detail=False, methods=['get'], url_path='utils')
     def utils(self, request):
         try:
@@ -25,7 +25,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    # @require_permission(['workshifts','employee-list','add-employee'],['view'])
+    @require_permission(['workshifts','employee-list','add-employee'],['view'])
     @action(detail=False, methods=['get'], url_path='get-workshifts')
     def list_workshifts(self, request):
         """List all work shifts with optional filtering."""
@@ -57,14 +57,14 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    # @require_permission(['workshifts'],['view'])
+    @require_permission(['workshifts'],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-all')
     def fetch_all(self, request):
         try:
             return Response(self.work_shift_utils.fetch_workshifts(),status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-    # @require_permission(['workshifts'],['view'])
+    @require_permission(['workshifts'],['view'])
     @action(detail=True, methods=['get'], url_path='details')
     def details(self, request,pk=None):
         try:
@@ -72,7 +72,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    # @require_permission(['workshifts'],['create'])
+    @require_permission(['workshifts'],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_workshift(self, request):
         try:
@@ -80,7 +80,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    # @require_permission(['workshifts'],['update'])
+    @require_permission(['workshifts'],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_workshift(self, request, pk=None):
         try:
@@ -88,7 +88,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    # @require_permission(['workshifts'],['delete'])
+    @require_permission(['workshifts'],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_workshift(self, request, pk=None):
         try:
@@ -96,7 +96,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    # @require_permission(['workshifts'],['view'])
+    @require_permission(['workshifts'],['view'])
     @action(detail=False,methods=['GET'],url_path='fetch-employees-workschedule')
     def fetch_employees_workschedule(self,request):
         try:
@@ -104,7 +104,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    # @require_permission(['workshifts'],['update'])
+    @require_permission(['workshifts'],['update'])
     @action(detail=False,methods=['PUT'],url_path='bulk-employee-workshift')
     def bulk_employee_workshift(self,request):
         try:
@@ -112,7 +112,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission(['workshifts'],['audit-view'])
+    @require_permission(['workshifts'],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -121,7 +121,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission(['workshifts'],['audit-view-model'])
+    @require_permission(['workshifts'],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:

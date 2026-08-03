@@ -93,7 +93,7 @@ class AttendanceSettingsUtils(AuditLogMixin):
                 request=self.request,
                 action='DELETE',
                 model_name='AttendanceSettings',
-                record_id=str(pk),
+                record_id=f"{str(pk)}",
                 changes=attendance_settings_data
             )
             return {'success':"Deleted Successfully"}
