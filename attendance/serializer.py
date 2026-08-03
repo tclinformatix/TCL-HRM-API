@@ -9,54 +9,6 @@ import pytz
 from service_leave_management.models import LeaveRequest
 from notification.utils.service import notification_service
     
-
-class WorkShiftSerializer(serializers.ModelSerializer):
-
-    """
-    Serializer for the WorkShift model with validation.
-    """
-    is_24_hour_shift = serializers.SerializerMethodField()
-    class Meta:
-        model = WorkShift
-        fields = [
-            'id',
-            'company',
-            'department',
-            'location',
-            'name',
-            'start_time',
-            'end_time',
-            'break_duration_minutes',
-            'flexible_hours',
-            'grace_period_minutes',
-            'is_night_shift',
-            'repeat_late_schedule',
-            'is_24_hour_shift',
-            'created_at',
-            'updated_at'
-        ]
-
-    def get_is_24_hour_shift(self, obj):
-        return obj.is_24_hour_shift
-        
-    def validate(self, data):
-        validated_data = super().validate(data)
-        break_minutes = validated_data.get('break_duration_minutes')
-        if break_minutes is not None and break_minutes < 0:
-            raise serializers.ValidationError("Break duration cannot be negative")
-
-        return validated_data
-
-    def create(self, validated_data):
-        companies = validated_data.pop('company', [])
-        departments = validated_data.pop('department', [])
-        locations = validated_data.pop('location', [])
-
-        workshift = WorkShift.objects.create(**validated_data)
-        workshift.company.set(companies)
-        workshift.department.set(departments)
-        workshift.location.set(locations)
-        return workshift
     
 class AttendanceRecordSerializer(serializers.ModelSerializer):
     """

@@ -58,7 +58,7 @@ class AttendanceSettingsViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['attendance-settings'],['audit-view'])
-    @action(detail=False, methods=['get'],url_path='history')
+    @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
             history = get_instance_history(model_name='AttendanceSettings',record_id=pk,label='Attendance Settings')
