@@ -218,7 +218,9 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 else:
                     total_with_interest = loan.loan_amount
                 
-                loan.installment_amount = total_with_interest / loan.total_installments
+                loan.installment_amount = (total_with_interest / loan.total_installments).quantize(
+                    Decimal('1'), rounding=ROUND_HALF_UP
+                )
 
                 loan.save()
 
