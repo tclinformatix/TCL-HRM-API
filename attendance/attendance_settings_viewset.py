@@ -32,7 +32,7 @@ class AttendanceSettingsViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     
     @require_permission(['attendance-settings'],['create'])
-    @action(detail=False, methods=['post'], url_path='create-attendance-settings')
+    @action(detail=False, methods=['post'], url_path='create')
     def create_attendance_settings(self, request):
         """Create new attendance settings for a company."""
         try:

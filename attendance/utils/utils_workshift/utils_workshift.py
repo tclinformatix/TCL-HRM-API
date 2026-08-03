@@ -50,7 +50,8 @@ class WorkShiftUtils(AuditLogMixin):
             if search:
                 queryset = queryset.filter(
                     Q(name__icontains=search)|
-                    Q()
+                    Q(location__name__icontains=search)|
+                    Q(department__name__icontains=search)
                 )
 
             paginator = Pagination()
@@ -64,5 +65,12 @@ class WorkShiftUtils(AuditLogMixin):
                 record_id='all'
             )
             return data
+        except Exception:
+            raise
+
+    def detail(self,pk):
+        try:
+            workshift = get_object_or_404(WorkShift, id=pk)
+            
         except Exception:
             raise
