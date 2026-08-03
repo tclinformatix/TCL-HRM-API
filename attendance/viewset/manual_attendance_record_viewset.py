@@ -1,0 +1,37 @@
+# attendance/attendance_record_viewset.py
+from datetime import datetime
+from rest_framework import viewsets, status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import action
+from system_manager.utils.error_handler import flatten_error
+from manage_permissions.manage_permission_decorators import require_permission
+from ..utils.utils_manual_attendance.utils_manual_attendance import ManualAttendanceUtils
+from rest_framework.response import Response
+
+
+class AttendanceRecordViewSet(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated] 
+
+    @property
+    def manual_attendance_utils(self):
+        return ManualAttendanceUtils(self.request)
+
+    @require_permission(['manual-attendance'],['view'])
+    @action(detail=False, methods=['GET'], url_path='utils',url_name='utils')
+    def utils(self,request):
+        try:
+            return Response(self.manual_attendance_utils.utils(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['GET'], url_path='list-employees',url_name='list-employees')
+    def list_employees(self,request):
+        try:
+            return Response(self.manual_attendance_utils.fetch_employees(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    
+
+    

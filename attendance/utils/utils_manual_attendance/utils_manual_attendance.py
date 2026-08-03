@@ -1,9 +1,19 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
 from rest_framework.exceptions import ValidationError
+from ...models import AttendanceRecord,AttendanceSettings
 from service_payroll.audit_utils import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from django.db import transaction
+from attendance.serializer import AttendanceRecordSerializer
+from ...serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
+from business_company.models import Company,Holiday
+from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance,LeaveRequest
+from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
+import datetime
+from django.utils import timezone
+import pytz
+from datetime import timedelta
 
 class ManualAttendanceUtils(AuditLogMixin):
 
@@ -20,10 +30,610 @@ class ManualAttendanceUtils(AuditLogMixin):
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_choices("status",AttendanceRecord.ATTENDANCE_STATUS)
         if location == "true":
             builder.add_location()
         if department == "true":
             builder.add_department()
         return builder.build()
+
+    def fetch_employees(self):
+        try:
+            company_id = self.request.query_params.get('company_id')
+            if not company_id:
+                raise ValidationError("Company ID is required")
+
+            location_id = self.request.query_params.get('location_id')
+            department_id = self.request.query_params.get('department_id')
+            date_str = self.request.query_params.get('date')
+
+            if not date_str:
+                raise ValidationError("Date is required")
+
+            try:
+                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+            except ValueError:
+                raise ValidationError("Invalid date format. Use YYYY-MM-DD.")
+
+            queryset = EmployeeBasicInformation.objects.filter(
+                employee_company__id=company_id,
+                employee_status='Active'
+            ).select_related(
+                'employee_department',
+                'employee_designation',
+                'employee_company'
+            )
+            if location_id:
+                queryset = queryset.filter(employee_location__id=location_id)
+            if department_id:
+                queryset = queryset.filter(employee_department__id=department_id)
+            queryset = queryset.order_by('employee_id')
+
+            employees_data = []
+            for employee in queryset:
+                employee_attendance = AttendanceRecord.objects.filter(date=target_date,employee=employee).first()
+                employee_attendance_data = ManualAttendanceRecordSerializer(employee_attendance).data
+                employee_data = {
+                    'employee_id': employee.employee_id,
+                    'full_name': employee.employee_full_name(),
+                    'department': {
+                        'id': employee.employee_department.id if employee.employee_department else None,
+                        'name': employee.employee_department.name if employee.employee_department else None
+                    },
+                    'designation': {
+                        'id': employee.employee_designation.id if employee.employee_designation else None,
+                        'title': employee.employee_designation.title if employee.employee_designation else None
+                    },
+                    'status': employee.employee_status,
+                    'joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else None,
+                    'attendance_record':employee_attendance_data,
+                    'is_holiday': Holiday.is_date_off(employee.employee_company,target_date,employee.employee_working_location)
+                }
+                employees_data.append(employee_data)
+            
+            return {
+                'total_employees': len(employees_data),
+                'employees': employees_data
+            }
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def create_attendance_record(self):
+        try:
+            date_str = self.request.data.get('date')
+            employees_data = self.request.data.get('employees', [])
+            company_id = self.request.query_params.get('company_id')
+
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            attendance_settings = AttendanceSettings.objects.filter(company__id=company_id).first()
+            if not attendance_settings:
+                raise ValidationError("No Attendance Settings Configured")
+
+            try:
+                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+            except ValueError:
+                raise ValidationError("Invalid date format. Use YYYY-MM-DD.")
+
+            created_records = []
+            errors = []
+
+            for emp_data in employees_data:
+                employee_id = emp_data.get('employee_id')
+                if not employee_id:
+                    errors.append({"employee_id": "N/A", "error": "Employee ID is required"})
+                    continue
+                try:
+                    
+                    employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                    existing_record = AttendanceRecord.objects.filter(
+                        employee=employee,
+                        date=target_date
+                    ).first()
+                    
+                    if existing_record:
+                        errors.append({
+                            "employee_id": employee_id,
+                            "error": f"Attendance record already exists for {target_date}"
+                        })
+                        continue
+                    
+                    # Parse times if provided
+                    check_in_time = None
+                    check_out_time = None
+                    
+                    check_in_str = emp_data.get('check_in_time')
+                    check_out_str = emp_data.get('check_out_time')
+                    
+                    if check_in_str:
+                        try:
+                            # Parse time and combine with date
+                            check_in_time_parsed = datetime.strptime(check_in_str, '%H:%M:%S').time()
+                            check_in_time = timezone.make_aware(
+                                datetime.combine(target_date, check_in_time_parsed),
+                                pytz.timezone(attendance_settings.time_zone)
+                            )
+                        except ValueError:
+                            errors.append({
+                                "employee_id": employee_id,
+                                "error": "Invalid check-in time format. Use HH:MM:SS"
+                            })
+                            continue
+                    
+                    if check_out_str:
+                        try:
+                            check_out_time_parsed = datetime.strptime(check_out_str, '%H:%M:%S').time()
+                            check_out_time = timezone.make_aware(
+                                datetime.combine(target_date, check_out_time_parsed),
+                                pytz.timezone(attendance_settings.time_zone)
+                            )
+                        except ValueError:
+                            errors.append({
+                                "employee_id": employee_id,
+                                "error": "Invalid check-out time format. Use HH:MM:SS"
+                            })
+                            continue
+                    
+                    # Validate check-in is before check-out
+                    if check_in_time and check_out_time and check_in_time >= check_out_time:
+                        errors.append({
+                            "employee_id": employee_id,
+                            "error": "Check-out time must be after check-in time"
+                        })
+                        continue
+                    
+                    # Calculate work hours if both times provided
+                    work_hours = 0.0
+                    overtime_hours = 0.0
+
+                    
+                    if check_in_time and check_out_time:
+                        # Calculate total minutes worked
+                        time_diff = check_out_time - check_in_time
+                        total_minutes = int(time_diff.total_seconds() / 60)
+                        
+                        # Get break duration from employee's work schedule
+                        work_schedule = EmployeeWorkSchedule.objects.filter(
+                            employee=employee,
+                            is_current=True,
+                            effective_from__lte=target_date,
+                            effective_to__gte=target_date
+                        ).first()
+                        
+                        break_minutes = 60  # Default break time
+                        standard_hours = 8.0  # Default standard hours
+                        
+                        if work_schedule and work_schedule.workshift:
+                            break_minutes = work_schedule.workshift.break_duration_minutes
+                            
+                            # Calculate standard hours from work schedule
+                            shift = work_schedule.workshift
+                            shift_start = datetime.combine(target_date, shift.start_time)
+                            shift_end = datetime.combine(target_date, shift.end_time)
+                            
+                            if shift.is_night_shift and shift.end_time <= shift.start_time:
+                                shift_end = shift_end + timedelta(days=1)
+                            
+                            standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
+                            standard_hours = max(0, standard_minutes / 60)
+                        
+                        # Calculate net working hours
+                        net_working_minutes = max(0, total_minutes - break_minutes)
+                        work_hours = round(net_working_minutes / 60, 2)
+                        
+                        # Calculate overtime
+                        overtime_hours = max(0, work_hours - standard_hours)
+
+                    attendance_status = emp_data.get('status','present')
+                    if attendance_status == 'on leave':
+
+                        leave_type_id = emp_data.get('leave_id')
+                        if not leave_type_id:
+                            errors.append({
+                                "employee_id": employee_id,
+                                "error": f"No leave type provided"
+                            })
+                            continue
+                        leave_type = CompanyLeavePolicy.objects.get(id=leave_type_id)
+                        current_year = timezone.now().year
+                        employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
+                        if employee_leave_balance.get_available_balance() > 0:
+
+                            if LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte = target_date,status='Approved').exists():
+                                errors.append({
+                                    "employee_id": employee_id,
+                                    "error": f"Employee Already has a leave request approved on this date. Cannot add new leave request."
+                                })
+                                continue
+                            leave_request = LeaveRequest(
+                                employee=employee,
+                                leave_policy=leave_type,
+                                leave_start_date = target_date,
+                                leave_end_date = target_date,
+                                leave_days = 1,
+                                status = 'Approved',
+                                balance_already_updated = True
+
+                            )
+                            leave_request.save(skip_custom_logic=True)
+                            employee_leave_balance.total_used_days += 1
+                            employee_leave_balance.save()
+                        else:
+                            errors.append({
+                                "employee_id": employee_id,
+                                "error": f"No more leave days available for this type - {leave_type.leave_type}."
+                            })
+                            continue
+    
+                    # Create attendance record
+                    attendance_record, created = AttendanceRecord.objects.update_or_create(
+                        employee=employee,
+                        date=target_date,
+                        check_in_time=check_in_time,
+                        check_out_time=check_out_time,
+                        status=attendance_status,
+                        check_in_method='manual',
+                        check_out_method='manual',
+                        check_in_location=emp_data.get('check_in_location', 'Manual Entry'),
+                        check_out_location=emp_data.get('check_out_location', 'Manual Entry'),
+                        workhours=work_hours,
+                        overtime_hours=overtime_hours,
+                        manually_attendance_notes=emp_data.get('manually_attendance_notes', 'Manual attendance entry'),
+                        created_by = self.request.user,
+                        is_regularized = True
+                    )
+                    
+                    # Serialize the created record
+                    serializer = self.get_serializer(attendance_record)
+                    created_records.append(serializer.data)
+
+                except Exception as e:
+                    errors.append({
+                        "employee_id": employee_id,
+                        "error": str(e)
+                    })
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='AttendanceRecord',
+                changes={
+                    'action': 'CREATE',
+                    'date': date_str,
+                    'company_id': company_id,
+                    'total_attempted': len(employees_data),
+                    'successful_creations': len(created_records),
+                    'errors_count': len(errors)
+                }
+            )
+            return {
+                'date': date_str,
+                'summary': {
+                    'total_attempted': len(employees_data),
+                    'successful_creations': len(created_records),
+                    'errors_count': len(errors)
+                },
+                'created_records': created_records,
+                'errors': errors
+            }
+            
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def update_attendance_record(self,pk):
+        try:
+            employee_id = self.request.data.get('employee_id')
+            date_str = self.request.data.get('date')
+            check_in_str = self.request.data.get('check_in_time')
+            check_out_str = self.request.data.get('check_out_time')
+            new_status = self.request.data.get('status')
+            old_leave_id = self.request.data.get('old_leave_id')
+            new_leave_id = self.request.data.get('new_leave_id')
+            new_notes = self.request.data.get('notes', '')
+
+            try:
+                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+            except ValueError:
+                raise ValidationError("Invalid date format. Use YYYY-MM-DD.")
+
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            attendance_record = AttendanceRecord.objects.get(employee=employee,date=target_date)
+
+            if attendance_record.is_locked:
+                raise ValidationError("Attendance is Locked.")
+            company = attendance_record.employee.employee_company
+            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+
+            if not attendance_settings:
+                raise ValidationError("Attendance Settings not Configured")
+
+            original_values = {
+                'check_in_time': attendance_record.check_in_time,
+                'check_out_time': attendance_record.check_out_time,
+                'status': attendance_record.status,
+                'workhours': attendance_record.workhours,
+                'overtime_hours': attendance_record.overtime_hours,
+                'manually_attendance_notes': attendance_record.manually_attendance_notes,
+                'check_in_location': attendance_record.check_in_location,
+                'check_out_location': attendance_record.check_out_location
+            }
+            updated_fields = []
+            # Update check-in time
+            if 'check_in_time' in self.request.data:
+                if check_in_str:
+                    try:
+                        check_in_time_parsed = datetime.strptime(check_in_str, '%H:%M:%S').time()
+                        attendance_record.check_in_time = timezone.make_aware(
+                            datetime.combine(attendance_record.date, check_in_time_parsed),
+                            pytz.timezone(attendance_settings.time_zone)
+                        )
+                        updated_fields.append('check_in_time')
+                    except ValueError:
+                        raise ValidationError("Invalid check-in time format. Use HH:MM:SS")
+                else:
+                    attendance_record.check_in_time = None
+                    updated_fields.append('check_in_time')
+            
+            # Update check-out time
+            if 'check_out_time' in self.request.data:
+                if check_out_str:
+                    try:
+                        check_out_time_parsed = datetime.strptime(check_out_str, '%H:%M:%S').time()
+                        attendance_record.check_out_time = timezone.make_aware(
+                            datetime.combine(attendance_record.date, check_out_time_parsed),
+                            pytz.timezone(attendance_settings.time_zone)
+                        )
+                        updated_fields.append('check_out_time')
+                    except ValueError:
+                        raise ValidationError("Invalid check-out time format. Use HH:MM:SS")
+                else:
+                    attendance_record.check_out_time = None
+                    updated_fields.append('check_out_time')
+            
+            # Validate times
+            if attendance_record.check_in_time and attendance_record.check_out_time:
+                if attendance_record.check_in_time >= attendance_record.check_out_time:
+                    raise ValidationError("Check-out time must be after check-in time")
+            
+            # Update other fields
+            if 'status' in self.request.data:
+                if new_status == 'holiday':
+                    attendance_record.delete()
+                    return {'success': 'Attendance record updated successfully'}
+                
+                valid_statuses = [choice[0] for choice in AttendanceRecord.ATTENDANCE_STATUS]
+                if new_status in valid_statuses:
+                    
+                    old_status = attendance_record.status
+                    if old_status == 'on leave':
+                        leave_type = CompanyLeavePolicy.objects.get(pk=old_leave_id)
+                        overlapping_leave_request = LeaveRequest.objects.filter(
+                            employee=employee,
+                            leave_policy=leave_type,
+                            leave_start_date__lte=target_date,
+                            leave_end_date__gte=target_date,
+                            status='Approved'
+                        ).first()
+                        
+                        if overlapping_leave_request:
+                            leave_type = overlapping_leave_request.leave_policy
+                            current_year = timezone.now().year
+                            
+                            # Get employee leave balance
+                            employee_leave_balance, created = EmployeeLeaveBalance.objects.get_or_create(
+                                employee=employee, 
+                                leave_policy=leave_type, 
+                                year=current_year
+                            )
+                            
+                            # Store original leave request details
+                            original_start = overlapping_leave_request.leave_start_date
+                            original_end = overlapping_leave_request.leave_end_date
+                            original_reason = overlapping_leave_request.leave_reason
+                            
+                            # Delete the original leave request
+                            overlapping_leave_request.delete()
+                            
+                            # Restore one day to the balance (for the work day)
+                            if not created:
+                                employee_leave_balance.total_used_days = max(0, employee_leave_balance.total_used_days - 1)
+                                employee_leave_balance.save()
+                            
+                            # Create new leave requests for periods before and after the work day
+                            split_message = ""
+                            
+                            # Create leave request for period BEFORE work day (if any)
+                            if original_start < target_date:
+                                # Calculate working days for before period
+                                before_working_days = 0
+                                current_date = original_start
+                                before_end = target_date - timedelta(days=1)
+                                
+                                while current_date <= before_end:
+                                    if leave_type.include_holidays:
+                                        before_working_days += 1
+                                    elif not Holiday.is_date_off(company, current_date,employee.employee_working_location):
+                                        before_working_days += 1
+                                    current_date += timedelta(days=1)
+                                
+                                if before_working_days > 0:
+                                    leave_request_before = LeaveRequest(
+                                        employee=employee,
+                                        leave_policy=leave_type,
+                                        leave_start_date=original_start,
+                                        leave_end_date=target_date - timedelta(days=1),
+                                        leave_days=before_working_days,
+                                        status='Approved',
+                                        balance_already_updated=True,
+                                        leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
+                                    )
+                                    leave_request_before.save(skip_custom_logic=True)
+                                    employee_leave_balance.total_used_days += before_working_days
+                                    split_message += f"Leave period {original_start} to {target_date - timedelta(days=1)} maintained. "
+                            
+                            # Create leave request for period AFTER work day (if any)
+                            if original_end > target_date:
+                                # Calculate working days for after period
+                                after_working_days = 0
+                                current_date = target_date + timedelta(days=1)
+                                after_end = original_end
+                                
+                                while current_date <= after_end:
+                                    if leave_type.include_holidays:
+                                        after_working_days += 1
+                                    elif not Holiday.is_date_off(company, current_date, employee.employee_working_location):
+                                        after_working_days += 1
+                                    current_date += timedelta(days=1)
+                                
+                                if after_working_days > 0:
+                                    leave_request_after = LeaveRequest(
+                                        employee=employee,
+                                        leave_policy=leave_type,
+                                        leave_start_date=target_date + timedelta(days=1),
+                                        leave_end_date=original_end,
+                                        leave_days=after_working_days,
+                                        status='Approved',
+                                        balance_already_updated=True,
+                                        leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
+                                    )
+                                    leave_request_after.save(skip_custom_logic=True)
+                                    employee_leave_balance.total_used_days += after_working_days
+                                    split_message += f"Leave period {target_date + timedelta(days=1)} to {original_end} maintained."
+                            
+                            # Save the updated balance
+                            employee_leave_balance.save()
+                            
+                            # Add split information to attendance notes
+                            split_info = f"Original leave request ({original_start} to {original_end}) was split due to attendance on {target_date}. {split_message}"
+                            existing_notes = attendance_record.notes or ''
+                            timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+                            attendance_record.notes = f"{existing_notes}\n[{timestamp}] Leave Split: {split_info}".strip()
+
+                    if new_status == 'on leave':
+                        leave_type = CompanyLeavePolicy.objects.get(pk=new_leave_id)
+                        current_year = timezone.now().year
+                        employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
+                        if employee_leave_balance.get_available_balance() > 0:
+                            if LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte = target_date,status='Approved').exists():
+                                raise ValidationError(f"Employee {employee.employee_id} already has a leave request on this date")
+
+                            leave_request = LeaveRequest(
+                                employee=employee,
+                                leave_policy=leave_type,
+                                leave_start_date = target_date,
+                                leave_end_date = target_date,
+                                leave_days = 1,
+                                status = 'Approved',
+                                balance_already_updated = True
+                            )
+                            leave_request.save(skip_custom_logic=True)
+                            employee_leave_balance.total_used_days += leave_request.leave_days
+                            employee_leave_balance.save()
+                        else:
+                            raise ValidationError(f"No more leave days available for this type -{leave_type.leave_type} for the employee - {employee.employee_id}")
+
+                    attendance_record.status = new_status
+                    updated_fields.append('status')
+                else:
+                    raise ValidationError(f"Invalid status. Choose from: {valid_statuses}")
+            
+            if 'check_in_location' in self.request.data:
+                attendance_record.check_in_location = self.request.data.get('check_in_location', attendance_record.check_in_location)
+                updated_fields.append('check_in_location')
+            
+            if 'check_out_location' in self.request.data:
+                attendance_record.check_out_location = self.request.data.get('check_out_location', attendance_record.check_out_location)
+                updated_fields.append('check_out_location')
+            
+            if 'notes' in self.request.data:
+                if new_notes:
+                    existing_notes = attendance_record.notes or ''
+                    timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+                    attendance_record.notes = f"{existing_notes}\n[{timestamp}] Manual edit: {new_notes}".strip()
+                updated_fields.append('notes')
+
+            if 'manually_attendance_notes' in self.request.data:
+                attendance_record.manually_attendance_notes = self.request.data.get('manually_attendance_notes','')
+            
+            # Recalculate work hours if times were updated
+            if attendance_record.check_in_time and attendance_record.check_out_time:
+                # Calculate total minutes worked
+                time_diff = attendance_record.check_out_time - attendance_record.check_in_time
+                total_minutes = int(time_diff.total_seconds() / 60)
+                
+                # Get break duration from employee's work schedule
+                work_schedule = EmployeeWorkSchedule.objects.filter(
+                    employee=attendance_record.employee,
+                    is_current=True,
+                    effective_from__lte=attendance_record.date,
+                    effective_to__gte=attendance_record.date
+                ).first()
+                
+                break_minutes = 60  # Default break time
+                standard_hours = 8.0  # Default standard hours
+                
+                if work_schedule and work_schedule.workshift:
+                    break_minutes = work_schedule.workshift.break_duration_minutes
+                    
+                    # Calculate standard hours from work schedule
+                    shift = work_schedule.workshift
+                    shift_start = datetime.combine(attendance_record.date, shift.start_time)
+                    shift_end = datetime.combine(attendance_record.date, shift.end_time)
+                    
+                    if shift.is_night_shift and shift.end_time <= shift.start_time:
+                        shift_end = shift_end + timedelta(days=1)
+                    
+                    standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
+                    standard_hours = max(0, standard_minutes / 60)
+                
+                # Calculate net working hours
+                net_working_minutes = max(0, total_minutes - break_minutes)
+                work_hours = round(net_working_minutes / 60, 2)
+                
+                # Calculate overtime
+                overtime_hours = max(0, work_hours - standard_hours)
+                
+                attendance_record.workhours = work_hours
+                attendance_record.overtime_hours = overtime_hours
+                updated_fields.extend(['workhours', 'overtime_hours'])
+            
+            attendance_record.created_by = self.request.user
+            attendance_record.is_regularized = True
+            # Save the record
+            attendance_record.save()
+            
+            # Prepare changes for logging
+            changes = {
+                'updated_fields': updated_fields,
+                'original_values': {k: str(v) for k, v in original_values.items()},
+                'new_values': {
+                    'check_in_time': str(attendance_record.check_in_time),
+                    'check_out_time': str(attendance_record.check_out_time),
+                    'status': attendance_record.status,
+                    'workhours': str(attendance_record.workhours),
+                    'overtime_hours': str(attendance_record.overtime_hours),
+                    'notes': attendance_record.notes,
+                    'manually_attendance_notes':attendance_record.manually_attendance_notes,
+                    'check_in_location': attendance_record.check_in_location,
+                    'check_out_location': attendance_record.check_out_location
+                }
+            }
+            serializer = AttendanceRecordSerializer(attendance_record)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='AttendanceRecord',
+                record_id=attendance_record.id,
+                changes=changes
+            )
+
+            return {
+                'message': 'Attendance record updated successfully',
+                'updated_fields': updated_fields,
+                'attendance_record': serializer.data
+            }
+        except Exception:
+            raise
 
     
