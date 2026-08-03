@@ -15,39 +15,23 @@ class AttendanceRecordUtil:
         self.request = request
 
     def utility_information(self):
+        builder = MetadataBuilder(self.request)
 
-        try:
-            information = {}
-            company_id = self.request.query_params.get('company_id')
-            location_id = self.request.query_params.get('location_id')
-            information['status'] = {
-                key: value.title()
-                for key, value in AttendanceRecord.ATTENDANCE_STATUS
-            }
+        static = self.request.query_params.get("static")
+        location = self.request.query_params.get("location")
+        department = self.request.query_params.get("department")
 
-            information['companies'] = CompanyListSerializer(self.companies,many=True).data
-            if company_id:
-                information['locations'] = self._get_locations(company_id)
-                if location_id:
-                    information['departments'] = self._get_department(company_id,location_id)
-            return information
-        except Exception:
-            raise
+        if static == "true":
+            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
+            builder.add_choices("status",AttendanceRecord.ATTENDANCE_STATUS)
+            builder.add_choices("method_choide",AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+        if location == "true":
+            builder.add_location()
+        if department == "true":
+            builder.add_department()
 
-    def _get_locations(self,company_id):
-        try:
-            location_ids = [location.id for location in self.locations]
-            locations = CompanyLocation.objects.filter(company__id=company_id,id__in=location_ids)
-            return CompanyLocationListSerializer(locations,many=True).data
-        except Exception:
-            raise
-
-    def _get_department(self,company_id,location_id):
-        try:
-            departments = CompanyDepartment.objects.filter(company__id=company_id,location__id=location_id)
-            return CompanyDepartmentListSerializer(departments,many=True).data
-        except Exception:
-            raise
+        return builder.build()
 
     def fetch_attendance_records(self):
         try:

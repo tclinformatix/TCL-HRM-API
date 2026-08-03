@@ -74,10 +74,10 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['workshifts'],['view'])
-    @action(detail=False, methods=['post'], url_path='fetch-workshift-employees')
-    def fetch_employees_in_workshift(self, request):
+    @action(detail=True, methods=['get'], url_path='fetch-workshift-employees')
+    def fetch_employees_in_workshift(self, request,pk=None):
         try:
-            return Response(self.work_shift_utils.fetch_employees_in_workshift(),status=status.HTTP_201_CREATED)
+            return Response(self.work_shift_utils.fetch_employees_in_workshift(pk),status=status.HTTP_201_CREATED)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     
