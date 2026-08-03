@@ -99,4 +99,4 @@ class AttendanceSettingsUtils(AuditLogMixin):
             )
             return {'success':"Deleted Successfully"}
         except Exception:
-                    raise
+            raise

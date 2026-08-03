@@ -44,8 +44,16 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("At least one working day must be selected.")
         if 'tracking_methods' in data and not data['tracking_methods']:
             raise serializers.ValidationError("At least one tracking method must be selected.")
-        if AttendanceSettings.objects.filter(company=data.get('company')).exists():
-            raise serializers.ValidationError("Attendance Settings already exists for this company")
+
+        company = data.get(
+            'company',
+            self.instance.company if self.instance else None
+        )
+        if self.instance is None:
+            if AttendanceSettings.objects.filter(company=company).exists():
+                raise serializers.ValidationError(
+                    "Attendance Settings already exists for this company."
+                )
         return data
     
     def to_representation(self, instance):

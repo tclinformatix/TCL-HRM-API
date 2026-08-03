@@ -134,3 +134,6 @@ class WorkShiftUtils(AuditLogMixin):
             return {'success':"Deleted Successfully"}
         except Exception:
             raise 
+
+    def fetch_employees_workschedule():
+        ...
