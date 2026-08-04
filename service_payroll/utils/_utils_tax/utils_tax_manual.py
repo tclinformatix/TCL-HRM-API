@@ -39,6 +39,7 @@ class ManualTaxUtils(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required.")
+            PrivateUserData.can_action(self.request,company_id)
 
             employee_id = self.request.query_params.get('employee_id')
             search = self.request.query_params.get('search')
@@ -68,7 +69,8 @@ class ManualTaxUtils(AuditLogMixin):
 
     def detail(self,pk):
         try:
-            tax = EmployeeTax.objects.get(pk=pk)
+            tax = EmployeeTax.objects.select_related('company').get(pk=pk)
+            PrivateUserData.can_action(self.request,tax.company.pk)
             serializer = EmployeeTaxListSerializer(tax)
             self.log_action(
                 request=self.request,
@@ -82,6 +84,7 @@ class ManualTaxUtils(AuditLogMixin):
 
     def create(self):
         try:
+            PrivateUserData.can_action(self.request,self.request.data.get('company'))
             serializer = EmployeeTaxCreateUpdateSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
             tax = serializer.save()
@@ -99,6 +102,7 @@ class ManualTaxUtils(AuditLogMixin):
     def update(self,pk):
         try:
             tax = get_object_or_404(EmployeeTax, pk=pk)
+            PrivateUserData.can_action(self.request,tax.company.pk)
             serializer = EmployeeTaxCreateUpdateSerializer(tax, data=self.request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             tax = serializer.save()
@@ -116,6 +120,7 @@ class ManualTaxUtils(AuditLogMixin):
     def delete(self,pk):
         try:
             tax = get_object_or_404(EmployeeTax, pk=pk)
+            PrivateUserData.can_action(self.request,tax.company.pk)
             tax.delete()
             self.log_action(
                 request=self.request,

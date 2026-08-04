@@ -23,7 +23,6 @@ class HolidayUtils(AuditLogMixin):
         static = self.request.query_params.get("static","false")
         location = self.request.query_params.get("location","false")
 
-
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_serializer("companies",companies,CompanyListSerializer)
@@ -37,8 +36,13 @@ class HolidayUtils(AuditLogMixin):
             company_id = self.request.query_params.get("company_id")
             if not company_id:
                 raise ValidationError("Company ID is required")
-
             location_id = self.request.query_params.get("location_id")
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
+
             search = self.request.query_params.get("search")
             queryset = Holiday.objects.filter(company__id=company_id).order_by('-created_at')
 
@@ -65,6 +69,7 @@ class HolidayUtils(AuditLogMixin):
     def details(self,pk):
         try:
             holiday = get_object_or_404(Holiday, id=pk)
+            PrivateUserData.can_action(self.request,holiday.company.pk)
             return HolidaySerializer(holiday).data
         except Exception:
             raise
@@ -73,6 +78,7 @@ class HolidayUtils(AuditLogMixin):
     def create(self):
         try:
             data = self.request.data.copy() 
+            PrivateUserData.can_action(self.request,data.get('company'))
             if data.get('is_recurring_weekly'):
                 if data.get('date') == '':
                     data['date'] = None
@@ -144,6 +150,7 @@ class HolidayUtils(AuditLogMixin):
     def update(self,pk):
         try:
             holiday = get_object_or_404(Holiday, id=pk)
+            PrivateUserData.can_action(self.request,holiday.company.pk)
             old_data = HolidaySerializer(holiday).data
             data = self.request.data.copy()
             if 'date' in data and data['date']:
@@ -260,6 +267,7 @@ class HolidayUtils(AuditLogMixin):
     def delete(self,pk):
         try:
             holiday = get_object_or_404(Holiday, id=pk)
+            PrivateUserData.can_action(self.request,holiday.company.pk)
             old_data = HolidaySerializer(holiday).data
             holiday.delete()
             self.log_action(

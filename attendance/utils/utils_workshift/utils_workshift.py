@@ -43,8 +43,13 @@ class WorkShiftUtils(AuditLogMixin):
             if not company_id:
                 raise ValidationError("Company ID is required")
             queryset = WorkShift.objects.filter(company__id=company_id).order_by('-created_at')
-
             location_id = self.request.query_params.get('location_id')
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
+
             department_id = self.request.query_params.get('department_id')
             search = self.request.query_params.get('search')
 
@@ -76,6 +81,8 @@ class WorkShiftUtils(AuditLogMixin):
     def detail(self,pk):
         try:
             workshift = get_object_or_404(WorkShift, id=pk)
+            PrivateUserData.can_action_bulk(self.request,list(workshift.company.values_list('id', flat=True)),list(workshift.location.values_list('id', flat=True)),
+                                                        "You do not have permission to view the companies and locations in the workshift")
             return WorkShiftSerializer(workshift).data
         except Exception:
             raise
@@ -83,6 +90,8 @@ class WorkShiftUtils(AuditLogMixin):
     @transaction.atomic
     def create(self):
         try:
+            PrivateUserData.can_action_bulk(self.request,self.request.data.get('company'),self.request.data.get('location'),
+                                            "You do not have permission to create the companies and locations in the workshift")
             serializer = WorkShiftSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
             workshift = serializer.save()
@@ -102,6 +111,8 @@ class WorkShiftUtils(AuditLogMixin):
     def update(self,pk):
         try:
             workshift = get_object_or_404(WorkShift, id=pk)
+            PrivateUserData.can_action_bulk(self.request,list(workshift.company.values_list('id', flat=True)),list(workshift.location.values_list('id', flat=True)),
+                                            "You do not have permission to update the companies and locations in the workshift")
             old_data = WorkShiftSerializer(workshift).data
             serializer = WorkShiftSerializer(workshift, data=self.request.data)
             serializer.is_valid(raise_exception=True)
@@ -139,6 +150,8 @@ class WorkShiftUtils(AuditLogMixin):
     def delete(self,pk):
         try:
             workshift = get_object_or_404(WorkShift, id=pk)
+            PrivateUserData.can_action_bulk(self.request,list(workshift.company.values_list('id', flat=True)),list(workshift.location.values_list('id', flat=True)),
+                                            "You do not have permission to delete the companies and locations in the workshift")
             workshift_data = WorkShiftSerializer(workshift).data
             companies = list(workshift.company.all()) 
             for company in companies:

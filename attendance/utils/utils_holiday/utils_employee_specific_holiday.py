@@ -7,6 +7,7 @@ from django.db import transaction
 from system_manager.utils.metadata_builder import MetadataBuilder
 from rest_framework.exceptions import ValidationError
 from system_manager.utils.audit_log import AuditLogMixin
+from employee.models import EmployeeBasicInformation
 
 class EmployeeSpecificHolidayUtil(AuditLogMixin):
 
@@ -40,8 +41,9 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required")
-            employee_id = self.request.query_params.get('employee_id')
+            PrivateUserData.can_action(self.request,company_id)
 
+            employee_id = self.request.query_params.get('employee_id')
             queryset = EmployeeSpecificHoliday.objects.filter(employee__employee_company__id=company_id).order_by('-pk')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
@@ -64,6 +66,8 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
     def create_employee_specific_holidays(self):
         try:
             data = self.request.data
+            employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=data.get("employee"))
+            PrivateUserData.can_action(self.request,employee.employee_company.pk)
             serializer = EmployeeSpecificHolidaySerializer(data=data)
             serializer.is_valid(raise_exception=True)
             instance = serializer.save(created_by=self.request.user.username)
@@ -82,7 +86,8 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
     def update_employee_specific_holidays(self,pk):
         try:
             data = self.request.data
-            instance= EmployeeSpecificHoliday.objects.get(pk=pk)
+            instance= EmployeeSpecificHoliday.objects.select_related('employee','employee__employee_company').get(pk=pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             old_data = EmployeeSpecificHoliday(instance).data
             serializer = EmployeeSpecificHolidaySerializer(instance=instance,data=data,partial=True)
             serializer.is_valid(raise_exception=True)
@@ -103,7 +108,8 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
     @transaction.atomic  
     def delete_employee_specific_holidays(self,pk):
         try:
-            instance= EmployeeSpecificHoliday.objects.get(pk=pk)
+            instance= EmployeeSpecificHoliday.objects.select_related('employee','employee__employee_company').get(pk=pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             instance.delete()
             self.log_action(
                 request=self.request,
@@ -136,13 +142,16 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
                     continue
                 
                 try:
-                    existing_holiday = EmployeeSpecificHoliday.objects.filter(
+                    existing_holiday = EmployeeSpecificHoliday.objects.select_related('employee','employee__employee_company').filter(
                         employee_id=employee_id
                     ).first()
                     
                     if existing_holiday:
+                        PrivateUserData.can_action(self.request,existing_holiday.employee.employee_company.pk)
                         serializer = EmployeeSpecificHolidaySerializer(instance=existing_holiday,data=employee_data,partial=True)
                     else:
+                        employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=employee_id)
+                        PrivateUserData.can_action(self.request,employee.employee_company.pk)
                         serializer = EmployeeSpecificHolidaySerializer(data=employee_data)
                     
                     if serializer.is_valid():

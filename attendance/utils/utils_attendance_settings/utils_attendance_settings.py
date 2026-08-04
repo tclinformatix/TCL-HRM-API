@@ -33,6 +33,7 @@ class AttendanceSettingsUtils(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required.")
+            PrivateUserData.can_action(self.request,company_id)
             attendance_Settings = AttendanceSettings.objects.filter(company_id=company_id).first()
             if not attendance_Settings:
                 raise ValidationError("No Attendance Settings configured for the given company.")
@@ -43,6 +44,7 @@ class AttendanceSettingsUtils(AuditLogMixin):
     @transaction.atomic
     def create_attendance_settings(self):
         try:
+            PrivateUserData.can_action(self.request,self.request.data.get('company'))
             serializer = AttendanceSettingsSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
             attendance_settings = serializer.save()
@@ -62,6 +64,7 @@ class AttendanceSettingsUtils(AuditLogMixin):
     def update_attendance_settings(self,pk):
         try:
             attendance_settings = get_object_or_404(AttendanceSettings, id=pk)
+            PrivateUserData.can_action(self.request,attendance_settings.company.pk)
             old_data = AttendanceSettingsSerializer(attendance_settings).data
             serializer = AttendanceSettingsSerializer(attendance_settings, data=self.request.data)
             serializer.is_valid(raise_exception=True)
@@ -83,6 +86,7 @@ class AttendanceSettingsUtils(AuditLogMixin):
     def delete_attendance_settings(self,pk):
         try:
             attendance_settings = get_object_or_404(AttendanceSettings, id=pk)
+            PrivateUserData.can_action(self.request,attendance_settings.company.pk)
             workshifts_of_this_attendace_settings = WorkShift.objects.filter(company=attendance_settings.company)
             for workshift in workshifts_of_this_attendace_settings:
                 disable_company_attendance_schedule(attendance_settings.company.id, workshift.pk)

@@ -37,6 +37,7 @@ class TaxBracketUtil(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required.")
+            PrivateUserData.can_action(self.request,company_id)
             gender = self.request.query_params.get('gender')
             search = self.request.query_params.get('search')
 
@@ -65,7 +66,8 @@ class TaxBracketUtil(AuditLogMixin):
 
     def detail(self,pk):
         try:
-            bracket = TaxBracket.objects.get(pk=pk)
+            bracket = TaxBracket.objects.select_related('company').get(pk=pk)
+            PrivateUserData.can_action(self.request,bracket.company.pk)
             serializer = TaxBracketSerializer(bracket)
             self.log_action(
                 request=self.request,
@@ -81,6 +83,7 @@ class TaxBracketUtil(AuditLogMixin):
     @transaction.atomic
     def create(self):
         try:
+            PrivateUserData.can_action(self.request,self.request.data.get('company'))
             serializer = TaxBracketCreateUpdateSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
             tax_bracket = serializer.save()
@@ -99,6 +102,7 @@ class TaxBracketUtil(AuditLogMixin):
     def update(self,pk):
         try:
             tax_bracket = get_object_or_404(TaxBracket, id=pk)
+            PrivateUserData.can_action(self.request,tax_bracket.company.pk)
             old_data = TaxBracketSerializer(tax_bracket).data
             serializer = TaxBracketCreateUpdateSerializer(tax_bracket, data=self.request.data)
             serializer.is_valid(raise_exception=True)
@@ -124,6 +128,7 @@ class TaxBracketUtil(AuditLogMixin):
     def delete(self,pk):
         try:
             tax_bracket = get_object_or_404(TaxBracket, id=pk)
+            PrivateUserData.can_action(self.request,tax_bracket.company.pk)
             tax_bracket_data = TaxBracketSerializer(tax_bracket).data
             tax_bracket.delete()
             self.log_action(

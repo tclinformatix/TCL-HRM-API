@@ -103,6 +103,12 @@ class PayrollUtils(AuditLogMixin):
 
             if not company_id:
                 raise ValidationError("Company ID is required")
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
+    
             queryset = PayrollRun.objects.filter(company__id=company_id)
             if location_id:
                 queryset = queryset.filter(location__id=location_id)
@@ -123,7 +129,8 @@ class PayrollUtils(AuditLogMixin):
 
     def details(self,pk):
         try:
-            payroll = PayrollRun.objects.get(pk=pk)
+            payroll = PayrollRun.objects.select_related('company').get(pk=pk)
+            PrivateUserData.can_action(self.request,payroll.company.pk)
             return PayrollRunSerializer(payroll,context={'request':self.request}).data
         except Exception:
             raise
@@ -131,6 +138,7 @@ class PayrollUtils(AuditLogMixin):
     def _resolve_payroll_verification_context(self):
         company_id = self.request.query_params.get('company_id')
         pay_period_id = self.request.query_params.get('pay_period_id')
+        PrivateUserData.can_action(self.request,company_id)
 
         location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
         if not location_ids_raw:
@@ -283,6 +291,7 @@ class PayrollUtils(AuditLogMixin):
     @transaction.atomic
     def create_payroll_run(self):
         try:
+            PrivateUserData.can_action(self.request,self.request.data.get('company'))
             serializer = PayrollRunSerializer(data=self.request.data,context={'request':self.request})
             if serializer.is_valid():
                 locations = serializer.validated_data.pop('location', [])
@@ -297,6 +306,7 @@ class PayrollUtils(AuditLogMixin):
     def update_payroll_run(self,pk):
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
             if payroll_run.status not in ['DRAFT', 'CALCULATED']:
                 raise ValidationError("Cannot update Approved or Paid payroll run")
             old_data = PayrollRunSerializer(payroll_run,context={'request':self.request}).data
@@ -318,6 +328,7 @@ class PayrollUtils(AuditLogMixin):
     def delete_payroll_run(self,pk):
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
             if payroll_run.status not in ['DRAFT']:
                 raise ValidationError("Cannot delete Approved or Paid payroll run")
 
@@ -371,6 +382,7 @@ class PayrollUtils(AuditLogMixin):
     def calculate_payroll_run(self,pk):
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
             if payroll_run.status not in ['DRAFT','CALCULATED']:
                 raise ValidationError("Payroll run must be in DRAFT/CALCULATED status to calculate")
             errors = []
@@ -528,6 +540,7 @@ class PayrollUtils(AuditLogMixin):
     def finalize(self,pk):
         with transaction.atomic():
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
             if payroll_run.status != 'CALCULATED':
                 raise ValidationError("Payroll run must be calculated before finalization")
 
@@ -583,6 +596,7 @@ class PayrollUtils(AuditLogMixin):
     
     def mark_as_paid(self,request,payroll_run,employee_ids,payment_date,send_emails):
         try:
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
             payroll_employees = EmployeeBasicInformation.objects.filter(
                 employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee_id', flat=True)
             )

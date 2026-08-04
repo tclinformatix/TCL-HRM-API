@@ -31,10 +31,15 @@ class OvertimeTypeUtils(AuditLogMixin):
             company_id = self.request.query_params.get("company_id")
             if not company_id:
                 raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request,company_id)
 
             search = self.request.query_params.get("search")
-
             queryset = OvertimeType.objects.filter(company__id=company_id).order_by('-created_at')
+            if search:
+                queryset = queryset.filter(
+                    Q(overtime_name__icontains=search)|
+                    Q(overtime_code__icontains=search)
+                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
@@ -53,6 +58,7 @@ class OvertimeTypeUtils(AuditLogMixin):
     @transaction.atomic
     def create_overtime_type(self):
         try:
+            PrivateUserData.can_action(self.request,self.request.data.get("company"))
             serializer = OvertimeTypeSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
             overtime_type = serializer.save()
@@ -71,6 +77,7 @@ class OvertimeTypeUtils(AuditLogMixin):
     def update_overtime_type(self,pk):
         try:
             overtime_type = get_object_or_404(OvertimeType, pk=pk)
+            PrivateUserData.can_action(self.request,overtime_type.company.pk)
             old_data = OvertimeTypeSerializer(overtime_type).data
             serializer = OvertimeTypeSerializer(overtime_type, data=self.request.data)
             serializer.is_valid(raise_exception=True)
@@ -92,6 +99,7 @@ class OvertimeTypeUtils(AuditLogMixin):
     def delete_overtime_type(self,pk):
         try:
             overtime_type = get_object_or_404(OvertimeType, pk=pk)
+            PrivateUserData.can_action(self.request,overtime_type.company.pk)
             if overtime_type.overtimerecord_set.exists():
                 raise ValidationError("Cannot delete overtime type that is being used in overtime records.")
             overtime_type_data = OvertimeTypeSerializer(overtime_type).data

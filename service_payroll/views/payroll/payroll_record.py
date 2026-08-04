@@ -45,6 +45,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             payroll_run_id = request.query_params.get('payroll_run_id')
             if not payroll_run_id:
                 return Response({'error':"Payroll Run ID is required"},status=status.HTTP_400_BAD_REQUEST)
+            payroll_run = PayrollRun.objects.select_related('company').get(pk=payroll_run_id)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
             queryset = PayrollRecord.objects.filter(payroll_run__id=payroll_run_id)
 
             employee_id = request.query_params.get('employee_id')
@@ -74,6 +76,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single payroll record with full details"""
         try:
             payroll_record = get_object_or_404(PayrollRecord, pk=pk)
+            PrivateUserData.can_action(self.request,payroll_record.payroll_run.company.pk)
             serializer = PayrollRecordDetailSerializer(payroll_record)
 
             # Log the read action
@@ -101,6 +104,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 first_record_id = payroll_records_data[0].get('id')
                 if first_record_id:
                     sample_record = PayrollRecord.objects.select_related('payroll_run').get(id=first_record_id)
+                    PrivateUserData.can_action(self.request,sample_record.payroll_run.company.pk)
                     payroll_run = sample_record.payroll_run
                     
                     if payroll_run.status in ['APPROVED', 'PAID']:
@@ -744,6 +748,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
+
+            PrivateUserData(self.request,company_id)
             
             # Log the export attempt
             self.log_action(

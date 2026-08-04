@@ -49,8 +49,13 @@ class ManualAttendanceUtils(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required")
-
             location_id = self.request.query_params.get('location_id')
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
+
             department_id = self.request.query_params.get('department_id')
             employee_id = self.request.query_params.get('employee_id')
             status_ = self.request.query_params.get('status')
@@ -147,9 +152,10 @@ class ManualAttendanceUtils(AuditLogMixin):
             date_str = self.request.data.get('date')
             employee_id = self.request.data.get('employee_id')
             company_id = self.request.data.get('company_id')
-
             if not company_id:
                 raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request,company_id)
+
             if not employee_id:
                 raise ValidationError("Employee ID is required")
 
@@ -329,12 +335,13 @@ class ManualAttendanceUtils(AuditLogMixin):
             new_leave_id = self.request.data.get('new_leave_id')
             new_notes = self.request.data.get('notes', '')
 
+            employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=employee_id)
+            PrivateUserData.can_action(self.request,employee.employee_company.pk)
+
             try:
                 target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
             except ValueError:
                 raise ValidationError("Invalid date format. Use YYYY-MM-DD.")
-
-            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             attendance_record = AttendanceRecord.objects.get(employee=employee,date=target_date)
 
             if attendance_record.is_locked:
@@ -671,7 +678,8 @@ class ManualAttendanceUtils(AuditLogMixin):
 
             for employee_id in employee_ids:
                 try:
-                    employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+                    employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=employee_id)
+                    PrivateUserData.can_action(self.request,employee.employee_company.pk)
                 except EmployeeBasicInformation.DoesNotExist:
                     errors.append({"employee_id": employee_id, "error": "Employee not found"})
                     continue

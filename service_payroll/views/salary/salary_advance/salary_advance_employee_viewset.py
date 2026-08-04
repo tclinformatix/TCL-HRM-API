@@ -49,7 +49,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             advance = get_object_or_404(SalaryAdvance, pk=pk)
             if advance.employee.employee_id != request.user.username:
-                return Response({'error':'Permission Denied'},status=status.HTTP_401_UNAUTHORIZED)\
+                return Response({'error':'Permission Denied'},status=status.HTTP_401_UNAUTHORIZED)
                 
             serializer = SalaryAdvanceSerializer(advance,context={'request': self.request,'all_false':True})
 
