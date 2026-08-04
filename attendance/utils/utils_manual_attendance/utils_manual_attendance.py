@@ -323,6 +323,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 request=self.request,
                 action='CREATE',
                 model_name='AttendanceRecord',
+                record_id=attendance_record.id,
                 changes={
                     'action': 'CREATE',
                     'date': date_str,
