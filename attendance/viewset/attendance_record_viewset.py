@@ -8,12 +8,12 @@ from django.utils import timezone
 from django.db.models import Q
 from datetime import datetime, date, timedelta
 import uuid
-from .models import AttendanceRecord,AttendanceSettings, AttendanceRegularizationRequest
-from .serializer import AttendanceRecordSerializer,CompanyLocationSerializer
-from .serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
+from ..models import AttendanceRecord,AttendanceSettings, AttendanceRegularizationRequest
+from ..serializer import AttendanceRecordSerializer,CompanyLocationSerializer
+from ..serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
-from .biotime_service import BiotimeService
+from ..biotime_service import BiotimeService
 from business_company.models import Company, Holiday,CompanyDepartment,CompanyLocation
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
 import pytz
@@ -36,7 +36,7 @@ from reportlab.platypus import Image, Spacer, Paragraph
 from reportlab.lib.units import inch
 from manage_permissions.manage_permission_decorators import require_permission
 import calendar
-from .attendance_lock import AttendanceLock
+from ..attendance_lock import AttendanceLock
 from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
 from attendance.tasks import sync_biotime
 from attendance.utils.utils_attendance_record_export.utils_export_attendance_record import ExportAttendanceRecordUtils
@@ -44,7 +44,8 @@ from system_manager.utils.numbered_canvas import NumberedCanvas
 from attendance.tasks import sync_biotime, generate_company_monthly_excel_report
 from django.conf import settings
 from system_manager.utils.export import Export
-from .utils.utils_attendance_record.utils_attendance_record import AttendanceRecordUtil
+from ..utils.utils_attendance_record.utils_attendance_record import AttendanceRecordUtil
+from system_manager.utils.error_handler import flatten_error
 
 
 WEEKLY_HOLIDAYS = 'Weekly Holidays'
@@ -109,25 +110,26 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         
         return holidays
     
-    @require_permission(['record-attendance'],['view'])
+    # @require_permission(['record-attendance'],['view'])
     @action(detail=False, methods=['GET'], url_path='utils',url_name='utils')
     def utils(self,request):
         try:
             attendance_record = AttendanceRecordUtil(request)
             return Response(attendance_record.utility_information(),status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance'],['view'])
+    # @require_permission(['record-attendance'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-attendance-records',url_name='list-attendance-records')
     def list_attendance_records(self,request):
         try:
             attendance_record = AttendanceRecordUtil(request)
             return Response(attendance_record.fetch_attendance_records(),status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
-    @require_permission(['attendance-regularization-request'],['view'])
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    # TODO: Remove to regularization
+    # @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')
     def list_by_date(self, request):
         """List attendance records for a specific date with optional filters."""
@@ -291,172 +293,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     
-    @require_permission(['manual-attendance'],['view'])
-    @action(detail=False, methods=['GET'], url_path='list-employees',url_name='list-employees')
-    def list_employees(self, request):
-        """List employees for a company and location with optional department filter."""
-        try:
-            # Get query parameters
-            company_id = request.query_params.get('company_id')
-            location_id = request.query_params.get('location_id')
-            department_id = request.query_params.get('department_id')
-            date_str = request.query_params.get('date')
-
-            if not date_str:
-                return Response(
-                    {"detail": "Date parameter is required."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            try:
-                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
-            except ValueError:
-                return Response(
-                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            # Validate required parameters
-            if not company_id:
-                return Response(
-                    {"detail": "Company ID is required."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            if not location_id:
-                return Response(
-                    {"detail": "Location ID is required."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Verify company exists
-            try:
-                company = Company.objects.get(id=company_id)
-            except Company.DoesNotExist:
-                return Response(
-                    {"detail": f"Company with ID {company_id} not found."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Verify location exists and belongs to company
-            try:
-                location = CompanyLocation.objects.get(id=location_id, company=company)
-            except CompanyLocation.DoesNotExist:
-                return Response(
-                    {"detail": f"Location with ID {location_id} not found for this company."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Build employee query
-            employee_queryset = EmployeeBasicInformation.objects.filter(
-                employee_company=company,
-                employee_working_location=location,
-                employee_status='Active'  # Only active employees
-            ).select_related(
-                'employee_department',
-                'employee_designation',
-                'employee_company'
-            )
-            
-            # Apply department filter if provided
-            if department_id:
-                try:
-                    department = CompanyDepartment.objects.get(id=department_id, company=company)
-                    employee_queryset = employee_queryset.filter(employee_department=department)
-                except CompanyDepartment.DoesNotExist:
-                    return Response(
-                        {"detail": f"Department with ID {department_id} not found for this company."},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            
-            # Order by employee name
-            employee_queryset = employee_queryset.order_by('employee_id')
-            
-            # Prepare employee data
-            employees_data = []
-            for employee in employee_queryset:
-
-                employee_attendance = AttendanceRecord.objects.filter(date=target_date,employee=employee).first()
-                employee_attendance_data = ManualAttendanceRecordSerializer(employee_attendance).data
-                employee_data = {
-                    'employee_id': employee.employee_id,
-                    'full_name': employee.employee_full_name(),
-                    'first_name': employee.employee_first_name,
-                    'last_name': employee.employee_last_name,
-                    'department': {
-                        'id': employee.employee_department.id if employee.employee_department else None,
-                        'name': employee.employee_department.name if employee.employee_department else 'N/A'
-                    },
-                    'designation': {
-                        'id': employee.employee_designation.id if employee.employee_designation else None,
-                        'title': employee.employee_designation.title if employee.employee_designation else 'N/A'
-                    },
-                    'status': employee.employee_status,
-                    'joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else None,
-                    'attendance_record':employee_attendance_data,
-                    'is_holiday': Holiday.is_date_off(employee.employee_company,target_date,employee.employee_working_location)
-                }
-                employees_data.append(employee_data)
-            
-            # Log the action
-            self.create_log(
-                request=request,
-                action='READ',
-                model_name='EmployeeBasicInformation',
-                changes={
-                    'action': 'list_employees',
-                    'company_id': company_id,
-                    'location_id': location_id,
-                    'department_id': department_id,
-                    'total_employees': len(employees_data)
-                }
-            )
-            
-            return Response({
-                'company': {
-                    'id': company.id,
-                    'name': company.name
-                },
-                'location': {
-                    'id': location.id,
-                    'name': location.name,
-                    'type': location.location_type
-                },
-                'filters_applied': {
-                    'company_id': company_id,
-                    'location_id': location_id,
-                    'department_id': department_id
-                },
-                'total_employees': len(employees_data),
-                'employees': employees_data
-            })
-            
-        except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
-    
-    @require_permission(['record-attendance'],['lock_unlock_attendance'])
-    @action(detail=False, methods=['GET'], url_path='check-lock-attendance')
-    def check_attendance_lock_status(self,request):
-        try:
-            company_id = request.query_params.get('company_id')
-            start_date = request.query_params.get('start_date')
-            end_date = request.query_params.get('end_date')
-
-            if not company_id or not start_date or not end_date:
-                return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_200_OK)
-
-            company = Company.objects.get(pk=company_id)
-            start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
-            end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
-            is_locked = AttendanceLock.is_period_locked(company,start_date, end_date)
-            return Response({'is_locked':is_locked},status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error':'Error checking attendance lock status'},status=status.HTTP_400_BAD_REQUEST)
-    
-    @require_permission(['record-attendance'],['lock_unlock_attendance'])
-    @action(detail=False, methods=['POST'], url_path='lock-attendance')
+    # @require_permission(['record-attendance'],['lock_unlock_attendance'])
+    @action(detail=False, methods=['PATCH'], url_path='lock-attendance')
     def lock_attendance(self,request):
         try:
             company_id = request.data.get('company_id')
@@ -473,10 +313,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             updated_count = AttendanceLock.lock_specific_period(company, start_date, end_date, request.user)
             return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({'error':'Error locking attendance'},status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error':flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance'],['lock_unlock_attendance'])
-    @action(detail=False, methods=['POST'], url_path='unlock-attendance')
+    # @require_permission(['record-attendance'],['lock_unlock_attendance'])
+    @action(detail=False, methods=['PATCH'], url_path='unlock-attendance')
     def unlock_attendance(self,request):
         try:
 
@@ -498,744 +338,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error':'Error unlocking attendance'},status=status.HTTP_400_BAD_REQUEST)
-     
-    @require_permission(['manual-attendance'],['create'])
-    @action(detail=False, methods=['POST'], url_path='create-manual-attendance')
-    def create_manual_attendance(self, request):
-        """Create manual attendance records for multiple employees for a specific date."""
-        try:
-            # Get data from request
-            date_str = request.data.get('date')
-            employees_data = request.data.get('employees', [])
-            company_id = request.data.get('company_id')
-            location_id = request.data.get('location_id')
-            department_id = request.data.get('department_id')  # Optional
-            
-            # Validate required fields
-            if not date_str:
-                return Response(
-                    {"detail": "Date is required."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            if not company_id:
-                return Response(
-                    {"detail": "Company ID is required."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            if not location_id:
-                return Response(
-                    {"detail": "Location ID is required."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            if not employees_data or not isinstance(employees_data, list):
-                return Response(
-                    {"detail": "Employees data is required and must be a list."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Parse date
-            try:
-                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
-            except ValueError:
-                return Response(
-                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Check if date is not in the future
-            if target_date > timezone.now().date():
-                return Response(
-                    {"detail": "Cannot create attendance for future dates."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Verify company exists
-            try:
-                company = Company.objects.get(id=company_id)
-            except Company.DoesNotExist:
-                return Response(
-                    {"detail": f"Company with ID {company_id} not found."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Verify location exists and belongs to company
-            try:
-                location = CompanyLocation.objects.get(id=location_id, company=company)
-            except CompanyLocation.DoesNotExist:
-                return Response(
-                    {"detail": f"Location with ID {location_id} not found for this company."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            companies, locations = PrivateUserData._get_user_company_and_location(request)
-            if company not in companies:
-                return Response({'error':'You do not have permission to create manual attendance for this company'},status=status.HTTP_400_BAD_REQUEST)
-            if location not in locations:
-                return Response({'error':'You do not have permission to create manual attendance for this location'},status=status.HTTP_400_BAD_REQUEST)
-            
-            # Verify department exists and belongs to company (if provided)
-            department = None
-            if department_id:
-                try:
-                    department = CompanyDepartment.objects.get(id=department_id, company=company)
-                except CompanyDepartment.DoesNotExist:
-                    return Response(
-                        {"detail": f"Department with ID {department_id} not found for this company."},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            
-            # Get attendance settings
-            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
-            if not attendance_settings:
-                return Response(
-                    {"detail": "Attendance settings not found for this company."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            created_records = []
-            errors = []
-            
-            # Process each employee's attendance data
-            for emp_data in employees_data:
-                employee_id = emp_data.get('employee_id')
-                
-                if not employee_id:
-                    errors.append({"employee_id": "N/A", "error": "Employee ID is required"})
-                    continue
-                
-                try:
-                    # Get employee and validate they belong to the specified location
-                    employee_filter = {
-                        'employee_id': employee_id,
-                        'employee_company': company,
-                        'employee_working_location': location
-                    }
-                    
-                    # Add department filter if specified
-                    if department:
-                        employee_filter['employee_department'] = department
-                    
-                    employee = EmployeeBasicInformation.objects.get(**employee_filter)
-                    
-                    # Check if attendance already exists for this date
-                    existing_record = AttendanceRecord.objects.filter(
-                        employee=employee,
-                        date=target_date
-                    ).first()
-                    
-                    if existing_record:
-                        errors.append({
-                            "employee_id": employee_id,
-                            "error": f"Attendance record already exists for {target_date}"
-                        })
-                        continue
-                    
-                    # Parse times if provided
-                    check_in_time = None
-                    check_out_time = None
-                    
-                    check_in_str = emp_data.get('check_in_time')
-                    check_out_str = emp_data.get('check_out_time')
-                    
-                    if check_in_str:
-                        try:
-                            # Parse time and combine with date
-                            check_in_time_parsed = datetime.strptime(check_in_str, '%H:%M:%S').time()
-                            check_in_time = timezone.make_aware(
-                                datetime.combine(target_date, check_in_time_parsed),
-                                pytz.timezone(attendance_settings.time_zone)
-                            )
-                        except ValueError:
-                            errors.append({
-                                "employee_id": employee_id,
-                                "error": "Invalid check-in time format. Use HH:MM:SS"
-                            })
-                            continue
-                    
-                    if check_out_str:
-                        try:
-                            check_out_time_parsed = datetime.strptime(check_out_str, '%H:%M:%S').time()
-                            check_out_time = timezone.make_aware(
-                                datetime.combine(target_date, check_out_time_parsed),
-                                pytz.timezone(attendance_settings.time_zone)
-                            )
-                        except ValueError:
-                            errors.append({
-                                "employee_id": employee_id,
-                                "error": "Invalid check-out time format. Use HH:MM:SS"
-                            })
-                            continue
-                    
-                    # Validate check-in is before check-out
-                    if check_in_time and check_out_time and check_in_time >= check_out_time:
-                        errors.append({
-                            "employee_id": employee_id,
-                            "error": "Check-out time must be after check-in time"
-                        })
-                        continue
-                    
-                    # Calculate work hours if both times provided
-                    work_hours = 0.0
-                    overtime_hours = 0.0
-
-                    
-                    if check_in_time and check_out_time:
-                        # Calculate total minutes worked
-                        time_diff = check_out_time - check_in_time
-                        total_minutes = int(time_diff.total_seconds() / 60)
-                        
-                        # Get break duration from employee's work schedule
-                        work_schedule = EmployeeWorkSchedule.objects.filter(
-                            employee=employee,
-                            is_current=True,
-                            effective_from__lte=target_date,
-                            effective_to__gte=target_date
-                        ).first()
-                        
-                        break_minutes = 60  # Default break time
-                        standard_hours = 8.0  # Default standard hours
-                        
-                        if work_schedule and work_schedule.workshift:
-                            break_minutes = work_schedule.workshift.break_duration_minutes
-                            
-                            # Calculate standard hours from work schedule
-                            shift = work_schedule.workshift
-                            shift_start = datetime.combine(target_date, shift.start_time)
-                            shift_end = datetime.combine(target_date, shift.end_time)
-                            
-                            if shift.is_night_shift and shift.end_time <= shift.start_time:
-                                shift_end = shift_end + timedelta(days=1)
-                            
-                            standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
-                            standard_hours = max(0, standard_minutes / 60)
-                        
-                        # Calculate net working hours
-                        net_working_minutes = max(0, total_minutes - break_minutes)
-                        work_hours = round(net_working_minutes / 60, 2)
-                        
-                        # Calculate overtime
-                        overtime_hours = max(0, work_hours - standard_hours)
-
-                    attendance_status = emp_data.get('status','present')
-                    if attendance_status == 'on leave':
-
-                        leave_type_id = emp_data.get('leave_id')
-                        if not leave_type_id:
-                            errors.append({
-                                "employee_id": employee_id,
-                                "error": f"No leave type provided"
-                            })
-                            continue
-                        leave_type = CompanyLeavePolicy.objects.get(id=leave_type_id)
-                        current_year = timezone.now().year
-                        employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
-                        if employee_leave_balance.get_available_balance() > 0:
-
-                            if LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte = target_date,status='Approved').exists():
-                                errors.append({
-                                    "employee_id": employee_id,
-                                    "error": f"Employee Already has a leave request approved on this date. Cannot add new leave request."
-                                })
-                                continue
-                            leave_request = LeaveRequest(
-                                employee=employee,
-                                leave_policy=leave_type,
-                                leave_start_date = target_date,
-                                leave_end_date = target_date,
-                                leave_days = 1,
-                                status = 'Approved',
-                                balance_already_updated = True
-
-                            )
-                            leave_request.save(skip_custom_logic=True)
-                            employee_leave_balance.total_used_days += 1
-                            employee_leave_balance.save()
-                        else:
-                            errors.append({
-                                "employee_id": employee_id,
-                                "error": f"No more leave days available for this type - {leave_type.leave_type}."
-                            })
-                            continue
-  
-                    # Create attendance record
-                    attendance_record, created = AttendanceRecord.objects.update_or_create(
-                        employee=employee,
-                        date=target_date,
-                        check_in_time=check_in_time,
-                        check_out_time=check_out_time,
-                        status=attendance_status,
-                        check_in_method='manual',
-                        check_out_method='manual',
-                        check_in_location=emp_data.get('check_in_location', 'Manual Entry'),
-                        check_out_location=emp_data.get('check_out_location', 'Manual Entry'),
-                        workhours=work_hours,
-                        overtime_hours=overtime_hours,
-                        manually_attendance_notes=emp_data.get('manually_attendance_notes', 'Manual attendance entry'),
-                        created_by = request.user,
-                        is_regularized = True
-                    )
-                    
-                    # Serialize the created record
-                    serializer = self.get_serializer(attendance_record)
-                    created_records.append(serializer.data)
-
-                    link = notification_service.generate_link('dashboards/my-attendance-report')
-
-                    notification = notification_service.create_notification(title=f"Attendance Submitted",description=f"Your attendance, for the date - {target_date}, has been created.",
-                                                                    link=link,company=employee.employee_company)
-                    notification_service.send_to_user(notification,employee.employee_id)
-                    
-                except EmployeeBasicInformation.DoesNotExist:
-                    if department:
-                        error_msg = f"Employee with ID {employee_id} not found in this company, location, or department"
-                    else:
-                        error_msg = f"Employee with ID {employee_id} not found in this company or location"
-                    errors.append({
-                        "employee_id": employee_id,
-                        "error": error_msg
-                    })
-                except Exception as e:
-                    errors.append({
-                        "employee_id": employee_id,
-                        "error": str(e)
-                    })
-            
-            # Log the bulk creation
-            self.create_log(
-                request=request,
-                action='CREATE',
-                model_name='AttendanceRecord',
-                changes={
-                    'action': 'bulk_manual_create',
-                    'date': date_str,
-                    'company_id': company_id,
-                    'location_id': location_id,
-                    'department_id': department_id,
-                    'total_attempted': len(employees_data),
-                    'successful_creations': len(created_records),
-                    'errors_count': len(errors)
-                }
-            )
-            
-            response_data = {
-                'date': date_str,
-                'company': {
-                    'id': company.id,
-                    'name': company.name
-                },
-                'location': {
-                    'id': location.id,
-                    'name': location.name,
-                    'type': location.location_type
-                },
-                'department': {
-                    'id': department.id,
-                    'name': department.name
-                } if department else None,
-                'filters_applied': {
-                    'company_id': company_id,
-                    'location_id': location_id,
-                    'department_id': department_id
-                },
-                'summary': {
-                    'total_attempted': len(employees_data),
-                    'successful_creations': len(created_records),
-                    'errors_count': len(errors)
-                },
-                'created_records': created_records,
-                'errors': errors
-            }
-            
-            # Return appropriate status based on results
-            if len(created_records) == 0:
-                return Response(response_data, status=status.HTTP_400_BAD_REQUEST)
-            elif len(errors) > 0:
-                return Response(response_data, status=status.HTTP_207_MULTI_STATUS)
-            else:
-                return Response(response_data, status=status.HTTP_201_CREATED)
-            
-        except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        
-    @require_permission(['manual-attendance'],['update'])
-    @action(detail=False, methods=['PATCH'], url_path='edit-manual-attendance',url_name='edit-manual-attendance')
-    def edit_manual_attendance(self, request):
-        """Edit an existing manual attendance record."""
-        try:
-            # Get data from request
-            employee_id = request.data.get('employee_id')
-            date_str = request.data.get('date')
-            
-        
-            # Get the attendance record
-            attendance_record = None
-            
-            # Find by employee_id and date
-            try:
-                target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
-            except ValueError:
-                return Response(
-                    {"detail": "Invalid date format. Use YYYY-MM-DD."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-                attendance_record = AttendanceRecord.objects.get(
-                    employee=employee,
-                    date=target_date
-                )
-            except EmployeeBasicInformation.DoesNotExist:
-                return Response(
-                    {"detail": f"Employee with ID {employee_id} not found."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            except AttendanceRecord.DoesNotExist:
-                return Response(
-                    {"detail": f"Attendance record for employee {employee_id} on {date_str} not found."},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Check if record is locked
-            if attendance_record.is_locked:
-                return Response(
-                    {"detail": "Cannot edit locked attendance record."},
-                    status=status.HTTP_423_LOCKED
-                )
-            
-            # Get company and attendance settings
-            company = attendance_record.employee.employee_company
-            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
-            
-            if not attendance_settings:
-                return Response(
-                    {"detail": "Attendance settings not found for this company."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Store original values for logging
-            original_values = {
-                'check_in_time': attendance_record.check_in_time,
-                'check_out_time': attendance_record.check_out_time,
-                'status': attendance_record.status,
-                'workhours': attendance_record.workhours,
-                'overtime_hours': attendance_record.overtime_hours,
-                'manually_attendance_notes': attendance_record.manually_attendance_notes,
-                'check_in_location': attendance_record.check_in_location,
-                'check_out_location': attendance_record.check_out_location
-            }
-            
-            # Update fields if provided
-            updated_fields = []
-            
-            # Update check-in time
-            if 'check_in_time' in request.data:
-                check_in_str = request.data.get('check_in_time')
-                if check_in_str:
-                    try:
-                        check_in_time_parsed = datetime.strptime(check_in_str, '%H:%M:%S').time()
-                        attendance_record.check_in_time = timezone.make_aware(
-                            datetime.combine(attendance_record.date, check_in_time_parsed),
-                            pytz.timezone(attendance_settings.time_zone)
-                        )
-                        updated_fields.append('check_in_time')
-                    except ValueError:
-                        return Response(
-                            {"detail": "Invalid check-in time format. Use HH:MM:SS"},
-                            status=status.HTTP_400_BAD_REQUEST
-                        )
-                else:
-                    attendance_record.check_in_time = None
-                    updated_fields.append('check_in_time')
-            
-            # Update check-out time
-            if 'check_out_time' in request.data:
-                check_out_str = request.data.get('check_out_time')
-                if check_out_str:
-                    try:
-                        check_out_time_parsed = datetime.strptime(check_out_str, '%H:%M:%S').time()
-                        attendance_record.check_out_time = timezone.make_aware(
-                            datetime.combine(attendance_record.date, check_out_time_parsed),
-                            pytz.timezone(attendance_settings.time_zone)
-                        )
-                        updated_fields.append('check_out_time')
-                    except ValueError:
-                        return Response(
-                            {"detail": "Invalid check-out time format. Use HH:MM:SS"},
-                            status=status.HTTP_400_BAD_REQUEST
-                        )
-                else:
-                    attendance_record.check_out_time = None
-                    updated_fields.append('check_out_time')
-            
-            # Validate times
-            if attendance_record.check_in_time and attendance_record.check_out_time:
-                if attendance_record.check_in_time >= attendance_record.check_out_time:
-                    return Response(
-                        {"detail": "Check-out time must be after check-in time"},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-            
-            # Update other fields
-            if 'status' in request.data:
-                new_status = request.data.get('status')
-                if new_status == 'holiday':
-                    attendance_record.delete()
-                    return Response({'message': 'Attendance record updated successfully'},status=status.HTTP_200_OK)
-                valid_statuses = [choice[0] for choice in AttendanceRecord.ATTENDANCE_STATUS]
-                if new_status in valid_statuses:
-                    
-                    old_status = attendance_record.status
-                    if old_status == 'on leave':
-                        old_leave_id = request.data.get('old_leave_id')
-                        leave_type = CompanyLeavePolicy.objects.get(pk=old_leave_id)
-                        # Find any leave request that covers this date (could be multi-day)
-                        overlapping_leave_request = LeaveRequest.objects.filter(
-                            employee=employee,
-                            leave_policy=leave_type,
-                            leave_start_date__lte=target_date,
-                            leave_end_date__gte=target_date,
-                            status='Approved'
-                        ).first()
-                        
-                        if overlapping_leave_request:
-                            leave_type = overlapping_leave_request.leave_policy
-                            current_year = timezone.now().year
-                            
-                            # Get employee leave balance
-                            employee_leave_balance, created = EmployeeLeaveBalance.objects.get_or_create(
-                                employee=employee, 
-                                leave_policy=leave_type, 
-                                year=current_year
-                            )
-                            
-                            # Store original leave request details
-                            original_start = overlapping_leave_request.leave_start_date
-                            original_end = overlapping_leave_request.leave_end_date
-                            original_reason = overlapping_leave_request.leave_reason
-                            
-                            # Delete the original leave request
-                            overlapping_leave_request.delete()
-                            
-                            # Restore one day to the balance (for the work day)
-                            if not created:
-                                employee_leave_balance.total_used_days = max(0, employee_leave_balance.total_used_days - 1)
-                                employee_leave_balance.save()
-                            
-                            # Create new leave requests for periods before and after the work day
-                            split_message = ""
-                            
-                            # Create leave request for period BEFORE work day (if any)
-                            if original_start < target_date:
-                                # Calculate working days for before period
-                                before_working_days = 0
-                                current_date = original_start
-                                before_end = target_date - timedelta(days=1)
-                                
-                                while current_date <= before_end:
-                                    if leave_type.include_holidays:
-                                        before_working_days += 1
-                                    elif not Holiday.is_date_off(company, current_date,employee.employee_working_location):
-                                        before_working_days += 1
-                                    current_date += timedelta(days=1)
-                                
-                                if before_working_days > 0:
-                                    leave_request_before = LeaveRequest(
-                                        employee=employee,
-                                        leave_policy=leave_type,
-                                        leave_start_date=original_start,
-                                        leave_end_date=target_date - timedelta(days=1),
-                                        leave_days=before_working_days,
-                                        status='Approved',
-                                        balance_already_updated=True,
-                                        leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
-                                    )
-                                    leave_request_before.save(skip_custom_logic=True)
-                                    employee_leave_balance.total_used_days += before_working_days
-                                    split_message += f"Leave period {original_start} to {target_date - timedelta(days=1)} maintained. "
-                            
-                            # Create leave request for period AFTER work day (if any)
-                            if original_end > target_date:
-                                # Calculate working days for after period
-                                after_working_days = 0
-                                current_date = target_date + timedelta(days=1)
-                                after_end = original_end
-                                
-                                while current_date <= after_end:
-                                    if leave_type.include_holidays:
-                                        after_working_days += 1
-                                    elif not Holiday.is_date_off(company, current_date, employee.employee_working_location):
-                                        after_working_days += 1
-                                    current_date += timedelta(days=1)
-                                
-                                if after_working_days > 0:
-                                    leave_request_after = LeaveRequest(
-                                        employee=employee,
-                                        leave_policy=leave_type,
-                                        leave_start_date=target_date + timedelta(days=1),
-                                        leave_end_date=original_end,
-                                        leave_days=after_working_days,
-                                        status='Approved',
-                                        balance_already_updated=True,
-                                        leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
-                                    )
-                                    leave_request_after.save(skip_custom_logic=True)
-                                    employee_leave_balance.total_used_days += after_working_days
-                                    split_message += f"Leave period {target_date + timedelta(days=1)} to {original_end} maintained."
-                            
-                            # Save the updated balance
-                            employee_leave_balance.save()
-                            
-                            # Add split information to attendance notes
-                            split_info = f"Original leave request ({original_start} to {original_end}) was split due to attendance on {target_date}. {split_message}"
-                            existing_notes = attendance_record.notes or ''
-                            timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
-                            attendance_record.notes = f"{existing_notes}\n[{timestamp}] Leave Split: {split_info}".strip()
-
-                    if new_status == 'on leave':
-                        new_leave_id = request.data.get('new_leave_id')
-                        leave_type = CompanyLeavePolicy.objects.get(pk=new_leave_id)
-                        current_year = timezone.now().year
-                        employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
-                        if employee_leave_balance.get_available_balance() > 0:
-                            if LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte = target_date,status='Approved').exists():
-                                return Response({'error':f"Employee {employee.employee_id} already has a leave request on this date"},status=status.HTTP_400_BAD_REQUEST)
-
-                            leave_request = LeaveRequest(
-                                employee=employee,
-                                leave_policy=leave_type,
-                                leave_start_date = target_date,
-                                leave_end_date = target_date,
-                                leave_days = 1,
-                                status = 'Approved',
-                                balance_already_updated = True
-                            )
-                            leave_request.save(skip_custom_logic=True)
-                            employee_leave_balance.total_used_days += leave_request.leave_days
-                            employee_leave_balance.save()
-                        else:
-                            return Response({'error':f'No more leave days available for this type -{leave_type.leave_type} for the employee - {employee.employee_id}'},status=status.HTTP_400_BAD_REQUEST)
-
-                    attendance_record.status = new_status
-                    updated_fields.append('status')
-                else:
-                    return Response(
-                        {"detail": f"Invalid status. Choose from: {valid_statuses}"},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-            
-            if 'check_in_location' in request.data:
-                attendance_record.check_in_location = request.data.get('check_in_location', attendance_record.check_in_location)
-                updated_fields.append('check_in_location')
-            
-            if 'check_out_location' in request.data:
-                attendance_record.check_out_location = request.data.get('check_out_location', attendance_record.check_out_location)
-                updated_fields.append('check_out_location')
-            
-            if 'notes' in request.data:
-                new_notes = request.data.get('notes', '')
-                if new_notes:
-                    existing_notes = attendance_record.notes or ''
-                    timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
-                    attendance_record.notes = f"{existing_notes}\n[{timestamp}] Manual edit: {new_notes}".strip()
-                updated_fields.append('notes')
-
-            if 'manually_attendance_notes' in request.data:
-                attendance_record.manually_attendance_notes = request.data.get('manually_attendance_notes','')
-            
-            # Recalculate work hours if times were updated
-            if attendance_record.check_in_time and attendance_record.check_out_time:
-                # Calculate total minutes worked
-                time_diff = attendance_record.check_out_time - attendance_record.check_in_time
-                total_minutes = int(time_diff.total_seconds() / 60)
-                
-                # Get break duration from employee's work schedule
-                work_schedule = EmployeeWorkSchedule.objects.filter(
-                    employee=attendance_record.employee,
-                    is_current=True,
-                    effective_from__lte=attendance_record.date,
-                    effective_to__gte=attendance_record.date
-                ).first()
-                
-                break_minutes = 60  # Default break time
-                standard_hours = 8.0  # Default standard hours
-                
-                if work_schedule and work_schedule.workshift:
-                    break_minutes = work_schedule.workshift.break_duration_minutes
-                    
-                    # Calculate standard hours from work schedule
-                    shift = work_schedule.workshift
-                    shift_start = datetime.combine(attendance_record.date, shift.start_time)
-                    shift_end = datetime.combine(attendance_record.date, shift.end_time)
-                    
-                    if shift.is_night_shift and shift.end_time <= shift.start_time:
-                        shift_end = shift_end + timedelta(days=1)
-                    
-                    standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
-                    standard_hours = max(0, standard_minutes / 60)
-                
-                # Calculate net working hours
-                net_working_minutes = max(0, total_minutes - break_minutes)
-                work_hours = round(net_working_minutes / 60, 2)
-                
-                # Calculate overtime
-                overtime_hours = max(0, work_hours - standard_hours)
-                
-                attendance_record.workhours = work_hours
-                attendance_record.overtime_hours = overtime_hours
-                updated_fields.extend(['workhours', 'overtime_hours'])
-            
-            attendance_record.created_by = request.user
-            attendance_record.is_regularized = True
-            # Save the record
-            attendance_record.save()
-            
-            # Prepare changes for logging
-            changes = {
-                'updated_fields': updated_fields,
-                'original_values': {k: str(v) for k, v in original_values.items()},
-                'new_values': {
-                    'check_in_time': str(attendance_record.check_in_time),
-                    'check_out_time': str(attendance_record.check_out_time),
-                    'status': attendance_record.status,
-                    'workhours': str(attendance_record.workhours),
-                    'overtime_hours': str(attendance_record.overtime_hours),
-                    'notes': attendance_record.notes,
-                    'manually_attendance_notes':attendance_record.manually_attendance_notes,
-                    'check_in_location': attendance_record.check_in_location,
-                    'check_out_location': attendance_record.check_out_location
-                }
-            }
-            
-            # Log the update
-            self.create_log(
-                request=request,
-                action='UPDATE',
-                model_name='AttendanceRecord',
-                record_id=attendance_record.id,
-                changes=changes
-            )
-            
-            # Serialize and return the updated record
-            serializer = self.get_serializer(attendance_record)
-            link = notification_service.generate_link('dashboards/my-attendance-report')
-            notification = notification_service.create_notification(title=f"Attendance Updated",description=f"Your attendance, for the date - {target_date}, has been updated.",
-                                                                    link=link,company=employee.employee_company)
-            notification_service.send_to_user(notification,employee.employee_id)
-            
-            return Response({
-                'message': 'Attendance record updated successfully',
-                'updated_fields': updated_fields,
-                'attendance_record': serializer.data
-            })
-            
-        except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance'],['update'])
+    # @require_permission(['record-attendance'],['update'])
     @action(detail=False, methods=['POST'], url_path='sync-biotime')
     def sync_from_biotime(self, request):
         """Manually trigger sync from BioTime for a specific date."""
@@ -1244,17 +348,18 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             end_date_str = request.data.get('end_date')
             company_id = request.data.get('company_id',None)
             location_id = request.data.get('location_id',None)
-                
+
+            if not company_id:
+                return Response({"error": "Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
             if not start_date_str:
-                return Response({"detail": "Start Date is required."},status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": "Start Date is required."},status=status.HTTP_400_BAD_REQUEST)
             if not end_date_str:
-                return Response({"detail": "End Date is required."},status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": "End Date is required."},status=status.HTTP_400_BAD_REQUEST)
             
             sync_by = str(request.user.username)
             sync_biotime.delay(company_id,start_date_str,end_date_str,location_id,sync_by)
 
             message = f"Sync in Process. You will be notified when it is completed."
-            # Log the sync action
             self.create_log(
                 request=request,
                 action='SYNC',
@@ -1272,7 +377,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance'],['update'])
+    # TODO: remove
+    # @require_permission(['record-attendance'],['update'])
     @action(detail=True, methods=['patch'], url_path='update-status')
     def update_attendance_status(self, request, pk=None):
         """Update attendance status for a specific record."""
@@ -1334,7 +440,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-report')
     def employee_monthly_report(self, request):
         """Get detailed monthly attendance report for an employee."""
@@ -1781,7 +887,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['analytics'],['view'])
+    # @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['GET'], url_path='my-monthly-report')
     def my_monthly_report(self, request):
         try:
@@ -2229,7 +1335,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
     
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-weekly-report')
     def employee_weekly_report(self, request):
         """Get weekly attendance report for an employee."""
@@ -2626,7 +1732,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['analytics'],['view'])
+    # @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['GET'], url_path='my-weekly-report')
     def my_weekly_report(self, request):
         try:
@@ -3023,7 +2129,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
      
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-daily-report')
     def employee_daily_report(self, request):
         """Get daily attendance report with all punch times for an employee."""
@@ -3200,7 +2306,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['analytics'],['view'])
+    # @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['GET'], url_path='my-daily-report')
     def my_daily_report(self, request):
         try:
@@ -3377,7 +2483,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
   
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-daily-pdf')
     def employee_daily_pdf(self, request):
         """Generate PDF for daily attendance report."""
@@ -3391,7 +2497,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
             
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-daily-excel')
     def employee_daily_excel(self, request):
         """Generate Excel report for daily attendance report."""
@@ -3407,7 +2513,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-weekly-pdf')
     def employee_weekly_pdf(self, request):
         """Generate PDF for weekly attendance report."""
@@ -3423,7 +2529,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-weekly-excel')
     def employee_weekly_excel(self, request):
         """Generate Excel report for weekly attendance report."""
@@ -3439,7 +2545,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-pdf')
     def employee_monthly_pdf(self, request):
         """Generate PDF for monthly attendance report - Single Page Layout."""
@@ -3455,7 +2561,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-monthly-excel')
     def employee_monthly_excel_report(self, request):
         """Generate Excel report for a single employee's monthly attendance."""
@@ -3471,7 +2577,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
             
-    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='company-daily-excel')
     def company_daily_excel_report(self, request):
         """Generate Excel report for all employees' daily attendance in a company with optional status filtering."""
@@ -3488,7 +2594,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='company-daily-pdf')
     def company_daily_pdf_report(self, request):
         try:
@@ -3503,7 +2609,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-calendar-excel')
     def company_monthly_excel_report(self, request):
         date_str      = request.query_params.get('date')
@@ -3523,7 +2629,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             status=status.HTTP_202_ACCEPTED,
         )
     
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-calendar-pdf')
     def company_monthly_pdf_report(self, request):
         """Generate PDF report for all employees' monthly attendance in a company."""
@@ -3537,7 +2643,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-summary-excel')
     def company_monthly_summary_excel_report(self, request):
         try:
@@ -3552,7 +2658,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='company-monthly-summary-pdf')
     def company_monthly_summary_pdf_report(self, request):
         try:
@@ -3565,7 +2671,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
            
-    @require_permission(['restricted'],['view'])
+    # @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-report')
     def company_custom_range_report(self, request):
         """Get custom date range attendance report for all employees in a company."""
@@ -4069,7 +3175,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['restricted'],['view'])
+    # @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-report')
     def employee_custom_range_report(self, request):
         """Get custom date range attendance report for a single employee."""
@@ -4500,7 +3606,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard'],['excel_report'])
+    # @require_permission(['record-attendance','hr-dashboard'],['excel_report'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-excel')
     def company_custom_range_excel_report(self, request):
         """Generate Excel report for all employees' custom date range attendance in a company."""
@@ -4513,7 +3619,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['record-attendance','hr-dashboard'],['view'])
+    # @require_permission(['record-attendance','hr-dashboard'],['view'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-pdf')
     def company_custom_range_pdf_report(self, request):
         """Generate PDF report for all employees' custom date range attendance in a company."""
@@ -4526,7 +3632,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-pdf')
     def employee_custom_range_pdf(self, request):
         """Generate PDF report for custom date range attendance for a single employee."""
@@ -4543,7 +3649,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='employee-custom-range-excel')
     def employee_custom_range_excel_report(self, request):
         """Generate Excel report for a single employee's custom date range attendance."""
@@ -4646,7 +3752,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
 
         return "\n\n".join(notes_parts)
     
-    @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
+    # @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False,methods=['GET'],url_path='employee-bulk-attendance-report-pdf')
     def employee_bulk_attendance_report_pdf(self, request):
         """

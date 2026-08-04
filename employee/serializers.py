@@ -468,8 +468,6 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
         return obj.employee_full_name()
 
 
-
-
 class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
     """
     Serializer for the EmployeeWorkSchedule model.

@@ -18,7 +18,8 @@ from django.core.cache import cache
 import warnings
 warnings.filterwarnings('ignore', message='.*naive datetime.*')
 from collections import defaultdict
-from django.db.models import F
+from django.db.models import F,Q
+from django.db.models.functions import Least
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
@@ -314,10 +315,27 @@ class BiotimeService:
                     seen_punches.add(punch_identifier)
                     employee_punches[emp_code].append(record)
 
+        queryset = EmployeeBasicInformation.objects.filter(
+            employee_company_id=company_id,
+            employee_joining_date__isnull=False,
+            employee_joining_date__lte=attendance_date,
+        )
+
         if location:
-            all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active',employee_working_location = location)
-        else:
-            all_company_employees = EmployeeBasicInformation.objects.filter(employee_company__pk=company_id,employee_status='Active')
+            queryset = queryset.filter(employee_working_location=location)
+            
+        queryset = queryset.annotate(
+            employment_end_date=Least(
+                "employee_termination_date",
+                "employee_resigned_date",
+                "employee_retired_date",
+            )
+        ).filter(
+            Q(employment_end_date__isnull=True) |
+            Q(employment_end_date__gte=attendance_date)
+        )
+
+        all_company_employees = queryset
         
         processed_employee_ids = set()
         # Process each employee's punches
@@ -340,7 +358,7 @@ class BiotimeService:
                         error_count += 1
                         continue
 
-                    if location and employee.employee_working_location != location:
+                    if not all_company_employees.filter(pk=employee.pk).exists():
                         continue
 
                     existing_record = AttendanceRecord.objects.filter(

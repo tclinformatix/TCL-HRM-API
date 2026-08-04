@@ -1,6 +1,7 @@
 from audit.models import CRUDLog
 from django.utils import timezone
 from system_manager.utils.private_user_data import PrivateUserData
+from decimal import Decimal
 
 class AuditLogMixin:
     """
@@ -48,19 +49,32 @@ class AuditLogMixin:
             print(f"Failed to create audit log: {str(e)}")
 
     def _convert_decimals_to_strings(self, data):
-        """Convert Decimal values to strings for JSON serialization"""
         if isinstance(data, dict):
-            return {key: self._convert_decimals_to_strings(value) for key, value in data.items()}
+            return {
+                key: self._convert_decimals_to_strings(value)
+                for key, value in data.items()
+            }
+
         elif isinstance(data, list):
-            return [self._convert_decimals_to_strings(item) for item in data]
-        elif hasattr(data, '_meta') and hasattr(data._meta, 'get_field'):
-            # Handle Decimal fields in Django model instances
+            return [
+                self._convert_decimals_to_strings(item)
+                for item in data
+            ]
+
+        elif isinstance(data, set):
+            return [
+                self._convert_decimals_to_strings(item)
+                for item in sorted(data)
+            ]
+
+        elif isinstance(data, Decimal):
             return str(data)
-        else:
-            from decimal import Decimal
-            if isinstance(data, Decimal):
-                return str(data)
-            return data
+
+        elif hasattr(data, "_meta"):
+            # Convert Django model instances to string
+            return str(data)
+
+        return data
     
     def _get_changes(self, old_data, new_data):
         """

@@ -99,9 +99,6 @@ class MetadataBuilder:
         from business_company.models import Designation
         self.require_company()
         queryset = Designation.objects.filter(company__id=self.company_id).order_by('-created_at')
-        department_id = self.request.query_params.get("department_id")
-        if department_id:
-            queryset = queryset.filter(department__id=department_id)
         self.add_queryset(
             key=key,
             queryset=queryset,
@@ -126,6 +123,18 @@ class MetadataBuilder:
             values=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
             search=self.request.query_params.get("employee_search"),
             search_fields=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
+            limit=20
+        )
+
+    def add_leave(self,key='leave'):
+        from service_leave_management.models import CompanyLeavePolicy
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=CompanyLeavePolicy.objects.filter(company__id=self.company_id),
+            values=["id","leave_type"],
+            search=self.request.query_params.get("leave_search"),
+            search_fields=["leave_type"],
             limit=20
         )
 

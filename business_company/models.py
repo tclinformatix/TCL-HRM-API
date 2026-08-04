@@ -624,7 +624,6 @@ def generate_designation_code(company_pk,department_pk,designation_title):
 class Designation(models.Model):
     """Job Designation/titles in the company"""
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
-    department = models.ForeignKey(CompanyDepartment, on_delete=models.SET_NULL, null=True, blank=True)
     title = models.CharField(max_length=100)
     description = models.TextField(blank=True)
     

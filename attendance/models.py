@@ -126,13 +126,13 @@ class AttendanceRecord(models.Model):
     """
 
     ATTENDANCE_STATUS=[ 
-        ('present','PRESENT'),
-        ('absent','ABSENT'),
-        ('late','LATE'),
-        ('half day','HALF DAY'),
-        ('on leave','ON LEAVE'),
-        ('exchanged leave','EXCHANGED LEAVE'),
-        ('holiday','HOLIDAY')
+        ('present','Present'),
+        ('absent','Absent'),
+        ('late','Late'),
+        ('half day','Half Day'),
+        ('on leave','On Leave'),
+        ('exchanged leave','Exchanged Leave'),
+        ('holiday','Holiday')
     ]
 
     ATTENDANCE_METHOD_CHOICES = [

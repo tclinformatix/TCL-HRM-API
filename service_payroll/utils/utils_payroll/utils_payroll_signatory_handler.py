@@ -21,8 +21,7 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
         if not payroll:
             return
         link = notification_service.generate_link(
-            ''
-            # f'salary/salary-advance-management/{salary_advance.pk}?company_id={salary_advance.employee.employee_company.pk}'
+            f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
         )
         if payroll.status == 'CALCULATED':
             payroll.status = 'FINALIZED'
@@ -51,8 +50,7 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
         payroll_util._process_financial_updates(payroll)
 
         link = notification_service.generate_link(
-            ''
-            # f'employees/employee-salary-advance-request/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
+            f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
         )
         notification = notification_service.create_notification(
             title=f"Payroll Approved for the Month {payroll.pay_period.start_date.strftime('%B')}",
@@ -73,8 +71,7 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
         payroll.save(update_fields=['status'])
 
         link = notification_service.generate_link(
-            ''
-            #f'employees/employee-salary-advance-request/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
+            f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
         )
         notification = notification_service.create_notification(
             title=f"Payroll Rejected for the Month {payroll.pay_period.start_date.strftime('%B')}",

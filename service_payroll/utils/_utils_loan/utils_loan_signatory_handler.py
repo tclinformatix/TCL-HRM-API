@@ -56,6 +56,18 @@ class EmployeeLoanSignatoryHandler(SignatoryTaskHandler):
         )
         notification_service.send_to_user(notification, employee_loan.employee.employee_id)
 
+        if employee_loan.created_by != employee_loan.employee:
+            link = notification_service.generate_link(
+                f'loan/loan-management/{employee_loan.pk}?company={employee_loan.employee.employee_company.pk}'
+            )
+            notification = notification_service.create_notification(
+                title="Loan Request Approved",
+                description=f"Loan Request of Amount {employee_loan.loan_amount} has been Approved for the Employee: {employee_loan.employee.employee_full_name()}({employee_loan.employee.employee_id}).",
+                link=link,
+                company=employee_loan.employee.employee_company,
+            )
+            notification_service.send_to_user(notification, employee_loan.created_by.employee_id)
+
     def on_rejected(self, hrm_object_id, payload):
         from ...models import EmployeeLoan
         employee_loan = self._get_employee_loan(hrm_object_id)
@@ -78,6 +90,17 @@ class EmployeeLoanSignatoryHandler(SignatoryTaskHandler):
             company=employee_loan.employee.employee_company,
         )
         notification_service.send_to_user(notification, employee_loan.employee.employee_id)
+        if employee_loan.created_by != employee_loan.employee:
+            link = notification_service.generate_link(
+                f'loan/loan-management/{employee_loan.pk}?company={employee_loan.employee.employee_company.pk}'
+            )
+            notification = notification_service.create_notification(
+                title="Loan Request Rejected",
+                description=f"Loan Request of Amount {employee_loan.loan_amount} has been Rpproved for the Employee: {employee_loan.employee.employee_full_name()}({employee_loan.employee.employee_id}).",
+                link=link,
+                company=employee_loan.employee.employee_company,
+            )
+            notification_service.send_to_user(notification, employee_loan.created_by.employee_id)
 
 
 def register():
