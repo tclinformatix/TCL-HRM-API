@@ -74,7 +74,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 'employee_company'
             )
             if location_id:
-                queryset = queryset.filter(employee_location__id=location_id)
+                queryset = queryset.filter(employee_working_location__id=location_id)
             if department_id:
                 queryset = queryset.filter(employee_department__id=department_id)
             if search:
