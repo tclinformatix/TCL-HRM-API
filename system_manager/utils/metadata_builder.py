@@ -120,7 +120,8 @@ class MetadataBuilder:
         self.add_queryset(
             key=key,
             queryset=queryset,
-            values=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
+            values=["employee_id","employee_first_name","employee_middle_name","employee_last_name",
+                    "employee_department__name","employee_designation__title"],
             search=self.request.query_params.get("employee_search"),
             search_fields=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
             limit=20

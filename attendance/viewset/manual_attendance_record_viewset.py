@@ -48,6 +48,14 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    
+    @require_permission(['manual-attendance'],['update'])
+    @action(detail=False, methods=['PATCH'], url_path='bulk-update',url_name='bulk-update')
+    def bulk_update_attendance_record(self,request):
+        try:
+            return Response(self.manual_attendance_utils.bulk_update_attendance_record(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 
     
