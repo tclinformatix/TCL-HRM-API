@@ -359,8 +359,8 @@ class PayrollUtils(AuditLogMixin):
                     'payroll_run': payroll_run.run_name,
                     'pay_period':payroll_run.pay_period.period_name,
                     'employee_full_name': _.employee_full_name(),
-                    'employee_designation':_.employee_designation.title,
-                    'employee_department':_.employee_department.name,
+                    'employee_designation':_.employee_designation.title if _.employee_designation else None,
+                    'employee_department':_.employee_department.name if _.employee_department else None,
                     'is_paid': record.is_paid if record else False
                     }
             return payroll_employee_data
