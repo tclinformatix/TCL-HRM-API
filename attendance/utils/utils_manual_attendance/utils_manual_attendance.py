@@ -319,20 +319,20 @@ class ManualAttendanceUtils(AuditLogMixin):
                         "employee_id": employee_id,
                         "error": str(e)
                     })
-            self.log_action(
-                request=self.request,
-                action='CREATE',
-                model_name='AttendanceRecord',
-                record_id=attendance_record.id,
-                changes={
-                    'action': 'CREATE',
-                    'date': date_str,
-                    'company_id': company_id,
-                    'total_attempted': len(employees_data),
-                    'successful_creations': len(created_records),
-                    'errors_count': len(errors)
-                }
-            )
+            # self.log_action(
+            #     request=self.request,
+            #     action='CREATE',
+            #     model_name='AttendanceRecord',
+            #     record_id=attendance_record.id,
+            #     changes={
+            #         'action': 'CREATE',
+            #         'date': date_str,
+            #         'company_id': company_id,
+            #         'total_attempted': len(employees_data),
+            #         'successful_creations': len(created_records),
+            #         'errors_count': len(errors)
+            #     }
+            # )
             return {
                 'date': date_str,
                 'summary': {
