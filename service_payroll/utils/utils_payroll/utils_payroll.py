@@ -5496,10 +5496,12 @@ class PayrollRunExportUtils:
             else:
                 location_names = data_locations
 
+            stored_short_names = totals_data.get('payroll_location_short_names') or {}
+
             used_short_names = {}
             short_name_map = {}
             for loc in location_names:
-                short = PayrollRunExportUtils._shorten_location_name(loc)
+                short = stored_short_names.get(loc) or PayrollRunExportUtils._shorten_location_name(loc)
                 if short in used_short_names:
                     used_short_names[short] += 1
                     short = f"{short}{used_short_names[short]}"
@@ -5712,25 +5714,25 @@ class PayrollRunExportUtils:
                             })
 
                 if signatory_details:
-                    signatory_title = Paragraph(
-                        "Authorized Signatories",
-                        ParagraphStyle(
-                            'SignatoryTitle',
-                            parent=styles['Heading2'],
-                            fontSize=12,
-                            spaceAfter=10,
-                            alignment=TA_CENTER,
-                            textColor=colors.black,
-                            fontName='Helvetica-Bold'
-                        )
-                    )
-                    elements.append(signatory_title)
+                    # signatory_title = Paragraph(
+                    #     "Authorized Signatories",
+                    #     ParagraphStyle(
+                    #         'SignatoryTitle',
+                    #         parent=styles['Heading2'],
+                    #         fontSize=12,
+                    #         spaceAfter=10,
+                    #         alignment=TA_CENTER,
+                    #         textColor=colors.black,
+                    #         fontName='Helvetica-Bold'
+                    #     )
+                    # )
+                    # elements.append(signatory_title)
 
                     total_signatories = len(signatory_details)
 
                     # DYNAMIC LAYOUT LOGIC - Simple rule: 5+ moves to second line
-                    if total_signatories >= 5:
-                        signatures_per_row = 4  # 4 signatures per row when 4+
+                    if total_signatories >= 10:
+                        signatures_per_row = 10  # 4 signatures per row when 4+
                     else:
                         signatures_per_row = total_signatories  # All in one row when 1-4
 
@@ -5772,7 +5774,7 @@ class PayrollRunExportUtils:
                                 signature_block,
                                 ParagraphStyle(
                                     'ProfessionalSignature',
-                                    fontSize=9,
+                                    fontSize=5,
                                     alignment=TA_CENTER,
                                     fontName='Helvetica',
                                     leading=12,

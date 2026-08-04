@@ -1014,6 +1014,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'location_list_names':location_list_names,
                 'payroll_run_id': payroll_run.id,
                 'payroll_locations': list(payroll_run.location.all().order_by('name').values_list('name', flat=True)),
+                'payroll_location_short_names': {
+                    loc.name: loc.short_name
+                    for loc in payroll_run.location.all()
+                    if loc.short_name
+                },
                 'pay_period_month_year': payroll_run.pay_period.start_date.strftime("%b'%y"),
             }
 
