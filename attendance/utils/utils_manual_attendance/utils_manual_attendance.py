@@ -96,7 +96,10 @@ class ManualAttendanceUtils(AuditLogMixin):
 
             for employee in paginated_qs:
                 employee_attendance = attendance_records.filter(employee=employee).first()
-                employee_attendance_data = ManualAttendanceRecordSerializer(employee_attendance).data
+                if not employee_attendance:
+                    employee_attendance_data = {}
+                else:
+                    employee_attendance_data = ManualAttendanceRecordSerializer(employee_attendance).data
                 employee_data = {
                     'employee_id': employee.employee_id,
                     'full_name': employee.employee_full_name(),
