@@ -5,7 +5,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd

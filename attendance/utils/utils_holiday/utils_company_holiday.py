@@ -3,7 +3,7 @@ from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.pagination import Pagination
 from rest_framework.exceptions import ValidationError
 from business_company.models import Holiday
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from business_company.models import Company
 from ...serializers.holiday_serializer import HolidaySerializer,HolidayListSerializer

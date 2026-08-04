@@ -7,7 +7,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from django.db.models import Q
 from system_manager.utils.pagination import Pagination
 from django.db import transaction
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from business_company.models import Company
 from django.shortcuts import get_object_or_404
 

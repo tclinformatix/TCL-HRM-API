@@ -6,8 +6,9 @@ from business_company.serializers import CompanyListSerializer
 from django.db import transaction
 from system_manager.utils.metadata_builder import MetadataBuilder
 from rest_framework.exceptions import ValidationError
+from system_manager.utils.audit_log import AuditLogMixin
 
-class EmployeeSpecificHolidayUtil:
+class EmployeeSpecificHolidayUtil(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
@@ -49,6 +50,12 @@ class EmployeeSpecificHolidayUtil:
             page = paginator.paginate_queryset(queryset, self.request)
             serializer = EmployeeSpecificHolidaySerializer(page, many=True)
             data = paginator.get_paginated_response(serializer.data)
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='EmployeeSpecificHoliday',
+                record_id='all',
+            )
             return data
         
         except Exception:
@@ -59,7 +66,14 @@ class EmployeeSpecificHolidayUtil:
             data = self.request.data
             serializer = EmployeeSpecificHolidaySerializer(data=data)
             serializer.is_valid(raise_exception=True)
-            serializer.save(created_by=self.request.user.username)
+            instance = serializer.save(created_by=self.request.user.username)
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='EmployeeSpecificHoliday',
+                record_id=str(instance.id),
+                changes=serializer.data
+            )
             return serializer.data
         except Exception:
             raise
@@ -69,9 +83,19 @@ class EmployeeSpecificHolidayUtil:
         try:
             data = self.request.data
             instance= EmployeeSpecificHoliday.objects.get(pk=pk)
+            old_data = EmployeeSpecificHoliday(instance).data
             serializer = EmployeeSpecificHolidaySerializer(instance=instance,data=data,partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save(updated_by=self.request.user.username)
+            new_data = serializer.data
+            changes = self._get_changes(old_data, new_data)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='EmployeeSpecificHoliday',
+                record_id=str(pk),
+                changes=changes
+                )
             return serializer.data
         except Exception:
             raise
@@ -81,6 +105,12 @@ class EmployeeSpecificHolidayUtil:
         try:
             instance= EmployeeSpecificHoliday.objects.get(pk=pk)
             instance.delete()
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='EmployeeSpecificholiday',
+                record_id=str(pk)
+            )
             return {'success':'deleted'}
         except Exception:
             raise
@@ -116,7 +146,14 @@ class EmployeeSpecificHolidayUtil:
                         serializer = EmployeeSpecificHolidaySerializer(data=employee_data)
                     
                     if serializer.is_valid():
-                        serializer.save()
+                        x = serializer.save()
+                        self.log_action(
+                            request=self.request,
+                            action='CREATE',
+                            model_name='EmployeeSpecificHoliday',
+                            record_id=str(x.id),
+                            changes=serializer.data
+                        )
                         success_list.append({
                             'employee': employee_id,
                             'data': serializer.data,

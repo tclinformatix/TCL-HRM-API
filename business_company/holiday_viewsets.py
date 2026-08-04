@@ -13,8 +13,6 @@ from . models import Company
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import CompanyLocation
 from manage_permissions.manage_permission_decorators import require_permission
-from service_leave_management.audit_utils import AuditLogMixin
-from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
 
 class HolidayViewset(viewsets.ModelViewSet):
     """
@@ -937,66 +935,3 @@ class HolidayViewset(viewsets.ModelViewSet):
                 {"error": "Company not found"}, 
                 status=status.HTTP_404_NOT_FOUND
             )
-    
-    
-class EmployeeSpecificHolidayViewset(AuditLogMixin,viewsets.ViewSet):
-
-    permission_classes = [IsAuthenticated]
-
-    @action(detail=False,methods=['get'],url_path='fetch-utils')
-    def utils(self,request):
-
-        try:
-            employee_utils_func = EmployeeSpecificHolidayUtil(request)
-            fetched_utils = employee_utils_func.fetch_utils()
-            return Response(fetched_utils,status=status.HTTP_200_OK)
-            
-        except Exception as e:
-            return Response({'error':f'Error while fetching employee specific holidays utils. {e}'})
-        
-    @action(detail=False,methods=['get'],url_path='fetch-employee-specific-holidays')
-    def fetch_employee_specific_holidays(self,request):
-        try:
-            employee_utils_func = EmployeeSpecificHolidayUtil(request)
-            fetched_data = employee_utils_func.fetch_all_employee_specific_holidays()
-            return Response(fetched_data,status=status.HTTP_200_OK)
-
-        except Exception as e:
-            return Response({'error':f'Error while fetching employee specific holidays. {e}'})
-    
-    @action(detail=False,methods=['post'],url_path='create-employee-specific-holidays')
-    def create_employee_specific_holiday(self,request):
-        try:
-            employee_utils_func = EmployeeSpecificHolidayUtil(request)
-            created_data = employee_utils_func.create_employee_specific_holidays()
-            return Response(created_data,status=status.HTTP_201_CREATED)
-        except Exception as e:
-            return Response({'error':f'Error while creating employee specific holidays. {e}'})
-    
-    @action(detail=True,methods=['put'],url_path='update-employee-specific-holidays')
-    def update_employee_specific_holiday(self,request,pk=None):
-        try:
-            employee_utils_func = EmployeeSpecificHolidayUtil(request)
-            updated_data = employee_utils_func.update_employee_specific_holidays(pk)
-            return Response(updated_data,status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error':f'Error while updating employee specific holidays. {e}'})
-    
-    @action(detail=True,methods=['delete'],url_path='delete-employee-specific-holidays')
-    def delete_employee_specific_holiday(self,request,pk=None):
-        try:
-            employee_utils_func = EmployeeSpecificHolidayUtil(request)
-            deleted = employee_utils_func.delete_employee_specific_holidays(pk)
-            return Response(deleted,status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error':f'Error while deleting employee specific holidays. {e}'})
-    
-    @action(detail=False,methods=['post'],url_path='bulk-update')
-    def bulk_update(self,request):
-        try:
-            employee_utils_func = EmployeeSpecificHolidayUtil(request)
-            bulk_update = employee_utils_func.bulk_update_employee_specific_holidays()
-            return Response(bulk_update,status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error':f'Error while bulk updating employee specific holidays. {e}'})
-    

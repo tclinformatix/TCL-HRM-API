@@ -13,7 +13,7 @@ from rest_framework.exceptions import ValidationError
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.pagination import Pagination
 from django.db.models import Q
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from decimal import Decimal
 from django.shortcuts import get_object_or_404
 from service_payroll.utils.utils_tax import TaxDataExportService

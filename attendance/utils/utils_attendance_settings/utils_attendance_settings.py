@@ -4,7 +4,7 @@ from rest_framework.exceptions import ValidationError
 from django.db.models import Q
 from attendance.serializers.attendance_settings_serializer import AttendanceSettingsSerializer
 from attendance.models import AttendanceSettings,WorkShift
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from django.db import transaction
 from django.shortcuts import get_object_or_404

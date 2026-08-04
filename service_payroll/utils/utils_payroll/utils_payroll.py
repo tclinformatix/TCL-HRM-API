@@ -44,7 +44,7 @@ from django.shortcuts import get_object_or_404
 from openpyxl.styles import Font, PatternFill, Border, Side, Alignment, Protection
 from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from mess_fooding.models import MessFoodingDebited
 from reportlab.lib.units import inch
 from django.core.serializers.json import DjangoJSONEncoder

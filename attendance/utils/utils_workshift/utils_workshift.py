@@ -6,7 +6,7 @@ from attendance.models import WorkShift
 from employee.models import EmployeeWorkSchedule,EmployeeBasicInformation
 from business_company.models import Company,CompanyLocation,CompanyDepartment
 from employee.serializers import EmployeeWorkScheduleSerializer,EmployeeBasicInformationListSerializer
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from ...serializers.workshift_serializer import WorkShiftSerializer,WorkShiftListSerializer
 from django.db import transaction

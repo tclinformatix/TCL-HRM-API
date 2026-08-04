@@ -3,7 +3,7 @@ from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.pagination import Pagination
 from rest_framework.exceptions import ValidationError
 from ...models import AttendanceRecord,AttendanceSettings
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from django.db import transaction
 from attendance.serializer import AttendanceRecordSerializer

@@ -10,7 +10,7 @@ from service_payroll.models import TaxBracket
 from service_payroll.serializers import TaxBracketSerializer,TaxBracketCreateUpdateSerializer,TaxBracketDetailSerializer
 from django.db import transaction
 from django.db.models import Q
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from django.shortcuts import get_object_or_404
 
 logger = logging.getLogger(__name__)
