@@ -1,84 +1,68 @@
 from employee.models import EmployeeSpecificHoliday
 from employee.serializers import EmployeeSpecificHolidaySerializer
 from system_manager.utils.private_user_data import PrivateUserData
-from employee.models import EmployeeBasicInformation
-from employee.serializers import EmployeeBasicInformationSerializer
-from business_company.models import Company,CompanyLocation,CompanyDepartment,Designation
-from business_company.serializers import CompanySerializer,CompanyLocationSerializer,CompanyDepartmentSerializer,DesignationSerializer
+from system_manager.utils.pagination import Pagination
+from business_company.serializers import CompanyListSerializer
 from django.db import transaction
+from system_manager.utils.metadata_builder import MetadataBuilder
+from rest_framework.exceptions import ValidationError
 
 class EmployeeSpecificHolidayUtil:
 
     def __init__(self,request):
         self.request = request
-
-    def get_allowed_data(self,request):
-        return PrivateUserData._get_user_company_and_location(self.request)
     
     def fetch_utils(self):
+        builder = MetadataBuilder(self.request)
 
-        try:   
-            companies,locations = self.get_allowed_data(self.request)
-            company_ids = [com.id for com in companies]
-            location_ids = [loc.id for loc in locations]
-            employees = EmployeeBasicInformation.objects.filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
-            employee_serailizer = EmployeeBasicInformationSerializer(employees,many=True)
+        static = self.request.query_params.get("static","false")
+        location = self.request.query_params.get("location","false")
+        department = self.request.query_params.get("department","false")
+        designation = self.request.query_params.get("designation","false")
 
-            company = Company.objects.filter(id__in=company_ids)
-            company_serializer = CompanySerializer(company,many=True)
-
-            location = CompanyLocation.objects.filter(company__in=companies,id__in=location_ids).select_related('company')
-            location_serializer = CompanyLocationSerializer(location,many=True)
-
-            department = CompanyDepartment.objects.filter(company__in=companies,location__in=locations).select_related('company')
-            department_serializer = CompanyDepartmentSerializer(department,many=True)
-
-            designation = Designation.objects.filter(company__in=companies).select_related('company')
-            designation_serializer = DesignationSerializer(designation,many=True)
-
-            return {
-                'employees':employee_serailizer.data,
-                'companies':company_serializer.data,
-                'locations':location_serializer.data,
-                'departments':department_serializer.data,
-                'designations':designation_serializer.data
-            }
-
-
-        except Exception as e:
-            return {'error':f'Error fetching employee specific holiday utils: {e}'}
+        if static == "true":
+            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
+            builder.add_choices("day_choices",EmployeeSpecificHoliday.DAY_CHOICES)
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+        if location == "true":
+            builder.add_location()
+        if department == "true":
+            builder.add_department()
+        if designation == "true":
+            builder.add_designation()
+        
+        return builder.build()
         
     def fetch_all_employee_specific_holidays(self):
 
         try:
-            company_id = self.request.query_params.get('company_id',None)
-            employee_id = self.request.query_params.get('employee_id',None)
-            companies,locations = self.get_allowed_data(self.request)
-            query_set = EmployeeSpecificHoliday.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related('employee').order_by('-pk')
-            if company_id:
-                company = Company.objects.get(pk=company_id)
-                query_set = query_set.filter(employee__employee_company=company)
+            company_id = self.request.query_params.get('company_id')
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            employee_id = self.request.query_params.get('employee_id')
+
+            queryset = EmployeeSpecificHoliday.objects.filter(employee__employee_company__id=company_id).order_by('-pk')
             if employee_id:
-                query_set = query_set.filter(employee__employee_id=employee_id)
-            
-            serializer = EmployeeSpecificHolidaySerializer(query_set,many=True)
-            return serializer.data
+                queryset = queryset.filter(employee__employee_id=employee_id)
 
-        except Exception as e:
-            return {'error':f'Error fetching employee specific holiday: {e}'}
-
+            paginator = Pagination()
+            page = paginator.paginate_queryset(queryset, self.request)
+            serializer = EmployeeSpecificHolidaySerializer(page, many=True)
+            data = paginator.get_paginated_response(serializer.data)
+            return data
+        
+        except Exception:
+            raise
     @transaction.atomic  
     def create_employee_specific_holidays(self):
         try:
             data = self.request.data
             serializer = EmployeeSpecificHolidaySerializer(data=data)
-            if serializer.is_valid():
-                serializer.save()
-                return serializer.data
-            else:
-                return {'error':serializer.errors}
-        except Exception as e:
-            return {'error':f'Error creating employee specific holiday: {e}'}
+            serializer.is_valid(raise_exception=True)
+            serializer.save(created_by=self.request.user.username)
+            return serializer.data
+        except Exception:
+            raise
 
     @transaction.atomic  
     def update_employee_specific_holidays(self,pk):
@@ -86,13 +70,11 @@ class EmployeeSpecificHolidayUtil:
             data = self.request.data
             instance= EmployeeSpecificHoliday.objects.get(pk=pk)
             serializer = EmployeeSpecificHolidaySerializer(instance=instance,data=data,partial=True)
-            if serializer.is_valid():
-                serializer.save()
-                return serializer.data
-            else:
-                return {'error':serializer.errors}
-        except Exception as e:
-            return {'error':f'Error updating employee specific holiday: {e}'}
+            serializer.is_valid(raise_exception=True)
+            serializer.save(updated_by=self.request.user.username)
+            return serializer.data
+        except Exception:
+            raise
 
     @transaction.atomic  
     def delete_employee_specific_holidays(self,pk):
@@ -100,8 +82,8 @@ class EmployeeSpecificHolidayUtil:
             instance= EmployeeSpecificHoliday.objects.get(pk=pk)
             instance.delete()
             return {'success':'deleted'}
-        except Exception as e:
-            return {'error':f'Error deleting employee specific holiday: {e}'}
+        except Exception:
+            raise
 
     @transaction.atomic  
     def bulk_update_employee_specific_holidays(self):
@@ -160,8 +142,8 @@ class EmployeeSpecificHolidayUtil:
                 'failed': len(error_list)
             }
             
-        except Exception as e:
-            return {'error': f'Error in bulk update: {str(e)}'}
+        except Exception:
+            raise
         
     @staticmethod
     def employee_has_specific_holiday(employee,attendance_date):

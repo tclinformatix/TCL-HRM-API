@@ -354,13 +354,14 @@ class PayrollUtils(AuditLogMixin):
             payroll_employees = payroll_run.employees.select_related('employee_designation','employee_department').all()
             payroll_employee_data = {}
             for _ in payroll_employees:
+                record = PayrollRecord.objects.filter(payroll_run=payroll_run,employee=_).first()
                 payroll_employee_data[_.employee_id] = {
                     'payroll_run': payroll_run.run_name,
                     'pay_period':payroll_run.pay_period.period_name,
                     'employee_full_name': _.employee_full_name(),
                     'employee_designation':_.employee_designation.title,
                     'employee_department':_.employee_department.name,
-                    'is_paid': PayrollRecord.objects.get(payroll_run=payroll_run,employee=_).is_paid
+                    'is_paid': record.is_paid if record else False
                     }
             return payroll_employee_data
         except Exception:
