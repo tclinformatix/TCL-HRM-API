@@ -914,10 +914,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
                 row_data_pdf['Outstanding for Current Month'] = record.outstanding_deductions_for_current_month
 
-                row_data_excel = row_data_pdf
+                row_data_excel = dict(row_data_pdf)
                 row_data_excel['Payment Method'] = payment_method_type
                 row_data_excel['Bank Name'] = bank_name
                 row_data_excel['Account Number'] = account_number
+
+                row_data_pdf['Payment Method'] = payment_method_type
+                row_data_pdf['Bank Name'] = bank_name
+                row_data_pdf['Is Paid'] = 'Yes' if record.is_paid else 'No'
 
                 s_n += 1
                 pdf_export_data.append(row_data_pdf)
@@ -1007,7 +1011,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'company': company.name,
                 'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}',
                 'total_days_in_the_month':(payroll_run.pay_period.end_date - payroll_run.pay_period.start_date).days+1,
-                'location_list_names':location_list_names
+                'location_list_names':location_list_names,
+                'payroll_run_id': payroll_run.id,
+                'payroll_locations': list(payroll_run.location.all().order_by('name').values_list('name', flat=True)),
+                'pay_period_month_year': payroll_run.pay_period.start_date.strftime("%b'%y"),
             }
 
             # Generate filename
