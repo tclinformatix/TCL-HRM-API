@@ -323,7 +323,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['salary-advance-management'],['excel-export'])
+    @require_permission(['salary-advance-management'],['excel_export'])
     @action(detail=False, methods=['get'])
     def company_advance_report_excel(self, request):
         """Excel: all advances for a company, optionally filtered by date range and status."""
@@ -372,7 +372,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['salary-advance-management'],['excel-export'])
+    @require_permission(['salary-advance-management'],['excel_export'])
     @action(detail=False, methods=['get'])
     def pay_period_advance_report_excel(self, request):
         """Excel: advance deduction summary for a single pay period."""
@@ -411,7 +411,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['salary-advance-management'],['excel-export'])
+    @require_permission(['salary-advance-management'],['excel_export'])
     @action(detail=True, methods=['get'])
     def advance_detail_report_excel(self, request, pk=None):
         """Excel: statement for a single advance — past recoveries and future deduction schedule."""
@@ -450,7 +450,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['salary-advance-management'],['excel-export'])
+    @require_permission(['salary-advance-management'],['excel_export'])
     @action(detail=False, methods=['get'])
     def employee_advance_report_excel(self, request):
         """Excel: full advance report for an employee — every advance, its recoveries and future schedule."""

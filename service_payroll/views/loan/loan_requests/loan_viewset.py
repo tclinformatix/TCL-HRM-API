@@ -274,7 +274,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['loan-management'],['excel-export'])
+    @require_permission(['loan-management'],['excel_export'])
     @action(detail=False, methods=['get'])
     def company_loan_report_excel(self, request):
         """Excel: all loans for a company, optionally filtered by date range and status."""
@@ -323,7 +323,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['loan-management'],['excel-export'])
+    @require_permission(['loan-management'],['excel_export'])
     @action(detail=False, methods=['get'])
     def pay_period_loan_report_excel(self, request):
         """Excel: loan deduction summary for a single pay period."""
@@ -362,7 +362,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['loan-management'],['excel-export'])
+    @require_permission(['loan-management'],['excel_export'])
     @action(detail=True, methods=['get'])
     def loan_detail_report_excel(self, request, pk=None):
         """Excel: statement for a single loan — past repayments and future deduction schedule."""
@@ -401,7 +401,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['loan-management'],['excel-export'])
+    @require_permission(['loan-management'],['excel_export'])
     @action(detail=False, methods=['get'])
     def employee_loan_report_excel(self, request):
         """Excel: full loan report for an employee — every loan, its repayments and future schedule."""
