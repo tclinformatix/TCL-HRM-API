@@ -284,8 +284,8 @@ class ManualAttendanceUtils(AuditLogMixin):
                 status=attendance_status,
                 check_in_method='manual',
                 check_out_method='manual',
-                check_in_location=self.request.data.get('check_in_location', 'Manual Entry'),
-                check_out_location=self.request.data.get('check_out_location', 'Manual Entry'),
+                check_in_location=self.request.data.get('check_in_location') or 'Manual Entry',
+                check_out_location=self.request.data.get('check_out_location') or 'Manual Entry',
                 workhours=work_hours,
                 overtime_hours=overtime_hours,
                 manually_attendance_notes=self.request.data.get('manually_attendance_notes', 'Manual attendance entry'),
@@ -536,11 +536,11 @@ class ManualAttendanceUtils(AuditLogMixin):
                     raise ValidationError(f"Invalid status. Choose from: {valid_statuses}")
             
             if 'check_in_location' in self.request.data:
-                attendance_record.check_in_location = self.request.data.get('check_in_location', attendance_record.check_in_location)
+                attendance_record.check_in_location = self.request.data.get('check_in_location') or attendance_record.check_in_location
                 updated_fields.append('check_in_location')
-            
+
             if 'check_out_location' in self.request.data:
-                attendance_record.check_out_location = self.request.data.get('check_out_location', attendance_record.check_out_location)
+                attendance_record.check_out_location = self.request.data.get('check_out_location') or attendance_record.check_out_location
                 updated_fields.append('check_out_location')
             
             if 'notes' in self.request.data:
