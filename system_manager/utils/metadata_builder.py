@@ -117,6 +117,9 @@ class MetadataBuilder:
         location_id = self.request.query_params.get('location_id')
         if location_id:
             queryset = queryset.filter(employee_working_location__id=location_id)
+        department_id = self.request.query_params.get("department_id")
+        if department_id:
+            queryset = queryset.filter(employee_department__id=department_id)
         self.add_queryset(
             key=key,
             queryset=queryset,
