@@ -351,15 +351,15 @@ class PayrollUtils(AuditLogMixin):
                 raise ValidationError("Payroll Run ID is required")
             
             payroll_run = PayrollRun.objects.get(pk=payroll_run_id)         
-            payroll_employees = EmployeeBasicInformation.objects.filter(
-                employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee__employee_id', flat=True)
-            )
+            payroll_employees = payroll_run.employees.select_related('employee_designation','employee_department').all()
             payroll_employee_data = {}
             for _ in payroll_employees:
                 payroll_employee_data[_.employee_id] = {
                     'payroll_run': payroll_run.run_name,
                     'pay_period':payroll_run.pay_period.period_name,
                     'employee_full_name': _.employee_full_name(),
+                    'employee_designation':_.employee_designation.title,
+                    'employee_department':_.employee_department.name,
                     'is_paid': PayrollRecord.objects.get(payroll_run=payroll_run,employee=_).is_paid
                     }
             return payroll_employee_data
