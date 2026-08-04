@@ -398,6 +398,12 @@ salary_advance_routes = [
     path('reports/employee/',SalaryAdvanceViewSet.as_view({'get':'employee_advance_report'}),name='advance-report-employee'),
     path('reports/<int:pk>/advance-detail/',SalaryAdvanceViewSet.as_view({'get':'advance_detail_report'}),name='advance-report-detail'),
 
+    # export - excel
+    path('reports/company/excel/',SalaryAdvanceViewSet.as_view({'get':'company_advance_report_excel'}),name='advance-report-company-excel'),
+    path('reports/pay-period/excel/',SalaryAdvanceViewSet.as_view({'get':'pay_period_advance_report_excel'}),name='advance-report-pay-period-excel'),
+    path('reports/employee/excel/',SalaryAdvanceViewSet.as_view({'get':'employee_advance_report_excel'}),name='advance-report-employee-excel'),
+    path('reports/<int:pk>/advance-detail/excel/',SalaryAdvanceViewSet.as_view({'get':'advance_detail_report_excel'}),name='advance-report-detail-excel'),
+
     # statistics
     path('company-statistics/',SalaryAdvanceViewSet.as_view({'get':'company_stats'}),name='company-stats'),
     path('employee-statistics/',SalaryAdvanceViewSet.as_view({'get':'employee_stats'}),name='employee-stats'),
@@ -540,8 +546,10 @@ urlpatterns = [
     path('employee-allowances/', include(employee_allowance_routes)),
     path('employee-deductions/', include(employee_deduction_routes)),
     path('employee-salary-management/', include(employee_salary_management_routes)),
+
     path('overtime-types/', include(overtime_type_routes)),
     path('overtime-records/', include(overtime_record_routes)),
+    
     path('bonus-types/', include(bonus_type_routes)),
     path('bonus-records/', include(bonus_record_routes)),
     path('loan-types/', include(loan_type_routes)),
