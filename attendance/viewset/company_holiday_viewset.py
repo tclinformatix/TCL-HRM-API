@@ -33,8 +33,16 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['holiday'],['view'])
+    @action(detail=True, methods=['GET'], url_path='details',url_name='fetch-all')
+    def fetch_all(self,request,pk=None):
+        try:
+            return Response(self.company_holiday_utils.details(pk),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['holiday'],['create'])
-    @action(detail=False, methods=['GET'], url_path='create',url_name='create')
+    @action(detail=False, methods=['POST'], url_path='create',url_name='create')
     def create_holiday(self,request):
         try:
             return Response(self.company_holiday_utils.create(),status=status.HTTP_200_OK)
@@ -42,7 +50,7 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['holiday'],['update'])
-    @action(detail=False, methods=['GET'], url_path='update',url_name='update')
+    @action(detail=False, methods=['PATCH'], url_path='update',url_name='update')
     def update_holiday(self,request,pk=None):
         try:
             return Response(self.company_holiday_utils.update(pk),status=status.HTTP_200_OK)
@@ -50,7 +58,7 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['holiday'],['delete'])
-    @action(detail=False, methods=['GET'], url_path='delete',url_name='delete')
+    @action(detail=False, methods=['DELETE'], url_path='delete',url_name='delete')
     def delete_holiday(self,request,pk=None):
         try:
             return Response(self.company_holiday_utils.delete(pk),status=status.HTTP_200_OK)
@@ -58,7 +66,7 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['holiday'],['audit-view'])
-    @action(detail=True, methods=['get'])
+    @action(detail=True, methods=['get'],url_path='history')
     def get_employee_loan_history(self, request, pk=None):
         try:
             history = get_instance_history(model_name='Holiday',record_id=pk,label='Holiday')
@@ -70,7 +78,7 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
             )
 
     @require_permission(['holiday'],['audit-view-model'])
-    @action(detail=False, methods=['get'])
+    @action(detail=False, methods=['get'],url_path='model-history')
     def get_employee_loan_model_history(self, request):
         try:
             search = request.query_params.get('search')
