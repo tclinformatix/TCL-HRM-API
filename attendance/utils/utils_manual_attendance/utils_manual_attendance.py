@@ -13,7 +13,7 @@ from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBala
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from django.utils import timezone
 import pytz
-from django.db.models import Q
+from django.db.models import Q, OuterRef, Subquery, Case, When
 from datetime import timedelta,datetime
 
 class ManualAttendanceUtils(AuditLogMixin):
@@ -84,7 +84,21 @@ class ManualAttendanceUtils(AuditLogMixin):
                                            Q(employee_last_name__icontains=search))
             if employee_id:
                 queryset = queryset.filter(employee_id=employee_id)
-            queryset = queryset.order_by('employee_id')
+
+            queryset = queryset.annotate(
+                attendance_status=Subquery(
+                    AttendanceRecord.objects.filter(
+                        employee=OuterRef('pk'), date=target_date
+                    ).values('status')[:1]
+                )
+            )
+            if status_:
+                queryset = queryset.order_by(
+                    Case(When(attendance_status=status_, then=0), default=1),
+                    'employee_id'
+                )
+            else:
+                queryset = queryset.order_by('attendance_status', 'employee_id')
 
             paginator = Pagination()
             paginated_qs = paginator.paginate_queryset(queryset, self.request)

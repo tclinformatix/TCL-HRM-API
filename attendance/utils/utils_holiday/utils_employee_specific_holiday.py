@@ -5,7 +5,7 @@ from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeBasicInformationSerializer
 from business_company.models import Company,CompanyLocation,CompanyDepartment,Designation
 from business_company.serializers import CompanySerializer,CompanyLocationSerializer,CompanyDepartmentSerializer,DesignationSerializer
-
+from django.db import transaction
 
 class EmployeeSpecificHolidayUtil:
 
@@ -66,7 +66,8 @@ class EmployeeSpecificHolidayUtil:
 
         except Exception as e:
             return {'error':f'Error fetching employee specific holiday: {e}'}
-        
+
+    @transaction.atomic  
     def create_employee_specific_holidays(self):
         try:
             data = self.request.data
@@ -78,7 +79,8 @@ class EmployeeSpecificHolidayUtil:
                 return {'error':serializer.errors}
         except Exception as e:
             return {'error':f'Error creating employee specific holiday: {e}'}
-        
+
+    @transaction.atomic  
     def update_employee_specific_holidays(self,pk):
         try:
             data = self.request.data
@@ -91,7 +93,8 @@ class EmployeeSpecificHolidayUtil:
                 return {'error':serializer.errors}
         except Exception as e:
             return {'error':f'Error updating employee specific holiday: {e}'}
-    
+
+    @transaction.atomic  
     def delete_employee_specific_holidays(self,pk):
         try:
             instance= EmployeeSpecificHoliday.objects.get(pk=pk)
@@ -100,6 +103,7 @@ class EmployeeSpecificHolidayUtil:
         except Exception as e:
             return {'error':f'Error deleting employee specific holiday: {e}'}
 
+    @transaction.atomic  
     def bulk_update_employee_specific_holidays(self):
     
         try:

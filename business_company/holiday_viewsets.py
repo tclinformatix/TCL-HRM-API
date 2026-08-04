@@ -14,7 +14,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from business_company.models import CompanyLocation
 from manage_permissions.manage_permission_decorators import require_permission
 from service_leave_management.audit_utils import AuditLogMixin
-from .utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
+from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
 
 class HolidayViewset(viewsets.ModelViewSet):
     """

@@ -37,7 +37,7 @@ from reportlab.lib.units import inch
 from manage_permissions.manage_permission_decorators import require_permission
 import calendar
 from ..attendance_lock import AttendanceLock
-from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
+from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
 from attendance.tasks import sync_biotime
 from attendance.utils.utils_attendance_record_export.utils_export_attendance_record import ExportAttendanceRecordUtils
 from system_manager.utils.numbered_canvas import NumberedCanvas

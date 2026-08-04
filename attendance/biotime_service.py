@@ -22,7 +22,7 @@ from django.db.models import F,Q
 from django.db.models.functions import Least
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
-from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
+from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
