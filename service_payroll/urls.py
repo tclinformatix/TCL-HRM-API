@@ -527,6 +527,12 @@ loan = [
     path('reports/employee/',LoanViewSet.as_view({'get':'employee_loan_report'}),name='loan-report-employee'),
     path('reports/<int:pk>/loan-detail/',LoanViewSet.as_view({'get':'loan_detail_report'}),name='loan-report-detail'),
 
+    # export - excel
+    path('reports/company/excel/',LoanViewSet.as_view({'get':'company_loan_report_excel'}),name='loan-report-company-excel'),
+    path('reports/pay-period/excel/',LoanViewSet.as_view({'get':'pay_period_loan_report_excel'}),name='loan-report-pay-period-excel'),
+    path('reports/employee/excel/',LoanViewSet.as_view({'get':'employee_loan_report_excel'}),name='loan-report-employee-excel'),
+    path('reports/<int:pk>/loan-detail/excel/',LoanViewSet.as_view({'get':'loan_detail_report_excel'}),name='loan-report-detail-excel'),
+
     # statistics
     path('company-statistics/',LoanViewSet.as_view({'get':'company_stats'}),name='company-stats'),
     path('employee-statistics/',LoanViewSet.as_view({'get':'employee_stats'}),name='employee-stats'),
