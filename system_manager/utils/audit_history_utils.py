@@ -160,6 +160,10 @@ def get_model_history(model_name, request, start_date=None, end_date=None, searc
 
     queryset = CRUDLog.objects.filter(model_name=model_name)
 
+    start_date = request.query_params.get("start_date")
+    end_date = request.query_params.get("end_date")
+    search = request.query_params.get("search")
+    
     if start_date:
         queryset = queryset.filter(timestamp__gte=start_date)
     if end_date:

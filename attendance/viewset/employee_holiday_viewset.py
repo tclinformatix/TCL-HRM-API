@@ -16,7 +16,7 @@ class EmployeeSpecificHolidayViewset(viewsets.ViewSet):
         return EmployeeSpecificHolidayUtil(self.request)
 
     @require_permission(['employee-specific-holiday'],['view'])
-    @action(detail=False,methods=['get'],url_path='fetch-utils')
+    @action(detail=False,methods=['get'],url_path='utils')
     def utils(self,request):
 
         try:
@@ -45,7 +45,7 @@ class EmployeeSpecificHolidayViewset(viewsets.ViewSet):
             return Response({'error':flatten_error(e)})
 
     @require_permission(['employee-specific-holiday'],['update'])
-    @action(detail=True,methods=['put'],url_path='update-employee-specific-holidays')
+    @action(detail=True,methods=['patch'],url_path='update-employee-specific-holidays')
     def update_employee_specific_holiday(self,request,pk=None):
         try:
             updated_data = self.employee_specific_holiday_utils.update_employee_specific_holidays(pk)
