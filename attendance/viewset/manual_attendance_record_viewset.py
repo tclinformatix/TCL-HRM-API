@@ -1,4 +1,3 @@
-# attendance/attendance_record_viewset.py
 from datetime import datetime
 from rest_framework import viewsets, status
 from rest_framework.permissions import IsAuthenticated
@@ -17,7 +16,7 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
     def manual_attendance_utils(self):
         return ManualAttendanceUtils(self.request)
 
-    # @require_permission(['manual-attendance'],['view'])
+    @require_permission(['manual-attendance'],['view'])
     @action(detail=False, methods=['GET'], url_path='utils',url_name='utils')
     def utils(self,request):
         try:
@@ -25,7 +24,7 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission(['manual-attendance'],['view'])
+    @require_permission(['manual-attendance'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-employees',url_name='list-employees')
     def list_employees(self,request):
         try:
@@ -33,7 +32,7 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission(['manual-attendance'],['create'])
+    @require_permission(['manual-attendance'],['create'])
     @action(detail=False, methods=['POST'], url_path='create',url_name='create')
     def create_attendance_record(self,request):
         try:
@@ -41,7 +40,7 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission(['manual-attendance'],['update'])
+    @require_permission(['manual-attendance'],['update'])
     @action(detail=False, methods=['PATCH'], url_path='update',url_name='update')
     def update_attendance_record(self,request):
         try:

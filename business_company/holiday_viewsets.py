@@ -6,7 +6,7 @@ from django.db.models import Q
 from django.utils import timezone
 import uuid
 import datetime
-from . serializers import HolidaySerializer
+from attendance.serializers.holiday_serializer import HolidaySerializer
 from . models import Holiday
 from audit.models import CRUDLog
 from . models import Company

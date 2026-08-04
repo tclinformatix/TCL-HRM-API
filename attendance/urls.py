@@ -5,6 +5,7 @@ from .viewset.workshift_views import WorkShiftViewSet
 from .viewset.attendance_record_viewset import AttendanceRecordViewSet
 from .attendance_regularization_request_viewset import AttendanceRegularizationRecordViewSet
 from .viewset.manual_attendance_record_viewset import ManualAttendanceViewSet
+from .viewset.company_holiday_viewset import CompanyHolidayViewSet
 
 # Create a router and register our viewset with it
 router = DefaultRouter()
@@ -13,6 +14,7 @@ router.register('workshifts',WorkShiftViewSet,basename='workshifts')
 router.register('attendance-records',AttendanceRecordViewSet,basename='attendance-records')
 router.register('manual-attendance',ManualAttendanceViewSet,basename='manual-attendance')
 router.register('attendance-regularization-requests', AttendanceRegularizationRecordViewSet, basename='attendance-regularization-requests')
+router.register('company-holiday',CompanyHolidayViewSet,basename='company-holiday')
 
 urlpatterns = [
     path('', include(router.urls)),

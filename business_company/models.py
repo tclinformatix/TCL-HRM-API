@@ -8,6 +8,7 @@ from django.core.validators import RegexValidator, MinValueValidator
 from django_countries.fields import CountryField
 from phonenumber_field.modelfields import PhoneNumberField
 
+
 import uuid
 
 # Models for a business company application and models
@@ -753,6 +754,7 @@ class Designation(models.Model):
     
 
 class Holiday(models.Model):
+    from employee.models import EmployeeBasicInformation
     """This model is for storing company holidays"""
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="holidays")
     location = models.ForeignKey(CompanyLocation, on_delete=models.CASCADE, null=True, blank=True)
@@ -778,8 +780,10 @@ class Holiday(models.Model):
         null=True,
         help_text="Days that are holidays (e.g., 'saturday,sunday')"
     )
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,related_name='holiday_created_by',on_delete=models.DO_NOTHING)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,related_name='holiday_updated_by',on_delete=models.DO_NOTHING)
     updated_at = models.DateTimeField(auto_now=True)
     
     def clean(self):
