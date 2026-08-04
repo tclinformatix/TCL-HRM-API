@@ -83,7 +83,7 @@ class ManualTaxViewSet(viewsets.ViewSet):
     def get_manual_tax_model_history(self, request):
         try:
             search = request.query_params.get('search')
-            history = get_model_history(model_name='EmployeeTax',search=search)
+            history = get_model_history(model_name='EmployeeTax',request=request,search=search)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': f"Error fetching manual tax model history: {flatten_error(e)}"},status=status.HTTP_400_BAD_REQUEST)

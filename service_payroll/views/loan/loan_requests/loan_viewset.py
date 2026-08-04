@@ -353,7 +353,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_employee_loan_model_history(self, request):
         try:
             search = request.query_params.get('search')
-            history = get_model_history(model_name='EmployeeLoan',search=search)
+            history = get_model_history(model_name='EmployeeLoan',request=request,search=search)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(

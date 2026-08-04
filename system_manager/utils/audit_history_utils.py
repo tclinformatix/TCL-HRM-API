@@ -136,7 +136,7 @@ def get_instance_history(model_name, record_id, label=None):
     return response_data
 
 
-def get_model_history(model_name, start_date=None, end_date=None, search=None):
+def get_model_history(model_name, request, start_date=None, end_date=None, search=None):
     """
     Get audit history for ALL records logged under a given model_name,
     organized hierarchically by Year > Month > Day.
@@ -144,15 +144,19 @@ def get_model_history(model_name, start_date=None, end_date=None, search=None):
     Args:
         model_name: The model_name string used when logs were created
             (e.g. 'SalaryAdvanceSettings').
+        request: DRF request, used for pagination (page/page_size query params).
         start_date: Optional start date filter (timestamp__gte).
         end_date: Optional end date filter (timestamp__lte).
         search: Optional free-text filter across action/operation/ip_address/record_id.
 
     Returns:
-        dict with model_name, total_changes, total_records_affected and a
-        hierarchical history dict.
+        Paginated response dict (see Pagination.get_paginated_response) whose
+        'results' contain model_name, total_changes, total_records_affected
+        and a hierarchical history dict.
     """
     from django.db.models import Q
+
+    from system_manager.utils.pagination import Pagination
 
     queryset = CRUDLog.objects.filter(model_name=model_name)
 
@@ -182,12 +186,15 @@ def get_model_history(model_name, start_date=None, end_date=None, search=None):
             "message": "No history available for this model",
         }
 
-    hierarchical_history = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
-    affected_records = set()
+    total_records_affected = queryset.values_list('record_id', flat=True).distinct().count()
 
-    for log_entry in queryset:
+    paginator = Pagination()
+    page = paginator.paginate_queryset(queryset, request)
+
+    hierarchical_history = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+
+    for log_entry in page:
         timestamp = localtime(log_entry.timestamp)
-        affected_records.add(log_entry.record_id)
 
         year = str(timestamp.year)
         month = timestamp.strftime("%B")
@@ -228,12 +235,14 @@ def get_model_history(model_name, start_date=None, end_date=None, search=None):
 
         hierarchical_history[year][month][day].append(entry)
 
-    return {
+    response_data = {
         "model_name": model_name,
-        "total_changes": queryset.count(),
-        "total_records_affected": len(affected_records),
+        "total_changes": paginator.page.paginator.count,
+        "total_records_affected": total_records_affected,
         "history": {
             year: {month: dict(days) for month, days in months.items()}
             for year, months in hierarchical_history.items()
         },
     }
+
+    return paginator.get_paginated_response(response_data)

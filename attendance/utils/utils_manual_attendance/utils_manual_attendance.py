@@ -13,6 +13,7 @@ from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBala
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from django.utils import timezone
 import pytz
+from django.db.models import Q
 from datetime import timedelta,datetime
 
 class ManualAttendanceUtils(AuditLogMixin):
@@ -77,7 +78,10 @@ class ManualAttendanceUtils(AuditLogMixin):
             if department_id:
                 queryset = queryset.filter(employee_department__id=department_id)
             if search:
-                queryset = queryset.filter(employee_id__icontains=search)
+                queryset = queryset.filter(Q(employee_id__icontains=search)|
+                                           Q(employee_first_name__icontains=search)|
+                                           Q(employee_middle_name__icontains=search)|
+                                           Q(employee_last_name__icontains=search))
             if employee_id:
                 queryset = queryset.filter(employee_id=employee_id)
             queryset = queryset.order_by('employee_id')

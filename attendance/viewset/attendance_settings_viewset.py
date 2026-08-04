@@ -71,7 +71,7 @@ class AttendanceSettingsViewSet(viewsets.ViewSet):
     def get_model_history(self, request):
         try:
             search = request.query_params.get('search')
-            history = get_model_history(model_name='AttendanceSettings',search=search)
+            history = get_model_history(model_name='AttendanceSettings',request=request,search=search)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
