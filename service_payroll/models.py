@@ -596,8 +596,10 @@ class OvertimeType(models.Model):
     is_active = models.BooleanField(default=True)
     is_taxable = models.BooleanField(default=True)
     description = models.TextField(blank=True)
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation,blank=True,null=True,on_delete=models.DO_NOTHING,related_name='created_by')
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_by = models.ForeignKey(EmployeeBasicInformation,blank=True,null=True,on_delete=models.DO_NOTHING,related_name='updated_by')
     updated_at = models.DateTimeField(auto_now=True)
     
     class Meta:

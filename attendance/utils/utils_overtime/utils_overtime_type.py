@@ -5,6 +5,7 @@ from rest_framework.exceptions import ValidationError
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.models import OvertimeType
 from business_company.serializers import CompanyListSerializer
+from service_payroll.serializers import OvertimeTypeSerializer
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
@@ -27,6 +28,80 @@ class OvertimeTypeUtils(AuditLogMixin):
 
     def fetch_overtime_types(self):
         try:
-            ...
+            company_id = self.request.query_params.get("company_id")
+            if not company_id:
+                raise ValidationError("Company ID is required")
+
+            search = self.request.query_params.get("search")
+
+            queryset = OvertimeType.objects.filter(company__id=company_id).order_by('-created_at')
+
+            paginator = Pagination()
+            page = paginator.paginate_queryset(queryset, self.request)
+            serializer = OvertimeTypeSerializer(page, many=True)
+            data = paginator.get_paginated_response(serializer.data)
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='Holiday',
+                record_id='all'
+            )
+            return data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def create_overtime_type(self):
+        try:
+            serializer = OvertimeTypeSerializer(data=self.request.data)
+            serializer.is_valid(raise_exception=True)
+            overtime_type = serializer.save()
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='OvertimeType',
+                record_id=overtime_type.pk,
+                changes=serializer.data
+            )
+            return OvertimeTypeSerializer(overtime_type).data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def update_overtime_type(self,pk):
+        try:
+            overtime_type = get_object_or_404(OvertimeType, pk=pk)
+            old_data = OvertimeTypeSerializer(overtime_type).data
+            serializer = OvertimeTypeSerializer(overtime_type, data=self.request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            new_data = serializer.data
+            changes = self._get_changes(old_data, new_data)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='OvertimeType',
+                record_id=pk,
+                changes=changes
+            )
+            return new_data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def delete_overtime_type(self,pk):
+        try:
+            overtime_type = get_object_or_404(OvertimeType, pk=pk)
+            if overtime_type.overtimerecord_set.exists():
+                raise ValidationError("Cannot delete overtime type that is being used in overtime records.")
+            overtime_type_data = OvertimeTypeSerializer(overtime_type).data
+            overtime_type.delete()
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='OvertimeType',
+                record_id=pk,
+                changes=overtime_type_data
+            )
         except Exception:
             raise
