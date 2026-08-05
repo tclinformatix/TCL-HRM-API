@@ -9,24 +9,17 @@ from django.db.models import Q
 from datetime import datetime, date, timedelta
 import uuid
 from ..models import AttendanceRecord,AttendanceSettings, AttendanceRegularizationRequest
-from ..serializer import AttendanceRecordSerializer,CompanyLocationSerializer
-from ..serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from ..biotime_service import BiotimeService
 from business_company.models import Company, Holiday,CompanyDepartment,CompanyLocation
-from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
 import pytz
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
 import os
 from notification.utils.service import notification_service
 from datetime import timedelta
 from system_manager.utils.private_user_data import PrivateUserData
-from service_leave_management.models import LeaveRequest
-from reportlab.lib.pagesizes import A4, landscape, portrait
+from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from io import BytesIO
@@ -34,7 +27,6 @@ from reportlab.lib import colors
 from django.db import models
 from reportlab.platypus import Image, Spacer, Paragraph
 from reportlab.lib.units import inch
-from manage_permissions.manage_permission_decorators import require_permission
 import calendar
 from ..attendance_lock import AttendanceLock
 from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
@@ -46,6 +38,7 @@ from django.conf import settings
 from system_manager.utils.export import Export
 from ..utils.utils_attendance_record.utils_attendance_record import AttendanceRecordUtil
 from system_manager.utils.error_handler import flatten_error
+from ..serializers.attendance_record_serializer import AttendanceRecordSerializer
 
 
 WEEKLY_HOLIDAYS = 'Weekly Holidays'

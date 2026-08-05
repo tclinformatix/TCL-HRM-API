@@ -23,12 +23,15 @@ class EmployeeRegularizationUtils(AuditLogMixin):
         builder = MetadataBuilder(self.request)
 
         static = self.request.query_params.get("static","false")
+        leave = self.request.query_params.get("leave","false")
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_serializer("companies",companies,CompanyListSerializer)
             builder.add_choices("attendance_choices",AttendanceRegularizationRequest.ATTENDANCE_STATUS)
             builder.add_choices("status",AttendanceRegularizationRequest.STATUS_CHOICES)
+        if leave == "true":
+            builder.add_leave()
         return builder.build()
 
     def fetch_all(self):
@@ -150,9 +153,9 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                 if approved_status not in valid_statuses:
                     raise ValidationError(f"Invalid approved status. Must be one of: {', '.join(valid_statuses)}")
                 final_approved_status = approved_status
-                if approved_status == 'on leave':
+                if approved_status == 'on_leave':
                     if not leave_type_id:
-                        raise ValidationError("leave_type is required when approved_status is 'on leave'")
+                        raise ValidationError("leave_type is required when approved_status is 'on_leave'")
                     try:
                         leave_policy = CompanyLeavePolicy.objects.get(
                             id=leave_type_id,
@@ -197,7 +200,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
             attendance_record.status = final_approved_status
             attendance_record.is_regularized = True
 
-            if final_approved_status != 'on leave':
+            if final_approved_status != 'on_leave':
                 leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
                                                         leave_start_date=regularization_request.date,
                                                         leave_end_date=regularization_request.date,
@@ -207,7 +210,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                 if leave_request:
                     leave_request.delete()  
 
-            if final_approved_status != 'on leave' and attendance_record.check_in_time and attendance_record.check_out_time:
+            if final_approved_status != 'on_leave' and attendance_record.check_in_time and attendance_record.check_out_time:
                 # Calculate time difference
                 time_diff = attendance_record.check_out_time - attendance_record.check_in_time
                 total_minutes = int(time_diff.total_seconds() / 60) 
@@ -244,11 +247,11 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                     attendance_record.workhours = working_hours
                     attendance_record.overtime_hours = overtime_hours
             else:
-                # For 'on leave' status, set work hours to 0
+                # For 'on_leave' status, set work hours to 0
                 attendance_record.workhours = 0
                 attendance_record.overtime_hours = 0 
 
-            if final_approved_status == 'on leave' and leave_policy:
+            if final_approved_status == 'on_leave' and leave_policy:
                 leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
                                 leave_start_date=regularization_request.date,
                                 leave_end_date=regularization_request.date,
@@ -280,7 +283,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                     )
                     
                     print(f"Created new balance record and deducted 1 day from {regularization_request.employee.employee_id}'s {leave_policy.leave_type} balance")                
-            if final_approved_status == 'on leave':
+            if final_approved_status == 'on_leave':
                 final_approved_check_in = None
                 final_approved_check_out = None
             # Add regularization note

@@ -6,7 +6,7 @@ from ...models import AttendanceRecord,AttendanceSettings
 from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from django.db import transaction
-from attendance.serializer import AttendanceRecordSerializer
+from attendance.serializers.attendance_record_serializer import AttendanceRecordSerializer
 from ...serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
 from business_company.models import Company,Holiday
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance,LeaveRequest

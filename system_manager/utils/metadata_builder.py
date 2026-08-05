@@ -143,7 +143,7 @@ class MetadataBuilder:
         self.require_company()
         self.add_queryset(
             key=key,
-            queryset=CompanyLeavePolicy.objects.filter(company__id=self.company_id),
+            queryset=CompanyLeavePolicy.objects.filter(company__id=self.company_id,is_active=True),
             values=["id","leave_type"],
             search=self.request.query_params.get("leave_search"),
             search_fields=["leave_type"],

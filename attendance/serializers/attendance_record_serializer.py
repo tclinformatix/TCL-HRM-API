@@ -1,15 +1,12 @@
 from rest_framework import serializers
 from business_company.serializers import *
-from .models import *
 from employee.models import EmployeeWorkSchedule
 from decimal import Decimal
 from rest_framework import serializers
-from .models import AttendanceSettings
-import pytz
+from attendance.models import AttendanceRecord,AttendanceRegularizationRequest
 from service_leave_management.models import LeaveRequest
 from notification.utils.service import notification_service
-    
-    
+
 class AttendanceRecordSerializer(serializers.ModelSerializer):
     """
     This serializer is for serializing and validating attendance record data

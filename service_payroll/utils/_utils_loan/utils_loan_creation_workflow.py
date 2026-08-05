@@ -19,14 +19,10 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment,Border, Side
-from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
-import openpyxl,os,io
-from datetime import datetime
+import os,io
 from django.db import transaction
 from django.db.models import Sum
-from decimal import Decimal
-from django.utils import timezone
 from django.utils.timezone import localtime, now
 from business_company.models import Company
 

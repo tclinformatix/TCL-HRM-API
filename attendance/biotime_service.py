@@ -11,7 +11,7 @@ from .models import AttendanceRecord, AttendanceSettings, WorkShift,BioTime
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from business_company.models import Company,Holiday
 import os,pytz
-from .serializer import AttendanceRecordSerializer
+from .serializers.attendance_record_serializer import AttendanceRecordSerializer
 from service_leave_management.models import LeaveRequest
 from service_payroll.models import OvertimeRecord,OvertimeType,PayPeriod
 from django.core.cache import cache
