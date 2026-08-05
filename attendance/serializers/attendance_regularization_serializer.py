@@ -30,8 +30,8 @@ class AttendanceRegularizationRequestListSerializer(serializers.ModelSerializer)
             'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S'),
             'status':obj.status,
             'requested_leave_type':{
-                'id': obj.requested_leave_type.id,
-                'leave_type': obj.requested_leave_type.leave_type,
+                'id': obj.requested_leave_type.id if obj.requested_leave_type else None,
+                'leave_type': obj.requested_leave_type.leave_type if obj.requested_leave_type else None,
                 'leave_days_per_year': getattr(obj.requested_leave_type, 'leave_days_per_year', 0)
             },
             'created_at':obj.created_at
@@ -53,8 +53,8 @@ class AttendanceRegularizationRequestListSerializer(serializers.ModelSerializer)
             attendace_settings = AttendanceSettings.objects.filter(company=company).first()
             return {
                 'date':obj.attendance_record.date,
-                'check_in_time':obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S'),
-                'check_out_time':obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S'),\
+                'check_in_time':obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_in_time else None,
+                'check_out_time':obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_out_time else None,
                 'status':obj.attendance_record.status,
                 'check_in_location':obj.attendance_record.check_in_location,
                 'check_out_location':obj.attendance_record.check_out_location
@@ -104,13 +104,13 @@ class AttendanceRegularizationRequestDetailSerializer(serializers.ModelSerialize
         attendace_settings = AttendanceSettings.objects.filter(company=company).first()
         return {
             'date':obj.date,
-            'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S'),
-            'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S'),
+            'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_in_time else None,
+            'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_out_time else None,
             'status':obj.status,
             'reason':obj.reason,
             'requested_leave_type':{
-                'id': obj.requested_leave_type.id,
-                'leave_type': obj.requested_leave_type.leave_type,
+                'id': obj.requested_leave_type.id if obj.requested_leave_type else None,
+                'leave_type': obj.requested_leave_type.leave_type if obj.requested_leave_type else None,
                 'leave_days_per_year': getattr(obj.requested_leave_type, 'leave_days_per_year', 0)
             },
             'created_at':obj.created_at,
@@ -122,7 +122,7 @@ class AttendanceRegularizationRequestDetailSerializer(serializers.ModelSerialize
             'approved_check_in_time':obj.approved_check_in_time,
             'approved_check_out_time':obj.approved_check_out_time,
             'approved_requested_status':obj.approved_requested_status,
-            'reviewed_by':obj.reviewed_by,
+            'reviewed_by':obj.reviewed_by.username if obj.reviewed_by else None,
             'reviewed_at':obj.reviewed_at,
             'reviewer_comments':obj.reviewer_comments
         }

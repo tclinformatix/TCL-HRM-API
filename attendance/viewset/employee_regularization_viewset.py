@@ -29,20 +29,20 @@ class EmployeeRegularizationViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['GET'], url_path='fetch-all',url_name='fetch-all')
     def fetch_all(self,request):
         try:
-            return Response(self.employee_regularization_utils.fetch_all,status=status.HTTP_200_OK)
+            return Response(self.employee_regularization_utils.fetch_all(),status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['attendance-regularization'],['view'])
     @action(detail=True, methods=['GET'], url_path='details',url_name='details')
-    def get_details(self,request,pk=None):
+    def get_detail_(self,request,pk=None):
         try:
             return Response(self.employee_regularization_utils.details(pk),status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['attendance-regularization'],['update'])
-    @action(detail=True, methods=['GET'], url_path='update',url_name='update')
+    @action(detail=True, methods=['PATCH'], url_path='update',url_name='update')
     def update_regularization(self,request,pk=None):
         try:
             return Response(self.employee_regularization_utils.update_regularization(pk),status=status.HTTP_200_OK)

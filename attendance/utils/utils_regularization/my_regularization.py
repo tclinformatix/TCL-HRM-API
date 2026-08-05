@@ -70,7 +70,7 @@ class MyRegularizationUtils(AuditLogMixin):
             start_date = self.request.query_params.get('start_date')
             end_date = self.request.query_params.get('end_date')
 
-            queryset = AttendanceRegularizationRequest.objects.filter(employee=employee).order_by('-created')
+            queryset = AttendanceRegularizationRequest.objects.filter(employee=employee).order_by('-created_at')
             if requested_status:
                 queryset = queryset.filter(requested_status=requested_status)
             if status:
@@ -98,7 +98,9 @@ class MyRegularizationUtils(AuditLogMixin):
 
     def details(self,pk):
         try:
-            record = get_object_or_404(AttendanceRegularizationRequest,pk)
+            record = get_object_or_404(AttendanceRegularizationRequest,pk=pk)
+            if record.employee.employee_id != self.request.user.username:
+                raise ValidationError("Permission Denied")
             PrivateUserData.can_action(self.request,record.employee.employee_company.pk)
             return AttendanceRegularizationRequestDetailSerializer(record,context={'request':self.request,'all_false':True}).data
         except Exception:
@@ -249,7 +251,7 @@ class MyRegularizationUtils(AuditLogMixin):
                     'leave_type': leave_policy.leave_type
                 }
 
-            self.create_log(
+            self.log_action(
                 request=self.request,
                 action='CREATE',
                 model_name='AttendanceRegularizationRequest',
@@ -441,7 +443,7 @@ class MyRegularizationUtils(AuditLogMixin):
         if instance.status != 'draft':
             raise ValidationError('Only draft status can be submitted')
         self._push_erp_signatory(instance.pk)
-        return AttendanceRegularizationRequest(instance,context={'request': self.request,'all_false':all_false}).data
+        return AttendanceRegularizationRequestDetailSerializer(instance,context={'request': self.request,'all_false':all_false}).data
 
     def _push_erp_signatory(self, regularization_request_id):
         regularization_request = AttendanceRegularizationRequest.objects.select_related(

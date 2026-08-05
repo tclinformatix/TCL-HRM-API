@@ -87,7 +87,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
 
     def details(self,pk):
         try:
-            record = get_object_or_404(AttendanceRegularizationRequest,pk)
+            record = get_object_or_404(AttendanceRegularizationRequest,pk=pk)
             PrivateUserData.can_action(self.request,record.employee.employee_company.pk)
             return AttendanceRegularizationRequestDetailSerializer(record,context={'request':self.request}).data
         except Exception:
