@@ -203,3 +203,15 @@ class MetadataBuilder:
             search_fields=["run_name"],
             limit=20
         )
+
+    def add_overtime_type(self,key="overtime_type"):
+        from service_payroll.models import OvertimeType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=OvertimeType.objects.filter(company__id=self.company_id),
+            values=["id","overtime_name","overtime_code"],
+            search=self.request.query_params.get("overtime_type_search"),
+            search_fields=["overtime_name","overtime_code"],
+            limit=20
+        )

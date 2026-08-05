@@ -134,8 +134,8 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
-            search = request.query_params.get('search')
-            history = get_model_history(model_name='WorkShift',request=request,search=search)
+            from attendance.models import WorkShift
+            history = get_model_history(WorkShift,request)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(

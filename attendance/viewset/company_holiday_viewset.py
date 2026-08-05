@@ -80,8 +80,8 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_employee_loan_model_history(self, request):
         try:
-            search = request.query_params.get('search')
-            history = get_model_history(model_name='Holiday',request=request,search=search)
+            from business_company.models import Holiday
+            history = get_model_history(Holiday,request)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(

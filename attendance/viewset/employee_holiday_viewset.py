@@ -84,8 +84,8 @@ class EmployeeSpecificHolidayViewset(viewsets.ViewSet):
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
-            search = request.query_params.get('search')
-            history = get_model_history(model_name='EmployeeSpecificHoliday',request=request,search=search)
+            from employee.models import EmployeeSpecificHoliday
+            history = get_model_history(EmployeeSpecificHoliday,request)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(

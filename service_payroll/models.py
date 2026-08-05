@@ -1,3 +1,4 @@
+import uuid
 from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.core.exceptions import ValidationError
@@ -577,6 +578,12 @@ class EmployeeTax(models.Model):
     def __str__(self):
         return f"{self.company.name} - {self.employee.employee_id} - {self.amount}"
 
+def generate_overtime_type_code(overtime_name):
+    """Generate a unique overtime type code"""
+    name_prefix = ''.join(filter(str.isalnum, overtime_name))[:3].upper() or 'OT'
+    unique_id = str(uuid.uuid4())[:6].upper()
+    return f"{name_prefix}-{unique_id}"
+
 class OvertimeType(models.Model):
     """Types of overtime work"""
     CALCULATION_TYPE_CHOICES = [
@@ -587,8 +594,8 @@ class OvertimeType(models.Model):
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='overtime_types')
     overtime_name = models.CharField(max_length=100, help_text="e.g., 'Regular Overtime', 'Holiday Overtime'")
-    overtime_code = models.CharField(max_length=20)
-    
+    overtime_code = models.CharField(max_length=20, blank=True,unique=True)
+
     calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='HOURLY')
     rate_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50,  # type: ignore
                                         help_text="Multiplier for overtime rate")
@@ -607,7 +614,49 @@ class OvertimeType(models.Model):
         verbose_name_plural = "Overtime Types"
         unique_together = ('company', 'overtime_code')
         ordering = ['overtime_name']
-    
+
+    def _generate_unique_overtime_code(self, max_attempts=10):
+        """
+        Generate a unique (per company) overtime code with retry logic
+
+        Args:
+            max_attempts (int): Maximum number of attempts to generate unique code
+
+        Returns:
+            str: Unique overtime code
+
+        Raises:
+            ValidationError: If unable to generate unique code after max attempts
+        """
+        if not self.company_id:
+            raise ValidationError("Company must be set before generating overtime code")
+        if not self.overtime_name:
+            raise ValidationError("Overtime name must be set before generating overtime code")
+
+        collision_codes = []  # Track collisions for debugging
+
+        for attempt in range(max_attempts):
+            potential_code = generate_overtime_type_code(self.overtime_name)
+
+            existing_query = OvertimeType.objects.filter(company_id=self.company_id, overtime_code=potential_code)
+            if self.pk:  # If updating existing record, exclude self
+                existing_query = existing_query.exclude(pk=self.pk)
+
+            if not existing_query.exists():
+                return potential_code
+
+            collision_codes.append(potential_code)
+
+        raise ValidationError(
+            f"Unable to generate unique overtime code after {max_attempts} attempts. "
+            f"Collision codes: {collision_codes}."
+        )
+
+    def save(self, *args, **kwargs):
+        if not self.overtime_code:
+            self.overtime_code = self._generate_unique_overtime_code()
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.company.name} - {self.overtime_name}"
 
