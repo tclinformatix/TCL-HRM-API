@@ -129,7 +129,7 @@ class AttendanceRecord(models.Model):
         ('present','Present'),
         ('absent','Absent'),
         ('late','Late'),
-        ('half day','Half Day'),
+        ('half_day','Half Day'),
         ('on_leave','On Leave'),
         ('exchanged_leave','Exchanged Leave'),
         ('holiday','Holiday')
@@ -286,18 +286,20 @@ class AttendanceRegularizationRequest(models.Model):
     """
 
     ATTENDANCE_STATUS=[
-        ('present','PRESENT'),
-        ('absent','ABSENT'),
-        ('late','LATE'),
-        ('half day','HALF DAY'),
-        ('on leave','ON LEAVE'),
-        ('exchanged leave','EXCHANGED LEAVE')
+        ('present','Present'),
+        ('absent','Absent'),
+        ('late','Late'),
+        ('half_day','Half Day'),
+        ('on_leave','On Leave'),
+        ('exchanged_leave','Exchanged Leave'),
+        ('holiday','Holiday')
     ]
 
     STATUS_CHOICES=[
-        ('pending','PENDING'),
-        ('approved','APPROVED'),
-        ('rejected','REJECTED')
+        ('draft','Draft'),
+        ('pending','Pending'),
+        ('approved','Approved'),
+        ('rejected','Rejected')
     ]
     attendance_record=models.OneToOneField(AttendanceRecord,on_delete=models.CASCADE,related_name='attendance_regularization_request')
     # new field
