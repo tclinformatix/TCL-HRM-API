@@ -9,7 +9,7 @@ from django.db.models import Q
 from datetime import datetime
 import uuid
 from .models import AttendanceRecord,AttendanceRegularizationRequest
-from .serializer import AttendanceRecordSerializer,AttendanceRegularizationRequestSerializer
+from .serializers.attendance_regularization_serializer import AttendanceRegularizationRequestSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from business_company.models import Holiday

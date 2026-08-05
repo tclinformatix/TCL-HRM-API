@@ -69,7 +69,6 @@ class EmployeeLoanSignatoryHandler(SignatoryTaskHandler):
             notification_service.send_to_user(notification, employee_loan.created_by.employee_id)
 
     def on_rejected(self, hrm_object_id, payload):
-        from ...models import EmployeeLoan
         employee_loan = self._get_employee_loan(hrm_object_id)
         if not employee_loan or employee_loan.status == 'REJECTED':
             return
