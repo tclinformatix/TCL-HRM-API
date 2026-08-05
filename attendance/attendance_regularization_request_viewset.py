@@ -10,6 +10,7 @@ from datetime import datetime
 import uuid
 from .models import AttendanceRecord,AttendanceRegularizationRequest
 from .serializers.attendance_regularization_serializer import AttendanceRegularizationRequestSerializer
+from .serializer import AttendanceRecordSerializer
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from business_company.models import Holiday

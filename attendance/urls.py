@@ -9,6 +9,7 @@ from .viewset.company_holiday_viewset import CompanyHolidayViewSet
 from .viewset.employee_holiday_viewset import EmployeeSpecificHolidayViewset
 from .viewset.overtime_type_viewset import OvertimeTypeViewSet
 from .viewset.overtime_record_viewset import OvertimeRecordViewSet
+from .viewset.employee_regularization_viewset import EmployeeRegularizationViewSet
 
 # Create a router and register our viewset with it
 router = DefaultRouter()
@@ -21,6 +22,7 @@ router.register('company-holiday',CompanyHolidayViewSet,basename='company-holida
 router.register('employee-specific-holiday',EmployeeSpecificHolidayViewset,basename='employee-specific-holiday')
 router.register('overtime-type',OvertimeTypeViewSet,basename='overtime-type')
 router.register('overtime-record',OvertimeRecordViewSet,basename='overtime-record')
+router.register('employee-regularization',EmployeeRegularizationViewSet,basename='employee-regularization')
 
 urlpatterns = [
     path('', include(router.urls)),
