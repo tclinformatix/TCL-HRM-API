@@ -29,7 +29,7 @@ from ...models import EmployeeLoan, LoanRepayment, PayPeriod, EmployeeBasicInfor
 from business_company.models import Company
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from .utils_loan_statistics import EmployeeLoanStatistics, DISBURSED_STATUSES, ACTIVE_STATUSES
-
+from system_manager.utils.private_user_data import PrivateUserData
 FONT_PATH = os.path.join(settings.BASE_DIR, 'utils', 'fonts', 'Kalpurush.ttf')
 if 'BanglaFont' not in pdfmetrics.getRegisteredFontNames():
     pdfmetrics.registerFont(TTFont('BanglaFont', FONT_PATH))
@@ -1036,6 +1036,11 @@ class LoanReportGenerator:
 
     def generate_loan_detail_report_pdf(self, loan_id):
         try:
+            loan = EmployeeLoan.objects.select_related(
+                'employee', 'employee__employee_department', 'employee__employee_designation',
+                'loan_type', 'approved_by', 'created_by'
+            ).get(pk=loan_id)
+            PrivateUserData.can_action(self.request,loan.employee.employee_company.pk)
             report_data = LoanReportDataBuilder.build_loan_detail_report(loan_id=loan_id)
             return self._render(report_data)
         except ValidationError:
@@ -1084,6 +1089,11 @@ class LoanReportGenerator:
 
     def generate_loan_detail_report_excel(self, loan_id):
         try:
+            loan = EmployeeLoan.objects.select_related(
+                'employee', 'employee__employee_department', 'employee__employee_designation',
+                'loan_type', 'approved_by', 'created_by'
+            ).get(pk=loan_id)
+            PrivateUserData.can_action(self.request,loan.employee.employee_company.pk)
             report_data = LoanReportDataBuilder.build_loan_detail_report(loan_id=loan_id)
             return self._render_excel(report_data)
         except ValidationError:

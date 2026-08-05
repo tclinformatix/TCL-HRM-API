@@ -29,7 +29,7 @@ from ...models import SalaryAdvance, AdvanceRecovery, PayPeriod, EmployeeBasicIn
 from business_company.models import Company
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from .utils_salary_advance_statistics import SalaryAdvanceStatistics, DISBURSED_STATUSES, ACTIVE_STATUSES
-
+from system_manager.utils.private_user_data import PrivateUserData
 FONT_PATH = os.path.join(settings.BASE_DIR, 'utils', 'fonts', 'Kalpurush.ttf')
 if 'BanglaFont' not in pdfmetrics.getRegisteredFontNames():
     pdfmetrics.registerFont(TTFont('BanglaFont', FONT_PATH))
@@ -991,6 +991,11 @@ class SalaryAdvanceReportGenerator:
 
     def generate_advance_detail_report_pdf(self, advance_id):
         try:
+            advance = SalaryAdvance.objects.select_related(
+                'employee', 'employee__employee_department', 'employee__employee_designation',
+                'approved_by', 'created_by', 'recovery_start_period'
+            ).get(pk=advance_id)
+            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
             report_data = SalaryAdvanceReportDataBuilder.build_advance_detail_report(advance_id=advance_id)
             return self._render(report_data)
         except ValidationError:
@@ -1041,6 +1046,11 @@ class SalaryAdvanceReportGenerator:
 
     def generate_advance_detail_report_excel(self, advance_id):
         try:
+            advance = SalaryAdvance.objects.select_related(
+                'employee', 'employee__employee_department', 'employee__employee_designation',
+                'approved_by', 'created_by', 'recovery_start_period'
+            ).get(pk=advance_id)
+            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
             report_data = SalaryAdvanceReportDataBuilder.build_advance_detail_report(advance_id=advance_id)
             return self._render_excel(report_data)
         except ValidationError:

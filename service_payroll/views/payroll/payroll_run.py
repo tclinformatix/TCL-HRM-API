@@ -313,7 +313,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             )
     ######################################################################################################################
 
-    
+    # TODO Remove
     @require_permission(['payroll-run-management'],['view','mark-as-pay'])
     @action(detail=False, methods=['get'])
     def fetch_payroll_employees(self,request):
@@ -342,7 +342,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to fetch payroll runs employees: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-     
+    # TODO: REMOVE
     @require_permission(['analytics','employee-list','payroll-record-management','payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -391,6 +391,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    #TODO: REMOVE
     @require_permission(['payroll-approval','payroll-run-management'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_run(self, request, pk=None):
@@ -414,7 +415,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
     
-
+    # TODO: REMOVE
     @require_permission(['payroll-run-management','payroll-run-management'],['generate','calculate'])
     @action(detail=True, methods=['post'])
     def fetch_employees_with_loan(self,request):
@@ -427,7 +428,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to fetch employee with loans: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-    
+    #TODO: REMOVE
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def get_payroll_summary(self, request, pk=None):
@@ -469,6 +470,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    #TODO: REMOVE
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'])
     def bulk_action(self, request):

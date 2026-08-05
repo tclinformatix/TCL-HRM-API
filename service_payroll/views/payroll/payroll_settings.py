@@ -24,6 +24,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return PayrollSettings.objects.filter(company__in=companies).select_related('company')
 
+    @action(detail=False, methods=['get'])
     def utils(self,request):
         builder = MetadataBuilder(request)
         static = request.query_params.get('static',"false")

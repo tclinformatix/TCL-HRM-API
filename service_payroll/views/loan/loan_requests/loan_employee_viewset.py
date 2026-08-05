@@ -10,6 +10,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 from ....utils._utils_loan.utils_loan_creation_workflow import LoanUtils
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.error_handler import flatten_error
+from system_manager.utils.private_user_data import PrivateUserData
 
 
 class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -40,6 +41,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single loan by ID"""
         try:
             loan = get_object_or_404(EmployeeLoan, pk=pk)
+            PrivateUserData.can_action(self.request,loan.employee.employee_company.pk)
             if loan.employee.employee_id != request.user.username:
                 return Response({'error':'Permission Denied'},status=status.HTTP_401_UNAUTHORIZED)
             serializer = EmployeeLoanSerializer(loan,context={'request': self.request,'all_false':True})
@@ -62,11 +64,12 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch loans of employee"""
         
         try:
-            employee = EmployeeBasicInformation.objects.get(employee_id = request.user.username)
+            employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id = request.user.username)
         except:
             return Response({'error':f'No employee found with the ID: {request.user.username}'},status=status.HTTP_400_BAD_REQUEST)
 
         try:
+            PrivateUserData.can_action(self.request,employee.employee_company.pk)
             queryset = EmployeeLoan.objects.filter(employee=employee).order_by('-pk')
 
             queryset = queryset.order_by('-created_at')

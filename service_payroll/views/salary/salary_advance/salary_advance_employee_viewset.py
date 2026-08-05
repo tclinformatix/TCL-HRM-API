@@ -14,17 +14,7 @@ from system_manager.utils.pagination import Pagination
 from system_manager.utils.error_handler import flatten_error
 
 class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
-    """
-    ViewSet for employee salary advances with full CRUD operations and audit logging.
-    """
     permission_classes = [IsAuthenticated]
-
-    def get_queryset(self,request,filter_status='PENDING'):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return SalaryAdvance.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations,
-                                            status=filter_status).select_related(
-            'employee', 'recovery_start_period', 'approved_by'
-        ).all()
     
     @require_permission(['employee-salary-advance-request'],['create','update'])
     @action(detail=False, methods=['get'])
@@ -48,6 +38,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single salary advance by ID"""
         try:
             advance = get_object_or_404(SalaryAdvance, pk=pk)
+            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
             if advance.employee.employee_id != request.user.username:
                 return Response({'error':'Permission Denied'},status=status.HTTP_401_UNAUTHORIZED)
                 
@@ -75,6 +66,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except:
             return Response({'error':f'No employee found with the ID: {request.user.username}'},status=status.HTTP_400_BAD_REQUEST)
         try:
+            PrivateUserData.can_action(self.request,employee.employee_company.pk)
             queryset = SalaryAdvance.objects.filter(employee=employee).order_by('-pk')
 
             status_filter = request.query_params.get('status')

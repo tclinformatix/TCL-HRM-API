@@ -340,7 +340,12 @@ class PayrollUtils(AuditLogMixin):
 
     def fetch_employee_with_loans(self):
         try:
-            employees_with_loans_remaining = EmployeeLoan.objects.filter(remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation')
+            company_id = self.request.query_params.get('company_id')
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request,company_id) 
+            employees_with_loans_remaining = EmployeeLoan.objects.filter(employee__employee_company__id=company_id,
+                                                                         remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation')
             employee_with_loans = {}
             for i,v in enumerate(employees_with_loans_remaining):
                 employee_with_loans[i] = {
@@ -361,7 +366,8 @@ class PayrollUtils(AuditLogMixin):
             if not payroll_run_id:
                 raise ValidationError("Payroll Run ID is required")
             
-            payroll_run = PayrollRun.objects.get(pk=payroll_run_id)         
+            payroll_run = PayrollRun.objects.select_related('company').get(pk=payroll_run_id)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)  
             payroll_employees = payroll_run.employees.select_related('employee_designation','employee_department').all()
             payroll_employee_data = {}
             for _ in payroll_employees:
