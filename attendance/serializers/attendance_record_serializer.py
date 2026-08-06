@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from business_company.serializers import *
-from employee.models import EmployeeWorkSchedule
+from employee.models import EmployeeWorkSchedule,EmployeeBasicInformation
 from decimal import Decimal
 from rest_framework import serializers
 from attendance.models import AttendanceRecord,AttendanceRegularizationRequest
@@ -20,6 +20,8 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
     employee_location = serializers.CharField(source='employee.employee_working_location.name', read_only=True)
     status = serializers.SerializerMethodField()
     leave_details = serializers.SerializerMethodField()
+    created_by = serializers.SerializerMethodField()
+    updated_by = serializers.SerializerMethodField()
     
     class Meta:
         model = AttendanceRecord
@@ -56,6 +58,36 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'leave_details',
         ]
         read_only_fields = ['created_at', 'updated_at']
+
+    def get_created_by(self,obj):
+        if obj.created_by:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=obj.created_by.username)
+            except:
+                return {}
+            return {
+                'employee_id':employee.employee_id,
+                'employee_full_name':employee.employee_full_name(),
+                'employee_designation':employee.employee_designation.title if employee.employee_designation else None,
+                'employee_department':employee.employee_department.name if employee.employee_department else None
+
+            }
+        return {}
+
+    def get_updated_by(self,obj):
+        if obj.updated_by:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=obj.created_by.username)
+            except:
+                return {}
+            return {
+                'employee_id':employee.employee_id,
+                'employee_full_name':employee.employee_full_name(),
+                'employee_designation':employee.employee_designation.title if employee.employee_designation else None,
+                'employee_department':employee.employee_department.name if employee.employee_department else None
+
+            }
+        return {}
 
     def get_status(self,obj):
         return obj.status
