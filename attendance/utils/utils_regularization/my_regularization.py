@@ -398,7 +398,7 @@ class MyRegularizationUtils(AuditLogMixin):
                 raise ValidationError("No valid fields provided for update. Provide at least one of: requested_check_in_time, requested_check_out_time, requested_status, leave_type, reason.")
             
             regularization_request.save()
-            self.create_log(
+            self.log_action(
                 request=self.request,
                 action='UPDATE',
                 model_name='AttendanceRegularizationRequest',
