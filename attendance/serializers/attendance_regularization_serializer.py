@@ -28,6 +28,7 @@ class AttendanceRegularizationRequestListSerializer(serializers.ModelSerializer)
             'date':obj.date,
             'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S'),
             'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S'),
+            'requested_status':obj.requested_status,
             'status':obj.status,
             'requested_leave_type':{
                 'id': obj.requested_leave_type.id if obj.requested_leave_type else None,
@@ -106,6 +107,7 @@ class AttendanceRegularizationRequestDetailSerializer(serializers.ModelSerialize
             'date':obj.date,
             'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_in_time else None,
             'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_out_time else None,
+            'requested_status':obj.requested_status,
             'status':obj.status,
             'reason':obj.reason,
             'requested_leave_type':{
