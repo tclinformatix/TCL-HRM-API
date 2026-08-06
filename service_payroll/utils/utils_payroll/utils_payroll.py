@@ -2948,18 +2948,18 @@ class PayrollUtils(AuditLogMixin):
         company_tax_amount = Decimal(company_tax_percentage * minimum_tax_payable / 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         line_items.append({
             'line_item_type': 'COMPANY TAX CONTRIBUTION',
-            'description': 'Company Tax Contribution (Annual)',
+            'description': 'Employee Tax Payable as per Company Policy (Annual)',
             'amount': company_tax_amount,
-            'explanation': f"{company_tax_percentage}% of the employee's tax liability as per company policy  into 'Employee Tax Payable as per Company Policy (Annual) - Employee is responsible for paying {company_tax_percentage}% of the total annual tax liability according to company policy.'",
+            'explanation': f"Employee is responsible for paying {company_tax_percentage}% of the total annual tax liability according to company policy.",
             'formula': f'({company_tax_percentage} × {minimum_tax_payable:,.2f}) ÷ 100 = {company_tax_amount:,.2f}',
             'created_at':timezone.now()
         })
         remaining_tax_amount = (full_tax_amount - company_tax_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         line_items.append({
             'line_item_type': 'EMPLOYEE REMAINING TAX',
-            'description': 'Employee Remaining Tax (Annual)',
+            'description': 'Company Tax Contribution (Annual)',
             'amount': remaining_tax_amount,
-            'explanation': f"Remaining tax amount that employee gets with net salary into 'Company Tax Contribution (Annual) - Company bears the remaining {100 - company_tax_percentage}% of the employee's annual tax liability as per company policy.'",
+            'explanation': f"Company bears the remaining {100 - company_tax_percentage}% of the employee's annual tax liability as per company policy.",
             'formula': f'{full_tax_amount:,.2f} - {company_tax_amount:,.2f} = {remaining_tax_amount:,.2f}',
             'created_at':timezone.now()
         })
