@@ -74,7 +74,7 @@ class MyRegularizationUtils(AuditLogMixin):
             if requested_status:
                 queryset = queryset.filter(requested_status=requested_status)
             if status:
-                queryset = queryset.filter(approved_requested_status=status)
+                queryset = queryset.filter(status=status)
             if start_date:
                 start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
                 queryset = queryset.filter(date__gte=start_date)
