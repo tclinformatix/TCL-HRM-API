@@ -73,7 +73,7 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             PrivateUserData.can_action(self.request,employee.employee_company.pk)
             serializer = EmployeeSpecificHolidaySerializer(data=data)
             serializer.is_valid(raise_exception=True)
-            instance = serializer.save(created_by=self.request.user.username)
+            instance = serializer.save(created_by=EmployeeBasicInformation.objects.get(employee_id=self.request.user.username))
             self.log_action(
                 request=self.request,
                 action='CREATE',
@@ -94,7 +94,7 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             old_data = EmployeeSpecificHolidaySerializer(instance).data
             serializer = EmployeeSpecificHolidaySerializer(instance=instance,data=data,partial=True)
             serializer.is_valid(raise_exception=True)
-            serializer.save(updated_by=self.request.user.username)
+            serializer.save(updated_by=EmployeeBasicInformation.objects.get(employee_id=self.request.user.username))
             new_data = serializer.data
             changes = self._get_changes(old_data, new_data)
             self.log_action(
