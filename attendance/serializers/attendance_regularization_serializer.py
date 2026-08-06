@@ -26,8 +26,8 @@ class AttendanceRegularizationRequestListSerializer(serializers.ModelSerializer)
         attendace_settings = AttendanceSettings.objects.filter(company=company).first()
         return {
             'date':obj.date,
-            'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S'),
-            'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S'),
+            'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.requested_check_in_time else None,
+            'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.requested_check_out_time else None,
             'requested_status':obj.requested_status,
             'status':obj.status,
             'requested_leave_type':{
