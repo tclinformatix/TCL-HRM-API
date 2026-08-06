@@ -99,12 +99,11 @@ class ManualAttendanceUtils(AuditLogMixin):
                 )
             )
             if status_:
-                queryset = queryset.order_by(
-                    Case(When(attendance_status=status_, then=0), default=1),
-                    'employee_id'
-                )
-            else:
-                queryset = queryset.order_by('attendance_status', 'employee_id')
+                queryset = queryset.filter(
+                    attendance_records__date=target_date,
+                    attendance_records__status=status_
+                ).distinct()
+            queryset = queryset.order_by('employee_id')
 
             paginator = Pagination()
             paginated_qs = paginator.paginate_queryset(queryset, self.request)
@@ -252,7 +251,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 overtime_hours = max(0, work_hours - standard_hours)
 
             attendance_status = self.request.data.get('status', 'present')
-            if attendance_status == 'on leave':
+            if attendance_status == 'on_leave':
 
                 leave_type_id = self.request.data.get('leave_id')
                 if not leave_type_id:
@@ -411,7 +410,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 if new_status in valid_statuses:
                     
                     old_status = attendance_record.status
-                    if old_status == 'on leave':
+                    if old_status == 'on_leave':
                         leave_type = CompanyLeavePolicy.objects.get(pk=old_leave_id)
                         overlapping_leave_request = LeaveRequest.objects.filter(
                             employee=employee,
@@ -515,7 +514,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                             timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
                             attendance_record.notes = f"{existing_notes}\n[{timestamp}] Leave Split: {split_info}".strip()
 
-                    if new_status == 'on leave':
+                    if new_status == 'on_leave':
                         leave_type = CompanyLeavePolicy.objects.get(pk=new_leave_id)
                         current_year = timezone.now().year
                         employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
