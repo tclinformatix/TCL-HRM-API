@@ -21,6 +21,7 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
         location = self.request.query_params.get("location","false")
         department = self.request.query_params.get("department","false")
         designation = self.request.query_params.get("designation","false")
+        employee = self.request.query_params.get("employee","false")
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
@@ -32,6 +33,8 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             builder.add_department()
         if designation == "true":
             builder.add_designation()
+        if employee == "true":
+            builder.add_employee(status=['Active'])
         
         return builder.build()
         
