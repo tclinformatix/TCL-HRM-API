@@ -1991,13 +1991,13 @@ class PayrollUtils(AuditLogMixin):
                     tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
 
                     # Calculate total deductions and net salary
-                    monthly_gross_salary = monthly_gross_salary + tax_data['monthly_remaining_tax']
+                    monthly_gross_salary = monthly_gross_salary
                     total_deductions += tax_data['monthly_tax']
 
                     # remaining_tax_amount_dict = {}
                     # remaining_tax_amount_dict['Remaining Tax After Company Policy'] = float(tax_data['monthly_remaining_tax'])
-                    total_allowances += tax_data['monthly_remaining_tax']
-                    remaining_tax += tax_data['monthly_remaining_tax']
+                    # total_allowances += tax_data['monthly_remaining_tax']
+                    # remaining_tax += tax_data['monthly_remaining_tax']
 
                     # Subtract tax first
                     net_salary = max(0, monthly_gross_salary - tax_data['monthly_tax'])
@@ -2980,14 +2980,14 @@ class PayrollUtils(AuditLogMixin):
             'created_at':timezone.now()
         })
 
-        line_items.append({
-            'line_item_type': f'MONTHLY-REMAINING-TAX-ADDITION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-            'description': 'Monthly Remaining Tax Addition to Net Salary',
-            'amount': monthly_remaining_tax,
-            'explanation': 'Net monthly remaining tax to be added to employee\'s salary',
-            'formula': f'({remaining_tax_amount:,.2f} ÷ 12)  = {monthly_remaining_tax:,.2f}',
-            'created_at':timezone.now()
-        })
+        # line_items.append({
+        #     'line_item_type': f'MONTHLY-REMAINING-TAX-ADDITION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+        #     'description': 'Monthly Remaining Tax Addition to Net Salary',
+        #     'amount': monthly_remaining_tax,
+        #     'explanation': 'Net monthly remaining tax to be added to employee\'s salary',
+        #     'formula': f'({remaining_tax_amount:,.2f} ÷ 12)  = {monthly_remaining_tax:,.2f}',
+        #     'created_at':timezone.now()
+        # })
 
         return {
             'total_tax': total_tax,

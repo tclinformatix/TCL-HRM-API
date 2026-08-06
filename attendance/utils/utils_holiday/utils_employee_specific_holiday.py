@@ -21,6 +21,7 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
         location = self.request.query_params.get("location","false")
         department = self.request.query_params.get("department","false")
         designation = self.request.query_params.get("designation","false")
+        employee = self.request.query_params.get("employee","false")
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
@@ -32,6 +33,8 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             builder.add_department()
         if designation == "true":
             builder.add_designation()
+        if employee == "true":
+            builder.add_employee(status=['Active'])
         
         return builder.build()
         
@@ -70,7 +73,7 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             PrivateUserData.can_action(self.request,employee.employee_company.pk)
             serializer = EmployeeSpecificHolidaySerializer(data=data)
             serializer.is_valid(raise_exception=True)
-            instance = serializer.save(created_by=self.request.user.username)
+            instance = serializer.save(created_by=EmployeeBasicInformation.objects.get(employee_id=self.request.user.username))
             self.log_action(
                 request=self.request,
                 action='CREATE',
@@ -88,10 +91,10 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             data = self.request.data
             instance= EmployeeSpecificHoliday.objects.select_related('employee','employee__employee_company').get(pk=pk)
             PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
-            old_data = EmployeeSpecificHoliday(instance).data
+            old_data = EmployeeSpecificHolidaySerializer(instance).data
             serializer = EmployeeSpecificHolidaySerializer(instance=instance,data=data,partial=True)
             serializer.is_valid(raise_exception=True)
-            serializer.save(updated_by=self.request.user.username)
+            serializer.save(updated_by=EmployeeBasicInformation.objects.get(employee_id=self.request.user.username))
             new_data = serializer.data
             changes = self._get_changes(old_data, new_data)
             self.log_action(

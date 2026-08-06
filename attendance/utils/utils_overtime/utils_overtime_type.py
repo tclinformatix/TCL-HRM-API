@@ -111,5 +111,6 @@ class OvertimeTypeUtils(AuditLogMixin):
                 record_id=pk,
                 changes=overtime_type_data
             )
+            return {'success':"Deleted Successfully"}
         except Exception:
             raise
