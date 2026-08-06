@@ -66,7 +66,7 @@ class MyRegularizationRequestViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['attendance-regularization-request'],['delete'])
-    @action(detail=True, methods=['DELETE'], url_path='update',url_name='update')
+    @action(detail=True, methods=['DELETE'], url_path='delete',url_name='delete')
     def delete_request(self,request,pk=None):
         try:
             return Response(self.my_regularization_request_utils.delete_request(pk),status=status.HTTP_200_OK)
