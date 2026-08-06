@@ -33,7 +33,7 @@ class OvertimeRecordViewSet(viewsets.ViewSet):
 
     @require_permission(['overtime-record'],['view'])
     @action(detail=True, methods=['GET'], url_path='detail')
-    def get_detail(self, request,pk=None):
+    def get_details(self, request,pk=None):
         try:
             return Response(self.overtime_record_utils.details(pk),status=status.HTTP_200_OK)
         except Exception as e:
