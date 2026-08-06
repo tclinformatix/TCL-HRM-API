@@ -138,6 +138,7 @@ class PayrollUtils(AuditLogMixin):
     def _resolve_payroll_verification_context(self):
         company_id = self.request.query_params.get('company_id')
         pay_period_id = self.request.query_params.get('pay_period_id')
+        search = self.request.query_params.get('employee_search')
         PrivateUserData.can_action(self.request,company_id)
 
         location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
@@ -209,6 +210,13 @@ class PayrollUtils(AuditLogMixin):
             )
             .distinct()
         )
+        if search:
+            base_queryset = base_queryset.filter(
+                Q(employee_id__icontains=search) |
+                Q(employee_first_name__icontains=search) |
+                Q(employee_middle_name__icontains=search) |
+                Q(employee_last_name__icontains=search)
+            )
 
         company_employees_with_salary_structure = (
             base_queryset
