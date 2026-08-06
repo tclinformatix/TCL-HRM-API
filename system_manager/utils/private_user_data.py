@@ -173,11 +173,11 @@ class PrivateUserData:
     @staticmethod
     def can_action(request,company_id,location_id=None,message=None):
         user_company_ids,user_location_ids = PrivateUserData._get_user_company_and_location(request=request,only_id=True)
-        if str(company_id) not in {str(c) for c in user_company_ids}:
+        if str(company_id).strip() not in {str(c).strip() for c in user_company_ids}:
             if message:
                 raise ValidationError(message)
             raise ValidationError("You do not have permission for this company")
-        if location_id and str(location_id) not in {str(l) for l in user_location_ids}:
+        if location_id and str(location_id).strip() not in {str(l).strip() for l in user_location_ids}:
             if message:
                 raise ValidationError(message)
             raise ValidationError("You do not have permission for this location")
