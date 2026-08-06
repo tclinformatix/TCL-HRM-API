@@ -2950,7 +2950,7 @@ class PayrollUtils(AuditLogMixin):
             'line_item_type': 'COMPANY TAX CONTRIBUTION',
             'description': 'Company Tax Contribution (Annual)',
             'amount': company_tax_amount,
-            'explanation': f'{company_tax_percentage}% of the employee\'s tax liability as per company policy',
+            'explanation': f"{company_tax_percentage}% of the employee's tax liability as per company policy  into 'Employee Tax Payable as per Company Policy (Annual) - Employee is responsible for paying {company_tax_percentage}% of the total annual tax liability according to company policy.'",
             'formula': f'({company_tax_percentage} × {minimum_tax_payable:,.2f}) ÷ 100 = {company_tax_amount:,.2f}',
             'created_at':timezone.now()
         })
@@ -2959,7 +2959,7 @@ class PayrollUtils(AuditLogMixin):
             'line_item_type': 'EMPLOYEE REMAINING TAX',
             'description': 'Employee Remaining Tax (Annual)',
             'amount': remaining_tax_amount,
-            'explanation': f'Remaining tax amount that employee gets with net salary',
+            'explanation': f"Remaining tax amount that employee gets with net salary into 'Company Tax Contribution (Annual) - Company bears the remaining {100 - company_tax_percentage}% of the employee's annual tax liability as per company policy.'",
             'formula': f'{full_tax_amount:,.2f} - {company_tax_amount:,.2f} = {remaining_tax_amount:,.2f}',
             'created_at':timezone.now()
         })
