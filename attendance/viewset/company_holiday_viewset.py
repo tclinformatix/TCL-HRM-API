@@ -33,7 +33,7 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['company-holiday'],['view'])
-    @action(detail=True, methods=['GET'], url_path='details',url_name='fetch-all')
+    @action(detail=True, methods=['GET'], url_path='details',url_name='details')
     def get_details(self,request,pk=None):
         try:
             return Response(self.company_holiday_utils.details(pk),status=status.HTTP_200_OK)
