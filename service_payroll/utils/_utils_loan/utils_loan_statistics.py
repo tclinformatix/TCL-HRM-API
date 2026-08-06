@@ -1,6 +1,7 @@
 from decimal import Decimal
 from django.db.models import Sum, Count
 from ...models import EmployeeLoan, LoanRepayment, PayPeriod, PayrollRun, EmployeeBasicInformation
+from system_manager.utils.private_user_data import PrivateUserData
 
 DISBURSED_STATUSES = ['APPROVED', 'ACTIVE', 'COMPLETED']
 ACTIVE_STATUSES = ['APPROVED', 'ACTIVE']
@@ -159,7 +160,7 @@ class EmployeeLoanStatistics:
 
     def company_stats(self, company_id, start_date=None, end_date=None, pay_period_id=None):
         pay_period_stats = None
-
+        PrivateUserData.can_action(self.request,company_id)
         if pay_period_id:
             period = PayPeriod.objects.get(pk=pay_period_id, company_id=company_id)
             start_date, end_date = period.start_date, period.end_date
@@ -244,7 +245,7 @@ class EmployeeLoanStatistics:
         employee = EmployeeBasicInformation.objects.select_related(
             'employee_company', 'employee_department', 'employee_designation'
         ).get(employee_id=employee_id)
-
+        PrivateUserData.can_action(self.request,employee.employee_company.pk)
         current_pay_period = self.get_current_pay_period(employee.employee_company)
         current_payroll_run = self._get_payroll_run(employee.employee_company, current_pay_period) if current_pay_period else None
         loans = EmployeeLoan.objects.filter(employee=employee).prefetch_related(

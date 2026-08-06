@@ -13,7 +13,7 @@ from rest_framework.exceptions import ValidationError
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.pagination import Pagination
 from django.db.models import Q
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from decimal import Decimal
 from django.shortcuts import get_object_or_404
 from service_payroll.utils.utils_tax import TaxDataExportService
@@ -51,6 +51,11 @@ class TaxSummaryUtils(AuditLogMixin):
             if not company_id:
                 raise ValidationError("Company ID is required.")
             location_id = self.request.query_params.get('location_id')
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
             
             queryset = PayrollRun.objects.filter(company__id=company_id)
             if location_id:
@@ -96,6 +101,11 @@ class TaxSummaryUtils(AuditLogMixin):
             fiscal_start_year = self.request.query_params.get('fiscal_start_year')
             fiscal_end_year = self.request.query_params.get('fiscal_end_year')
             location_id = self.request.query_params.get('location_id')
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
 
             queryset = PayrollRun.objects.filter(company__id=company_id)
             if location_id:
@@ -173,6 +183,7 @@ class TaxSummaryUtils(AuditLogMixin):
     def payroll_run_summary(self,pk):
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
             payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run).order_by('employee__employee_id')
 
             total_net_salary = Decimal('0.00')
@@ -219,6 +230,7 @@ class TaxSummaryUtils(AuditLogMixin):
             if not payroll_run_id:
                 raise ValidationError("payroll_run_id is required.")
             payroll_run = get_object_or_404(PayrollRun, pk=payroll_run_id)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
             payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run).order_by('employee__employee_id')
             employees_with_tax = []
             for record in payroll_records:
@@ -273,6 +285,7 @@ class TaxSummaryUtils(AuditLogMixin):
                 raise ValidationError("employee_id is required.")
 
             payroll_run = get_object_or_404(PayrollRun, pk=payroll_run_id)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
 
             try:
                 employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
@@ -337,6 +350,9 @@ class TaxSummaryUtils(AuditLogMixin):
             fiscal_end_year = self.request.query_params.get('fiscal_end_year')
             export_format = self.request.query_params.get('export_format', 'pdf').lower()
             company_id = self.request.query_params.get('company_id','')
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request,company_id)
 
             try:
                 company = Company.objects.get(pk=company_id)
@@ -388,7 +404,10 @@ class TaxSummaryUtils(AuditLogMixin):
         try:
             export_format = self.request.query_params.get('export_format', 'pdf').lower()
             include_employee_details = self.request.query_params.get('include_employees', 'false')
-            company_id = self.request.query_params.get('company_id','')
+            company_id = self.request.query_params.get('company_id')
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request,company_id)
 
             if include_employee_details == 'true':
                 include_employee_details = True
@@ -490,6 +509,9 @@ class TaxSummaryUtils(AuditLogMixin):
             employee_id = self.request.query_params.get('employee_id')
             export_format = self.request.query_params.get('export_format', 'pdf').lower()
             company_id = self.request.query_params.get('company_id','')
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request,company_id)
 
             try:
                 company = Company.objects.get(pk=company_id)

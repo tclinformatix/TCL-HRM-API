@@ -35,7 +35,7 @@ from notification.utils.service import notification_service
 import os,io
 from datetime import datetime
 from business_company.models import Company,Holiday
-from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
+from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
 from attendance.models import AttendanceRecord
 from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission

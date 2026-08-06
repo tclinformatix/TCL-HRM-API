@@ -1,13 +1,11 @@
 from authentication.models import HRMUser
 from business_company.models import Company,CompanyLocation
 from manage_permissions.models import (UserRole, RoleExtentededPermission,
-                                       UserExtentededPermission,RolePermission,UserPermission)
+                                       UserExtentededPermission)
 from django.utils import timezone
-from functools import wraps
-from rest_framework.response import Response
-from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from django.utils import timezone
-from django.db.models import Q, Exists, OuterRef
+
 
 class PrivateUserData:
     def _get_client_ip(request):
@@ -20,13 +18,27 @@ class PrivateUserData:
         return ip
     
     @staticmethod
-    def _get_user_company_and_location(request,jsonify=False):
-        """Get user company and location from request"""
+    def _get_user_company_and_location(request,jsonify=False,only_id=False):
+        """Get user company and location from request, cached on the request object per (jsonify, only_id) combo."""
+        cache_key = f"_private_user_data_cache_{jsonify}_{only_id}"
+        cached = getattr(request, cache_key, None)
+        if cached is not None:
+            return cached
+
+        result = PrivateUserData._compute_user_company_and_location(request, jsonify=jsonify, only_id=only_id)
+        setattr(request, cache_key, result)
+        return result
+
+    @staticmethod
+    def _compute_user_company_and_location(request,jsonify=False,only_id=False):
         user = request.user
         if user.is_authenticated:
             if user.is_superuser:
-                return list(Company.objects.all()), list(CompanyLocation.objects.all())
-            
+                if only_id:
+                    return list(Company.objects.values_list('id', flat=True)), list(CompanyLocation.objects.values_list('id', flat=True))
+                else:
+                    return list(Company.objects.all()), list(CompanyLocation.objects.all())
+
             hrm_user = HRMUser.objects.filter(username=user.username).first()
             employee_profile = getattr(hrm_user, 'employee_profile', None)
             if employee_profile:
@@ -42,20 +54,17 @@ class PrivateUserData:
                 try:
                     current_time = timezone.now()
                     employee_role = UserRole.objects.get(user=hrm_user,is_active=True,effective_from__lte=current_time)
-                    employee_roles = employee_role.role.all()
-                    for role in employee_roles:
-                        try:
-                            role_extended_permissions = RoleExtentededPermission.objects.get(role=role)
-                            companies = role_extended_permissions.companies.all()
-                            for comp in companies:
-                                if comp not in company_list:
-                                    company_list.append(comp)
-                            locations = role_extended_permissions.locations.all()
-                            for loc in locations:
-                                if loc not in location_list:
-                                    location_list.append(loc)
-                        except:
-                            continue
+                    roles = list(employee_role.role.all())
+                    role_permissions = RoleExtentededPermission.objects.filter(
+                        role__in=roles
+                    ).prefetch_related('companies', 'locations')
+                    for role_extended_permissions in role_permissions:
+                        for comp in role_extended_permissions.companies.all():
+                            if comp not in company_list:
+                                company_list.append(comp)
+                        for loc in role_extended_permissions.locations.all():
+                            if loc not in location_list:
+                                location_list.append(loc)
                 except:
                     pass
 
@@ -72,8 +81,11 @@ class PrivateUserData:
                 except:
                     pass
 
-                return company_list, location_list
-        
+                if only_id:
+                    return [com.id for com in company_list], [loc.id for loc in location_list]
+                else:
+                    return company_list, location_list
+
         return [], []
     
     @staticmethod
@@ -157,3 +169,35 @@ class PrivateUserData:
             location_list = temp_loc_list
 
         return company_list, location_list
+
+    @staticmethod
+    def can_action(request,company_id,location_id=None,message=None):
+        user_company_ids,user_location_ids = PrivateUserData._get_user_company_and_location(request=request,only_id=True)
+        if str(company_id) not in {str(c) for c in user_company_ids}:
+            if message:
+                raise ValidationError(message)
+            raise ValidationError("You do not have permission for this company")
+        if location_id and str(location_id) not in {str(l) for l in user_location_ids}:
+            if message:
+                raise ValidationError(message)
+            raise ValidationError("You do not have permission for this location")
+
+    @staticmethod
+    def can_action_bulk(request,company_list,location_list=None,message=None):
+        user_company_ids,user_location_ids = PrivateUserData._get_user_company_and_location(request=request,only_id=True)
+        user_company_ids = {str(c) for c in user_company_ids}
+        user_location_ids = {str(l) for l in user_location_ids}
+
+        for company_id in company_list:
+            if str(company_id) not in user_company_ids:
+                if message:
+                    raise ValidationError(message) 
+                raise ValidationError("You do not have permission for this company")
+
+        if location_list:
+            for location_id in location_list:
+                if str(location_id) not in user_location_ids:
+                    if message:
+                        raise ValidationError(message)   
+                    raise ValidationError("You do not have permission for this location")
+        

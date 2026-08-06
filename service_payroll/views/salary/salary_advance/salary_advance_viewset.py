@@ -5,7 +5,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
@@ -66,6 +66,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         company_id = request.query_params.get("company_id")
         if not company_id:
             return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
+        PrivateUserData.can_action(self.request,company_id)
         
         status_filter = request.query_params.get('status','')
         employee_id = request.query_params.get('employee_id')
@@ -116,6 +117,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single salary advance by ID"""
         try:
             advance = get_object_or_404(SalaryAdvance, pk=pk)
+            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
             serializer = SalaryAdvanceSerializer(advance,context={'request': self.request})
 
             # Log the read action
@@ -212,7 +214,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         """Mark a salary advance as paid"""
         try:
             advance = get_object_or_404(SalaryAdvance, pk=pk)
-
+            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
             # Check if advance can be marked as paid
             if advance.status != 'APPROVED':
                 return Response(
@@ -251,7 +253,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             company_id = request.query_params.get('company_id')
             if not company_id:
                 return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
+            PrivateUserData.can_action(self.request,company_id)
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             pay_period_id = request.query_params.get('pay_period_id')
@@ -280,7 +282,8 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             if not employee_id:
                 return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            PrivateUserData.can_action(self.request,employee.employee_company.pk)
             stats_util = SalaryAdvanceStatistics(request)
             data = stats_util.employee_stats(employee_id=employee_id)
 
@@ -305,7 +308,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             company_id = request.query_params.get('company_id')
             if not company_id:
                 return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
+            PrivateUserData.can_action(self.request,company_id)
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             status_filter = request.query_params.get('status')
@@ -323,6 +326,32 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-advance-management'],['excel_export'])
+    @action(detail=False, methods=['get'])
+    def company_advance_report_excel(self, request):
+        """Excel: all advances for a company, optionally filtered by date range and status."""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request,company_id)
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            status_filter = request.query_params.get('status')
+
+            report = SalaryAdvanceReportGenerator(request)
+            response = report.generate_company_advance_report_excel(
+                company_id=company_id, start_date=start_date, end_date=end_date, status_filter=status_filter
+            )
+
+            self.log_action(
+                request=request, action='READ', model_name='SalaryAdvance',
+                record_id=f'company_advance_report_excel_{company_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['salary-advance-management'],['export'])
     @action(detail=False, methods=['get'])
     def pay_period_advance_report(self, request):
@@ -334,13 +363,36 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': "Pay Period ID is required"}, status=status.HTTP_400_BAD_REQUEST)
             if not company_id:
                 return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
+            PrivateUserData.can_action(self.request,company_id)
             report = SalaryAdvanceReportGenerator(request)
             response = report.generate_pay_period_advance_report_pdf(pay_period_id=pay_period_id, company_id=company_id)
 
             self.log_action(
                 request=request, action='READ', model_name='SalaryAdvance',
                 record_id=f'pay_period_advance_report_{pay_period_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['salary-advance-management'],['excel_export'])
+    @action(detail=False, methods=['get'])
+    def pay_period_advance_report_excel(self, request):
+        """Excel: advance deduction summary for a single pay period."""
+        try:
+            company_id = request.query_params.get('company_id')
+            pay_period_id = request.query_params.get('pay_period_id')
+            if not pay_period_id:
+                return Response({'error': "Pay Period ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request,company_id)
+            report = SalaryAdvanceReportGenerator(request)
+            response = report.generate_pay_period_advance_report_excel(pay_period_id=pay_period_id, company_id=company_id)
+
+            self.log_action(
+                request=request, action='READ', model_name='SalaryAdvance',
+                record_id=f'pay_period_advance_report_excel_{pay_period_id}'
             )
             return response
         except Exception as e:
@@ -362,6 +414,22 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['salary-advance-management'],['excel_export'])
+    @action(detail=True, methods=['get'])
+    def advance_detail_report_excel(self, request, pk=None):
+        """Excel: statement for a single advance — past recoveries and future deduction schedule."""
+        try:
+            report = SalaryAdvanceReportGenerator(request)
+            response = report.generate_advance_detail_report_excel(advance_id=pk)
+
+            self.log_action(
+                request=request, action='READ', model_name='SalaryAdvance',
+                record_id=f'advance_detail_report_excel_{pk}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['salary-advance-management'],['export'])
     @action(detail=False, methods=['get'])
     def employee_advance_report(self, request):
@@ -373,13 +441,36 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(
                     {'error': "Company ID and Employee ID are required"}, status=status.HTTP_400_BAD_REQUEST
                 )
-
+            PrivateUserData.can_action(self.request,company_id)
             report = SalaryAdvanceReportGenerator(request)
             response = report.generate_employee_advance_report_pdf(company_id=company_id, employee_id=employee_id)
 
             self.log_action(
                 request=request, action='READ', model_name='SalaryAdvance',
                 record_id=f'employee_advance_report_{employee_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['salary-advance-management'],['excel_export'])
+    @action(detail=False, methods=['get'])
+    def employee_advance_report_excel(self, request):
+        """Excel: full advance report for an employee — every advance, its recoveries and future schedule."""
+        try:
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            if not company_id or not employee_id:
+                return Response(
+                    {'error': "Company ID and Employee ID are required"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            PrivateUserData.can_action(self.request,company_id)
+            report = SalaryAdvanceReportGenerator(request)
+            response = report.generate_employee_advance_report_excel(company_id=company_id, employee_id=employee_id)
+
+            self.log_action(
+                request=request, action='READ', model_name='SalaryAdvance',
+                record_id=f'employee_advance_report_excel_{employee_id}'
             )
             return response
         except Exception as e:
@@ -401,8 +492,8 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_salary_advance_model_history(self, request):
         try:
-            search = request.query_params.get('search')
-            history = get_model_history(model_name='SalaryAdvance',search=search)
+            from service_payroll.models import SalaryAdvance
+            history = get_model_history(SalaryAdvance,request)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(

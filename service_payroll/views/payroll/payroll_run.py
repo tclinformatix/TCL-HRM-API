@@ -7,7 +7,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery
 from django.db.models import Q
@@ -192,8 +192,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_payroll_model_history(self, request):
         try:
-            search = request.query_params.get('search')
-            history = get_model_history(model_name='PayrollRun',search=search)
+            from service_payroll.models import PayrollRun
+            history = get_model_history(PayrollRun,request)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
@@ -313,7 +313,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             )
     ######################################################################################################################
 
-    
+    # TODO Remove
     @require_permission(['payroll-run-management'],['view','mark-as-pay'])
     @action(detail=False, methods=['get'])
     def fetch_payroll_employees(self,request):
@@ -342,7 +342,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to fetch payroll runs employees: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-     
+    # TODO: REMOVE
     @require_permission(['analytics','employee-list','payroll-record-management','payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -391,6 +391,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    #TODO: REMOVE
     @require_permission(['payroll-approval','payroll-run-management'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_run(self, request, pk=None):
@@ -414,7 +415,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
     
-
+    # TODO: REMOVE
     @require_permission(['payroll-run-management','payroll-run-management'],['generate','calculate'])
     @action(detail=True, methods=['post'])
     def fetch_employees_with_loan(self,request):
@@ -427,7 +428,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to fetch employee with loans: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-    
+    #TODO: REMOVE
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def get_payroll_summary(self, request, pk=None):
@@ -469,6 +470,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    #TODO: REMOVE
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'])
     def bulk_action(self, request):
@@ -914,10 +916,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
                 row_data_pdf['Outstanding for Current Month'] = record.outstanding_deductions_for_current_month
 
-                row_data_excel = row_data_pdf
+                row_data_excel = dict(row_data_pdf)
                 row_data_excel['Payment Method'] = payment_method_type
                 row_data_excel['Bank Name'] = bank_name
                 row_data_excel['Account Number'] = account_number
+
+                row_data_pdf['Payment Method'] = payment_method_type
+                row_data_pdf['Bank Name'] = bank_name
+                row_data_pdf['Is Paid'] = 'Yes' if record.is_paid else 'No'
 
                 s_n += 1
                 pdf_export_data.append(row_data_pdf)
@@ -1007,7 +1013,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'company': company.name,
                 'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}',
                 'total_days_in_the_month':(payroll_run.pay_period.end_date - payroll_run.pay_period.start_date).days+1,
-                'location_list_names':location_list_names
+                'location_list_names':location_list_names,
+                'payroll_run_id': payroll_run.id,
+                'payroll_locations': list(payroll_run.location.all().order_by('name').values_list('name', flat=True)),
+                'payroll_location_short_names': {
+                    loc.name: loc.short_name
+                    for loc in payroll_run.location.all()
+                    if loc.short_name
+                },
+                'pay_period_month_year': payroll_run.pay_period.start_date.strftime("%b'%y"),
             }
 
             # Generate filename

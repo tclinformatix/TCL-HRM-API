@@ -2,7 +2,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.pagination import Pagination
 from business_company.serializers import (CompanyListSerializer)
 from ...models import AttendanceRecord
-from ...serializer import AttendanceRecordSerializer
+from ...serializers.attendance_record_serializer import AttendanceRecordSerializer
 from business_company.models import CompanyLocation,Company,Holiday
 from employee.models import EmployeeBasicInformation
 from django.core.exceptions import ValidationError

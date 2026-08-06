@@ -1397,18 +1397,18 @@ class OvertimeTypeSerializer(serializers.ModelSerializer):
             'calculation_type', 'rate_multiplier', 'is_active', 'description',
             'created_at', 'updated_at'
         ]
-        read_only_fields = ('id', 'created_at', 'updated_at', 'company_name')
+        read_only_fields = ('id', 'created_at', 'updated_at', 'company_name','overtime_code')
     
     def validate(self, data):
         """Custom validation for OvertimeType"""
         company = data.get('company')
-        overtime_code = data.get('overtime_code')
+        overtime_name = data.get('overtime_name')
         
         # Check for duplicate overtime_code within the same company
-        if company and overtime_code:
+        if company and overtime_name:
             queryset = OvertimeType.objects.filter(
                 company=company, 
-                overtime_code=overtime_code
+                overtime_name=overtime_name
             )
             
             # Exclude current instance during update
@@ -1417,7 +1417,7 @@ class OvertimeTypeSerializer(serializers.ModelSerializer):
             
             if queryset.exists():
                 raise serializers.ValidationError({
-                    'overtime_code': f'Overtime type with code "{overtime_code}" already exists for this company.'
+                    'overtime_code': f'Overtime type with name "{overtime_name}" already exists for this company.'
                 })
         
         return data
@@ -1440,6 +1440,10 @@ class OvertimeRecordSerializer(serializers.ModelSerializer):
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     approved_by_name = serializers.SerializerMethodField()
     calculated_total = serializers.SerializerMethodField()
+    can_update = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_approve = serializers.SerializerMethodField()
+    can_reject = serializers.SerializerMethodField()
     
     class Meta:
         model = OvertimeRecord
@@ -1448,13 +1452,34 @@ class OvertimeRecordSerializer(serializers.ModelSerializer):
             'overtime_type', 'overtime_type_name', 'pay_period', 'pay_period_name',
             'overtime_date', 'hours_worked', 'hourly_rate', 'total_amount',
             'calculated_total', 'status', 'approved_by', 'approved_by_name',
-            'approved_at', 'remarks', 'created_at', 'updated_at'
+            'approved_at', 'remarks', 'created_at', 'updated_at',
+            'can_update','can_delete','can_approve','can_reject'
         ]
         read_only_fields = (
             'id', 'total_amount', 'approved_at', 'created_at', 'updated_at',
             'employee_name', 'employee_id_display', 'overtime_type_name',
             'pay_period_name', 'approved_by_name', 'calculated_total'
         )
+
+    def get_can_approve(self,obj):
+        if obj.status == 'PENDING':
+            return True
+        return False
+
+    def get_can_reject(self,obj):
+        if obj.status == 'PENDING':
+            return True
+        return False
+
+    def get_can_delete(self,obj):
+        if obj.status in ['APPROVED', 'PAID']:
+            return False
+        return True
+
+    def get_can_update(self,obj):
+        if obj.status == 'PAID':
+            return False
+        return True
     
     def get_employee_name(self, obj):
         """Get employee full name"""
@@ -1577,15 +1602,24 @@ class OvertimeRecordListSerializer(serializers.ModelSerializer):
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_name = serializers.SerializerMethodField()
     overtime_type_name = serializers.CharField(source='overtime_type.overtime_name', read_only=True)
+    overtime_code = serializers.CharField(source='overtime_type.overtime_code', read_only=True)
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
+    can_delete = serializers.SerializerMethodField()
     
     class Meta:
         model = OvertimeRecord
         fields = [
             'id', 'employee_id_display', 'employee_name', 'overtime_type_name',
+            'overtime_code',
             'pay_period_name', 'overtime_date', 'hours_worked', 'total_amount',
-            'status', 'created_at'
+            'status', 'created_at',
+            'can_delete'
         ]
+
+    def get_can_delete(self,obj):
+        if obj.status in ['APPROVED', 'PAID']:
+            return False
+        return True
     
     def get_employee_name(self, obj):
         """Get employee full name"""

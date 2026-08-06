@@ -1,10 +1,13 @@
 from django.db.models import Q
 from django.core.exceptions import ValidationError
+from system_manager.utils.private_user_data import PrivateUserData
 
 
 class MetadataBuilder:
     def __init__(self, request):
         self.request = request
+        self.user_companies,self.user_locations = PrivateUserData._get_user_company_and_location(self.request)
+        self.location_ids = [loc.id for loc in self.user_locations]
         self.company_id = None
         self.data = {}
 
@@ -59,12 +62,16 @@ class MetadataBuilder:
         self.company_id = self.request.query_params.get("company_id")
         if not self.company_id:
             raise ValidationError("Company ID is required.")
+        if str(self.company_id) not in {str(c.id) for c in self.user_companies}:
+            raise ValidationError("You do not have access to this company.")
         return self.company_id
-    
+
     def require_location(self):
         self.location_id = self.request.query_params.get("location_id")
         if not self.location_id:
             raise ValidationError("Location ID is required.")
+        if str(self.location_id) not in {str(loc_id) for loc_id in self.location_ids}:
+            raise ValidationError("You do not have access to this location.")
         return self.location_id
     
     def add_location(self,key='locations'):
@@ -72,7 +79,7 @@ class MetadataBuilder:
         self.require_company()
         self.add_queryset(
             key=key,
-            queryset=CompanyLocation.objects.filter(company__id=self.company_id),
+            queryset=CompanyLocation.objects.filter(company__id=self.company_id,id__in=self.location_ids),
             values=["id","name","location_code"],
             search=self.request.query_params.get("location_search"),
             search_fields=["name","location_code"],
@@ -82,7 +89,7 @@ class MetadataBuilder:
     def add_department(self,key="departments"):
         from business_company.models import CompanyDepartment
         self.require_company()
-        queryset = CompanyDepartment.objects.filter(company__id=self.company_id).order_by('-created_at')
+        queryset = CompanyDepartment.objects.filter(company__id=self.company_id,location__in=self.user_locations).order_by('-created_at')
         location_id = self.request.query_params.get("location_id")
         if location_id:
             queryset = queryset.filter(location__id=location_id)
@@ -111,16 +118,21 @@ class MetadataBuilder:
     def add_employee(self,key="employees",status=[]):
         from employee.models import EmployeeBasicInformation
         self.require_company()
-        queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id)
+        queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id,
+                                                           employee_working_location__in=self.user_locations)
         if status != []:
             queryset = queryset.filter(employee_status__in=status)
         location_id = self.request.query_params.get('location_id')
         if location_id:
             queryset = queryset.filter(employee_working_location__id=location_id)
+        department_id = self.request.query_params.get("department_id")
+        if department_id:
+            queryset = queryset.filter(employee_department__id=department_id)
         self.add_queryset(
             key=key,
             queryset=queryset,
-            values=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
+            values=["employee_id","employee_first_name","employee_middle_name","employee_last_name",
+                    "employee_department__name","employee_designation__title"],
             search=self.request.query_params.get("employee_search"),
             search_fields=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
             limit=20
@@ -131,7 +143,7 @@ class MetadataBuilder:
         self.require_company()
         self.add_queryset(
             key=key,
-            queryset=CompanyLeavePolicy.objects.filter(company__id=self.company_id),
+            queryset=CompanyLeavePolicy.objects.filter(company__id=self.company_id,is_active=True),
             values=["id","leave_type"],
             search=self.request.query_params.get("leave_search"),
             search_fields=["leave_type"],
@@ -148,7 +160,7 @@ class MetadataBuilder:
             queryset = queryset.filter(end_date__gte=today)
         self.add_queryset(
             key=key,
-            queryset=PayPeriod.objects.filter(company__id=self.company_id),
+            queryset=queryset,
             values=["id","period_name","start_date","end_date"],
             search=self.request.query_params.get("pay_period_search"),
             search_fields=["period_name"],
@@ -182,11 +194,24 @@ class MetadataBuilder:
     def add_payroll_run(self,key="payroll_run"):
         from service_payroll.models import PayrollRun
         self.require_company()
+        queryset = PayrollRun.objects.filter(company__id=self.company_id,location__in=self.user_locations)
         self.add_queryset(
             key=key,
-            queryset=PayrollRun.objects.filter(company__id=self.company_id),
+            queryset=queryset,
             values=["id","pay_period__period_name","run_name"],
             search=self.request.query_params.get("payroll_run_search"),
             search_fields=["run_name"],
+            limit=20
+        )
+
+    def add_overtime_type(self,key="overtime_type"):
+        from service_payroll.models import OvertimeType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=OvertimeType.objects.filter(company__id=self.company_id),
+            values=["id","overtime_name","overtime_code"],
+            search=self.request.query_params.get("overtime_type_search"),
+            search_fields=["overtime_name","overtime_code"],
             limit=20
         )

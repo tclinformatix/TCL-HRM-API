@@ -7,7 +7,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from django.db.models import Q
 from system_manager.utils.pagination import Pagination
 from django.db import transaction
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from business_company.models import Company
 from django.shortcuts import get_object_or_404
 
@@ -34,6 +34,7 @@ class PayPeriodUtils(AuditLogMixin):
             company_id = self.request.query_params.get("company_id")
             if not company_id:
                 raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request,company_id)
 
             queryset = PayPeriod.objects.filter(company__id=company_id).order_by('-created_at')
             status = self.request.query_params.get("status")
@@ -63,7 +64,8 @@ class PayPeriodUtils(AuditLogMixin):
 
     def details(self,pk):
         try:
-            pay_period = PayPeriod.objects.get(pk=pk)
+            pay_period = PayPeriod.objects.select_related('company').get(pk=pk)
+            PrivateUserData.can_action(self.request,pay_period.company.pk)
             self.log_action(
                 request=self.request,
                 action='READ',
@@ -77,6 +79,7 @@ class PayPeriodUtils(AuditLogMixin):
     @transaction.atomic
     def create(self):
         try:
+            PrivateUserData.can_action(self.request,self.request.data.get('company'))
             serializer = PayPeriodSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
             pay_period = serializer.save()
@@ -95,6 +98,7 @@ class PayPeriodUtils(AuditLogMixin):
     def update(self,pk):
         try:
             pay_period = get_object_or_404(PayPeriod, id=pk)
+            PrivateUserData.can_action(self.request,pay_period.company.pk)
             old_data = PayPeriodSerializer(pay_period).data
             serializer = PayPeriodSerializer(pay_period, data=self.request.data)
             serializer.is_valid(raise_exception=True)
@@ -115,6 +119,7 @@ class PayPeriodUtils(AuditLogMixin):
     def delete(self,pk):
         try:
             pay_period = get_object_or_404(PayPeriod, id=pk)
+            PrivateUserData.can_action(self.request,pay_period.company.pk)
             if pay_period.status in ['PROCESSING', 'CLOSED', 'FINALIZED']:
                 raise ValidationError(f"Cannot delete pay period with status '{pay_period.status}'")
             pay_period_data = PayPeriodSerializer(pay_period).data
@@ -141,7 +146,7 @@ class PayPeriodUtils(AuditLogMixin):
     
             if not company_id:
                 raise ValidationError("Company ID is required")
-    
+            PrivateUserData.can_action(self.request,company_id)
             if not start_date:
                 raise ValidationError("Start Date is required")
     
@@ -243,7 +248,8 @@ class PayPeriodUtils(AuditLogMixin):
     
             updated_periods = []
             for period_id in period_ids:
-                pay_period = PayPeriod.objects.get(id=period_id)
+                pay_period = PayPeriod.objects.select_related('company').get(id=period_id)
+                PrivateUserData.can_action(self.request,pay_period.company.pk)
                 old_data = PayPeriodSerializer(pay_period).data
                 serializer = PayPeriodStatusUpdateSerializer(
                     pay_period,

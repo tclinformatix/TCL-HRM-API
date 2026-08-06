@@ -31,6 +31,7 @@ class PayPeriodViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({'error': f"{flatten_error(e)}"},status=status.HTTP_400_BAD_REQUEST)
 
+    # TODO: REMOVE later
     @require_permission(['overtime-records','bonus-records','salary-advance-management','loan-repayments','pay-period','payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
@@ -122,8 +123,8 @@ class PayPeriodViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_model_history(self, request):
         try:
-            search = request.query_params.get('search')
-            history = get_model_history(model_name='PayPeriod',search=search)
+            from service_payroll.models import PayPeriod
+            history = get_model_history(PayPeriod,request)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(

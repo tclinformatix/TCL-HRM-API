@@ -1,15 +1,12 @@
 from rest_framework import serializers
 from business_company.serializers import *
-from .models import *
 from employee.models import EmployeeWorkSchedule
 from decimal import Decimal
 from rest_framework import serializers
-from .models import AttendanceSettings
-import pytz
+from attendance.models import AttendanceRecord,AttendanceRegularizationRequest
 from service_leave_management.models import LeaveRequest
 from notification.utils.service import notification_service
-    
-    
+
 class AttendanceRecordSerializer(serializers.ModelSerializer):
     """
     This serializer is for serializing and validating attendance record data
@@ -272,117 +269,3 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'applied_for_leave':False,
             'link':''
         }
-
-class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
-    employee_name = serializers.SerializerMethodField(read_only=True)
-    approval_status = serializers.SerializerMethodField(read_only=True)
-    check_in_time = serializers.SerializerMethodField(read_only=True)
-    check_out_time = serializers.SerializerMethodField(read_only=True)
-    requested_leave_type = serializers.SerializerMethodField(read_only=True)
-    attendance_record = serializers.SerializerMethodField(read_only=True)
-    
-    class Meta:
-        model = AttendanceRegularizationRequest
-        fields = [
-            'id',
-            'attendance_record',
-            'employee',
-            'employee_name',
-            'date',
-            'check_in_time',
-            'check_out_time',
-            'requested_check_in_time',
-            'requested_check_out_time',
-
-            'requested_leave_type',
-
-            'approved_check_in_time',
-            'approved_check_out_time',
-            'approved_requested_status',
-
-            'reason',
-            'status',
-            'approval_status',
-            'reviewed_at',
-            'reviewer_comments',
-            'requested_status',
-            'created_at',
-            'updated_at'
-        ]
-        read_only_fields = ['created_at', 'updated_at', 'reviewed_at']
-
-    def get_check_in_time(self,obj):
-        company = obj.attendance_record.employee.employee_company
-        attendace_settings = AttendanceSettings.objects.filter(company=company).first()
-        if obj.attendance_record.check_in_time:
-            return obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S')
-        else:
-            return '--:--:--'
-        
-    def get_check_out_time(self,obj):
-        company = obj.attendance_record.employee.employee_company
-        attendace_settings = AttendanceSettings.objects.filter(company=company).first()
-        if obj.attendance_record.check_out_time:
-            return obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S')
-        else:
-            return '--:--:--'
-    
-    def get_employee_name(self, obj):
-        """
-        Get the employee's full name.
-        """
-        first_name = obj.employee.employee_first_name or ""
-        middle_name = obj.employee.employee_middle_name or ""
-        last_name = obj.employee.employee_last_name or ""
-        
-        if middle_name:
-            full_name = f"{first_name} {middle_name} {last_name}".strip()
-        else:
-            full_name = f"{first_name} {last_name}".strip()
-            
-        return full_name if full_name else "Employee Name Not Available"
-    
-    def get_approval_status(self, obj):
-        """
-        Determine approval status based on reviewer_comments.
-        """
-        if obj.reviewer_comments:
-            return "Reviewed"
-        return "Pending"
-    
-    def get_attendance_record(self, obj):
-        """
-        Return attendance record details needed by frontend.
-        """
-        return {
-            'id': obj.attendance_record.id,
-            'status': obj.attendance_record.status,
-            'check_in_time': obj.attendance_record.check_in_time.isoformat() if obj.attendance_record.check_in_time else None,
-            'check_out_time': obj.attendance_record.check_out_time.isoformat() if obj.attendance_record.check_out_time else None
-        }
-    def get_requested_leave_type(self, obj):
-        """
-        Return complete leave policy information if requested_leave_type exists.
-        """
-        if obj.requested_leave_type:
-            return {
-                'id': obj.requested_leave_type.id,
-                'leave_type': obj.requested_leave_type.leave_type,
-                'leave_days_per_year': getattr(obj.requested_leave_type, 'leave_days_per_year', 0)
-            }
-        return None
-    def validate(self, data):
-        """
-        Validate the regularization request data.
-        """
-        # Validate check-in and check-out times
-        if 'requested_check_in_time' in data and 'requested_check_out_time' in data:
-            if data['requested_check_in_time'] >= data['requested_check_out_time']:
-                raise serializers.ValidationError("Requested check-out time must be after check-in time")
-        
-        # Validate date matches check-in date
-        if 'date' in data and 'requested_check_in_time' in data:
-            if data['date'] != data['requested_check_in_time'].date():
-                raise serializers.ValidationError("Date must match the date of requested check-in time")
-        
-        return data

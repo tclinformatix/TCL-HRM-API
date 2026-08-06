@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from django.test import TestCase, RequestFactory
 from django.utils import timezone
+from rest_framework.request import Request as DRFRequest
 
 from audit.models import CRUDLog
 from audit.utils import get_model_class_history, get_object_audit_history
@@ -162,20 +163,45 @@ class HistoryPayloadTests(TestCase):
         self.assertEqual(set(change) >= {'field_name', 'old_value', 'new_value'}, True)
         self.assertEqual(change['new_value'], 'granted')
 
-    def test_model_history_is_grouped_year_month_day(self):
-        payload = get_model_class_history(Role)
-        self.assertEqual(payload['total_changes'], 1)
+    def _history_request(self, **params):
+        return DRFRequest(self.factory.get('/', params))
 
-        history = payload['history']
-        year = next(iter(history))
-        month = next(iter(history[year]))
-        day = next(iter(history[year][month]))
-        self.assertIsInstance(history[year][month][day], list)
-        self.assertEqual(history[year][month][day][0]['action'], 'GRANT')
+    def test_model_history_drills_down_year_month_date(self):
+        """Year -> month -> date -> entries, one level at a time via query params."""
+        now = timezone.localtime(timezone.now())
+
+        years_payload = get_model_class_history(Role, self._history_request())
+        self.assertEqual(years_payload['level'], 'year')
+        self.assertIn(str(now.year), years_payload['years'])
+
+        months_payload = get_model_class_history(Role, self._history_request(year=str(now.year)))
+        self.assertEqual(months_payload['level'], 'month')
+        self.assertIn(
+            {'month': now.month, 'month_name': now.strftime('%B')},
+            months_payload['months'],
+        )
+
+        dates_payload = get_model_class_history(
+            Role, self._history_request(year=str(now.year), month=str(now.month)),
+        )
+        self.assertEqual(dates_payload['level'], 'date')
+        self.assertIn(now.day, dates_payload['dates'])
+
+        audit_payload = get_model_class_history(
+            Role,
+            self._history_request(year=str(now.year), month=str(now.month), date=str(now.day)),
+        )
+        self.assertEqual(audit_payload['level'], 'audit')
+        self.assertEqual(audit_payload['total_changes'], 1)
+        self.assertEqual(audit_payload['history'][0]['action'], 'GRANT')
 
     def test_history_search_and_date_filters(self):
-        self.assertEqual(get_model_class_history(Role, search='Finance')['total_changes'], 1)
-        self.assertEqual(get_model_class_history(Role, search='nonexistent')['total_changes'], 0)
+        finance_years = get_model_class_history(Role, self._history_request(search='Finance'))
+        self.assertNotEqual(finance_years['years'], [])
 
-        future = timezone.now() + timedelta(days=1)
-        self.assertEqual(get_model_class_history(Role, start_date=future)['total_changes'], 0)
+        no_match = get_model_class_history(Role, self._history_request(search='nonexistent'))
+        self.assertEqual(no_match['years'], [])
+
+        future = (timezone.localtime(timezone.now()) + timedelta(days=1)).strftime('%Y-%m-%d')
+        future_filtered = get_model_class_history(Role, self._history_request(start_date=future))
+        self.assertEqual(future_filtered['years'], [])

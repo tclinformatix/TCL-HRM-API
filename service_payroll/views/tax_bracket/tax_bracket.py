@@ -82,8 +82,8 @@ class TaxBracketViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_tax_bracket_model_history(self, request):
         try:
-            search = request.query_params.get('search')
-            history = get_model_history(model_name='TaxBracket',search=search)
+            from service_payroll.models import TaxBracket
+            history = get_model_history(TaxBracket,request)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': f"Error fetching tax bracket model history: {flatten_error(e)}"},status=status.HTTP_400_BAD_REQUEST)

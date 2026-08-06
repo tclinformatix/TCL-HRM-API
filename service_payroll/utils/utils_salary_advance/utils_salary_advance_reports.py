@@ -21,11 +21,15 @@ from reportlab.platypus import (
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfbase import pdfmetrics
 
+from openpyxl import Workbook
+from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+from openpyxl.utils import get_column_letter
+
 from ...models import SalaryAdvance, AdvanceRecovery, PayPeriod, EmployeeBasicInformation
 from business_company.models import Company
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from .utils_salary_advance_statistics import SalaryAdvanceStatistics, DISBURSED_STATUSES, ACTIVE_STATUSES
-
+from system_manager.utils.private_user_data import PrivateUserData
 FONT_PATH = os.path.join(settings.BASE_DIR, 'utils', 'fonts', 'Kalpurush.ttf')
 if 'BanglaFont' not in pdfmetrics.getRegisteredFontNames():
     pdfmetrics.registerFont(TTFont('BanglaFont', FONT_PATH))
@@ -374,6 +378,140 @@ class SalaryAdvanceReportPDFRenderer:
         buffer.seek(0)
         response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{report_data["filename"]}"'
+        return response
+
+
+# ---------------------------------------------------------------------------
+# Excel rendering — consumes the same generic `report_data` dict as
+# SalaryAdvanceReportPDFRenderer (title, company, summary, sections), one
+# sheet per report with a title row, a key/value summary block, and a styled
+# table per section.
+# ---------------------------------------------------------------------------
+
+class SalaryAdvanceReportExcelRenderer:
+
+    HEADER_FILL = PatternFill(start_color='D3D3D3', end_color='D3D3D3', fill_type='solid')
+    TOTAL_FILL = PatternFill(start_color='E8E8E8', end_color='E8E8E8', fill_type='solid')
+    THIN_SIDE = Side(style='thin', color='BFBFBF')
+    THIN_BORDER = Border(left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=THIN_SIDE)
+
+    NUMBER_FORMATS = {
+        'number': '#,##0.00',
+        'int': '#,##0',
+        'percent': '0"%"',
+        'date': 'dd/mm/yyyy',
+    }
+
+    def __init__(self, request):
+        self.request = request
+
+    @staticmethod
+    def _raw_value(value, fmt):
+        """Return a native Excel value (Decimal/int/date/str) rather than a
+        pre-formatted string, so numeric cells stay sortable/summable."""
+        if value is None or value == '':
+            return ''
+        if fmt in ('number', 'int', 'date'):
+            return value
+        return format_value(value, fmt)
+
+    def _write_title(self, ws, row, title, company, last_col):
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=last_col)
+        cell = ws.cell(row=row, column=1, value=f"{company.name.upper()} - {title}" if company else title)
+        cell.font = Font(bold=True, size=14)
+        cell.alignment = Alignment(horizontal='center')
+        return row + 2
+
+    def _write_section_header(self, ws, row, text, last_col):
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=last_col)
+        cell = ws.cell(row=row, column=1, value=text)
+        cell.font = Font(bold=True, size=10)
+        cell.fill = self.HEADER_FILL
+        return row + 1
+
+    def _write_keyvalue_block(self, ws, row, items, last_col):
+        for label, value, *fmt in items:
+            fmt = fmt[0] if fmt else 'text'
+            key_cell = ws.cell(row=row, column=1, value=f'{label}:' if label else '')
+            key_cell.font = Font(bold=True)
+            value_cell = ws.cell(row=row, column=2, value=self._raw_value(value, fmt))
+            if fmt in self.NUMBER_FORMATS:
+                value_cell.number_format = self.NUMBER_FORMATS[fmt]
+            row += 1
+        return row + 1
+
+    def _write_data_table(self, ws, row, columns, rows, totals_row=None):
+        header_row = row
+        for col_idx, (label, _, __, ___) in enumerate(columns, start=1):
+            cell = ws.cell(row=header_row, column=col_idx, value=label)
+            cell.font = Font(bold=True)
+            cell.fill = self.HEADER_FILL
+            cell.alignment = Alignment(horizontal='center', wrap_text=True)
+            cell.border = self.THIN_BORDER
+        row += 1
+
+        align_map = {'left': 'left', 'right': 'right', 'center': 'center'}
+
+        for data_row in rows:
+            for col_idx, (value, (_, __, align, fmt)) in enumerate(zip(data_row, columns), start=1):
+                cell = ws.cell(row=row, column=col_idx, value=self._raw_value(value, fmt))
+                cell.alignment = Alignment(horizontal=align_map.get(align, 'left'))
+                cell.border = self.THIN_BORDER
+                if fmt in self.NUMBER_FORMATS:
+                    cell.number_format = self.NUMBER_FORMATS[fmt]
+            row += 1
+
+        if totals_row:
+            for col_idx, (value, (_, __, align, fmt)) in enumerate(zip(totals_row, columns), start=1):
+                raw = self._raw_value(value, fmt) if value not in (None, '') else ''
+                cell = ws.cell(row=row, column=col_idx, value=raw)
+                cell.font = Font(bold=True)
+                cell.fill = self.TOTAL_FILL
+                cell.alignment = Alignment(horizontal=align_map.get(align, 'left'))
+                cell.border = self.THIN_BORDER
+                if fmt in self.NUMBER_FORMATS:
+                    cell.number_format = self.NUMBER_FORMATS[fmt]
+            row += 1
+
+        for col_idx, (_, width_inches, __, ___) in enumerate(columns, start=1):
+            ws.column_dimensions[get_column_letter(col_idx)].width = max(width_inches * 10, 8)
+
+        return row + 1
+
+    def render(self, report_data, ws):
+        last_col = max(
+            (len(section['columns']) for section in report_data.get('sections', []) if section['type'] == 'table'),
+            default=4,
+        )
+        row = self._write_title(ws, 1, report_data['title'], report_data.get('company'), last_col)
+        row = self._write_section_header(ws, row, 'Summary', last_col)
+        row = self._write_keyvalue_block(ws, row, report_data['summary'], last_col)
+
+        for section in report_data.get('sections', []):
+            if section.get('header'):
+                row = self._write_section_header(ws, row, section['header'], last_col)
+
+            if section['type'] == 'keyvalue':
+                row = self._write_keyvalue_block(ws, row, section['items'], last_col)
+            else:
+                row = self._write_data_table(ws, row, section['columns'], section['rows'], section.get('totals_row'))
+
+    def build_excel_response(self, report_data):
+        wb = Workbook()
+        ws = wb.active
+        ws.title = report_data['title'][:31] or 'Report'
+        self.render(report_data, ws)
+
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        buffer.seek(0)
+
+        filename = report_data['filename'].rsplit('.', 1)[0] + '.xlsx'
+        response = HttpResponse(
+            buffer.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
 
 
@@ -817,9 +955,13 @@ class SalaryAdvanceReportGenerator:
     def __init__(self, request):
         self.request = request
         self.renderer = SalaryAdvanceReportPDFRenderer(request)
+        self.excel_renderer = SalaryAdvanceReportExcelRenderer(request)
 
     def _render(self, report_data):
         return self.renderer.build_pdf_response(report_data)
+
+    def _render_excel(self, report_data):
+        return self.excel_renderer.build_excel_response(report_data)
 
     def generate_company_advance_report_pdf(self, company_id, start_date=None, end_date=None, status_filter=None):
         try:
@@ -849,6 +991,11 @@ class SalaryAdvanceReportGenerator:
 
     def generate_advance_detail_report_pdf(self, advance_id):
         try:
+            advance = SalaryAdvance.objects.select_related(
+                'employee', 'employee__employee_department', 'employee__employee_designation',
+                'approved_by', 'created_by', 'recovery_start_period'
+            ).get(pk=advance_id)
+            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
             report_data = SalaryAdvanceReportDataBuilder.build_advance_detail_report(advance_id=advance_id)
             return self._render(report_data)
         except ValidationError:
@@ -864,6 +1011,61 @@ class SalaryAdvanceReportGenerator:
                 company_id=company_id, employee_id=employee_id
             )
             return self._render(report_data)
+        except ValidationError:
+            raise
+        except Exception as e:
+            print(f"Error generating employee advance report: {e}")
+            print(traceback.format_exc())
+            raise ValidationError(f"Failed to generate employee advance report: {str(e)}")
+
+    def generate_company_advance_report_excel(self, company_id, start_date=None, end_date=None, status_filter=None):
+        try:
+            report_data = SalaryAdvanceReportDataBuilder.build_company_advance_report(
+                company_id=company_id, start_date=start_date, end_date=end_date, status_filter=status_filter
+            )
+            return self._render_excel(report_data)
+        except ValidationError:
+            raise
+        except Exception as e:
+            print(f"Error generating company advance report: {e}")
+            print(traceback.format_exc())
+            raise ValidationError(f"Failed to generate company advance report: {str(e)}")
+
+    def generate_pay_period_advance_report_excel(self, pay_period_id, company_id):
+        try:
+            report_data = SalaryAdvanceReportDataBuilder.build_pay_period_report(
+                pay_period_id=pay_period_id, company_id=company_id
+            )
+            return self._render_excel(report_data)
+        except ValidationError:
+            raise
+        except Exception as e:
+            print(f"Error generating pay period advance report: {e}")
+            print(traceback.format_exc())
+            raise ValidationError(f"Failed to generate pay period advance report: {str(e)}")
+
+    def generate_advance_detail_report_excel(self, advance_id):
+        try:
+            advance = SalaryAdvance.objects.select_related(
+                'employee', 'employee__employee_department', 'employee__employee_designation',
+                'approved_by', 'created_by', 'recovery_start_period'
+            ).get(pk=advance_id)
+            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
+            report_data = SalaryAdvanceReportDataBuilder.build_advance_detail_report(advance_id=advance_id)
+            return self._render_excel(report_data)
+        except ValidationError:
+            raise
+        except Exception as e:
+            print(f"Error generating advance detail report: {e}")
+            print(traceback.format_exc())
+            raise ValidationError(f"Failed to generate advance detail report: {str(e)}")
+
+    def generate_employee_advance_report_excel(self, company_id, employee_id):
+        try:
+            report_data = SalaryAdvanceReportDataBuilder.build_employee_advance_report(
+                company_id=company_id, employee_id=employee_id
+            )
+            return self._render_excel(report_data)
         except ValidationError:
             raise
         except Exception as e:

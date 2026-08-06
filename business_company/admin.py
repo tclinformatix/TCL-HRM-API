@@ -51,6 +51,7 @@ class CompanyLocationAdmin(admin.ModelAdmin):
         'id',
         'name',
         'company',
+        'short_name',
         'location_type',
         'location_code_display',
         'city',
@@ -89,7 +90,7 @@ class CompanyLocationAdmin(admin.ModelAdmin):
     fieldsets = (
         ('Basic Information', {
             'fields': (
-                ('name', 'location_type'),
+                ('name', 'location_type','short_name'),
                 ('company', 'location_id_prefix'),
                 ('location_code'),
                 'is_active',

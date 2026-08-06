@@ -5,7 +5,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 from django_celery_beat.models import PeriodicTask
@@ -24,6 +24,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return PayrollSettings.objects.filter(company__in=companies).select_related('company')
 
+    @action(detail=False, methods=['get'])
     def utils(self,request):
         builder = MetadataBuilder(request)
         static = request.query_params.get('static',"false")
@@ -41,6 +42,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         company_id = request.query_params.get("company_id")
         if not company_id:
             return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
+        PrivateUserData.can_action(self.request,company_id)
         payroll_settings = PayrollSettings.objects.get(company__id=company_id)
         serializer = PayrollSettingsSerializer(payroll_settings)
         self.log_action(
@@ -130,6 +132,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_payroll_settings(self, request):
         """Create new payroll settings"""
+        PrivateUserData.can_action(self.request,request.data.get('company'))
         serializer = PayrollSettingsSerializer(data=request.data)
 
         if serializer.is_valid():
@@ -166,7 +169,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         """Update payroll settings"""
         try:
             payroll_settings = get_object_or_404(PayrollSettings, id=pk)
-
+            PrivateUserData.can_action(self.request,payroll_settings.company.pk)
             # Get old data for change tracking
             old_data = PayrollSettingsSerializer(payroll_settings).data
 
@@ -202,7 +205,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         """Delete payroll settings"""
         try:
             payroll_settings = get_object_or_404(PayrollSettings, id=pk)
-
+            PrivateUserData.can_action(self.request,payroll_settings.company.pk)
             # Get data for logging before deleting
             payroll_settings_data = PayrollSettingsSerializer(payroll_settings).data
 
@@ -378,8 +381,8 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_payroll_settings_model_history(self, request):
         try:
-            search = request.query_params.get('search')
-            history = get_model_history(model_name='PayrollSettings',search=search)
+            from service_payroll.models import PayrollSettings
+            history = get_model_history(PayrollSettings,request)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(

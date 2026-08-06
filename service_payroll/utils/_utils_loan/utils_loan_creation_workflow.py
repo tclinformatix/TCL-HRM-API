@@ -19,14 +19,10 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment,Border, Side
-from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
-import openpyxl,os,io
-from datetime import datetime
+import os,io
 from django.db import transaction
 from django.db.models import Sum
-from decimal import Decimal
-from django.utils import timezone
 from django.utils.timezone import localtime, now
 from business_company.models import Company
 
@@ -61,6 +57,10 @@ class LoanUtils:
 
     def create_loan_request(self):
         data = self.request.data
+
+        employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=data.get("employee"))
+        PrivateUserData.can_action(self.request,employee.employee_company.pk)
+
         serializer = EmployeeLoanSerializer(data=data,context={'request': self.request})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
@@ -71,6 +71,8 @@ class LoanUtils:
     def create_employee_loan_request(self):
         data = self.request.data
         data['employee'] = self.request.user.username
+        employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=data.get("employee"))
+        PrivateUserData.can_action(self.request,employee.employee_company.pk)
         serializer = EmployeeLoanSerializer(data=data,context={'request': self.request,'all_false':True})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
@@ -80,7 +82,8 @@ class LoanUtils:
 
     @transaction.atomic
     def submit(self,loan_id,all_false=False):
-        instance = EmployeeLoan.objects.get(pk=loan_id)
+        instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_id)
+        PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
         if instance.status != 'DRAFT':
             raise ValidationError('Only draft status can be submitted')
         self._push_erp_signatory(instance.pk)
@@ -126,7 +129,8 @@ class LoanUtils:
         try:
             data = self.request.data
             data['employee'] = self.request.user.username
-            instance = EmployeeLoan.objects.get(pk=loan_pk)
+            instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             if instance.status != 'DRAFT':
                 raise ValidationError('Cannot update, as not in draft status')
             serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request,'all_false':True})
@@ -141,7 +145,8 @@ class LoanUtils:
     def update_loan_request(self, loan_pk):
         try:
             data = self.request.data
-            instance = EmployeeLoan.objects.get(pk=loan_pk)
+            instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             if instance.status != 'DRAFT':
                 raise ValidationError('Cannot update, as not in draft status')
             serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request})
@@ -155,7 +160,8 @@ class LoanUtils:
         
     def delete_loan_request(self,loan_pk):
         try:
-            instance = EmployeeLoan.objects.get(pk=loan_pk)
+            instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             if instance.status != 'DRAFT':
                 raise ValidationError('Cannot delete, as not in draft status')
             instance.delete()
@@ -209,6 +215,11 @@ class LoanUtils:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if loan_type_id:
                 queryset = queryset.filter(loan_type__id=loan_type_id)
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
             
             queryset = queryset.order_by('-loan_date')
             
@@ -505,6 +516,11 @@ class LoanUtils:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if loan_type_id:
                 queryset = queryset.filter(loan_type__id=loan_type_id)
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
             
             queryset = queryset.order_by('-loan_date')
             

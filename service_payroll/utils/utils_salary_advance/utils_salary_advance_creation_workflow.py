@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 from signatory_bridge.client import ERPSignatoryClient
 from system_manager.utils.error_handler import flatten_error
 from django.db import transaction
+from employee.models import EmployeeBasicInformation
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,8 @@ class SalaryAdvanceUtils:
 
     def create_salary_advance_request(self):
         data = self.request.data
+        employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=self.request.data.get('employee'))
+        PrivateUserData.can_action(self.request,employee.employee_company.pk)
         serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
@@ -44,6 +47,8 @@ class SalaryAdvanceUtils:
     def create_employee_salary_advance_request(self):
         data = self.request.data
         data['employee'] = self.request.user.username
+        employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=data.get('employee'))
+        PrivateUserData.can_action(self.request,employee.employee_company.pk)
         serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request,'all_false':True})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
@@ -56,7 +61,7 @@ class SalaryAdvanceUtils:
         salary_advance = SalaryAdvance.objects.select_related(
             'employee', 'employee__employee_company'
         ).get(pk=salary_advance_id)
-
+        PrivateUserData.can_action(self.request,salary_advance.employee.employee_company.pk)
         if salary_advance.status != 'DRAFT':
             raise ValidationError("Only draft status can be submitted")
         self._push_erp_signatory(salary_advance.pk)
@@ -102,7 +107,8 @@ class SalaryAdvanceUtils:
         try:
             data = self.request.data
             data['employee'] = self.request.user.username
-            instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
+            instance = SalaryAdvance.objects.select_related('employee','employee__employee_company').get(pk=salary_advance_pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             if instance.status != 'DRAFT':
                 raise ValidationError("Cannot update, as not in draft status")    
             serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request,'all_false':True})
@@ -117,7 +123,8 @@ class SalaryAdvanceUtils:
     def update_salary_advance_request(self, salary_advance_pk):
         try:
             data = self.request.data
-            instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
+            instance = SalaryAdvance.objects.select_related('employee','employee__employee_company').get(pk=salary_advance_pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             if instance.status != 'DRAFT':
                 raise ValidationError("Cannot update, as not in draft status")    
             serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
@@ -131,7 +138,8 @@ class SalaryAdvanceUtils:
         
     def delete_salary_advance_request(self,salary_advance_pk):
         try:
-            instance = SalaryAdvance.objects.get(pk=salary_advance_pk)
+            instance = SalaryAdvance.objects.select_related('employee','employee__employee_company').get(pk=salary_advance_pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             if instance.status != 'DRAFT':
                 raise ValidationError("Cannot delete, as not in draft status")    
             instance.delete()

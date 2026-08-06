@@ -577,6 +577,10 @@ class EmployeeTax(models.Model):
     def __str__(self):
         return f"{self.company.name} - {self.employee.employee_id} - {self.amount}"
 
+def generate_overtime_type_code(overtime_name):
+    """Generate the base overtime type code prefix from the overtime name"""
+    return ''.join(filter(str.isalnum, overtime_name))[:3].upper() or 'OT'
+
 class OvertimeType(models.Model):
     """Types of overtime work"""
     CALCULATION_TYPE_CHOICES = [
@@ -587,8 +591,8 @@ class OvertimeType(models.Model):
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='overtime_types')
     overtime_name = models.CharField(max_length=100, help_text="e.g., 'Regular Overtime', 'Holiday Overtime'")
-    overtime_code = models.CharField(max_length=20)
-    
+    overtime_code = models.CharField(max_length=20, blank=True,unique=True)
+
     calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='HOURLY')
     rate_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50,  # type: ignore
                                         help_text="Multiplier for overtime rate")
@@ -596,8 +600,10 @@ class OvertimeType(models.Model):
     is_active = models.BooleanField(default=True)
     is_taxable = models.BooleanField(default=True)
     description = models.TextField(blank=True)
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation,blank=True,null=True,on_delete=models.DO_NOTHING,related_name='created_by')
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_by = models.ForeignKey(EmployeeBasicInformation,blank=True,null=True,on_delete=models.DO_NOTHING,related_name='updated_by')
     updated_at = models.DateTimeField(auto_now=True)
     
     class Meta:
@@ -605,7 +611,56 @@ class OvertimeType(models.Model):
         verbose_name_plural = "Overtime Types"
         unique_together = ('company', 'overtime_code')
         ordering = ['overtime_name']
-    
+
+    def _generate_unique_overtime_code(self, max_attempts=1000):
+        """
+        Generate a unique (per company) overtime code based on the overtime name.
+        If the base code is taken, appends a zero-padded sequence suffix
+        (e.g. 'REG', then 'REG-001', 'REG-002', ...).
+
+        Args:
+            max_attempts (int): Maximum number of suffixed codes to try
+
+        Returns:
+            str: Unique overtime code
+
+        Raises:
+            ValidationError: If unable to generate unique code after max attempts
+        """
+        if not self.company_id:
+            raise ValidationError("Company must be set before generating overtime code")
+        if not self.overtime_name:
+            raise ValidationError("Overtime name must be set before generating overtime code")
+
+        base_code = generate_overtime_type_code(self.overtime_name)
+
+        def is_taken(code):
+            existing_query = OvertimeType.objects.filter(company_id=self.company_id, overtime_code=code)
+            if self.pk:  # If updating existing record, exclude self
+                existing_query = existing_query.exclude(pk=self.pk)
+            return existing_query.exists()
+
+        if not is_taken(base_code):
+            return base_code
+
+        for seq in range(1, max_attempts + 1):
+            potential_code = f"{base_code}-{seq:03d}"
+            if not is_taken(potential_code):
+                return potential_code
+
+        raise ValidationError(
+            f"Unable to generate unique overtime code after {max_attempts} attempts for base code '{base_code}'."
+        )
+
+    def save(self, *args, **kwargs):
+        if not self.overtime_code:
+            self.overtime_code = self._generate_unique_overtime_code()
+        elif self.pk:
+            original_name = OvertimeType.objects.filter(pk=self.pk).values_list('overtime_name', flat=True).first()
+            if original_name is not None and original_name != self.overtime_name:
+                self.overtime_code = self._generate_unique_overtime_code()
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.company.name} - {self.overtime_name}"
 

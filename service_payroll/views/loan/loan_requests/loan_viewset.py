@@ -1,11 +1,10 @@
 from django.db import transaction
-from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils._utils_loan.utils_loan_creation_workflow import LoanUtils
@@ -14,7 +13,8 @@ from system_manager.utils.audit_history_utils import get_instance_history, get_m
 from system_manager.utils.error_handler import flatten_error
 from ....utils._utils_loan.utils_loan_statistics import EmployeeLoanStatistics
 from ....utils._utils_loan.utils_loan_reports import LoanReportGenerator
-from service_payroll.utils.utils_loan import LoanAnalytics
+from system_manager.utils.private_user_data import PrivateUserData
+
 
 
 class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -46,7 +46,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         company_id = request.query_params.get("company_id")
         if not company_id:
             return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
-
+        PrivateUserData.can_action(self.request,company_id)
         queryset = EmployeeLoan.objects.filter(employee__employee_company__id=company_id)
 
         status_filter = request.query_params.get('status','')
@@ -106,6 +106,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single loan by ID"""
         try:
             loan = get_object_or_404(EmployeeLoan, pk=pk)
+            PrivateUserData.can_action(self.request,loan.employee.employee_company.pk)
             serializer = EmployeeLoanSerializer(loan,context={'request': self.request})
 
             # Log the read action
@@ -256,7 +257,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             company_id = request.query_params.get('company_id')
             if not company_id:
                 return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
+            PrivateUserData.can_action(self.request,company_id)
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             status_filter = request.query_params.get('status')
@@ -274,6 +275,32 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['loan-management'],['excel_export'])
+    @action(detail=False, methods=['get'])
+    def company_loan_report_excel(self, request):
+        """Excel: all loans for a company, optionally filtered by date range and status."""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request,company_id)
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            status_filter = request.query_params.get('status')
+
+            report = LoanReportGenerator(request)
+            response = report.generate_company_loan_report_excel(
+                company_id=company_id, start_date=start_date, end_date=end_date, status_filter=status_filter
+            )
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'company_loan_report_excel_{company_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['loan-management'],['export'])
     @action(detail=False, methods=['get'])
     def pay_period_loan_report(self, request):
@@ -285,13 +312,36 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error': "Pay Period ID is required"}, status=status.HTTP_400_BAD_REQUEST)
             if not company_id:
                 return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
+            PrivateUserData.can_action(self.request,company_id)
             report = LoanReportGenerator(request)
             response = report.generate_pay_period_report_pdf(pay_period_id=pay_period_id,company_id=company_id)
 
             self.log_action(
                 request=request, action='READ', model_name='EmployeeLoan',
                 record_id=f'pay_period_loan_report_{pay_period_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['excel_export'])
+    @action(detail=False, methods=['get'])
+    def pay_period_loan_report_excel(self, request):
+        """Excel: loan deduction summary for a single pay period."""
+        try:
+            company_id = request.query_params.get('company_id')
+            pay_period_id = request.query_params.get('pay_period_id')
+            if not pay_period_id:
+                return Response({'error': "Pay Period ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request,company_id)
+            report = LoanReportGenerator(request)
+            response = report.generate_pay_period_report_excel(pay_period_id=pay_period_id, company_id=company_id)
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'pay_period_loan_report_excel_{pay_period_id}'
             )
             return response
         except Exception as e:
@@ -313,6 +363,22 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['loan-management'],['excel_export'])
+    @action(detail=True, methods=['get'])
+    def loan_detail_report_excel(self, request, pk=None):
+        """Excel: statement for a single loan — past repayments and future deduction schedule."""
+        try:
+            report = LoanReportGenerator(request)
+            response = report.generate_loan_detail_report_excel(loan_id=pk)
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'loan_detail_report_excel_{pk}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['loan-management'],['export'])
     @action(detail=False, methods=['get'])
     def employee_loan_report(self, request):
@@ -324,13 +390,36 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(
                     {'error': "Company ID and Employee ID are required"}, status=status.HTTP_400_BAD_REQUEST
                 )
-
+            PrivateUserData.can_action(self.request,company_id)
             report = LoanReportGenerator(request)
             response = report.generate_employee_loan_report_pdf(company_id=company_id, employee_id=employee_id)
 
             self.log_action(
                 request=request, action='READ', model_name='EmployeeLoan',
                 record_id=f'employee_loan_report_{employee_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['excel_export'])
+    @action(detail=False, methods=['get'])
+    def employee_loan_report_excel(self, request):
+        """Excel: full loan report for an employee — every loan, its repayments and future schedule."""
+        try:
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            if not company_id or not employee_id:
+                return Response(
+                    {'error': "Company ID and Employee ID are required"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            PrivateUserData.can_action(self.request,company_id)
+            report = LoanReportGenerator(request)
+            response = report.generate_employee_loan_report_excel(company_id=company_id, employee_id=employee_id)
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'employee_loan_report_excel_{employee_id}'
             )
             return response
         except Exception as e:
@@ -352,8 +441,8 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_employee_loan_model_history(self, request):
         try:
-            search = request.query_params.get('search')
-            history = get_model_history(model_name='EmployeeLoan',search=search)
+            from service_payroll.models import EmployeeLoan
+            history = get_model_history(EmployeeLoan,request)
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
