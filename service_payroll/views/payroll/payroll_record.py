@@ -749,7 +749,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
 
-            PrivateUserData(self.request,company_id)
+            PrivateUserData.can_action(self.request,company_id)
             
             # Log the export attempt
             self.log_action(
