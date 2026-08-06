@@ -602,7 +602,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 attendance_record.overtime_hours = overtime_hours
                 updated_fields.extend(['workhours', 'overtime_hours'])
             
-            attendance_record.created_by = self.request.user
+            attendance_record.updated_by = self.request.user
             attendance_record.is_regularized = True
             # Save the record
             attendance_record.save()

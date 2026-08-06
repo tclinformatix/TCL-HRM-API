@@ -55,7 +55,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
             if requested_status:
                 queryset = queryset.filter(requested_status=requested_status)
             if status:
-                queryset = queryset.filter(approved_requested_status=status)
+                queryset = queryset.filter(status=status)
             if employee_id:
                 queryset = queryset.filter(attendance_record__employee__employee_id=employee_id)
             if start_date:
