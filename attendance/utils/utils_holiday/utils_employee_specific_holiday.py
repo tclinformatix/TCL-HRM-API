@@ -91,7 +91,7 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             data = self.request.data
             instance= EmployeeSpecificHoliday.objects.select_related('employee','employee__employee_company').get(pk=pk)
             PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
-            old_data = EmployeeSpecificHoliday(instance).data
+            old_data = EmployeeSpecificHolidaySerializer(instance).data
             serializer = EmployeeSpecificHolidaySerializer(instance=instance,data=data,partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save(updated_by=self.request.user.username)
