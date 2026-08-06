@@ -1592,6 +1592,9 @@ class OvertimeRecordApprovalSerializer(serializers.ModelSerializer):
         
         if validated_data.get('status') in ['APPROVED', 'REJECTED']:
             validated_data['approved_at'] = timezone.now()
+
+        if validated_data.get('status') == 'REJECTED' and not validated_data.get('remarks'):
+            raise serializers.ValidationError("Remarks is required for rejected overtime record")
         
         return super().update(instance, validated_data)
 
