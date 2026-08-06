@@ -49,7 +49,7 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['company-holiday'],['update'])
-    @action(detail=False, methods=['PATCH'], url_path='update',url_name='update')
+    @action(detail=True, methods=['PATCH'], url_path='update',url_name='update')
     def update_holiday(self,request,pk=None):
         try:
             return Response(self.company_holiday_utils.update(pk),status=status.HTTP_200_OK)
@@ -57,7 +57,7 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['company-holiday'],['delete'])
-    @action(detail=False, methods=['DELETE'], url_path='delete',url_name='delete')
+    @action(detail=True, methods=['DELETE'], url_path='delete',url_name='delete')
     def delete_holiday(self,request,pk=None):
         try:
             return Response(self.company_holiday_utils.delete(pk),status=status.HTTP_200_OK)
