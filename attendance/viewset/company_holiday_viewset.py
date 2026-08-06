@@ -34,7 +34,7 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
 
     @require_permission(['company-holiday'],['view'])
     @action(detail=True, methods=['GET'], url_path='details',url_name='fetch-all')
-    def fetch_all(self,request,pk=None):
+    def get_details(self,request,pk=None):
         try:
             return Response(self.company_holiday_utils.details(pk),status=status.HTTP_200_OK)
         except Exception as e:
