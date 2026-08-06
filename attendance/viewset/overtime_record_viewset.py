@@ -80,7 +80,7 @@ class OvertimeRecordViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission(['overtime-record'],['audit-view-model'])
+    @require_permission(['overtime-record'],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
