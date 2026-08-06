@@ -48,7 +48,7 @@ class LoanCalculator:
             total_interest = loan_amount * (interest_rate / 100)
             total_amount = loan_amount + total_interest
             return (total_amount / total_installments).quantize(
-                Decimal('0.01'), rounding=ROUND_HALF_UP
+                Decimal('1'), rounding=ROUND_HALF_UP
             )
 
         elif calculation_method == 'compound':
@@ -56,14 +56,14 @@ class LoanCalculator:
             monthly_rate = interest_rate / 100 / 12
             if monthly_rate == 0:
                 return (loan_amount / total_installments).quantize(
-                    Decimal('0.01'), rounding=ROUND_HALF_UP
+                    Decimal('1'), rounding=ROUND_HALF_UP
                 )
 
             numerator = loan_amount * monthly_rate * ((1 + monthly_rate) ** total_installments)
             denominator = ((1 + monthly_rate) ** total_installments) - 1
             emi = numerator / denominator
 
-            return emi.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            return emi.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
         else:
             raise ValueError("calculation_method must be 'simple' or 'compound'")
@@ -1538,7 +1538,7 @@ def get_loans_for_payroll_processing(pay_period_id: int) -> List[Dict]:
                     'employee_id': loan.employee.employee_id,
                     'loan_id': loan.id,
                     'loan_type': loan.loan_type.loan_name,
-                    'deduction_amount': installment_amount.quantize(Decimal('0.01')),
+                    'deduction_amount': installment_amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     'due_date': next_due_date,
                     'remaining_balance': loan.remaining_balance,
                     'installment_number': loan.repayments.count() + 1

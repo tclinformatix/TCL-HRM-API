@@ -156,6 +156,29 @@ class AuditLogAdminMixin:
             # Re-raise the main deletion error
             raise e
 
+
+def _recalculate_loan_totals(loan):
+    """Recompute an EmployeeLoan's total_paid/remaining_balance/status from its repayment records"""
+    total_paid = loan.repayments.aggregate(total=Sum('amount_paid'))['total'] or Decimal('0')
+    loan.total_paid = total_paid
+    if loan.loan_amount - total_paid <= 0:
+        loan.status = 'COMPLETED'
+    elif loan.status == 'COMPLETED':
+        loan.status = 'ACTIVE'
+    loan.save()  # EmployeeLoan.save() recalculates remaining_balance from total_paid
+
+
+def _recalculate_advance_totals(advance):
+    """Recompute a SalaryAdvance's total_recovered/remaining_balance/status from its recovery records"""
+    total_recovered = advance.recoveries.aggregate(total=Sum('amount_recovered'))['total'] or Decimal('0')
+    advance.total_recovered = total_recovered
+    if advance.advance_amount - total_recovered <= 0:
+        advance.status = 'RECOVERED'
+    elif advance.status == 'RECOVERED':
+        advance.status = 'PAID'
+    advance.save()  # SalaryAdvance.save() recalculates remaining_balance from total_recovered
+
+
 class CompanyFilter(SimpleListFilter):
     """Filter for company-related models"""
     title = 'Company'
@@ -518,11 +541,11 @@ class PayrollRecordInline(admin.TabularInline):
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'id','run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
-        'override_rebate_requirement','get_apply_rebate_for_employees',
+        'override_rebate_requirement',
         'total_gross_pay', 'total_net_pay', 'status', 'created_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
         'total_deductions_system_generated','total_net_pay_system_generated',
-        'skip_loan_for_employee','get_skip_loan_for_employees'
+        'skip_loan_for_employee'
     ]
     list_filter = [CompanyFilter, 'status', 'pay_period', 'created_at']
     search_fields = ['run_name', 'company__name', 'pay_period__period_name']
@@ -597,7 +620,7 @@ class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'employee', 'payroll_run', 'base_salary', 'allowances','overtime','bonuses','remaining_amount_after_company_tax_policy',
         'net_salary', 'is_paid', 'payment_date','regular_deductions','tax_deductions','loan_deductions',
-        'advance_deductions','outstanding_deductions','attendance_deductions'
+        'advance_deductions','outstanding_deductions','attendance_deductions','leave_breakdown'
     ]
     list_filter = [
         'is_paid', 'payroll_run__company', 'payroll_run__status',
@@ -798,7 +821,16 @@ class SalaryAdvanceApprovalLayerInline(admin.TabularInline):
 
     def has_add_permission(self, request, obj=None):
         return False
-    
+
+
+class AdvanceRecoveryInline(admin.TabularInline):
+    model = AdvanceRecovery
+    fk_name = 'advance'
+    extra = 1
+    fields = ('pay_period', 'payroll_record', 'recovery_date', 'amount_recovered', 'remarks')
+    readonly_fields = ()
+    autocomplete_fields = ('pay_period', 'payroll_record')
+
 @admin.register(SalaryAdvanceSignatoryApprovalLayer)
 class SalaryAdvanceSignatoryApprovalLayerAdmin(admin.ModelAdmin):
     list_display = (
@@ -913,7 +945,12 @@ class SalaryAdvanceAdmin(admin.ModelAdmin):
         }),
     )
 
-    inlines = [SalaryAdvanceApprovalLayerInline]
+    inlines = [SalaryAdvanceApprovalLayerInline, AdvanceRecoveryInline]
+
+    def save_formset(self, request, form, formset, change):
+        super().save_formset(request, form, formset, change)
+        if formset.model is AdvanceRecovery:
+            _recalculate_advance_totals(form.instance)
 
 @admin.register(PayrollSettings)
 class PayrollSettingsAdmin(admin.ModelAdmin):
@@ -923,6 +960,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
+        'auto_calculate_tax',
         'use_fixed_30_days',
         'created_at',
         'fiscal_start',
@@ -934,6 +972,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         'currency', 
         'overtime_calculation_enabled',
         'tax_calculation_enabled',
+        'auto_calculate_tax',
         'auto_calculate_statutory_deductions',
         'allow_negative_pay',
         'round_to_nearest_cent',
@@ -977,6 +1016,7 @@ class PayrollSettingsAdmin(admin.ModelAdmin):
         ('Tax and Deduction Settings', {
             'fields': (
                 'tax_calculation_enabled',
+                'auto_calculate_tax',
                 'auto_calculate_statutory_deductions',
                 'company_tax_percentage'
             )
@@ -1860,6 +1900,15 @@ class LoanTypeAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related('company')
 
 
+class LoanRepaymentInline(admin.TabularInline):
+    model = LoanRepayment
+    fk_name = 'loan'
+    extra = 1
+    fields = ('pay_period', 'payroll_record', 'repayment_date', 'amount_paid', 'principal_amount', 'interest_amount', 'remarks')
+    readonly_fields = ()
+    autocomplete_fields = ('pay_period', 'payroll_record')
+
+
 @admin.register(EmployeeLoan)
 class EmployeeLoanAdmin(admin.ModelAdmin):
     """Admin configuration for EmployeeLoan model"""
@@ -1989,6 +2038,13 @@ class EmployeeLoanAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related(
             'employee', 'loan_type', 'approved_by'
         ).prefetch_related('repayments')
+
+    inlines = [LoanRepaymentInline]
+
+    def save_formset(self, request, form, formset, change):
+        super().save_formset(request, form, formset, change)
+        if formset.model is LoanRepayment:
+            _recalculate_loan_totals(form.instance)
 
 
 @admin.register(LoanRepayment)
@@ -2175,11 +2231,11 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
                 raise ValidationError("Repayment amount cannot exceed remaining loan balance.")
             
             super().save_model(request, obj, form, change)
-            
-            # Update loan balance after saving repayment
+
+            # Recalculate loan totals from all repayments after saving
             if obj.loan:
-                obj.loan.save()  # This will trigger the loan's save method to recalculate balance
-                
+                _recalculate_loan_totals(obj.loan)
+
         except ValidationError:
             raise
         except Exception as e:
@@ -2207,19 +2263,35 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
 
     def recalculate_loan_balances(self, request, queryset):
         """Bulk action to recalculate loan balances"""
-        updated_loans = set()
-        
+        updated_loans = {}
+
         for repayment in queryset:
             if repayment.loan:
-                repayment.loan.save()  # This will recalculate the balance
-                updated_loans.add(repayment.loan.id)
-        
+                updated_loans[repayment.loan_id] = repayment.loan
+
+        for loan in updated_loans.values():
+            _recalculate_loan_totals(loan)
+
         self.message_user(
             request,
             f"Recalculated balances for {len(updated_loans)} loan(s)."
         )
 
     recalculate_loan_balances.short_description = "Recalculate loan balances"
+
+    def delete_model(self, request, obj):
+        """Recalculate the loan's totals after a single repayment is deleted"""
+        loan = obj.loan
+        super().delete_model(request, obj)
+        if loan:
+            _recalculate_loan_totals(loan)
+
+    def delete_queryset(self, request, queryset):
+        """Recalculate affected loans' totals after bulk repayment deletion"""
+        loans = {repayment.loan_id: repayment.loan for repayment in queryset if repayment.loan_id}
+        super().delete_queryset(request, queryset)
+        for loan in loans.values():
+            _recalculate_loan_totals(loan)
 
 @admin.register(PayrollSignatoryLayer)
 class PayrollSignatoryLayerAdmin(admin.ModelAdmin):
@@ -2251,7 +2323,55 @@ class TaxDetailsAdmin(admin.ModelAdmin):
 
 @admin.register(AdvanceRecovery)
 class AdvanceRecoveryAdmin(admin.ModelAdmin):
-    list_display = ('advance','pay_period','amount_recovered')
+    list_display = (
+        'advance', 'pay_period', 'recovery_date', 'amount_recovered', 'created_at',
+    )
+    list_filter = ('recovery_date', 'advance__status', 'pay_period', 'created_at')
+    search_fields = (
+        'advance__employee__employee_id',
+        'advance__employee__employee_first_name',
+        'advance__employee__employee_last_name',
+    )
+    readonly_fields = ('created_at', 'updated_at')
+    date_hierarchy = 'recovery_date'
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """Restrict the advance choices to advances that can still be recovered against"""
+        try:
+            if db_field.name == "advance":
+                kwargs["queryset"] = SalaryAdvance.objects.select_related(
+                    'employee'
+                ).filter(
+                    status__in=['APPROVED', 'PAID']
+                ).order_by('employee__employee_id')
+            elif db_field.name == "pay_period":
+                kwargs["queryset"] = PayPeriod.objects.filter(
+                    status__in=['OPEN', 'PROCESSING']
+                ).order_by('-start_date')
+        except Exception:
+            pass
+
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        """Recalculate the salary advance's totals after saving a recovery"""
+        super().save_model(request, obj, form, change)
+        if obj.advance:
+            _recalculate_advance_totals(obj.advance)
+
+    def delete_model(self, request, obj):
+        """Recalculate the salary advance's totals after a single recovery is deleted"""
+        advance = obj.advance
+        super().delete_model(request, obj)
+        if advance:
+            _recalculate_advance_totals(advance)
+
+    def delete_queryset(self, request, queryset):
+        """Recalculate affected advances' totals after bulk recovery deletion"""
+        advances = {recovery.advance_id: recovery.advance for recovery in queryset if recovery.advance_id}
+        super().delete_queryset(request, queryset)
+        for advance in advances.values():
+            _recalculate_advance_totals(advance)
 
 
 @admin.register(LoanSettings)

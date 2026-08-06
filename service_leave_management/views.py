@@ -35,7 +35,7 @@ from notification.utils.service import notification_service
 import os,io
 from datetime import datetime
 from business_company.models import Company,Holiday
-from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
+from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
 from attendance.models import AttendanceRecord
 from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
@@ -2402,7 +2402,7 @@ class EmployeeLeaveViewSet(AuditLogMixin, viewsets.ViewSet):
                     return Response({"error": "Invalid end_date format. Use YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
             
             # Generate PDF
-            pdf_generator = LeaveSummaryPDFGenerator()
+            pdf_generator = LeaveSummaryPDFGenerator(request=request)
             response = pdf_generator.generate_leave_summary_pdf(
                 leave_status=leave_status,
                 selected_date=selected_date,
@@ -3134,4 +3134,3 @@ class EmployeeEncashmentApprovalViewset(AuditLogMixin,viewsets.ViewSet):
     
 
         
-

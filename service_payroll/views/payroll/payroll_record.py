@@ -5,14 +5,15 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd
 from collections import OrderedDict
-from service_payroll.utils.utils_payroll import PayrollUtils
-from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
+from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+from service_leave_management.models import CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
+from system_manager.utils.metadata_builder import MetadataBuilder
 
 class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -20,25 +21,34 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self,request):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return PayrollRecord.objects.filter(employee__employee_company__in=companies).select_related(
-            'payroll_run', 'employee'
-        ).prefetch_related('line_items')
+    @action(detail=False, methods=['get'])
+    def utils(self,request):
+        try:
+            builder = MetadataBuilder(request)
+            payroll_setting = self.request.query_params.get('payroll_setting','false')
 
-    @require_permission(['payroll-record-management','payroll-run-management'],['view'])
+            if payroll_setting == "true":
+                builder.add_payroll_settings()
+            
+            return Response(builder.build(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch payroll records: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @require_permission(['payroll-run-management'],['update'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll records"""
         try:
-            queryset = self.get_queryset(request).order_by('employee__employee_id')
-
-            # Filter by payroll run if provided
             payroll_run_id = request.query_params.get('payroll_run_id')
-            if payroll_run_id:
-                queryset = queryset.filter(payroll_run_id=payroll_run_id)
+            if not payroll_run_id:
+                return Response({'error':"Payroll Run ID is required"},status=status.HTTP_400_BAD_REQUEST)
+            payroll_run = PayrollRun.objects.select_related('company').get(pk=payroll_run_id)
+            PrivateUserData.can_action(self.request,payroll_run.company.pk)
+            queryset = PayrollRecord.objects.filter(payroll_run__id=payroll_run_id)
 
-            # Filter by employee if provided
             employee_id = request.query_params.get('employee_id')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
@@ -66,6 +76,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single payroll record with full details"""
         try:
             payroll_record = get_object_or_404(PayrollRecord, pk=pk)
+            PrivateUserData.can_action(self.request,payroll_record.payroll_run.company.pk)
             serializer = PayrollRecordDetailSerializer(payroll_record)
 
             # Log the read action
@@ -84,7 +95,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
     @require_permission(['payroll-run-management'],['update'])
-    @action(detail=False, methods=['put'])
+    @action(detail=False, methods=['patch'])
     def update_payroll_record(self, request):
         try:
             payroll_records_data = request.data.get('payroll_records', [])
@@ -93,6 +104,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 first_record_id = payroll_records_data[0].get('id')
                 if first_record_id:
                     sample_record = PayrollRecord.objects.select_related('payroll_run').get(id=first_record_id)
+                    PrivateUserData.can_action(self.request,sample_record.payroll_run.company.pk)
                     payroll_run = sample_record.payroll_run
                     
                     if payroll_run.status in ['APPROVED', 'PAID']:
@@ -153,7 +165,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 
             # Recalculate payroll run totals
             if payroll_run:
-                payroll_util = PayrollUtils()
+                payroll_util = PayrollUtils(request)
                 payroll_util._recalculate_payroll_run_totals(payroll_run)
                 
                 # Validate payroll run totals as well
@@ -177,7 +189,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['payroll-run-management'],['update'])
+    @require_permission(['payroll-run-management'],['bulk-upload'])
     @action(detail=False, methods=['post'])
     def bulk_update_from_excel(self, request):
 
@@ -212,6 +224,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Designation',
                 'Joining Date',
                 'Total Days',
+                'Work Days',
                 'Holiday',
                 'Total Benefits',
                 'Overtime Hours',
@@ -634,6 +647,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     )
                                     results['failed'] += 1
                                     continue
+
+                                updated_record = PayrollUtils.update_payroll_record_calculation(record_data)
+                                payroll_run = updated_record.payroll_run
                                 
                                 results['updated_records'].append({
                                     'payroll_record_id': payroll_record_id,
@@ -664,6 +680,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                     except Exception as e:
                         results['errors'].append(f"Row {index + 2}: Unexpected error: {str(e)}")
                         results['failed'] += 1
+
+                if payroll_run:
+                    payroll_util = PayrollUtils(request)
+                    payroll_util._recalculate_payroll_run_totals(payroll_run)
             
             # Log the bulk update action
             self.log_action(
@@ -703,7 +723,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['payroll-run-management'],['update'])
+    @require_permission(['payroll-run-management'],['bulk-upload'])
     @action(detail=False, methods=['get'])
     def export_template(self, request):
         """
@@ -728,6 +748,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
+
+            PrivateUserData(self.request,company_id)
             
             # Log the export attempt
             self.log_action(
@@ -873,11 +895,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             all_attendance_deductions = set()
             
             for record in payroll_records:
-                # Collect leave types
-                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company)
-                for leave_policy in all_leave_categories:
-                    all_leave_types.add(leave_policy.leave_type)
-                
+                # Collect leave types from each record's frozen leave breakdown
+                if record.leave_breakdown:
+                    all_leave_types.update(record.leave_breakdown.keys())
+
                 # Collect allowances
                 if record.allowances:
                     all_allowances.update(record.allowances.keys())
@@ -913,22 +934,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 employee_obj = record.employee
                 payment_method = PaymentMethod.objects.filter(employee=employee_obj).first()
                 
-                # Get leave data
-                leave_data = {}
-                for leave_type in all_leave_types:
-                    leave_data[leave_type] = 0
-                
-                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(
-                    employee=employee_obj,
-                    leave_start_date__gte=record.payroll_run.pay_period.start_date,
-                    leave_end_date__lte=record.payroll_run.pay_period.end_date,
-                    status='Approved'
-                )
-                
-                total_leave = 0
-                for leave_req in employee_leaves:
-                    leave_data[leave_req.leave_policy.leave_type] += leave_req.leave_days
-                    total_leave += leave_req.leave_days
+                # Get leave data from the record's frozen leave breakdown
+                leave_data = record.leave_breakdown or {}
+                total_leave = sum(leave_data.values())
                 
                 # Calculate paid outstanding totals for Adjust column
                 paid_outstanding_total = 0
@@ -1073,7 +1081,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             )
             
             if export_format == 'excel':
-                payroll_util = PayrollUtils()
+                payroll_util = PayrollUtils(request)
                 return payroll_util._export_hierarchical_excel(hierarchical_export_data, filename_base)
             
             # For other formats, you can adapt the data as needed
