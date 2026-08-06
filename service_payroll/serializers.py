@@ -2974,6 +2974,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
+    total_employees = serializers.SerializerMethodField()
     
 
     class Meta:
@@ -2997,6 +2998,9 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id'
         ]
+
+    def get_total_employees(self,obj):
+        return obj.employees.count()
 
     def get_can_view_payroll_records(self,obj):
         if obj.status !='DRAFT':
@@ -3426,6 +3430,7 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     location_names = serializers.SerializerMethodField(read_only=True)
     location_count = serializers.SerializerMethodField(read_only=True)
     can_delete = serializers.SerializerMethodField()
+    total_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -3436,6 +3441,9 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
             'can_delete',
             'created_at'
         ]
+
+    def get_total_employees(self,obj):
+        return obj.employees.count()
 
     def get_can_delete(self,obj):
         if obj.status in ['DRAFT']:
