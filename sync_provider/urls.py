@@ -13,6 +13,7 @@ from .views import (
     ShiftSyncView,
     HolidaySyncView,
 )
+from signatory_bridge.views import SignatoryCallbackView
 
 urlpatterns = [
     path('health/', HealthCheckView.as_view(), name='sync-health'),
@@ -26,5 +27,6 @@ urlpatterns = [
     path('attendance/', AttendanceSyncView.as_view(), name='sync-attendance'),
     path('shifts/', ShiftSyncView.as_view(), name='sync-shifts'),
     path('holidays/', HolidaySyncView.as_view(), name='sync-holidays'),
-    path('send-notification/',NotificationView.as_view(),name='send-notification')
+    path('send-notification/',NotificationView.as_view(),name='send-notification'),
+    path('signatory-callback/', SignatoryCallbackView.as_view(), name='signatory-callback'),
 ]

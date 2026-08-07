@@ -7,11 +7,10 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery
 from django.db.models import Q
-from ...utils.utils_payroll import PayrollUtils
 from system_manager.utils.private_user_data import PrivateUserData
 from django.http import HttpResponse
 from business_company.models import CompanyDepartment
@@ -23,9 +22,12 @@ from collections import OrderedDict
 from business_company.models import CompanyDepartment,Designation
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
-from service_payroll.utils.utils_payroll import PayrollRunExportUtils
+from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils
 from django.db.models.functions import Coalesce
 from system_manager.utils.numbered_canvas import NumberedCanvas
+from system_manager.utils.error_handler import flatten_error
+from ...utils.utils_payroll.utils_payroll import PayrollUtils
+from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
 
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -33,6 +35,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
+    @property
+    def utils(self):
+        return PayrollUtils(self.request)
+
+    # TODO: REMOVE
     def get_queryset(self, request):
         companies, locations = PrivateUserData._get_user_company_and_location(request)
         return PayrollRun.objects.filter(
@@ -43,7 +50,270 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             'payroll_records', 'location' 
         )
 
-    
+
+    ####################################################### NEW APIS #####################################################
+    @action(detail=False, methods=['get'])
+    def utility(self,request):
+        try:
+            return Response(self.utils.utils(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": f"Error fetching Payroll Run utils: {flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=['get'])
+    def _fetch_all(self, request):
+        try:
+            data = self.utils.fetch_all()
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRun',
+                record_id='all'
+            )
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch all payroll runs: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def _details(self, request,pk=None):
+        try:
+            data = self.utils.details(pk)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='PayrollRun',
+                record_id=pk
+            )
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch payroll run detail: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def verify_payroll_run(self,request):
+        try:
+            employees_with_salary_structure = self.utils.verify_payroll()
+            return Response(
+                {
+                    "included_employees": employees_with_salary_structure,
+                },
+                status=status.HTTP_200_OK
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to verify payroll run: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def verify_payroll_run_excluded(self,request):
+        try:
+            data = self.utils.verify_payroll_excluded()
+            data["excluded_reason"] = "No Salary Structure"
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch excluded payroll employees: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['post'])
+    def create_payroll_run(self, request):
+        try:
+            payroll_run = self.utils.create_payroll_run()
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='PayrollRun',
+                record_id=str(payroll_run.id),
+                changes=PayrollRunSerializer(payroll_run,context={'request':self.request}).data
+            )
+
+            return Response(PayrollRunSerializer(payroll_run,context={'request':self.request}).data, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to create payroll run: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['patch'])
+    def update_payroll_run(self, request, pk=None):
+        try:
+            updated_payroll_run,changes = self.utils.update_payroll_run(pk)
+            # Log the update action
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='PayrollRun',
+                record_id=str(pk),
+                changes=changes
+            )
+            return Response(PayrollRunSerializer(updated_payroll_run).data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to update payroll run: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['delete'])
+    def delete_payroll_run(self, request, pk=None):
+        try:
+            payroll_run_data = self.utils.delete_payroll_run(pk)
+            self.log_action(
+                request=request,
+                action='DELETE',
+                model_name='PayrollRun',
+                record_id=str(pk),
+                changes=payroll_run_data
+            )
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to delete payroll run: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['get'])
+    def get_payroll_history(self, request, pk=None):
+        try:
+            history = get_instance_history(model_name='PayrollRun',record_id=pk,label='Payroll Run')
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching payroll run history: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    # @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @action(detail=False, methods=['get'])
+    def get_payroll_model_history(self, request):
+        try:
+            from service_payroll.models import PayrollRun
+            history = get_model_history(PayrollRun,request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching payroll run model history: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+                )
+
+    @action(detail=True, methods=['get'])
+    def fetch_employees_due_loan(self,request):
+        try:
+            employee_with_loans = self.utils.fetch_employee_with_loans()
+            return Response(employee_with_loans,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch employee with due loans: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['get'])
+    def fetch_employees_in_payroll_run(self,request):
+        try:
+            payroll_employee_data = self.utils.fetch_payroll_run_employees()
+            return Response(payroll_employee_data,status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch employee in payroll run: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['post'])
+    def calculate_payroll(self, request, pk=None):
+        try:
+            payroll_run,calculation_summary,calc_data,errors = self.utils.calculate_payroll_run(pk)
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='PayrollRun',
+                record_id=str(pk),
+                changes={
+                    'action': 'CALCULATE_PAYROLL',
+                    **calculation_summary,
+                    'calculation_parameters': calc_data
+                }
+            )
+            return Response({
+                'message': 'Payroll calculated successfully',
+                'errors':errors,
+                **calculation_summary,
+                
+            }, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            # Rollback status if calculation fails
+            if 'payroll_run' in locals():
+                payroll_run.status = 'DRAFT'
+                payroll_run.save()
+            
+            return Response(
+                {"error": f"Failed to calculate payroll: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['post'])
+    def finalize_payroll(self, request, pk=None):
+        try:
+            payroll_run = self.utils.finalize(pk)
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='PayrollRun',
+                record_id=str(pk),
+                changes={
+                    'action': 'FINALIZE_PAYROLL',
+                    'finalized_at': str(payroll_run.finalized_at)
+                }
+            )
+
+            return Response({
+                'message': 'Payroll run finalized successfully',
+                'status': payroll_run.status,
+                'finalized_at': payroll_run.finalized_at
+            }, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to finalize payroll: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['post'])
+    def mark_as_paid(self, request, pk=None):
+        try:
+            payroll_run = PayrollRun.objects.select_related('company').prefetch_related('location').get(pk=pk)
+            if payroll_run.status != 'APPROVED':
+                return Response(
+                    {"error": "Payroll run must be approved before marking as paid"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            employee_ids = request.data.get('employee_ids',[])
+            payment_date = request.data.get('payment_date', timezone.now().date())
+            send_emails = request.data.get('send_emails', True)
+            send_emails = False
+            with transaction.atomic():
+                
+                payroll_utils = PayrollUtils(request)
+                payroll_utils.mark_as_paid(request,payroll_run,employee_ids,payment_date,send_emails)
+
+                return Response({
+                    'message': 'Payroll run marked as paid successfully',
+                    'payment_date': payment_date,
+                }, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to mark payroll as paid: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    ######################################################################################################################
+
+    # TODO Remove
     @require_permission(['payroll-run-management'],['view','mark-as-pay'])
     @action(detail=False, methods=['get'])
     def fetch_payroll_employees(self,request):
@@ -72,9 +342,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to fetch payroll runs employees: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-     
-    @require_permission(['analytics','employee-list','payroll-record-management',
-                         'payroll-run-management'],['view'])
+    # TODO: REMOVE
+    @require_permission(['analytics','employee-list','payroll-record-management','payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll runs"""
@@ -122,13 +391,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    #TODO: REMOVE
     @require_permission(['payroll-approval','payroll-run-management'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_run(self, request, pk=None):
         """Fetch a single payroll run with details"""
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
-            serializer = PayrollRunSerializer(payroll_run)
+            serializer = PayrollRunSerializer(payroll_run,context={'request':self.request})
 
             # Log the read action
             self.log_action(
@@ -144,661 +414,21 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Payroll run not found: {str(e)}"},
                 status=status.HTTP_404_NOT_FOUND
             )
-        
-    @require_permission(['payroll-run-management'], ['create', 'update'])
-    @action(detail=False, methods=['post'])
-    def verify_payroll_run(self, request):
-        """Verify a payroll run"""
-        try:
-            company_id = request.data.get('company_id')
-            pay_period_id = request.data.get('pay_period_id')
-            run_name = request.data.get('run_name')
-            notes = request.data.get('notes', '')
-            location_ids = request.data.get('location_ids', [])
-
-            company = Company.objects.get(id=company_id)
-            pay_period = PayPeriod.objects.get(id=pay_period_id)
-            locations = CompanyLocation.objects.filter(id__in=location_ids)
-
-            if not company or not pay_period or not locations.exists():
-                return Response(
-                    {"error": "Invalid data provided for verification"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            # Employees in selected company/location who were employed during the payroll period
-            eligible_employee_filter = (
-                Q(employee_joining_date__lte=pay_period.end_date)
-                &
-                (
-                    Q(employee_termination_date__isnull=True)
-                    | Q(employee_termination_date__gt=pay_period.end_date)
-                )
-                &
-                (
-                    Q(employee_resigned_date__isnull=True)
-                    | Q(employee_resigned_date__gt=pay_period.end_date)
-                )
-                &
-                (
-                    Q(employee_retired_date__isnull=True)
-                    | Q(employee_retired_date__gt=pay_period.end_date)
-                )
-            )
-
-            base_queryset = (
-                EmployeeBasicInformation.objects
-                .annotate(
-                    effective_location=Coalesce(
-                        'employee_salary_location',
-                        'employee_working_location'
-                    )
-                )
-                .filter(
-                    employee_company=company,
-                    effective_location__in=locations,
-                    employee_status__in=[
-                        'Active',
-                        'Resigned',
-                        'On Leave',
-                        'Retired',
-                        'Terminated'
-                    ]
-                )
-                .filter(eligible_employee_filter)
-                .select_related(
-                    'employee_department',
-                    'employee_designation',
-                    'employee_working_location',
-                    'employee_salary_location'
-                )
-                .distinct()
-            )
-
-            all_company_employees = base_queryset
-
-            company_employees_with_salary_structure = (
-                base_queryset
-                .filter(
-                    salary_assignments__isnull=False,
-                    salary_assignments__is_active=True,
-                    salary_assignments__effective_from__lte=pay_period.end_date,
-                )
-                .filter(
-                    Q(salary_assignments__effective_to__isnull=True)
-                    |
-                    Q(salary_assignments__effective_to__gte=pay_period.start_date)
-                )
-                .distinct()
-            )
-
-            company_employees_without_salary_structure = (
-                all_company_employees.exclude(
-                    employee_id__in=company_employees_with_salary_structure.values_list(
-                        'employee_id',
-                        flat=True
-                    )
-                )
-            )
-
-            employees_with_salary_structure = [
-                {
-                    "employee_id": emp.employee_id,
-                    "employee_full_name": emp.employee_full_name(),
-                    "department": (
-                        emp.employee_department.name
-                        if emp.employee_department else "No Department"
-                    ),
-                    "designation": (
-                        emp.employee_designation.title
-                        if emp.employee_designation else "No Designation"
-                    ),
-                    "working_location": (
-                        emp.employee_working_location.name
-                        if emp.employee_working_location else "No working location"
-                    )
-                }
-                for emp in company_employees_with_salary_structure
-            ]
-
-            employees_without_salary_structure = [
-                {
-                    "employee_id": emp.employee_id,
-                    "employee_full_name": emp.employee_full_name(),
-                    "department": (
-                        emp.employee_department.name
-                        if emp.employee_department else "No Department"
-                    ),
-                    "designation": (
-                        emp.employee_designation.title
-                        if emp.employee_designation else "No Designation"
-                    ),
-                    "working_location": (
-                        emp.employee_working_location.name
-                        if emp.employee_working_location else "No working location"
-                    )
-                }
-                for emp in company_employees_without_salary_structure
-            ]
-
-            self.log_action(
-                request=request,
-                action='VERIFY',
-                model_name='PayrollRun',
-                record_id=str(pay_period.pk),
-                changes={
-                    "company": company.name,
-                    "pay_period": pay_period.period_name,
-                    "run_name": run_name,
-                    "notes": notes,
-                    "locations": [location.name for location in locations]
-                }
-            )
-
-            return Response(
-                {
-                    "successful_employees": employees_with_salary_structure,
-                    "unsuccessful_employees": employees_without_salary_structure
-                },
-                status=status.HTTP_200_OK
-            )
-
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to verify payroll run: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-    @require_permission(['payroll-run-management'],['create'])
-    @action(detail=False, methods=['post'])
-    def create_payroll_run(self, request):
-        """Create a new payroll run"""
-        try:
-            serializer = PayrollRunSerializer(data=request.data)
-            if serializer.is_valid():
-                with transaction.atomic():
-                    # Extract locations before saving
-                    locations = serializer.validated_data.pop('location', [])
-                    
-                    # Create the payroll run
-                    payroll_run = serializer.save()
-                    
-                    # Set the locations (ManyToMany relationship)
-                    if locations:
-                        payroll_run.location.set(locations)
-
-                    # Log the create action
-                    self.log_action(
-                        request=request,
-                        action='CREATE',
-                        model_name='PayrollRun',
-                        record_id=str(payroll_run.id),
-                        changes=PayrollRunSerializer(payroll_run).data
-                    )
-
-                    return Response(PayrollRunSerializer(payroll_run).data, status=status.HTTP_201_CREATED)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to create payroll run: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-    @require_permission(['payroll-run-management'],['update'])
-    @action(detail=True, methods=['put'])
-    def update_payroll_run(self, request, pk=None):
-        """Update a payroll run"""
-        try:
-            payroll_run = get_object_or_404(PayrollRun, pk=pk)
-
-            # Check if payroll run can be updated
-            if payroll_run.status not in ['DRAFT', 'CALCULATED', 'FINALIZED']:
-                return Response(
-                    {"error": "Cannot update approved or paid payroll run"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            old_data = PayrollRunSerializer(payroll_run).data
-            serializer = PayrollRunSerializer(payroll_run, data=request.data, partial=True)
-
-            if serializer.is_valid():
-                with transaction.atomic():
-                    # Don't pop locations here - let the serializer handle it
-                    # locations = serializer.validated_data.pop('location', None)
-                    
-                    # Get locations from validated data before saving
-                    locations = serializer.validated_data.get('location', None)
-                    
-                    # Update the payroll run (this will handle all fields except ManyToMany)
-                    updated_payroll_run = serializer.save()
-                    
-                    # Handle ManyToMany location field manually
-                    if locations is not None:
-                        updated_payroll_run.location.set(locations)
-
-                    # Get new data and compare for changes
-                    new_data = PayrollRunSerializer(updated_payroll_run).data
-                    changes = self._get_changes(old_data, new_data)
-
-                    # Log the update action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='PayrollRun',
-                        record_id=str(pk),
-                        changes=changes
-                    )
-
-                    return Response(PayrollRunSerializer(updated_payroll_run).data, status=status.HTTP_200_OK)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to update payroll run: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-    @require_permission(['payroll-run-management'],['delete'])
-    @action(detail=True, methods=['delete'])
-    def delete_payroll_run(self, request, pk=None):
-        """Delete a payroll run"""
-        try:
-            payroll_run = get_object_or_404(PayrollRun, pk=pk)
-
-            # Check if payroll run can be deleted
-            if payroll_run.status not in ['DRAFT', 'CALCULATED', 'FINALIZED']:
-                return Response(
-                    {"error": "Cannot delete approved or paid payroll run"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            payroll_run_data = PayrollRunSerializer(payroll_run).data
-
-            with transaction.atomic():
-                payroll_run.delete()
-
-                # Log the delete action
-                self.log_action(
-                    request=request,
-                    action='DELETE',
-                    model_name='PayrollRun',
-                    record_id=str(pk),
-                    changes=payroll_run_data
-                )
-
-                return Response(status=status.HTTP_204_NO_CONTENT)
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to delete payroll run: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
+    
+    # TODO: REMOVE
     @require_permission(['payroll-run-management','payroll-run-management'],['generate','calculate'])
     @action(detail=True, methods=['post'])
     def fetch_employees_with_loan(self,request):
         try:
-
-            employees_with_loans_remaining = EmployeeLoan.objects.filter(remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation')
-            employee_with_loans = {}
-            for i,v in enumerate(employees_with_loans_remaining):
-                employee_with_loans[i] = {
-                    'emloyee_id':v.employee.employee_id,
-                    'employee_full_name':v.employee.employee_full_name(),
-                    'employee_company_name':v.employee.employee_company.name,
-                    'employee_designation_name':v.employee.employee_designation.title,
-                    'employee_department_name':v.employee.employee_department.name,
-                    'employee_working_location_name':v.employee.employee_working_location.name
-                }
+            employee_with_loans = self.utils.fetch_employee_with_loans()
             return Response(employee_with_loans,status=status.HTTP_200_OK)
-        
         except Exception as e:
 
             return Response(
                 {"error": f"Failed to fetch employee with loans: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-    @require_permission(['payroll-run-management','payroll-run-management'],['generate','calculate'])
-    @action(detail=True, methods=['post'])
-    def calculate_payroll(self, request, pk=None):
-        """Calculate payroll for all employees in the payroll run"""
-
-        '''
-        allowance_taxable, overtime_taxable,bonus_taxable-> if true will include both taxable and non taxable allowances in monthly payroll,
-                            else only non taxable allowance to the payroll
-        '''
-        try:
-            payroll_run = get_object_or_404(PayrollRun, pk=pk)
-
-            # Check if payroll run can be calculated
-            if payroll_run.status not in ['DRAFT','CALCULATED']:
-                return Response(
-                    {"error": "Payroll run must be in DRAFT/CALCULATED status to calculate"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            errors = []
-            with transaction.atomic():
-                # Update status to processing
-                payroll_run.calculation_started_at = timezone.now() 
-                payroll_run.save()
-
-                payroll_locations = payroll_run.location.all()
-
-                # Get calculation parameters
-                calc_data = request.data
-                include_overtime = calc_data.get('include_overtime', True)
-                include_bonuses = calc_data.get('include_bonuses', True)
-                include_loans = calc_data.get('include_loans', True)
-                include_advances = calc_data.get('include_advances', True)
-                allowance_taxable = calc_data.get('allowance_taxable', True)
-                overtime_taxable = calc_data.get('overtime_taxable', True)
-                bonus_taxable = calc_data.get('bonus_taxable', True)
-                employee_ids = calc_data.get('employee_ids', [])
-                override_rebate_requirement = calc_data.get('override_rebate_requirement',False)
-                skip_loan_for_employee = calc_data.get('skip_loan_for_employee',False)
-                selected_employee_ids_for_rebate = []
-                skip_loans_for_employees = []
-
-                if override_rebate_requirement:
-                    override_rebate_requirement = True
-                    selected_employee_ids_for_rebate = calc_data.get('apply_rebate_for_employees',[])
-                else:
-                    override_rebate_requirement = False
-
-                if skip_loan_for_employee:
-                    skip_loan_for_employee = True
-                    skip_loans_for_employees = calc_data.get('skip_loans_for_employees',[])
-                else:
-                    skip_loan_for_employee = False
-
-
-                # Get employees to calculate
-                employee_filter = (
-                    Q(employee_status__in=['Active','Resigned','On Leave','Retired','Terminated']) &
-                    Q(employee_company=payroll_run.company) &
-                    Q(employee_joining_date__lte=payroll_run.pay_period.end_date) &
-                    (
-                        Q(employee_termination_date__isnull=True) |
-                        Q(employee_termination_date__gt=payroll_run.pay_period.end_date)
-                    ) &
-                    (
-                        Q(employee_resigned_date__isnull=True) |
-                        Q(employee_resigned_date__gt=payroll_run.pay_period.end_date)
-                    ) &
-                    (
-                        Q(employee_retired_date__isnull=True) |
-                        Q(employee_retired_date__gt=payroll_run.pay_period.end_date)
-                    )
-                )
-                
-                if employee_ids:
-                    employee_filter &= Q(employee_id__in=employee_ids)
-
-                employees = (
-                    EmployeeBasicInformation.objects
-                    .annotate(
-                        effective_location=Coalesce('employee_salary_location', 'employee_working_location')
-                    )
-                    .filter(
-                        employee_filter,
-                        effective_location__in=payroll_locations
-                    )
-                    .select_related(
-                        'employee_company'
-                    )
-                    .prefetch_related(
-                        'salary_assignments',
-                        'allowances__allowance_type',
-                        'deductions__deduction_type',
-                        'loans',
-                        'salary_advances'
-                    )
-                )
-
-                # Reset loans
-                loan_repayments = LoanRepayment.objects.filter(
-                    pay_period = payroll_run.pay_period
-                )
-                for repayment in loan_repayments:
-                    loan = repayment.loan
-                    loan.total_paid -= repayment.amount_paid
-                    loan.remaining_balance += repayment.amount_paid
-                    if loan.status == 'COMPLETED' and loan.remaining_balance > 0:
-                        loan.status = 'APPROVED'
-                    loan.save()
-                loan_repayments.delete()
-
-                advance_recoveries = AdvanceRecovery.objects.filter(
-                    pay_period = payroll_run.pay_period
-                )
-                for recovery in advance_recoveries:
-                    advance = recovery.advance
-                    advance.total_recovered -= recovery.amount_recovered
-                    # remaining_balance will be recalculated by save()
-                    new_remaining = advance.advance_amount - advance.total_recovered
-                    if advance.status == 'RECOVERED' and new_remaining > 0:
-                        advance.status = 'PAID'
-                    advance.save()
-                advance_recoveries.delete()
-
-                # Clear existing payroll records if recalculating or from scratch
-                payroll_run.payroll_records.all().delete()
-                payroll_run.payroll_records_system_generated.all().delete()
-                if PayrollSignatoryApprovalLayer.objects.filter(payroll_run=payroll_run).exists():
-                    PayrollSignatoryApprovalLayer.objects.filter(payroll_run=payroll_run).delete()
-                if TaxDetails.objects.filter(payroll_run=payroll_run).exists():
-                    TaxDetails.objects.filter(payroll_run=payroll_run).delete()
-                
-
-                # Initialize totals
-                calculation_summary = {
-                    'total_employees': 0,
-                    'total_gross_pay': Decimal('0.00'),
-                    'total_deductions': Decimal('0.00'),
-                    'total_net_pay': Decimal('0.00'),
-                    'calculation_errors': []
-                }
-
-                fiscal_start_year = ""
-                fiscal_end_year = ""
-                # Calculate payroll for each employee
-                for employee in employees:
-                    override_rebate=False
-                    skip_loan = False
-                    payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
-                    fiscal_start_year = payroll_settings.fiscal_start
-                    fiscal_end_year = payroll_settings.fiscal_end
-                    if override_rebate_requirement and employee.employee_id in selected_employee_ids_for_rebate:
-                        override_rebate = True
-                    if skip_loan_for_employee and str(employee.employee_id) in skip_loans_for_employees:
-                        skip_loan = True
-                    try:
-                        payroll_record= PayrollUtils._calculate_employee_payroll(
-                            payroll_settings,payroll_run, employee, include_overtime, include_bonuses,
-                            include_loans, include_advances,allowance_taxable,overtime_taxable,
-                            bonus_taxable,override_rebate,skip_loan
-                        )
-
-                        if payroll_record:
-                            calculation_summary['total_employees'] += 1
-                            calculation_summary['total_gross_pay'] += payroll_record.gross_salary
-                            calculation_summary['total_deductions'] += payroll_record.total_deductions
-                            calculation_summary['total_net_pay'] += payroll_record.net_salary
-
-                        else:
-                            calculation_summary['calculation_errors'].append(
-                                f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
-                            )
-                            errors.append(f"No salary Structure for employee : {employee.employee_id}")
-                    except Exception as e:
-                        calculation_summary['calculation_errors'].append(
-                            f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
-                        )
-                #rebate checking
-                if override_rebate_requirement:
-                    payroll_run.override_rebate_requirement = True
-                    payroll_run.apply_rebate_for_employees.set(EmployeeBasicInformation.objects.filter(employee_id__in=selected_employee_ids_for_rebate))
-                else:
-                    payroll_run.override_rebate_requirement = False
-
-                if skip_loan_for_employee:
-                    payroll_run.skip_loan_for_employee = True
-                    payroll_run.skip_loan_for_employees.set(EmployeeBasicInformation.objects.filter(employee_id__in=skip_loans_for_employees))
-                else:
-                    payroll_run.skip_loan_for_employee = False
-                    
-                #fiscal year
-                payroll_run.fiscal_start_year = fiscal_start_year
-                payroll_run.fiscal_end_year = fiscal_end_year
-                # Update payroll run totals
-                payroll_run.total_employees = calculation_summary['total_employees']
-                payroll_run.total_gross_pay = calculation_summary['total_gross_pay']
-                payroll_run.total_deductions = calculation_summary['total_deductions']
-                payroll_run.total_net_pay = calculation_summary['total_net_pay']
-                #storing system generated copy
-                payroll_run.total_employees_system_generated = calculation_summary['total_employees']
-                payroll_run.total_gross_pay_system_generated = calculation_summary['total_gross_pay']
-                payroll_run.total_deductions_system_generated = calculation_summary['total_deductions']
-                payroll_run.total_net_pay_system_generated = calculation_summary['total_net_pay']
-
-                payroll_run.status = 'CALCULATED'
-                payroll_run.calculation_completed_at = timezone.now()
-                payroll_run.include_overtime = include_overtime
-                payroll_run.include_bonuses = include_bonuses
-                payroll_run.include_loans = include_loans
-                payroll_run.include_advances = include_advances
-                payroll_run.save()
-
-                # Log the action
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='PayrollRun',
-                    record_id=str(pk),
-                    changes={
-                        'action': 'CALCULATE_PAYROLL',
-                        **calculation_summary,
-                        'calculation_parameters': calc_data
-                    }
-                )
-
-                return Response({
-                    'message': 'Payroll calculated successfully',
-                    'errors':errors,
-                    **calculation_summary,
-                    
-                }, status=status.HTTP_200_OK)
-
-        except Exception as e:
-            # Rollback status if calculation fails
-            if 'payroll_run' in locals():
-                payroll_run.status = 'DRAFT'
-                payroll_run.save()
-            
-            return Response(
-                {"error": f"Failed to calculate payroll: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-    @require_permission(['payroll-run-management'],['finalize'])
-    @action(detail=True, methods=['post'])
-    def finalize_payroll(self, request, pk=None):
-        """Finalize an approved payroll run"""
-        try:
-            payroll_run = get_object_or_404(PayrollRun, pk=pk)
-
-            if payroll_run.status != 'CALCULATED':
-                return Response(
-                    {"error": "Payroll run must be calculated before finalization"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            with transaction.atomic():
-                #creating payroll approval signatory layers
-                signatory_layers = PayrollSignatoryLayer.objects.filter(company=payroll_run.company).order_by('signatory_layer')
-                if not signatory_layers.exists():
-                    return Response({'error':"No payroll signatory records found."},status=status.HTTP_400_BAD_REQUEST)
-                # Update payroll run status
-                payroll_run.status = 'FINALIZED'
-                payroll_run.finalized_at = timezone.now()
-                payroll_run.save()
-                for layer in signatory_layers:
-                    payroll, created = PayrollSignatoryApprovalLayer.objects.get_or_create(
-                        payroll_run=payroll_run,
-                        signatory=layer
-                    )
-                    payroll.status = 'Pending'
-                    payroll.comments = {}
-                    payroll.save()
-                        
-                    #notify all people in lowest layer
-                    if layer._get_lowest_layer() == layer:
-                        link = notification_service.generate_link(f'payroll/payroll-approval?id={payroll.pk}')
-                        
-                        people_in_current_signatory_layer = layer.signatory.all()
-                        for people in people_in_current_signatory_layer:
-                            title = f"Payroll Approval Required - Month: {payroll_run.pay_period.start_date.strftime('%B')} {payroll_run.pay_period.start_date.year}"
-                            notification = notification_service.create_notification(
-                                title=title,
-                                link=link,
-                                description=f"Payroll run for {payroll_run.pay_period.period_name} requires your approval.",
-                                company=payroll_run.company
-                            )
-                            notification_service.send_to_user(notification, people.employee_id)
-
-                # Log the action
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='PayrollRun',
-                    record_id=str(pk),
-                    changes={
-                        'action': 'FINALIZE_PAYROLL',
-                        'finalized_at': str(payroll_run.finalized_at)
-                    }
-                )
-
-                return Response({
-                    'message': 'Payroll run finalized successfully',
-                    'status': payroll_run.status,
-                    'finalized_at': payroll_run.finalized_at
-                }, status=status.HTTP_200_OK)
-
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to finalize payroll: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-    @require_permission(['payroll-run-management'],['mark-as-pay'])
-    @action(detail=True, methods=['post'])
-    def mark_as_paid(self, request, pk=None):
-        try:
-            payroll_run = PayrollRun.objects.select_related('company').prefetch_related('location').get(pk=pk)
-            if payroll_run.status != 'APPROVED':
-                return Response(
-                    {"error": "Payroll run must be approved before marking as paid"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            employee_ids = request.data.get('employee_ids',[])
-            payment_date = request.data.get('payment_date', timezone.now().date())
-            send_emails = request.data.get('send_emails', True)
-
-            with transaction.atomic():
-                
-                payroll_utils = PayrollUtils()
-                payroll_utils.mark_as_paid(request,payroll_run,employee_ids,payment_date,send_emails)
-
-                return Response({
-                    'message': 'Payroll run marked as paid successfully',
-                    'payment_date': payment_date,
-                }, status=status.HTTP_200_OK)
-
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to mark payroll as paid: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-    
+    #TODO: REMOVE
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'])
     def get_payroll_summary(self, request, pk=None):
@@ -840,6 +470,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    #TODO: REMOVE
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'])
     def bulk_action(self, request):
@@ -939,12 +570,26 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             # Get query parameters
             export_format = request.query_params.get('type', 'excel').lower()
             company_id = request.query_params.get('company')
-            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
             payroll_run_id = request.query_params.get('payroll_run')
             employee_id = request.query_params.get('employee_id')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             system_generated = request.query_params.get('system_generated',False)
+
+            if not location_ids_raw:
+                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+                if single_val:
+                    location_ids_raw = [single_val]
+
+            location_ids = []
+            for val in location_ids_raw:
+                if val:
+                    parts = str(val).split(',')
+                    for p in parts:
+                        p_stripped = p.strip()
+                        if p_stripped:
+                            location_ids.append(p_stripped)
 
             if system_generated == 'false':
                 system_generated = False
@@ -1143,17 +788,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 payment_method = PaymentMethod.objects.filter(employee=employee_obj).first()
 
                 employee_joining_date = employee_obj.employee_joining_date
-                
-                leave_categories = {}
-                all_leave_categories = CompanyLeavePolicy.objects.filter(company=company)
-                for _ in all_leave_categories:
-                    if _.leave_type not in leave_categories:
-                        leave_categories[_.leave_type] = 0
-                employee_leaves = LeaveRequest.objects.select_related('leave_policy').filter(employee=employee_obj,leave_start_date__gte=record.payroll_run.pay_period.start_date,leave_end_date__lte=record.payroll_run.pay_period.end_date,
-                                                              status='Approved')
-                for _ in employee_leaves:
-                    leave_categories[_.leave_policy.leave_type] += _.leave_days
-
+                leave_categories = record.leave_breakdown
                 deduction_categories = {}
                 deduction_total = Decimal('0.00')
                 for _,k in record.regular_deductions.items():
@@ -1281,10 +916,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
                 row_data_pdf['Outstanding for Current Month'] = record.outstanding_deductions_for_current_month
 
-                row_data_excel = row_data_pdf
+                row_data_excel = dict(row_data_pdf)
                 row_data_excel['Payment Method'] = payment_method_type
                 row_data_excel['Bank Name'] = bank_name
                 row_data_excel['Account Number'] = account_number
+
+                row_data_pdf['Payment Method'] = payment_method_type
+                row_data_pdf['Bank Name'] = bank_name
+                row_data_pdf['Is Paid'] = 'Yes' if record.is_paid else 'No'
 
                 s_n += 1
                 pdf_export_data.append(row_data_pdf)
@@ -1374,7 +1013,15 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'company': company.name,
                 'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}',
                 'total_days_in_the_month':(payroll_run.pay_period.end_date - payroll_run.pay_period.start_date).days+1,
-                'location_list_names':location_list_names
+                'location_list_names':location_list_names,
+                'payroll_run_id': payroll_run.id,
+                'payroll_locations': list(payroll_run.location.all().order_by('name').values_list('name', flat=True)),
+                'payroll_location_short_names': {
+                    loc.name: loc.short_name
+                    for loc in payroll_run.location.all()
+                    if loc.short_name
+                },
+                'pay_period_month_year': payroll_run.pay_period.start_date.strftime("%b'%y"),
             }
 
             # Generate filename
@@ -1467,7 +1114,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -1477,6 +1124,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             export_format = request.query_params.get('type', 'excel').lower()
             system_generated = request.query_params.get('system_generated',False)
             designation_id = request.query_params.get('designation')
+
+            if not location_ids_raw:
+                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+                if single_val:
+                    location_ids_raw = [single_val]
+
+            location_ids = []
+            for val in location_ids_raw:
+                if val:
+                    parts = str(val).split(',')
+                    for p in parts:
+                        p_stripped = p.strip()
+                        if p_stripped:
+                            location_ids.append(p_stripped)
 
             if not company_id:
                 return Response({'error':'Company Id is required'})
@@ -2154,7 +1815,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -2162,6 +1823,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             include_inactive_locations = request.query_params.get('include_inactive_locations', 'false').lower() == 'true'
             export_format = request.query_params.get('type', '').lower()
             system_generated = request.query_params.get('system_generated', 'false').lower() == 'true'
+
+            if not location_ids_raw:
+                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+                if single_val:
+                    location_ids_raw = [single_val]
+
+            location_ids = []
+            for val in location_ids_raw:
+                if val:
+                    parts = str(val).split(',')
+                    for p in parts:
+                        p_stripped = p.strip()
+                        if p_stripped:
+                            location_ids.append(p_stripped)
 
             # Validate export format if provided
             if export_format and export_format not in ['csv', 'excel', 'pdf']:
@@ -2691,7 +2366,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids = request.query_params.get('locations', '').split(',') if request.query_params.get('locations') else []
+            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -2702,6 +2377,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             include_zero_tax = request.query_params.get('include_zero_tax', 'false').lower() == 'true'
             export_format = request.query_params.get('export_format', 'excel').lower()
             system_generated = request.query_params.get('system_generated',False)
+
+            if not location_ids_raw:
+                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
+                if single_val:
+                    location_ids_raw = [single_val]
+
+            location_ids = []
+            for val in location_ids_raw:
+                if val:
+                    parts = str(val).split(',')
+                    for p in parts:
+                        p_stripped = p.strip()
+                        if p_stripped:
+                            location_ids.append(p_stripped)
 
             if system_generated == 'false':
                 system_generated = False

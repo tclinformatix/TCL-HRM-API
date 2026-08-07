@@ -72,8 +72,8 @@ def check_user_permission(user, feature_name, action_name, company_id=None):
     """
     from .cache import CACHE_ENABLED, has_permission as cached_has_permission
 
-    if CACHE_ENABLED:
-        return cached_has_permission(user, feature_name, action_name, company_id)
+    # if CACHE_ENABLED:
+    #     return cached_has_permission(user, feature_name, action_name, company_id)
 
     return _check_user_permission_uncached(user, feature_name, action_name, company_id)
 

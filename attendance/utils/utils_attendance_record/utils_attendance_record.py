@@ -1,62 +1,50 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.pagination import Pagination
-from business_company.serializers import (CompanyListSerializer,CompanyLocationListSerializer,CompanyDepartmentListSerializer)
+from business_company.serializers import (CompanyListSerializer)
 from ...models import AttendanceRecord
-from ...serializer import AttendanceRecordSerializer
-from business_company.models import CompanyLocation,CompanyDepartment,Company,Holiday
+from ...serializers.attendance_record_serializer import AttendanceRecordSerializer
+from business_company.models import CompanyLocation,Company,Holiday
+from employee.models import EmployeeBasicInformation
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Q, Count
 from datetime import datetime
+from system_manager.utils.metadata_builder import MetadataBuilder
 
 class AttendanceRecordUtil:
 
     def __init__(self,request):
         self.request = request
-        self.companies, self.locations = PrivateUserData._get_user_company_and_location(request)
 
     def utility_information(self):
-        try:
-            information = {}
-            company_id = self.request.query_params.get('company_id')
-            location_id = self.request.query_params.get('location_id')
-            information['status'] = {
-                key: value.title()
-                for key, value in AttendanceRecord.ATTENDANCE_STATUS
-            }
+        builder = MetadataBuilder(self.request)
 
-            information['companies'] = CompanyListSerializer(self.companies,many=True).data
-            if company_id:
-                information['locations'] = self._get_locations(company_id)
-                if location_id:
-                    information['departments'] = self._get_department(company_id,location_id)
-            return information
-        except Exception:
-            raise
+        static = self.request.query_params.get("static")
+        location = self.request.query_params.get("location")
+        department = self.request.query_params.get("department")
 
-    def _get_locations(self,company_id):
-        try:
-            location_ids = [location.id for location in self.locations]
-            locations = CompanyLocation.objects.filter(company__id=company_id,id__in=location_ids)
-            return CompanyLocationListSerializer(locations,many=True).data
-        except Exception:
-            raise
+        if static == "true":
+            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
+            builder.add_choices("employee_status",EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST)
+            builder.add_choices("status",AttendanceRecord.ATTENDANCE_STATUS)
+            builder.add_choices("method_choide",AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+        if location == "true":
+            builder.add_location()
+        if department == "true":
+            builder.add_department()
 
-    def _get_department(self,company_id,location_id):
-        try:
-            departments = CompanyDepartment.objects.filter(company__id=company_id,location__id=location_id)
-            return CompanyDepartmentListSerializer(departments,many=True).data
-        except Exception:
-            raise
+        return builder.build()
 
     def fetch_attendance_records(self):
         try:
             company_id = self.request.query_params.get('company_id')
             date = self.request.query_params.get('date')
 
-            location_id = self.request.query_params.get('location_id', None)
-            department_id = self.request.query_params.get('department_id', None)
-            status_filter = self.request.query_params.get('status', None)
-            search = self.request.query_params.get('search', None)
+            location_id = self.request.query_params.get('location_id')
+            department_id = self.request.query_params.get('department_id')
+            status_filter = self.request.query_params.get('status')
+            employee_status = self.request.query_params.get("employee_status")
+            search = self.request.query_params.get('search')
 
             if not company_id:
                 raise ValidationError("Company ID is required")
@@ -74,6 +62,8 @@ class AttendanceRecordUtil:
                 queryset = queryset.filter(employee__employee_department__id=department_id)
             if status_filter:
                 queryset = queryset.filter(status=status_filter.lower())
+            if employee_status:
+                queryset = queryset.filter(employee__employee_status=employee_status)
             if search:
                 queryset = queryset.filter(
                     Q(employee__employee_first_name__icontains=search) |
@@ -95,13 +85,6 @@ class AttendanceRecordUtil:
                 'absent_count':queryset.filter(status='absent').count()
             }
 
-            # department_breakdown = {}
-            # if not department_id:
-            #     departments = queryset.values_list('employee__employee_department__name', flat=True).distinct()
-            #     for dept in departments:
-            #         if dept:
-            #             department_breakdown[dept] = queryset.filter(employee__employee_department__name=dept).count()
-
             # Paginate
             paginator = Pagination()
             paginated_qs = paginator.paginate_queryset(queryset, self.request)
@@ -119,8 +102,7 @@ class AttendanceRecordUtil:
                 'summary': {
                     'total_records': total_records,
                     **attendance_stats
-                    # 'department_breakdown': department_breakdown,
-                }
+                },
             }
         except Exception:
             raise

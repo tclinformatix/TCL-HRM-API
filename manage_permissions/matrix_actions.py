@@ -112,13 +112,7 @@ class HistoryActionsMixin:
                             status=status.HTTP_501_NOT_IMPLEMENTED)
 
         return Response(
-            get_model_class_history(
-                model,
-                search=request.query_params.get('search'),
-                start_date=request.query_params.get('start_date') or None,
-                end_date=request.query_params.get('end_date') or None,
-                limit=_int_or_none(request.query_params.get('limit')),
-            ),
+            get_model_class_history(model, request),
             status=status.HTTP_200_OK,
         )
 

@@ -6,7 +6,7 @@ from django.db import transaction
 from rest_framework import status
 from notification.utils.service import notification_service
 from ..audit_utils import AuditLogMixin
-from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
+from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
 from datetime import datetime
 from django.conf import settings
 import json,os
@@ -227,7 +227,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
     @staticmethod
     def can_take_earned_leave(employee,leave_policy):
 
-        current_date = timezone.now().year
+        current_date = timezone.now().date()
         joining_date = employee.employee_joining_date
         months_completed = (
             (current_date.year - joining_date.year) * 12

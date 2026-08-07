@@ -8,4 +8,5 @@ class AttendanceConfig(AppConfig):
     def ready(self):
         """Import signals when the app is ready"""
         import attendance.signals
-
+        from attendance.utils.utils_regularization.utils_regularization_signatory import register as _register_regularization_request_signatory_handler
+        _register_regularization_request_signatory_handler()

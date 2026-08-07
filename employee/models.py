@@ -1088,7 +1088,9 @@ class EmployeeSpecificHoliday(models.Model):
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
     holiday_days = MultiSelectField(max_length=200, choices=DAY_CHOICES)
 
+    created_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,related_name='employee_specific_holiday_created_by',on_delete=models.DO_NOTHING)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,related_name='employee_specific_holiday_updated_by',on_delete=models.DO_NOTHING)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

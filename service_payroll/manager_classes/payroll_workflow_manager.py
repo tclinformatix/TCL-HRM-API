@@ -12,7 +12,7 @@ from service_payroll.models import (
     PayPeriod, SalaryStructure, EmployeeAllowance, EmployeeDeduction,
     EmployeeLoan, OvertimeRecord, BonusRecord
 )
-from service_payroll.utils.utils_payroll import AdvancedPayrollCalculationUtils, PayrollIntegrationUtils
+from service_payroll.utils.utils_payroll.utils_payroll import AdvancedPayrollCalculationUtils, PayrollIntegrationUtils
 from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
 
 

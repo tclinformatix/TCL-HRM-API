@@ -1,0 +1,217 @@
+from django.db.models import Q
+from django.core.exceptions import ValidationError
+from system_manager.utils.private_user_data import PrivateUserData
+
+
+class MetadataBuilder:
+    def __init__(self, request):
+        self.request = request
+        self.user_companies,self.user_locations = PrivateUserData._get_user_company_and_location(self.request)
+        self.location_ids = [loc.id for loc in self.user_locations]
+        self.company_id = None
+        self.data = {}
+
+    def add_choices(self, key, choices):
+        self.data[key] = dict(choices)
+
+    def add_serializer(self, key, queryset, serializer):
+        self.data[key] = serializer(queryset, many=True).data
+
+    def build(self):
+        return self.data
+
+    def add_queryset(
+        self,
+        key,
+        queryset,
+        values,
+        search=None,
+        search_fields=None,
+        limit=20,
+    ):
+        if search and search_fields:
+            q = Q()
+            for field in search_fields:
+                q |= Q(**{f"{field}__icontains": search})
+            queryset = queryset.filter(q)
+
+        page_param = f"{key}_page"
+        try:
+            page = int(self.request.query_params.get(page_param, 1))
+        except (TypeError, ValueError):
+            page = 1
+        page = max(page, 1)
+
+        count = queryset.count()
+        offset = (page - 1) * limit
+        results = list(queryset.values(*values)[offset:offset + limit])
+
+        next_url = None
+        if offset + limit < count:
+            params = self.request.query_params.copy()
+            params[page_param] = page + 1
+            next_url = f"{self.request.build_absolute_uri(self.request.path)}?{params.urlencode()}"
+
+        self.data[key] = {
+            "count": count,
+            "next": next_url,
+            "results": results,
+        }
+
+    def require_company(self):
+        self.company_id = self.request.query_params.get("company_id")
+        if not self.company_id:
+            raise ValidationError("Company ID is required.")
+        if str(self.company_id) not in {str(c.id) for c in self.user_companies}:
+            raise ValidationError("You do not have access to this company.")
+        return self.company_id
+
+    def require_location(self):
+        self.location_id = self.request.query_params.get("location_id")
+        if not self.location_id:
+            raise ValidationError("Location ID is required.")
+        if str(self.location_id) not in {str(loc_id) for loc_id in self.location_ids}:
+            raise ValidationError("You do not have access to this location.")
+        return self.location_id
+    
+    def add_location(self,key='locations'):
+        from business_company.models import CompanyLocation
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=CompanyLocation.objects.filter(company__id=self.company_id,id__in=self.location_ids),
+            values=["id","name","location_code"],
+            search=self.request.query_params.get("location_search"),
+            search_fields=["name","location_code"],
+            limit=20
+        )
+
+    def add_department(self,key="departments"):
+        from business_company.models import CompanyDepartment
+        self.require_company()
+        queryset = CompanyDepartment.objects.filter(company__id=self.company_id,location__in=self.user_locations).order_by('-created_at')
+        location_id = self.request.query_params.get("location_id")
+        if location_id:
+            queryset = queryset.filter(location__id=location_id)
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=["id","name","department_code"],
+            search=self.request.query_params.get("department_search"),
+            search_fields=["name","department_code"],
+            limit=20
+        )
+
+    def add_designation(self,key="designations"):
+        from business_company.models import Designation
+        self.require_company()
+        queryset = Designation.objects.filter(company__id=self.company_id).order_by('-created_at')
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=["id","title","designation_code"],
+            search=self.request.query_params.get("designation_search"),
+            search_fields=["title","designation_code"],
+            limit=20
+        )
+
+    def add_employee(self,key="employees",status=[]):
+        from employee.models import EmployeeBasicInformation
+        self.require_company()
+        queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id,
+                                                           employee_working_location__in=self.user_locations)
+        if status != []:
+            queryset = queryset.filter(employee_status__in=status)
+        location_id = self.request.query_params.get('location_id')
+        if location_id:
+            queryset = queryset.filter(employee_working_location__id=location_id)
+        department_id = self.request.query_params.get("department_id")
+        if department_id:
+            queryset = queryset.filter(employee_department__id=department_id)
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=["employee_id","employee_first_name","employee_middle_name","employee_last_name",
+                    "employee_department__name","employee_designation__title"],
+            search=self.request.query_params.get("employee_search"),
+            search_fields=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
+            limit=20
+        )
+
+    def add_leave(self,key='leave'):
+        from service_leave_management.models import CompanyLeavePolicy
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=CompanyLeavePolicy.objects.filter(company__id=self.company_id,is_active=True),
+            values=["id","leave_type"],
+            search=self.request.query_params.get("leave_search"),
+            search_fields=["leave_type"],
+            limit=20
+        )
+
+    def add_pay_period(self,key="payperiods",all=True):
+        from service_payroll.models import PayPeriod
+        from django.utils import timezone
+        self.require_company()
+        queryset = PayPeriod.objects.filter(company__id=self.company_id)
+        if not all:
+            today = timezone.now().date()
+            queryset = queryset.filter(end_date__gte=today)
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=["id","period_name","start_date","end_date"],
+            search=self.request.query_params.get("pay_period_search"),
+            search_fields=["period_name"],
+            limit=20
+        )
+
+    def add_loan_type(self,key="loan_types"):
+        from service_payroll.models import LoanType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=LoanType.objects.filter(company__id=self.company_id),
+            values=["id","loan_code","loan_name","max_loan_amount","interest_rate","max_repayment_period_months","repayment_type"],
+            search=self.request.query_params.get("loan_type_search"),
+            search_fields=["loan_code","loan_name"],
+            limit=20
+        )
+
+    def add_payroll_settings(self,key="payroll_setting"):
+        from service_payroll.models import PayrollSettings
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=PayrollSettings.objects.filter(company__id=self.company_id),
+            values=["id","allow_late_penalty","late_days_amount","late_days_threshold","late_penalty_percentage","use_fixed_30_days"],
+            search=self.request.query_params.get("payroll_setting_search"),
+            search_fields=["late_days_amount"],
+            limit=20
+        )
+
+    def add_payroll_run(self,key="payroll_run"):
+        from service_payroll.models import PayrollRun
+        self.require_company()
+        queryset = PayrollRun.objects.filter(company__id=self.company_id,location__in=self.user_locations)
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=["id","pay_period__period_name","run_name"],
+            search=self.request.query_params.get("payroll_run_search"),
+            search_fields=["run_name"],
+            limit=20
+        )
+
+    def add_overtime_type(self,key="overtime_type"):
+        from service_payroll.models import OvertimeType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=OvertimeType.objects.filter(company__id=self.company_id),
+            values=["id","overtime_name","overtime_code"],
+            search=self.request.query_params.get("overtime_type_search"),
+            search_fields=["overtime_name","overtime_code"],
+            limit=20
+        )
