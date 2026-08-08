@@ -40,7 +40,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         if department == "true":
             builder.add_department()
         if employee == "true":
-            builder.add_employee(status=['Active'])
+            builder.add_employee(status=['Active'],limit=50)
         if leave == "true":
             builder.add_leave()
         return builder.build()

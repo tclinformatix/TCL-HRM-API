@@ -90,7 +90,7 @@ def employee_label(employee):
 
 
 def safe_full_name(employee):
-    return employee.employee_full_name() if employee else 'N/A'
+    return f"{employee.employee_full_name()} ({employee.employee_id})" if employee else 'N/A'
 
 
 # ---------------------------------------------------------------------------
@@ -913,7 +913,7 @@ class LoanReportDataBuilder:
             'company': company,
             'summary': summary,
             'sections': sections,
-            'filename': f'loan_statement_{loan.id}.pdf',
+            'filename': f'{loan.employee.employee_full_name()}_Loan_Statement.pdf',
         }
 
     @staticmethod
