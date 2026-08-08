@@ -109,9 +109,6 @@ class WorkShift(models.Model):
     def clean(self):
         super().clean()
 
-        if WorkShift.objects.filter(name=self.name).exclude(pk=self.pk).exists():
-            raise ValidationError({"Workshift with this name already exists"})
-
     def save(self, *args, **kwargs):
         self.clean()
         return super().save(*args, **kwargs)
