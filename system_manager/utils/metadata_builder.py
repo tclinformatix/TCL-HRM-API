@@ -115,7 +115,7 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_employee(self,key="employees",status=[]):
+    def add_employee(self,key="employees",status=[],limit=20):
         from employee.models import EmployeeBasicInformation
         self.require_company()
         queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id,
@@ -135,7 +135,7 @@ class MetadataBuilder:
                     "employee_department__name","employee_designation__title"],
             search=self.request.query_params.get("employee_search"),
             search_fields=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
-            limit=20
+            limit=limit
         )
 
     def add_leave(self,key='leave'):
