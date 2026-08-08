@@ -1,4 +1,5 @@
 import logging
+from django.db import transaction
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
 
@@ -9,7 +10,9 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
 
     def _get_regularization(self, hrm_object_id):
         from attendance.models import AttendanceRegularizationRequest
-        return AttendanceRegularizationRequest.objects.select_related('employee', 'employee__employee_company').filter(
+        return AttendanceRegularizationRequest.objects.select_related(
+            'employee', 'employee__employee_company', 'attendance_record'
+        ).filter(
             pk=hrm_object_id
         ).first()
 
@@ -18,7 +21,7 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         if not regularization_req:
             return
         link = notification_service.generate_link(
-            f''
+            f'attendance/employee-regularization/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
         )
         if regularization_req.status == 'rejected':
             regularization_req.status = 'pending'
@@ -40,13 +43,15 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
     def on_approved(self, hrm_object_id, payload):
         regularization_req = self._get_regularization(hrm_object_id)
         if not regularization_req or regularization_req.status == 'approved':
-            return
+            return None
 
-        regularization_req.status = 'approved'
-        regularization_req.save(update_fields=['status'])
+        with transaction.atomic():
+            regularization_req.status = 'approved'
+            regularization_req.save(update_fields=['status'])
+            self.update_attendance_record(regularization_req)
 
         link = notification_service.generate_link(
-            f''
+            f'attendance/employee-regularization/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
         )
         notification = notification_service.create_notification(
             title="Regularization Request Approved",
@@ -62,11 +67,15 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         if not regularization_req or regularization_req.status == 'rejected':
             return
 
-        regularization_req.status = 'rejected'
-        regularization_req.save(update_fields=['status'])
+        with transaction.atomic():
+            if regularization_req.status == 'approved':
+                self.revert_attendance_record(regularization_req)
+
+            regularization_req.status = 'rejected'
+            regularization_req.save(update_fields=['status'])
 
         link = notification_service.generate_link(
-            f''
+            f'attendance/employee-regularization/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
         )
         notification = notification_service.create_notification(
             title="Regularization Request Rejected",
@@ -76,8 +85,235 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         )
         notification_service.send_to_user(notification, regularization_req.employee.employee_id)
 
-    def update_attendance_record(self,regularization_request):
-        ...
+    def revert_attendance_record(self, regularization_request):
+        """
+        Undoes update_attendance_record's effects when an already-approved
+        regularization request is rejected afterwards (a signatory can reverse
+        a prior approval). Restores the attendance record to the snapshot taken
+        at request-creation time and reverses any leave-balance/leave-request
+        side effects the approval made.
+        """
+        from django.utils import timezone
+        from service_leave_management.models import EmployeeLeaveBalance, LeaveRequest
+
+        attendance_record = regularization_request.attendance_record
+
+        if attendance_record.is_locked:
+            logger.warning(
+                "Attendance record %s is locked; skipping attendance revert for "
+                "rejected regularization request %s (status/leave changes were not undone).",
+                attendance_record.id, regularization_request.id
+            )
+            return
+
+        attendance_record.check_in_time = regularization_request.current_check_in_time
+        attendance_record.check_out_time = regularization_request.current_check_out_time
+        attendance_record.status = regularization_request.current_status
+        attendance_record.workhours = regularization_request.current_workhours
+        attendance_record.overtime_hours = regularization_request.current_overtime_hours
+        attendance_record.is_regularized = False
+
+        existing_notes = attendance_record.notes or ''
+        reversal_note = f"Regularization approval reversed on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
+        attendance_record.notes = f"{existing_notes}\n{reversal_note}".strip()
+        attendance_record.save()
+
+        final_approved_status = regularization_request.approved_requested_status or regularization_request.requested_status
+
+        if final_approved_status == 'on_leave':
+            # Approval had approved the leave and deducted the balance — reverse both.
+            leave_request = LeaveRequest.objects.filter(
+                employee=regularization_request.employee,
+                leave_start_date=regularization_request.date,
+                leave_end_date=regularization_request.date,
+                leave_days=1,
+                status='Approved',
+                balance_already_updated=False
+            ).first()
+            if leave_request:
+                leave_policy = leave_request.leave_policy
+                leave_request.status = 'Pending'
+                leave_request.save(skip_custom_logic=True)
+
+                current_year = timezone.now().year
+                try:
+                    leave_balance = EmployeeLeaveBalance.objects.get(
+                        employee=regularization_request.employee,
+                        leave_policy=leave_policy,
+                        year=current_year
+                    )
+                    leave_balance.total_used_days = max(0, leave_balance.total_used_days - 1)
+                    leave_balance.save()
+                except EmployeeLeaveBalance.DoesNotExist:
+                    pass
+        elif regularization_request.requested_status == 'on_leave':
+            # Approval had approved with a different status, which hard-deletes
+            # the originally-requested pending leave request — recreate it so
+            # rejection fully restores the employee's original leave request.
+            already_exists = LeaveRequest.objects.filter(
+                employee=regularization_request.employee,
+                leave_start_date__lte=regularization_request.date,
+                leave_end_date__gte=regularization_request.date,
+            ).exists()
+            if not already_exists:
+                leave_request = LeaveRequest(
+                    employee=regularization_request.employee,
+                    leave_policy=regularization_request.requested_leave_type,
+                    leave_start_date=regularization_request.date,
+                    leave_end_date=regularization_request.date,
+                    leave_days=1,
+                    status='Pending',
+                    leave_reason=f"Regularization request for {regularization_request.date}. Reason: {regularization_request.reason}",
+                    balance_already_updated=False
+                )
+                leave_request.save(skip_custom_logic=True)
+
+    def update_attendance_record(self, regularization_request):
+        """
+        Applies an approved regularization decision to the linked AttendanceRecord.
+        Reads the decision from persisted fields on regularization_request (rather
+        than a live request) so it works whether the approval came from the direct
+        HR review endpoint or from the ERP signatory approval webhook.
+        """
+        from datetime import datetime
+        from django.utils import timezone
+        from employee.models import EmployeeWorkSchedule
+        from service_leave_management.models import EmployeeLeaveBalance, LeaveRequest
+
+        reviewer_comments = regularization_request.reviewer_comments or ''
+        final_approved_check_in = regularization_request.approved_check_in_time or regularization_request.requested_check_in_time
+        final_approved_check_out = regularization_request.approved_check_out_time or regularization_request.requested_check_out_time
+        final_approved_status = regularization_request.approved_requested_status or regularization_request.requested_status
+
+        check_in_overridden = final_approved_check_in != regularization_request.requested_check_in_time
+        check_out_overridden = final_approved_check_out != regularization_request.requested_check_out_time
+        status_overridden = final_approved_status != regularization_request.requested_status
+
+        attendance_record = regularization_request.attendance_record
+        original_attendance_data = {
+            'check_in_time': attendance_record.check_in_time.isoformat() if attendance_record.check_in_time else None,
+            'check_out_time': attendance_record.check_out_time.isoformat() if attendance_record.check_out_time else None,
+            'status': attendance_record.status,
+            'is_regularized': attendance_record.is_regularized
+        }
+        attendance_record.check_in_time = final_approved_check_in
+        attendance_record.check_out_time = final_approved_check_out
+        attendance_record.status = final_approved_status
+        attendance_record.is_regularized = True
+
+        pending_leave_request = LeaveRequest.objects.filter(
+            employee=regularization_request.employee,
+            leave_start_date=regularization_request.date,
+            leave_end_date=regularization_request.date,
+            leave_days=1,
+            status='Pending',
+            balance_already_updated=False
+        ).first()
+
+        leave_policy = None
+        if final_approved_status == 'on_leave':
+            leave_policy = pending_leave_request.leave_policy if pending_leave_request else regularization_request.requested_leave_type
+        elif pending_leave_request:
+            pending_leave_request.delete()
+
+        if final_approved_status != 'on_leave' and attendance_record.check_in_time and attendance_record.check_out_time:
+            # Calculate time difference
+            time_diff = attendance_record.check_out_time - attendance_record.check_in_time
+            total_minutes = int(time_diff.total_seconds() / 60)
+
+            try:
+                work_schedule = EmployeeWorkSchedule.objects.get(
+                    employee=attendance_record.employee,
+                    is_current=True,
+                    effective_from__lte=attendance_record.date,
+                    effective_to__gte=attendance_record.date
+                )
+                work_shift = work_schedule.workshift
+
+                shift_start = datetime.combine(attendance_record.date, work_shift.start_time)
+                shift_end = datetime.combine(attendance_record.date, work_shift.end_time)
+
+                standard_shift_duration = (shift_end - shift_start).total_seconds() / 60
+                standard_work_minutes = int(standard_shift_duration - work_shift.break_duration_minutes)
+
+                break_minutes = work_shift.break_duration_minutes
+                net_working_minutes = max(0, total_minutes - break_minutes)
+                overtime_minutes = max(0, net_working_minutes - standard_work_minutes)
+
+                overtime_hours = overtime_minutes / 60
+                working_hours = net_working_minutes / 60
+
+                attendance_record.workhours = working_hours
+                attendance_record.overtime_hours = overtime_hours
+
+            except Exception:
+                overtime_hours = 0
+                working_hours = total_minutes / 60
+                attendance_record.workhours = working_hours
+                attendance_record.overtime_hours = overtime_hours
+        else:
+            # For 'on_leave' status, set work hours to 0
+            attendance_record.workhours = 0
+            attendance_record.overtime_hours = 0
+
+        if final_approved_status == 'on_leave' and leave_policy and pending_leave_request:
+            pending_leave_request.status = 'Approved'
+            pending_leave_request.save(skip_custom_logic=True)
+            current_year = timezone.now().year
+            try:
+                leave_balance = EmployeeLeaveBalance.objects.get(
+                    employee=regularization_request.employee,
+                    leave_policy=leave_policy,
+                    year=current_year
+                )
+                leave_balance.total_used_days += 1  # Deduct 1 day
+                leave_balance.save()
+
+                logger.info(
+                    "Deducted 1 day from %s's %s balance",
+                    regularization_request.employee.employee_id, leave_policy.leave_type
+                )
+
+            except EmployeeLeaveBalance.DoesNotExist:
+                EmployeeLeaveBalance.objects.create(
+                    employee=regularization_request.employee,
+                    leave_policy=leave_policy,
+                    year=current_year,
+                    total_used_days=1,
+                    leave_balance=leave_policy.leave_days_per_year - 1
+                )
+
+                logger.info(
+                    "Created new balance record and deducted 1 day from %s's %s balance",
+                    regularization_request.employee.employee_id, leave_policy.leave_type
+                )
+
+        if final_approved_status == 'on_leave':
+            final_approved_check_in = None
+            final_approved_check_out = None
+
+        # Add regularization note
+        existing_notes = attendance_record.notes or ''
+        regularization_note = f"Regularized on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
+        if reviewer_comments:
+            regularization_note += f" - {reviewer_comments}"
+
+        # Add HR modification note if values were overridden
+        hr_overrides = []
+        if check_in_overridden:
+            hr_overrides.append("check-in time")
+        if check_out_overridden:
+            hr_overrides.append("check-out time")
+        if status_overridden:
+            hr_overrides.append("status")
+        if final_approved_status == 'on_leave' and leave_policy:
+            hr_overrides.append(f"leave type: {leave_policy.leave_type}")
+
+        if hr_overrides:
+            regularization_note += f" (HR modified: {', '.join(hr_overrides)})"
+
+        attendance_record.notes = f"{existing_notes}\n{regularization_note}".strip()
+        attendance_record.save()
 
 
 def register():
