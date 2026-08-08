@@ -221,6 +221,8 @@ class MyRegularizationUtils(AuditLogMixin):
                 attendance_record=attendance_record,
                 employee=employee,
                 date=target_date,
+                current_check_in_time=attendance_record.check_in_time,
+                current_check_out_time=attendance_record.check_out_time,
                 requested_check_in_time=requested_check_in,
                 requested_check_out_time=requested_check_out,
                 requested_status=requested_status,

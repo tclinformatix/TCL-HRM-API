@@ -76,6 +76,9 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         )
         notification_service.send_to_user(notification, regularization_req.employee.employee_id)
 
+    def update_attendance_record(self,regularization_request):
+        ...
+
 
 def register():
     register_task_handler('attendance_regularization_request', AttendanceRegularizationSignatoryHandler())
