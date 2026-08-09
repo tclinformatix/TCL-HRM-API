@@ -1,6 +1,7 @@
 from employee.models import EmployeeBasicInformation
 from business_company.models import Company
 from authentication.models import HRMUser
+from signatory_bridge.client import get_erp_company_uuid
 
 
 class Common:
@@ -31,6 +32,7 @@ class Common:
                 }
                 informations['company']={
                     "id":company.pk,
+                    "company_uuid":get_erp_company_uuid(company.pk),
                     "name":company.name,
                     "short_name":company.short_name,
                     "logo":self.request.build_absolute_uri(company.logo.url) if company.logo else "",

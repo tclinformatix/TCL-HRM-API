@@ -64,6 +64,38 @@ def _erp_api_base():
     return f"{parts.scheme}://{parts.netloc}/api/"
 
 
+def get_erp_company_uuid(reference_id, timeout=5):
+    """
+    Look up ERP's CompanyModelSnapShot uuid for HRM company `reference_id`.
+
+    Never raises: display code (e.g. system_manager.utils.common.Common)
+    just wants the uuid to show alongside HRM's own id, and should fall back
+    to None on any failure (ERP down, timeout, company not yet synced) rather
+    than break the page that's requesting it. Uses a short timeout for the
+    same reason — this runs inline in a request/response cycle, not a
+    background job like ERPSignatoryClient's other calls.
+    """
+    if reference_id is None:
+        return None
+
+    url = _erp_api_base() + 'sync_consumer/company/lookup/'
+    headers = _sign('')
+
+    try:
+        response = requests.get(
+            url, headers=headers, params={'reference_id': reference_id}, timeout=timeout
+        )
+        payload = response.json()
+    except (requests.exceptions.RequestException, ValueError) as e:
+        logger.warning("ERP company lookup failed for reference_id=%s: %s", reference_id, e)
+        return None
+
+    if not response.ok or not payload.get('success'):
+        return None
+
+    return payload.get('data', {}).get('uuid')
+
+
 class ERPSignatoryClient:
 
     def _call(self, method, endpoint, data=None, params=None):
