@@ -3188,18 +3188,29 @@ class PayrollUtils(AuditLogMixin):
             start_date = pay_period.start_date
             end_date = pay_period.end_date
         
-        # Get active loans for the employee
+        # Get active loans for the employee, oldest loan recovered first
         active_loans = EmployeeLoan.objects.filter(
             employee=employee,
             status__in=['APPROVED','ACTIVE'],
             remaining_balance__gt=0,
             repayment_start_date__lte=end_date
-        ).select_related('loan_type')
+        ).select_related('loan_type').order_by('loan_date')
+
+        # For loan types that don't allow multiple concurrent loans, only the
+        # oldest unrecovered loan of that type is deducted until it is fully paid
+        single_loan_types_seen = set()
+        loans_to_process = []
+        for loan in active_loans:
+            if not loan.loan_type.allow_multiple:
+                if loan.loan_type_id in single_loan_types_seen:
+                    continue
+                single_loan_types_seen.add(loan.loan_type_id)
+            loans_to_process.append(loan)
 
         loan_deductions = Decimal('0.00')
         line_items = []
 
-        for loan in active_loans:
+        for loan in loans_to_process:
             if annual:
                 # Calculate annual loan deductions
                 deduction_amount = PayrollUtils._calculate_annual_loan_deduction(
@@ -3831,17 +3842,28 @@ class AdvancedPayrollCalculationUtils:
             Tuple of (total_loan_deductions, loan_details_list)
         """
         try:
-            # Get active loans for the employee
+            # Get active loans for the employee, oldest loan recovered first
             active_loans = EmployeeLoan.objects.filter(
                 employee=employee,
                 status='ACTIVE',
                 remaining_balance__gt=0
-            )
+            ).select_related('loan_type').order_by('loan_date')
+
+            # For loan types that don't allow multiple concurrent loans, only the
+            # oldest unrecovered loan of that type is deducted until it is fully paid
+            single_loan_types_seen = set()
+            loans_to_process = []
+            for loan in active_loans:
+                if not loan.loan_type.allow_multiple:
+                    if loan.loan_type_id in single_loan_types_seen:
+                        continue
+                    single_loan_types_seen.add(loan.loan_type_id)
+                loans_to_process.append(loan)
 
             total_deductions = Decimal('0.00')
             loan_details = []
 
-            for loan in active_loans:
+            for loan in loans_to_process:
                 # Check if installment is due in this pay period
                 if loan.repayment_start_date <= pay_period.end_date:
                     installment_amount = min(loan.installment_amount, loan.remaining_balance)
