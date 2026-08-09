@@ -47,7 +47,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error':"Payroll Run ID is required"},status=status.HTTP_400_BAD_REQUEST)
             payroll_run = PayrollRun.objects.select_related('company').get(pk=payroll_run_id)
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
-            queryset = PayrollRecord.objects.filter(payroll_run__id=payroll_run_id)
+            queryset = PayrollRecord.objects.filter(payroll_run__id=payroll_run_id).order_by('employee__employee_id')
 
             employee_id = request.query_params.get('employee_id')
             if employee_id:
