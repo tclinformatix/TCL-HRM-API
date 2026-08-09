@@ -168,22 +168,31 @@ class SignatoryOverrideRejectView(_SignatoryOverrideBaseView):
         return Response(result, status=status.HTTP_200_OK)
 
 
-class SignatoryResetView(_SignatoryOverrideBaseView):
+class SignatoryResetView(_SignatoryActionBaseView):
     """
-    POST /api/signatory/reset/  body: {task_content_type_id, task_object_id}
+    POST /api/signatory/reset/  body: {task_type, hrm_object_id}
 
     For resubmission: starts a fresh approval round in ERP (current round
     becomes historical, a new Pending round is created with the same layer
     structure) — use this instead of create-approvals when re-submitting an
     already-rejected/edited task, so its approval history isn't lost.
+
+    Same (task_type, hrm_object_id) identifiers as create-approvals — not
+    task_content_type_id/task_object_id, since those are ERP-internal ids
+    the caller only has *after* a first create-approvals call.
     """
 
     def post(self, request):
-        task_content_type_id, task_object_id, task_type, error = self._task_ids(request)
-        if error:
-            return error
+        data = request.data
+        task_type = data.get('task_type')
+        hrm_object_id = data.get('hrm_object_id')
+        if not task_type or hrm_object_id is None:
+            return Response(
+                {'error': "'task_type' and 'hrm_object_id' are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
-            result = ERPSignatoryClient().reset_approvals(task_content_type_id, task_object_id)
+            result = ERPSignatoryClient().reset_approvals(task_type, hrm_object_id)
         except ERPSignatoryError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(result, status=status.HTTP_200_OK)

@@ -446,6 +446,7 @@ payroll_run_routes = [
     # Bulk operations
     path('bulk-action/', PayrollRunViewSet.as_view({'post': 'bulk_action'}), name='payroll-run-bulk-action'),
     path('export-payroll/',PayrollRunViewSet.as_view({'get':'export_payroll_run'}),name='export_payroll_run'),
+    path('export-pay-period-summary/',PayrollRunViewSet.as_view({'get':'export_pay_period_summary'}),name='export-pay-period-summary'),
     path('export-main-report/',PayrollRunViewSet.as_view({'get':'export_main_report'}),name='export-main-report'),
     path('export-location-reports/',PayrollRunViewSet.as_view({'get':'export_location_reports'}),name='export-location-reports'),
     path('get-tax-report-by-location/',PayrollRunViewSet.as_view({'get':'get_tax_report_by_location'}),name='get-tax-report-by-location'),
@@ -465,6 +466,7 @@ payroll_record_routes = [
     path('fetch-all/', PayrollRecordViewSet.as_view({'get': 'fetch_all'}), name='payroll-record-fetch-all'),
     path('<int:pk>/fetch-payroll-record/', PayrollRecordViewSet.as_view({'get': 'fetch_payroll_record'}),name='payroll-record-fetch'),
     path('update/', PayrollRecordViewSet.as_view({'patch': 'update_payroll_record'}),name='payroll-record-update'),
+    path('<int:pk>/delete/', PayrollRecordViewSet.as_view({'delete': 'delete_payroll_record'}),name='payroll-record-delete'),
     path('<int:pk>/update/individual/', PayrollRecordViewSet.as_view({'put': 'update_payroll_record_individual'}),name='update_payroll_record_individual'),
     path('export-template/', PayrollRecordViewSet.as_view({'get': 'export_template'}), name='export-template'),
     path('bulk-update/', PayrollRecordViewSet.as_view({'post': 'bulk_update_from_excel'}), name='bulk-update-from-excel'),

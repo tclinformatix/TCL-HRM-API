@@ -109,9 +109,6 @@ class WorkShift(models.Model):
     def clean(self):
         super().clean()
 
-        if WorkShift.objects.filter(name=self.name).exclude(pk=self.pk).exists():
-            raise ValidationError({"Workshift with this name already exists"})
-
     def save(self, *args, **kwargs):
         self.clean()
         return super().save(*args, **kwargs)
@@ -306,6 +303,13 @@ class AttendanceRegularizationRequest(models.Model):
     requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='',null=True,blank=True)
     employee=models.ForeignKey('employee.EmployeeBasicInformation',on_delete=models.CASCADE)
     date=models.DateField(auto_now=False,auto_now_add=False)
+    current_check_in_time = models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    current_check_out_time = models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    # Snapshot of the attendance record's own fields at request-creation time,
+    # so an approval can be fully reverted if the request is rejected afterwards.
+    current_status=models.CharField(max_length=255,choices=ATTENDANCE_STATUS,null=True,blank=True)
+    current_workhours=models.DecimalField(max_digits=5,decimal_places=2,null=True,blank=True)
+    current_overtime_hours=models.DecimalField(max_digits=5,decimal_places=2,null=True,blank=True)
     requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
     requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
     status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')

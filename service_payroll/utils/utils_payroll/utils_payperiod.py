@@ -82,6 +82,18 @@ class PayPeriodUtils(AuditLogMixin):
             PrivateUserData.can_action(self.request,self.request.data.get('company'))
             serializer = PayPeriodSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
+
+            company = serializer.validated_data.get('company')
+            start_date = serializer.validated_data.get('start_date')
+            end_date = serializer.validated_data.get('end_date')
+            overlapping_exists = PayPeriod.objects.filter(
+                company=company,
+                start_date__lte=end_date,
+                end_date__gte=start_date
+            ).exists()
+            if overlapping_exists:
+                raise ValidationError("A pay period already exists within this date range")
+
             pay_period = serializer.save()
             self.log_action(
                 request=self.request,
@@ -102,6 +114,18 @@ class PayPeriodUtils(AuditLogMixin):
             old_data = PayPeriodSerializer(pay_period).data
             serializer = PayPeriodSerializer(pay_period, data=self.request.data)
             serializer.is_valid(raise_exception=True)
+
+            company = serializer.validated_data.get('company', pay_period.company)
+            start_date = serializer.validated_data.get('start_date', pay_period.start_date)
+            end_date = serializer.validated_data.get('end_date', pay_period.end_date)
+            overlapping_exists = PayPeriod.objects.filter(
+                company=company,
+                start_date__lte=end_date,
+                end_date__gte=start_date
+            ).exclude(pk=pay_period.pk).exists()
+            if overlapping_exists:
+                raise ValidationError("A pay period already exists within this date range")
+
             serializer.save()
             new_data = serializer.data
             changes = self._get_changes(old_data, new_data)
@@ -180,9 +204,9 @@ class PayPeriodUtils(AuditLogMixin):
 
                     elif payroll_settings.payroll_frequency in ['MONTHLY', 'SEMI_MONTHLY']:
                         if current_start.month == 12:
-                            next_month_start = current_start.replace(year=current_start.year + 1, month=1, day=current_start_day-1)
+                            next_month_start = current_start.replace(year=current_start.year + 1, month=1, day=current_start_day)
                         else:
-                            next_month_start = current_start.replace(month=current_start.month + 1, day=current_start_day-1)
+                            next_month_start = current_start.replace(month=current_start.month + 1, day=current_start_day)
 
                         period_end = next_month_start - datetime.timedelta(days=1)
                         period_name = current_start.strftime('%B %Y')
@@ -198,7 +222,13 @@ class PayPeriodUtils(AuditLogMixin):
                         period_name = current_start.strftime('%B %Y')
                         payment_date = period_end + datetime.timedelta(days=5)
 
-                    if not PayPeriod.objects.filter(company=company, period_name=period_name).exists():
+                    overlapping_exists = PayPeriod.objects.filter(
+                        company=company,
+                        start_date__lte=period_end,
+                        end_date__gte=current_start
+                    ).exists()
+
+                    if not overlapping_exists:
                         pay_period = PayPeriod.objects.create(
                             company=company,
                             period_name=period_name,

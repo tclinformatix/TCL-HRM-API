@@ -221,12 +221,22 @@ class TaxCalculationService:
             tax_brackets = TaxBracket.objects.filter(company=company,gender=gender).order_by('min_amount')
         except:
             tax_brackets = TaxBracket.objects.filter(company=company,gender="male").order_by('min_amount')
+
+        tax_brackets = list(tax_brackets)
+        if not tax_brackets:
+            raise ValueError(f"No tax brackets configured for company {company}")
+
         total_tax = Decimal('0.00')
         remaining_amount = Decimal(str(net_amount))
         processed_amount = Decimal('0.00')  # Track how much we've processed
 
         i = 0
         while remaining_amount > 0:
+            if i >= len(tax_brackets):
+                raise ValueError(
+                    f"Tax brackets for company {company} do not cover the full income range "
+                    f"(processed {processed_amount}, remaining {remaining_amount})"
+                )
             bracket = tax_brackets[i]
             min_amt = Decimal(str(bracket.min_amount))
             if i == 0:

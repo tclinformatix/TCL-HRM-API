@@ -37,7 +37,6 @@ class HolidayUtils(AuditLogMixin):
             if not company_id:
                 raise ValidationError("Company ID is required")
             location_id = self.request.query_params.get("location_id")
-
             if location_id:
                 PrivateUserData.can_action(self.request,company_id,location_id)
             else:

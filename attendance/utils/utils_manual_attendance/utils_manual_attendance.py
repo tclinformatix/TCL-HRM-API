@@ -15,6 +15,7 @@ from django.utils import timezone
 import pytz
 from django.db.models import Q, OuterRef, Subquery, Case, When
 from datetime import timedelta,datetime
+from audit.models import CRUDLog
 
 class ManualAttendanceUtils(AuditLogMixin):
 
@@ -39,7 +40,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         if department == "true":
             builder.add_department()
         if employee == "true":
-            builder.add_employee(status=['Active'])
+            builder.add_employee(status=['Active'],limit=50)
         if leave == "true":
             builder.add_leave()
         return builder.build()
@@ -98,12 +99,11 @@ class ManualAttendanceUtils(AuditLogMixin):
                 )
             )
             if status_:
-                queryset = queryset.order_by(
-                    Case(When(attendance_status=status_, then=0), default=1),
-                    'employee_id'
-                )
-            else:
-                queryset = queryset.order_by('attendance_status', 'employee_id')
+                queryset = queryset.filter(
+                    attendance_records__date=target_date,
+                    attendance_records__status=status_
+                ).distinct()
+            queryset = queryset.order_by('employee_id')
 
             paginator = Pagination()
             paginated_qs = paginator.paginate_queryset(queryset, self.request)
@@ -251,7 +251,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 overtime_hours = max(0, work_hours - standard_hours)
 
             attendance_status = self.request.data.get('status', 'present')
-            if attendance_status == 'on leave':
+            if attendance_status == 'on_leave':
 
                 leave_type_id = self.request.data.get('leave_id')
                 if not leave_type_id:
@@ -410,7 +410,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 if new_status in valid_statuses:
                     
                     old_status = attendance_record.status
-                    if old_status == 'on leave':
+                    if old_status == 'on_leave':
                         leave_type = CompanyLeavePolicy.objects.get(pk=old_leave_id)
                         overlapping_leave_request = LeaveRequest.objects.filter(
                             employee=employee,
@@ -514,7 +514,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                             timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
                             attendance_record.notes = f"{existing_notes}\n[{timestamp}] Leave Split: {split_info}".strip()
 
-                    if new_status == 'on leave':
+                    if new_status == 'on_leave':
                         leave_type = CompanyLeavePolicy.objects.get(pk=new_leave_id)
                         current_year = timezone.now().year
                         employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
@@ -602,7 +602,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 attendance_record.overtime_hours = overtime_hours
                 updated_fields.extend(['workhours', 'overtime_hours'])
             
-            attendance_record.created_by = self.request.user
+            attendance_record.updated_by = self.request.user
             attendance_record.is_regularized = True
             # Save the record
             attendance_record.save()
@@ -668,6 +668,9 @@ class ManualAttendanceUtils(AuditLogMixin):
             if start_date > end_date:
                 raise ValidationError("Start date must be before or equal to end date")
 
+            if end_date > timezone.localdate():
+                raise ValidationError("End date cannot be in the future")
+
             valid_statuses = [choice[0] for choice in AttendanceRecord.ATTENDANCE_STATUS]
             if status_ and status_ not in valid_statuses:
                 raise ValidationError(f"Invalid status. Choose from: {valid_statuses}")
@@ -675,6 +678,11 @@ class ManualAttendanceUtils(AuditLogMixin):
             created_records = []
             updated_records = []
             errors = []
+            pending_logs = []
+
+            # Cache attendance settings per company so it is fetched once instead of
+            # once per employee.
+            attendance_settings_cache = {}
 
             for employee_id in employee_ids:
                 try:
@@ -684,10 +692,36 @@ class ManualAttendanceUtils(AuditLogMixin):
                     errors.append({"employee_id": employee_id, "error": "Employee not found"})
                     continue
 
-                attendance_settings = AttendanceSettings.objects.filter(company=employee.employee_company).first()
+                company_id = employee.employee_company_id
+                if company_id not in attendance_settings_cache:
+                    attendance_settings_cache[company_id] = AttendanceSettings.objects.filter(company_id=company_id).first()
+                attendance_settings = attendance_settings_cache[company_id]
                 if not attendance_settings:
                     errors.append({"employee_id": employee_id, "error": "No Attendance Settings Configured"})
                     continue
+
+                # Fetch existing attendance records and work schedules for the whole
+                # range in one query each, instead of once per date in the loop.
+                existing_records = {
+                    record.date: record
+                    for record in AttendanceRecord.objects.filter(
+                        employee=employee, date__range=(start_date, end_date)
+                    )
+                }
+                work_schedules = list(
+                    EmployeeWorkSchedule.objects.filter(
+                        employee=employee,
+                        is_current=True,
+                        effective_from__lte=end_date,
+                        effective_to__gte=start_date
+                    ).select_related('workshift')
+                )
+
+                def get_work_schedule_for_date(target_date):
+                    for schedule in work_schedules:
+                        if schedule.effective_from <= target_date <= schedule.effective_to:
+                            return schedule
+                    return None
 
                 current_date = start_date
                 while current_date <= end_date:
@@ -736,7 +770,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                             current_date += timedelta(days=1)
                             continue
 
-                        existing_record = AttendanceRecord.objects.filter(employee=employee, date=current_date).first()
+                        existing_record = existing_records.get(current_date)
                         if existing_record and existing_record.is_locked:
                             errors.append({
                                 "employee_id": employee_id,
@@ -753,12 +787,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                             time_diff = check_out_time - check_in_time
                             total_minutes = int(time_diff.total_seconds() / 60)
 
-                            work_schedule = EmployeeWorkSchedule.objects.filter(
-                                employee=employee,
-                                is_current=True,
-                                effective_from__lte=current_date,
-                                effective_to__gte=current_date
-                            ).first()
+                            work_schedule = get_work_schedule_for_date(current_date)
 
                             break_minutes = 60  # Default break time
                             standard_hours = 8.0  # Default standard hours
@@ -782,24 +811,27 @@ class ManualAttendanceUtils(AuditLogMixin):
 
                         record_status = status_ or (existing_record.status if existing_record else 'present')
 
-                        attendance_record, created = AttendanceRecord.objects.update_or_create(
-                            employee=employee,
-                            date=current_date,
-                            defaults={
-                                'check_in_time': check_in_time,
-                                'check_out_time': check_out_time,
-                                'status': record_status,
-                                'check_in_method': 'manual',
-                                'check_out_method': 'manual',
-                                'check_in_location': check_in_location,
-                                'check_out_location': check_out_location,
-                                'workhours': work_hours,
-                                'overtime_hours': overtime_hours,
-                                'manually_attendance_notes': remarks,
-                                'created_by': self.request.user,
-                                'is_regularized': True
-                            }
-                        )
+                        created = existing_record is None
+                        if created:
+                            attendance_record = AttendanceRecord(employee=employee, date=current_date)
+                        else:
+                            attendance_record = existing_record
+
+                        attendance_record.check_in_time = check_in_time
+                        attendance_record.check_out_time = check_out_time
+                        attendance_record.status = record_status
+                        attendance_record.check_in_method = 'manual'
+                        attendance_record.check_out_method = 'manual'
+                        attendance_record.check_in_location = check_in_location
+                        attendance_record.check_out_location = check_out_location
+                        attendance_record.workhours = work_hours
+                        attendance_record.overtime_hours = overtime_hours
+                        attendance_record.manually_attendance_notes = remarks
+                        attendance_record.created_by = self.request.user
+                        attendance_record.is_regularized = True
+                        attendance_record.save()
+
+                        existing_records[current_date] = attendance_record
 
                         serializer = AttendanceRecordSerializer(attendance_record)
                         if created:
@@ -807,17 +839,15 @@ class ManualAttendanceUtils(AuditLogMixin):
                         else:
                             updated_records.append(serializer.data)
 
-                        self.log_action(
-                            request=self.request,
-                            action='CREATE' if created else 'UPDATE',
-                            model_name='AttendanceRecord',
-                            record_id=attendance_record.id,
-                            changes={
+                        pending_logs.append((
+                            'CREATE' if created else 'UPDATE',
+                            attendance_record.id,
+                            {
                                 'action': 'BULK_UPDATE',
                                 'employee_id': employee_id,
                                 'date': str(current_date)
                             }
-                        )
+                        ))
 
                     except Exception as e:
                         errors.append({
@@ -827,6 +857,28 @@ class ManualAttendanceUtils(AuditLogMixin):
                         })
 
                     current_date += timedelta(days=1)
+
+            if pending_logs:
+                try:
+                    user = self.request.user if self.request.user.is_authenticated else None
+                    ip_address = PrivateUserData._get_client_ip(self.request)
+                    user_agent = self.request.META.get('HTTP_USER_AGENT', '')
+                    now = timezone.now()
+                    CRUDLog.objects.bulk_create([
+                        CRUDLog(
+                            user=user,
+                            action=action,
+                            model_name='AttendanceRecord',
+                            record_id=str(record_id),
+                            timestamp=now,
+                            ip_address=ip_address,
+                            user_agent=user_agent,
+                            changes=changes
+                        )
+                        for action, record_id, changes in pending_logs
+                    ])
+                except Exception as e:
+                    print(f"Failed to create audit logs: {str(e)}")
 
             return {
                 'start_date': start_date_str,

@@ -90,7 +90,7 @@ def employee_label(employee):
 
 
 def safe_full_name(employee):
-    return employee.employee_full_name() if employee else 'N/A'
+    return f"{employee.employee_full_name()} ({employee.employee_id})" if employee else 'N/A'
 
 
 # ---------------------------------------------------------------------------
@@ -867,7 +867,7 @@ class SalaryAdvanceReportDataBuilder:
             'company': company,
             'summary': summary,
             'sections': sections,
-            'filename': f'advance_statement_{advance.id}.pdf',
+            'filename': f'{advance.employee.employee_company.name}_{advance.employee.employee_full_name()}_Advance_Statement_{advance.id}.pdf',
         }
 
     @staticmethod

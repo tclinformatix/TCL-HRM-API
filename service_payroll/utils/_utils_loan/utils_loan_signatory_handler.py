@@ -1,7 +1,8 @@
 import logging
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
-
+from employee.models import EmployeeBasicInformation
+from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 
@@ -43,7 +44,9 @@ class EmployeeLoanSignatoryHandler(SignatoryTaskHandler):
             return
 
         employee_loan.status = 'APPROVED'
-        employee_loan.save(update_fields=['status'])
+        employee_loan.approved_at = timezone.now()
+        employee_loan.approved_by = EmployeeBasicInformation.objects.get(employee_id=payload.get('actor'))
+        employee_loan.save(update_fields=['status','approved_at','approved_by'])
 
         link = notification_service.generate_link(
             f'employees/employee-loan-request/{employee_loan.pk}?company_id={employee_loan.employee.employee_company.pk}'

@@ -1592,6 +1592,9 @@ class OvertimeRecordApprovalSerializer(serializers.ModelSerializer):
         
         if validated_data.get('status') in ['APPROVED', 'REJECTED']:
             validated_data['approved_at'] = timezone.now()
+
+        if validated_data.get('status') == 'REJECTED' and not validated_data.get('remarks'):
+            raise serializers.ValidationError("Remarks is required for rejected overtime record")
         
         return super().update(instance, validated_data)
 
@@ -1854,6 +1857,7 @@ class LoanTypeSerializer(serializers.ModelSerializer):
         model = LoanType
         fields = [
             'id', 'company', 'loan_name', 'loan_code', 'max_loan_amount',
+            'allow_multiple',
             'max_loan_calculation_type', 'max_loan_percentage',
             'interest_rate', 'max_repayment_period_months', 'repayment_type',
             'is_active', 'description', 'created_at', 'updated_at'
@@ -2114,12 +2118,17 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
 
         if not self.instance:
             employee = data.get('employee')
+            loan_type = data.get('loan_type')
             if EmployeeLoan.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Employee Loan already exists')
-            if EmployeeLoan.objects.filter(employee=employee, status__in=['APPROVED', 'ACTIVE']).exists():
-                raise serializers.ValidationError(
-                    'Employee already has an active or approved loan. Cannot create a new loan until it is completed or cancelled.'
-                )
+            if loan_type and not loan_type.allow_multiple:
+                if EmployeeLoan.objects.filter(
+                    employee=employee, loan_type=loan_type, status__in=['APPROVED', 'ACTIVE']
+                ).exists():
+                    raise serializers.ValidationError(
+                        'Employee already has an active or approved loan of this type. '
+                        'Cannot create a new loan until it is completed or cancelled.'
+                    )
 
         return data
 
@@ -2974,6 +2983,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
+    total_employees = serializers.SerializerMethodField()
     
 
     class Meta:
@@ -2997,6 +3007,9 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id'
         ]
+
+    def get_total_employees(self,obj):
+        return obj.employees.count()
 
     def get_can_view_payroll_records(self,obj):
         if obj.status !='DRAFT':
@@ -3426,6 +3439,7 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     location_names = serializers.SerializerMethodField(read_only=True)
     location_count = serializers.SerializerMethodField(read_only=True)
     can_delete = serializers.SerializerMethodField()
+    total_employees = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
@@ -3436,6 +3450,9 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
             'can_delete',
             'created_at'
         ]
+
+    def get_total_employees(self,obj):
+        return obj.employees.count()
 
     def get_can_delete(self,obj):
         if obj.status in ['DRAFT']:

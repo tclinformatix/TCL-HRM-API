@@ -74,7 +74,7 @@ class MyRegularizationUtils(AuditLogMixin):
             if requested_status:
                 queryset = queryset.filter(requested_status=requested_status)
             if status:
-                queryset = queryset.filter(approved_requested_status=status)
+                queryset = queryset.filter(status=status)
             if start_date:
                 start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
                 queryset = queryset.filter(date__gte=start_date)
@@ -221,6 +221,11 @@ class MyRegularizationUtils(AuditLogMixin):
                 attendance_record=attendance_record,
                 employee=employee,
                 date=target_date,
+                current_check_in_time=attendance_record.check_in_time,
+                current_check_out_time=attendance_record.check_out_time,
+                current_status=attendance_record.status,
+                current_workhours=attendance_record.workhours,
+                current_overtime_hours=attendance_record.overtime_hours,
                 requested_check_in_time=requested_check_in,
                 requested_check_out_time=requested_check_out,
                 requested_status=requested_status,
@@ -398,7 +403,7 @@ class MyRegularizationUtils(AuditLogMixin):
                 raise ValidationError("No valid fields provided for update. Provide at least one of: requested_check_in_time, requested_check_out_time, requested_status, leave_type, reason.")
             
             regularization_request.save()
-            self.create_log(
+            self.log_action(
                 request=self.request,
                 action='UPDATE',
                 model_name='AttendanceRegularizationRequest',

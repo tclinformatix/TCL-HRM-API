@@ -8,9 +8,10 @@ bridge (ERP only knows the approval chain; HRM owns the business record).
 """
 
 import logging
-
+from django.utils import timezone
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
+from employee.models import EmployeeBasicInformation
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,9 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
 
         salary_advance.status = 'APPROVED'
         salary_advance.save(update_fields=['status'])
+        salary_advance.approved_at = timezone.now()
+        salary_advance.approved_by = EmployeeBasicInformation.objects.get(employee_id=payload.get('actor'))
+        salary_advance.save(update_fields=['status','approved_at','approved_by'])
 
         link = notification_service.generate_link(
             f'employees/employee-salary-advance-request/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
