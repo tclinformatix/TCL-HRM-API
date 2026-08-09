@@ -551,12 +551,42 @@ class PayrollUtils(AuditLogMixin):
         except Exception:
             raise
 
+    def _validate_no_duplicate_employees_in_pay_period(self, payroll_run):
+        """
+        A pay period can have more than one payroll run. Ensure no employee
+        in this payroll run already exists in another (non-cancelled) payroll
+        run for the same pay period before it gets finalized.
+        """
+        employee_ids = list(
+            PayrollRecord.objects.filter(payroll_run=payroll_run)
+            .values_list('employee_id', flat=True)
+        )
+        if not employee_ids:
+            return
+
+        conflicting_records = PayrollRecord.objects.filter(
+            payroll_run__pay_period=payroll_run.pay_period,
+            employee_id__in=employee_ids
+        ).exclude(payroll_run=payroll_run).exclude(payroll_run__status='CANCELLED').select_related('employee', 'payroll_run')
+
+        if conflicting_records.exists():
+            conflicts = [
+                f"{record.employee.employee_id} ({record.employee.employee_full_name()}) "
+                f"is already in payroll run '{record.payroll_run.run_name}' (ID: {record.payroll_run.pk})"
+                for record in conflicting_records
+            ]
+            raise ValidationError(
+                {"error": "Duplicate employees found across payroll runs for this pay period", "details": conflicts}
+            )
+
     def finalize(self,pk):
         with transaction.atomic():
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
             if payroll_run.status != 'CALCULATED':
                 raise ValidationError("Payroll run must be calculated before finalization")
+
+            self._validate_no_duplicate_employees_in_pay_period(payroll_run)
 
             payroll_run.status = 'FINALIZED'
             payroll_run.finalized_at = timezone.now()
