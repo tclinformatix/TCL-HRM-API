@@ -11,8 +11,8 @@ from attendance.models import AttendanceRecord,AttendanceRegularizationRequest
 from ...serializers.attendance_regularization_serializer import AttendanceRegularizationRequestListSerializer,AttendanceRegularizationRequestDetailSerializer
 from datetime import datetime
 from django.utils import timezone
-from employee.models import EmployeeWorkSchedule
-from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance, LeaveRequest
+from service_leave_management.models import CompanyLeavePolicy, LeaveRequest
+from signatory_bridge.registry import get_task_handler
 
 class EmployeeRegularizationUtils(AuditLogMixin):
 
@@ -188,158 +188,6 @@ class EmployeeRegularizationUtils(AuditLogMixin):
             regularization_request.approved_requested_status = final_approved_status
             regularization_request.save()
 
-            attendance_record = regularization_request.attendance_record
-            original_attendance_data = {
-                'check_in_time': attendance_record.check_in_time.isoformat() if attendance_record.check_in_time else None,
-                'check_out_time': attendance_record.check_out_time.isoformat() if attendance_record.check_out_time else None,
-                'status': attendance_record.status,
-                'is_regularized': attendance_record.is_regularized
-            }
-            attendance_record.check_in_time = final_approved_check_in
-            attendance_record.check_out_time = final_approved_check_out
-            attendance_record.status = final_approved_status
-            attendance_record.is_regularized = True
-
-            if final_approved_status != 'on_leave':
-                leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
-                                                        leave_start_date=regularization_request.date,
-                                                        leave_end_date=regularization_request.date,
-                                                        leave_days=1,
-                                                        status='Pending',
-                                                        balance_already_updated=False).first()
-                if leave_request:
-                    leave_request.delete()  
-
-            if final_approved_status != 'on_leave' and attendance_record.check_in_time and attendance_record.check_out_time:
-                # Calculate time difference
-                time_diff = attendance_record.check_out_time - attendance_record.check_in_time
-                total_minutes = int(time_diff.total_seconds() / 60) 
-                
-                try:
-                    work_schedule = EmployeeWorkSchedule.objects.get(
-                        employee=attendance_record.employee,
-                        is_current=True,
-                        effective_from__lte=attendance_record.date,
-                        effective_to__gte=attendance_record.date
-                    )
-                    work_shift = work_schedule.workshift
-
-                    shift_start = datetime.combine(attendance_record.date, work_shift.start_time)
-                    shift_end = datetime.combine(attendance_record.date, work_shift.end_time)
-
-                    standard_shift_duration = (shift_end - shift_start).total_seconds() / 60
-                    standard_work_minutes = int(standard_shift_duration - work_shift.break_duration_minutes)
-
-                    break_minutes = work_shift.break_duration_minutes
-                    net_working_minutes = max(0, total_minutes - break_minutes)
-                    overtime_minutes = max(0, net_working_minutes - standard_work_minutes)
-                    
-
-                    overtime_hours = overtime_minutes / 60
-                    working_hours = net_working_minutes / 60
-                    
-                    attendance_record.workhours = working_hours
-                    attendance_record.overtime_hours = overtime_hours
-                    
-                except:
-                    overtime_hours = 0
-                    working_hours = total_minutes / 60
-                    attendance_record.workhours = working_hours
-                    attendance_record.overtime_hours = overtime_hours
-            else:
-                # For 'on_leave' status, set work hours to 0
-                attendance_record.workhours = 0
-                attendance_record.overtime_hours = 0 
-
-            if final_approved_status == 'on_leave' and leave_policy:
-                leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
-                                leave_start_date=regularization_request.date,
-                                leave_end_date=regularization_request.date,
-                                leave_days=1,
-                                status='Pending',
-                                balance_already_updated=False).first()
-                leave_request.status = 'Approved'
-                leave_request.save(skip_custom_logic=True)
-                current_year = timezone.now().year
-                try:
-                    leave_balance = EmployeeLeaveBalance.objects.get(
-                        employee=regularization_request.employee,
-                        leave_policy=leave_policy,
-                        year=current_year
-                    )
-                    leave_balance.total_used_days += 1  # Deduct 1 day
-                    leave_balance.save()
-                    
-                    print(f"Deducted 1 day from {regularization_request.employee.employee_id}'s {leave_policy.leave_type} balance")
-                    
-                except EmployeeLeaveBalance.DoesNotExist:
-                    # This shouldn't happen as we validated earlier, but handle just in case
-                    EmployeeLeaveBalance.objects.create(
-                        employee=regularization_request.employee,
-                        leave_policy=leave_policy,
-                        year=current_year,
-                        total_used_days=1,
-                        leave_balance=leave_policy.leave_days_per_year - 1
-                    )
-                    
-                    print(f"Created new balance record and deducted 1 day from {regularization_request.employee.employee_id}'s {leave_policy.leave_type} balance")                
-            if final_approved_status == 'on_leave':
-                final_approved_check_in = None
-                final_approved_check_out = None
-            # Add regularization note
-            existing_notes = attendance_record.notes or ''
-            regularization_note = f"Regularized on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
-            if reviewer_comments:
-                regularization_note += f" - {reviewer_comments}"
-            
-            # Add HR modification note if values were overridden
-            hr_overrides = []
-            if approved_check_in_str:
-                hr_overrides.append("check-in time")
-            if approved_check_out_str:
-                hr_overrides.append("check-out time")
-            if approved_status:
-                hr_overrides.append("status")
-            if leave_policy:
-                hr_overrides.append(f"leave type: {leave_policy.leave_type}")
-            
-            if hr_overrides:
-                regularization_note += f" (HR modified: {', '.join(hr_overrides)})"
-            
-            attendance_record.notes = f"{existing_notes}\n{regularization_note}".strip()
-            attendance_record.save()
-
-            self.log_action(
-                request=self.request,
-                action='UPDATE',
-                model_name='AttendanceRecord',
-                record_id=attendance_record.id,
-                changes={
-                    'regularization_approved': True,
-                    'hr_overrides_applied': {
-                        'check_in_time': approved_check_in_str is not None,
-                        'check_out_time': approved_check_out_str is not None,
-                        'status': approved_status is not None,
-                        'leave_deduction_applied': leave_policy is not None
-                    },
-                    'before': original_attendance_data,
-                    'after': {
-                        'check_in_time': attendance_record.check_in_time.isoformat() if attendance_record.check_in_time else None,
-                        'check_out_time': attendance_record.check_out_time.isoformat() if attendance_record.check_out_time else None,
-                        'status': attendance_record.status,
-                        'is_regularized': attendance_record.is_regularized,
-                        'workhours': float(attendance_record.workhours) if attendance_record.workhours else 0,
-                        'overtime_hours': float(attendance_record.overtime_hours) if attendance_record.overtime_hours else 0
-                    },
-                    'approved_values': {
-                        'check_in_time': final_approved_check_in.isoformat() if final_approved_check_in else None,
-                        'check_out_time': final_approved_check_out.isoformat() if final_approved_check_out else None,
-                        'status': final_approved_status,
-                        'leave_type': leave_policy.leave_type if leave_policy else None
-                    }
-                }
-            )
-
             log_changes = {
                 'before': original_state,
                 'after': {
@@ -347,7 +195,6 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                     'reviewed_at': regularization_request.reviewed_at.isoformat()
                 }
             }
-            
             
             self.log_action(
                 request=self.request,
