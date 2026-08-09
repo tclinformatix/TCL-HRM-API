@@ -7,6 +7,7 @@ class ServicePayrollConfig(AppConfig):
 
     def ready(self):
         """Import signals when the app is ready"""
+        from . import signals  # noqa: F401
         from service_payroll.utils.utils_salary_advance.utils_salary_advance_signatory_handler import register as _register_salary_advance_signatory_handler
         from service_payroll.utils._utils_loan.utils_loan_signatory_handler import register as _register_employee_loan_signatory_handler
         from service_payroll.utils.utils_payroll.utils_payroll_signatory_handler import register as _register_payroll_run_signatory_handler
