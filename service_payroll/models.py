@@ -936,6 +936,7 @@ class LoanType(models.Model):
     
     max_repayment_period_months = models.IntegerField(default=12, validators=[MinValueValidator(1)])
     repayment_type = models.CharField(max_length=20, choices=REPAYMENT_TYPE_CHOICES, default='MONTHLY')
+    allow_multiple = models.BooleanField(default=False)
     
     is_active = models.BooleanField(default=True)
     description = models.TextField(blank=True)

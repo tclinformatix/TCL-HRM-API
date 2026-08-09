@@ -94,6 +94,44 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @require_permission(['payroll-run-management'],['delete'])
+    @action(detail=True, methods=['delete'])
+    def delete_payroll_record(self,request,pk=None):
+        try:
+            payroll_record = get_object_or_404(PayrollRecord,pk=pk)
+            PrivateUserData.can_action(self.request,payroll_record.payroll_run.company.pk)
+
+            if payroll_record.payroll_run.status in ['APPROVED', 'PAID']:
+                return Response(
+                    {"error": "Cannot delete payroll records after approval. Payroll must be in DRAFT or CALCULATED status."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            payroll_run = payroll_record.payroll_run
+
+            with transaction.atomic():
+                payroll_record.delete()
+
+                payroll_util = PayrollUtils(request)
+                payroll_util._recalculate_payroll_run_totals(payroll_run)
+
+            self.log_action(
+                request=request,
+                action='DELETE',
+                model_name='PayrollRecord',
+                record_id=str(pk)
+            )
+
+            return Response({'success':f"Payroll record with ID: {pk} deleted"},status=status.HTTP_200_OK)
+        except Exception as e:
+            print(f"Exception occurred: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": f"Failed to delete payroll records: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     @require_permission(['payroll-run-management'],['update'])
     @action(detail=False, methods=['patch'])
     def update_payroll_record(self, request):

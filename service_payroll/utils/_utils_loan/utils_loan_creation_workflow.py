@@ -25,11 +25,57 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils.timezone import localtime, now
 from business_company.models import Company
+from datetime import date
+from dateutil.relativedelta import relativedelta
 
 class LoanUtils:
 
     def __init__(self,request):
         self.request = request
+
+    def suggestive_recovery_date(self, employee, loan_type_id):
+        """
+        Suggest a recovery start date for a new loan of the given type.
+
+        If the loan type allows multiple concurrent loans, the suggestion is based
+        on the latest not-yet-completed loan of that type (recovery starts after it
+        finishes its installments). If the loan type only allows a single loan at a
+        time, the suggestion is based on the currently active/approved loan instead,
+        since that is the only loan that can exist for that type.
+        """
+        from ...models import LoanType
+
+        try:
+            loan_type = LoanType.objects.get(pk=loan_type_id)
+        except LoanType.DoesNotExist:
+            raise ValidationError('Invalid loan type')
+
+        if loan_type.allow_multiple:
+            reference_loan = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type=loan_type,
+                status__in=['PENDING', 'APPROVED', 'ACTIVE']
+            ).order_by('-loan_date').first()
+        else:
+            reference_loan = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type=loan_type,
+                status__in=['APPROVED', 'ACTIVE']
+            ).order_by('-loan_date').first()
+
+        if not reference_loan:
+            suggestive_date = date.today()
+        else:
+            base_date = reference_loan.repayment_start_date or reference_loan.loan_date
+            suggestive_date = base_date + relativedelta(months=reference_loan.total_installments)
+
+        return {
+            'loan_type_id': loan_type.id,
+            'loan_type_name': loan_type.loan_name,
+            'allow_multiple': loan_type.allow_multiple,
+            'reference_loan_id': reference_loan.id if reference_loan else None,
+            'suggestive_recovery_start_date': suggestive_date,
+        }
     
     def utils(self):
         builder = MetadataBuilder(self.request)
