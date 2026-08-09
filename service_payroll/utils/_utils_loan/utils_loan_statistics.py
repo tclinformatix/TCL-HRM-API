@@ -255,11 +255,12 @@ class EmployeeLoanStatistics:
         if loan_id:
             loans = loans.filter(id=loan_id)
 
-        current_loan = None
+        current_loans = []
         history = []
         lifetime_taken = Decimal('0.00')
         lifetime_recovered = Decimal('0.00')
         lifetime_outstanding = Decimal('0.00')
+        current_period_due_total = Decimal('0.00')
 
         for loan in loans:
             data = self._loan_summary(loan)
@@ -274,18 +275,21 @@ class EmployeeLoanStatistics:
                 data['breakdown'] = breakdown
                 data['loan_deduction_skipped'] = breakdown['current_period']['skipped']
                 lifetime_outstanding += loan.remaining_balance
-                current_loan = data
+                current_period_due_total += breakdown['current_period']['due_amount']
+                current_loans.append(data)
             else:
                 history.append(data)
 
         return {
             'employee': self._employee_summary(employee),
-            'current_loan': current_loan,
+            'current_loans': current_loans,
             'history': history,
             'summary': {
                 'total_taken': lifetime_taken,
                 'total_recovered': lifetime_recovered,
                 'total_outstanding': lifetime_outstanding,
+                'active_loan_count': len(current_loans),
+                'current_period_due_total': current_period_due_total,
             },
         }
 
