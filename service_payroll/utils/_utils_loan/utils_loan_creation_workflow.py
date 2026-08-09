@@ -66,7 +66,7 @@ class LoanUtils:
         today = date.today()
         # Recovery should never be suggested to start in the current month - always
         # push it out to at least the 1st of next month
-        next_month_start = date(today.year, today.month, 1) + relativedelta(months=1)
+        next_month_start = date(today.year, today.month, today.day) + relativedelta(months=1)
 
         if not reference_loan:
             suggestive_date = next_month_start
