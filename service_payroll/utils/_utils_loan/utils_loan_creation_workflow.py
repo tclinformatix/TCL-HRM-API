@@ -64,16 +64,16 @@ class LoanUtils:
             ).order_by('-loan_date').first()
 
         today = date.today()
+        # Recovery should never be suggested to start in the current month - always
+        # push it out to at least the 1st of next month
         next_month_start = date(today.year, today.month, 1) + relativedelta(months=1)
 
         if not reference_loan:
-            suggestive_date = today
+            suggestive_date = next_month_start
         else:
             base_date = reference_loan.repayment_start_date or reference_loan.loan_date
             suggestive_date = base_date + relativedelta(months=reference_loan.total_installments)
-            # The reference loan's installments may already be over by now (e.g. it
-            # was taken last year) - don't suggest a date in the past, push to next month
-            if suggestive_date < today:
+            if suggestive_date < next_month_start:
                 suggestive_date = next_month_start
 
         return {
