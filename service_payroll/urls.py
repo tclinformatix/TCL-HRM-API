@@ -504,6 +504,7 @@ from service_payroll.views.loan.loan_requests.loan_employee_viewset import Emplo
 employee_loan = [
     path('utils/',EmployeeLoanViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
     path('<int:pk>/details/',EmployeeLoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    path('suggestive-recovery/',EmployeeLoanViewSet.as_view({'get':'suggestive_recovery_date'},name='suggestive-recovery-date')),
     path('fetch-employee-loan/',EmployeeLoanViewSet.as_view({'get':'fetch_employee_loan'}),name='fetch-employee-loan'),
     path('create/',EmployeeLoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
     path('<int:pk>/update/',EmployeeLoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),
@@ -516,6 +517,7 @@ loan = [
     path('utils/',LoanViewSet.as_view({'get':'fetch_loan_utils'}),name='fetch-loan-utils'),
     path('fetch/',LoanViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('<int:pk>/detail/',LoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    path('suggestive-recovery/',LoanViewSet.as_view({'get':'suggestive_recovery_date'},name='suggestive-recovery-date')),
     path('create/',LoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
     path('<int:pk>/update/',LoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),
     path('<int:pk>/delete/',LoanViewSet.as_view({'delete':'delete_loan'}),name='delete_loan'),

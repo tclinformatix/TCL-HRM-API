@@ -89,6 +89,34 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['employee-loan-request'],['create','update'])
+    @action(detail=False, methods=['get'])
+    def suggestive_recovery_date(self, request):
+        """Suggest a recovery start date for a new loan of the given loan type"""
+        loan_type_id = request.query_params.get('loan_type')
+        if not loan_type_id:
+            return Response({'error': 'loan_type is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=request.user.username)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': f'No employee found with the ID: {request.user.username}'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            loan_util = LoanUtils(request)
+            data = loan_util.suggestive_recovery_date(employee, loan_type_id)
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'suggestive_recovery_date_{employee.employee_id}'
+            )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['employee-loan-request'],['create'])
     @action(detail=False, methods=['post'])
     def create_loan(self, request):
