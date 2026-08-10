@@ -40,6 +40,7 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'overtime_multiplier',
             'tax_calculation_enabled',
             'auto_calculate_tax',
+            'round_tax',
             'auto_calculate_statutory_deductions',
             'allow_negative_pay',
             'allow_late_penalty',
@@ -108,6 +109,23 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
         if pay_start and pay_end and pay_start > pay_end:
             raise serializers.ValidationError({
                 'pay_period_end_day': 'Pay period end day must be greater than or equal to start day.'
+            })
+
+        auto_calculate_tax = data.get(
+            'auto_calculate_tax',
+            getattr(self.instance, 'auto_calculate_tax', None)
+        )
+
+        round_tax = data.get(
+            'round_tax',
+            getattr(self.instance, 'round_tax', None)
+        )
+
+        if not auto_calculate_tax and round_tax:
+            raise serializers.ValidationError({
+                'round_tax': (
+                    'Round tax cannot be enabled when auto tax calculation is disabled.'
+                )
             })
         
         return data

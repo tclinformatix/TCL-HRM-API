@@ -66,6 +66,7 @@ class PayrollSettings(models.Model):
     # Tax settings
     tax_calculation_enabled = models.BooleanField(default=True)
     auto_calculate_tax = models.BooleanField(default=True)
+    round_tax = models.BooleanField(default=False)
     auto_calculate_statutory_deductions = models.BooleanField(default=True)
 
     fiscal_start = models.DateField(default=f"2024-06-01")
