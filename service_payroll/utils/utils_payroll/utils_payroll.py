@@ -285,6 +285,15 @@ class PayrollUtils(AuditLogMixin):
                 )
                 .order_by('employee_id')
             )
+            search = self.request.query_params.get('employee_search')
+
+            if search:
+                company_employees_excluded = company_employees_excluded.filter(
+                    Q(employee_id__icontains=search) |
+                    Q(employee_first_name__icontains=search) |
+                    Q(employee_middle_name__icontains=search) |
+                    Q(employee_last_name__icontains=search)
+                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(company_employees_excluded, self.request)
