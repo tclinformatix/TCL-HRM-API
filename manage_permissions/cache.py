@@ -100,7 +100,12 @@ def build_effective_set(user, company_id=None):
 
     now = timezone.now()
     window = Q(effective_to__isnull=True) | Q(effective_to__gte=now)
-    company_filter = Q(permission__company__id=company_id) if company_id else Q()
+    # Company scope is a property of the grant, not the Permission definition;
+    # empty `companies` applies everywhere. See
+    # `manage_permission_decorators._check_user_permission_uncached`.
+    company_filter = (
+        (Q(companies__isnull=True) | Q(companies__id=company_id)) if company_id else Q()
+    )
 
     def pairs(queryset):
         return {

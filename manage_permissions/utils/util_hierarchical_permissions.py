@@ -17,10 +17,17 @@ class HierarchicalPermissionMixin:
             has_permission = super_user or feature.name in features_name
 
             if feature.parent_feature is None:
-                # Root feature
+                # Root feature.
+                #
+                # `name` matters as much here as on a child: the frontend builds
+                # its permission map from entries that carry one
+                # (useMenuPermissions.js), so omitting it left every root module
+                # absent from that map and made any top-level leaf menu item
+                # invisible no matter what was granted.
                 if feature.name not in hierarchy:
                     hierarchy[feature.name] = {
                         'id': feature.id,
+                        'name': feature.name,
                         'label': feature.description,
                         'has_permission': has_permission,
                         'children': [],
@@ -31,10 +38,12 @@ class HierarchicalPermissionMixin:
                 parent_label = feature.parent_feature.description
                 parent_permission = super_user or parent_name in features_name
 
-                # Create parent if not already in hierarchy
+                # Create parent if not already in hierarchy (same `name`
+                # requirement as the root branch above).
                 if parent_name not in hierarchy:
                     hierarchy[parent_name] = {
                         'id': parent_id,
+                        'name': parent_name,
                         'label': parent_label,
                         'has_permission': parent_permission,
                         'children': [],
