@@ -353,7 +353,7 @@ class PayrollUtils(AuditLogMixin):
                 raise ValidationError("Company ID is required")
             PrivateUserData.can_action(self.request,company_id) 
             employees_with_loans_remaining = EmployeeLoan.objects.filter(employee__employee_company__id=company_id,
-                                                                         remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation')
+                                                                         remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation').distinct()
             employee_with_loans = {}
             for i,v in enumerate(employees_with_loans_remaining):
                 employee_with_loans[i] = {
@@ -363,8 +363,6 @@ class PayrollUtils(AuditLogMixin):
                     'employee_designation_name':v.employee.employee_designation.title,
                     'employee_department_name':v.employee.employee_department.name,
                     'employee_working_location_name':v.employee.employee_working_location.name,
-                    'loan_amount':v.loan_amount,
-                    'loan_remaining_amount':v.remaining_balance
                 }
             return employee_with_loans
         except Exception:
