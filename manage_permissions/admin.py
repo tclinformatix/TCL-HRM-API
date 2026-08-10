@@ -11,6 +11,42 @@ from .models import (
 )
 from django import forms
 
+
+class GrantCompanyScopeActions:
+    """
+    One-click company scoping for grant rows, mirroring
+    `manage.py assign_permission_companies`.
+
+    Company scope lives on the grant (`companies`), and an empty set means the
+    grant applies in every company — so "clear" is the safe, permissive state,
+    not a revocation.
+    """
+
+    @admin.action(description='Apply ALL companies to selected grants')
+    def apply_all_companies(self, request, queryset):
+        from business_company.models import Company
+
+        companies = list(Company.objects.all())
+        if not companies:
+            self.message_user(request, 'No companies exist.', level='warning')
+            return
+        for row in queryset:
+            row.companies.set(companies)
+        self.message_user(
+            request,
+            f"Scoped {queryset.count()} grant(s) to {len(companies)} company(ies).",
+        )
+
+    @admin.action(description='Clear company scope (apply in every company)')
+    def clear_company_scope(self, request, queryset):
+        for row in queryset:
+            row.companies.clear()
+        self.message_user(
+            request,
+            f"Cleared company scope on {queryset.count()} grant(s); they now apply everywhere.",
+        )
+
+
 class PermissionAdminForm(forms.ModelForm):
     """
     The "only one action" rule this form used to enforce is now a database
@@ -207,15 +243,16 @@ class RoleAdmin(admin.ModelAdmin):
         super().delete_model(request, obj)
 
 @admin.register(RolePermission)
-class RolePermissionAdmin(admin.ModelAdmin):
+class RolePermissionAdmin(GrantCompanyScopeActions, admin.ModelAdmin):
     list_display = ['pk', 'role', 'get_permissions_summary', 'get_auto_generated_count', 'granted_by', 'created_at']
     list_filter = ['role', 'created_at', 'granted_by']
     search_fields = ['role__name', 'permission__permission_name', 'permission__feature__name']
     autocomplete_fields = ['role', 'granted_by']
-    filter_horizontal = ['permission']
+    filter_horizontal = ['permission', 'companies']
     ordering = ['role__name']
     readonly_fields = ['granted_by', 'created_at', 'updated_at']
-    
+    actions = ['apply_all_companies', 'clear_company_scope']
+
     fieldsets = (
         ('Role Assignment', {
             'fields': ('role',)
@@ -223,6 +260,10 @@ class RolePermissionAdmin(admin.ModelAdmin):
         ('Permissions', {
             'fields': ('permission',),
             'description': 'When assigning permissions to child features, parent view permissions will be automatically created.'
+        }),
+        ('Company Scope', {
+            'fields': ('companies',),
+            'description': 'Leave empty for the grant to apply in every company.'
         }),
         ('Audit Information', {
             'fields': ('granted_by', 'created_at', 'updated_at'),
@@ -315,16 +356,17 @@ class UserRoleAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
 @admin.register(UserPermission)
-class UserPermissionAdmin(admin.ModelAdmin):
+class UserPermissionAdmin(GrantCompanyScopeActions, admin.ModelAdmin):
     list_display = ['pk', 'user', 'get_permissions_summary', 'permission_type', 'get_auto_generated_count', 'is_active', 'effective_from', 'effective_to', 'assigned_by']
     list_filter = ['permission_type', 'is_active', 'effective_from', 'assigned_by']
     search_fields = ['user__username', 'user__email', 'reason', 'permission__permission_name', 'permission__feature__name']
     autocomplete_fields = ['user', 'assigned_by']
-    filter_horizontal = ['permission']
+    filter_horizontal = ['permission', 'companies']
     ordering = ['user__username']
     readonly_fields = ['assigned_by','effective_from', 'effective_to', 'created_at', 'updated_at']
     list_editable = ['is_active']
-    
+    actions = ['apply_all_companies', 'clear_company_scope']
+
     fieldsets = (
         ('User Assignment', {
             'fields': ('user', 'permission_type')
@@ -332,6 +374,10 @@ class UserPermissionAdmin(admin.ModelAdmin):
         ('Permissions', {
             'fields': ('permission',),
             'description': 'Direct permission assignments. Assigning permissions to child features will automatically create parent view permissions.'
+        }),
+        ('Company Scope', {
+            'fields': ('companies',),
+            'description': 'Leave empty for the grant to apply in every company.'
         }),
         ('Effective Period', {
             'fields': ('effective_from', 'effective_to')

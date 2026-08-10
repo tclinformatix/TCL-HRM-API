@@ -11,20 +11,41 @@ from ..models import (
 class ManagePermission:
 
     @staticmethod
-    def get_users_with_permission(permissions):
+    def get_users_with_permission(permissions, company_id=None):
+        """
+        Everyone who effectively holds any of `permissions`.
 
+        `company_id` narrows to grants that apply in that company; a grant with
+        no companies applies everywhere. Scoping deliberately happens here, on
+        the grant, rather than by filtering the Permission rows before calling —
+        the caller used to do `Permission.filter(company__id=...)`, which
+        returned nothing for the 589 definitions that carried no company and so
+        silently produced empty approver lists.
+        """
         current_time = timezone.now()
-        
+
+        role_company = Q()
+        direct_company = Q()
+        if company_id:
+            role_company = (
+                Q(user_roles__role__role_permissions__companies__isnull=True)
+                | Q(user_roles__role__role_permissions__companies__id=company_id)
+            )
+            direct_company = (
+                Q(user_permissions_direct__companies__isnull=True)
+                | Q(user_permissions_direct__companies__id=company_id)
+            )
+
         # Get all users with permissions through roles
         role_users = HRMUser.objects.filter(
             user_roles__role__role_permissions__permission__in=permissions,
             user_roles__is_active=True,
             user_roles__effective_from__lte=current_time,
         ).filter(
-            Q(user_roles__effective_to__isnull=True) | 
+            Q(user_roles__effective_to__isnull=True) |
             Q(user_roles__effective_to__gte=current_time)
-        ).distinct()
-        
+        ).filter(role_company).distinct()
+
         # Get all users with direct GRANT permissions
         grant_users = HRMUser.objects.filter(
             user_permissions_direct__permission__in=permissions,
@@ -32,10 +53,10 @@ class ManagePermission:
             user_permissions_direct__is_active=True,
             user_permissions_direct__effective_from__lte=current_time,
         ).filter(
-            Q(user_permissions_direct__effective_to__isnull=True) | 
+            Q(user_permissions_direct__effective_to__isnull=True) |
             Q(user_permissions_direct__effective_to__gte=current_time)
-        ).distinct()
-        
+        ).filter(direct_company).distinct()
+
         # Get all users with DENY permissions to exclude
         deny_users = HRMUser.objects.filter(
             user_permissions_direct__permission__in=permissions,
@@ -101,10 +122,13 @@ class PermissionCheckUtils:
 
         current_time = timezone.now()
         
-        # Build company filter
+        # Company scope lives on the grant, not the Permission definition — see
+        # `manage_permission_decorators._check_user_permission_uncached` for why
+        # the old `permission__company` form silently matched an unrelated row.
+        # Empty `companies` = the grant applies in every company.
         company_filter = Q()
         if company_id:
-            company_filter = Q(permission__company__id=company_id)
+            company_filter = Q(companies__isnull=True) | Q(companies__id=company_id)
         
         # Single optimized query for direct permissions with proper ordering
         direct_permissions = UserPermission.objects.filter(

@@ -81,10 +81,23 @@ def check_user_permission(user, feature_name, action_name, company_id=None):
 def _check_user_permission_uncached(user, feature_name, action_name, company_id=None):
     current_time = timezone.now()
 
+    # Company scope now lives on the grant, not on the Permission definition.
+    #
+    # The old form built `Q(permission__company__id=...)` and applied it in a
+    # SEPARATE `.filter()` from the feature/action predicate. Django compiles
+    # successive filters on a multi-valued relation into INDEPENDENT joins, so
+    # the query really asked "holds feature+action somewhere" AND "holds any
+    # permission at all in company X" — two different rows satisfied the two
+    # halves, and company scoping enforced nothing.
+    #
+    # Here the two conditions are relations of the SAME grant row, which is
+    # exactly the intended meaning. An empty `companies` means the grant applies
+    # everywhere, so scoping is opt-in rather than something every row must be
+    # backfilled with before it works at all.
     company_filter = Q()
     if company_id:
-        company_filter = Q(permission__company__id=company_id)
-    
+        company_filter = Q(companies__isnull=True) | Q(companies__id=company_id)
+
     deny_exists = UserPermission.objects.filter(
         user=user,
         is_active=True,
@@ -95,10 +108,10 @@ def _check_user_permission_uncached(user, feature_name, action_name, company_id=
     ).filter(
         Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
     ).filter(company_filter).exists()
-    
+
     if deny_exists:
         return False
-    
+
     grant_exists = UserPermission.objects.filter(
         user=user,
         is_active=True,
@@ -109,10 +122,10 @@ def _check_user_permission_uncached(user, feature_name, action_name, company_id=
     ).filter(
         Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
     ).filter(company_filter).exists()
-    
+
     if grant_exists:
         return True
-    
+
     role_permission_exists = UserRole.objects.filter(
         user=user,
         is_active=True,
@@ -128,5 +141,5 @@ def _check_user_permission_uncached(user, feature_name, action_name, company_id=
             ).filter(company_filter)
         )
     ).exists()
-    
+
     return role_permission_exists

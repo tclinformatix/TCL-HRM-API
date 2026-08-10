@@ -20,7 +20,7 @@ from django.conf import settings
 
 from .models import RegistrySnapshot
 from .reconcile import Snapshot
-from .registry import PERMISSION_REGISTRY, load_all_permission_modules
+from .registry import PERMISSION_REGISTRY, SENTINEL_FEATURES, load_all_permission_modules
 from .service_client import ServiceRequestError, get_json, post_signed, service_base_urls
 
 logger = logging.getLogger(__name__)
@@ -147,7 +147,24 @@ def menu_tree(menu_file=None, max_age=DEFAULT_MAX_SNAPSHOT_AGE, origin='hrm'):
 def _menu_snapshot(payload, origin='hrm'):
     features = {}
     _flatten_menu(payload, None, features, origin)
-    return Snapshot(source=MENU_SOURCE, features=features)
+
+    # A baseline `view` for every menu page, so a page is grantable purely by
+    # existing in the menu.
+    #
+    # Without this the menu contributed features but no pairs, and only a
+    # decorator could make a pair. A page whose endpoints carry no decorator
+    # therefore got a Feature row and zero Permission rows — ungrantable to
+    # anyone, which the sidebar renders as permanently hidden for every
+    # non-superuser. That was 76 of 277 features on true_test, including whole
+    # accounting and planning subtrees.
+    #
+    # Finer actions still come only from decorators; this floor just guarantees
+    # the page can be granted at all.
+    pairs = {
+        (name, 'view') for name in features
+        if name not in SENTINEL_FEATURES
+    }
+    return Snapshot(source=MENU_SOURCE, features=features, pairs=pairs)
 
 
 # ----------------------------------------------------------------------------
