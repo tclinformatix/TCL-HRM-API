@@ -362,7 +362,9 @@ class PayrollUtils(AuditLogMixin):
                     'employee_company_name':v.employee.employee_company.name,
                     'employee_designation_name':v.employee.employee_designation.title,
                     'employee_department_name':v.employee.employee_department.name,
-                    'employee_working_location_name':v.employee.employee_working_location.name
+                    'employee_working_location_name':v.employee.employee_working_location.name,
+                    'loan_amount':v.loan_amount,
+                    'loan_remaining_amount':v.remaining_balance
                 }
             return employee_with_loans
         except Exception:
