@@ -29,7 +29,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_serializer("companies",companies,CompanyListSerializer)
             builder.add_choices("attendance_choices",AttendanceRegularizationRequest.ATTENDANCE_STATUS)
-            builder.add_choices("status",AttendanceRegularizationRequest.STATUS_CHOICES)
+            builder.add_choices("status",{"pending":"Pending","approved":"Approved","rejected":"Rejected"})
         if leave == "true":
             builder.add_leave()
         return builder.build()
@@ -49,7 +49,8 @@ class EmployeeRegularizationUtils(AuditLogMixin):
             search = self.request.query_params.get('search')
 
             queryset = AttendanceRegularizationRequest.objects.filter(
-                attendance_record__employee__employee_company__id=company_id
+                attendance_record__employee__employee_company__id=company_id,
+                status__in=['pending','approved','rejected']
             ).order_by('-created_at')
 
             if requested_status:
