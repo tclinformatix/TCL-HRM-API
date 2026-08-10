@@ -1,6 +1,7 @@
+import datetime
 from decimal import Decimal
 from django.db.models import Sum, Count
-from ...models import EmployeeLoan, LoanRepayment, PayPeriod, PayrollRun, EmployeeBasicInformation
+from ...models import EmployeeLoan, LoanRepayment, PayPeriod, PayrollRun, EmployeeBasicInformation, PayrollSettings
 from system_manager.utils.private_user_data import PrivateUserData
 
 DISBURSED_STATUSES = ['APPROVED', 'ACTIVE', 'COMPLETED']
@@ -15,14 +16,21 @@ class EmployeeLoanStatistics:
     @staticmethod
     def get_current_pay_period(company):
         """
-        "Current" pay period = the earliest one whose payroll hasn't been
-        processed yet (payment_date is only ever set once payroll
-        actually runs for that period). Not calendar-date based: if March's
-        payroll is paid, April is "current".
+        "Current" pay period = the pay period right after the latest one whose
+        PayrollRun has been PAID. Not calendar-date based: if March's payroll
+        is paid, April is "current". Before any payroll has ever been paid,
+        the earliest pay period is "current".
         """
-        return PayPeriod.objects.filter(
-            company=company, payment_date__isnull=True
-        ).order_by('start_date').first()
+        latest_paid_run = PayrollRun.objects.filter(
+            company=company, status='PAID'
+        ).select_related('pay_period').order_by('-pay_period__start_date').first()
+
+        if latest_paid_run:
+            return PayPeriod.objects.filter(
+                company=company, start_date__gt=latest_paid_run.pay_period.start_date
+            ).order_by('start_date').first()
+
+        return PayPeriod.objects.filter(company=company).order_by('start_date').first()
 
     @staticmethod
     def _get_payroll_run(company, pay_period):
@@ -37,6 +45,38 @@ class EmployeeLoanStatistics:
         if not payroll_run or not payroll_run.skip_loan_for_employee:
             return set()
         return set(payroll_run.skip_loan_for_employees.values_list('pk', flat=True))
+
+    @staticmethod
+    def _estimate_next_period(company, prev_end_date):
+        """Project the next pay period's (name, start_date, end_date) from the
+        company's payroll frequency when no real PayPeriod row exists yet for it."""
+        try:
+            frequency = PayrollSettings.objects.get(company=company).payroll_frequency
+        except PayrollSettings.DoesNotExist:
+            frequency = 'MONTHLY'
+
+        start = prev_end_date + datetime.timedelta(days=1)
+
+        if frequency == 'WEEKLY':
+            end = start + datetime.timedelta(days=6)
+            name = f"Week of {start.strftime('%d %b %Y')}"
+        elif frequency == 'BI_WEEKLY':
+            end = start + datetime.timedelta(days=13)
+            name = f"Bi-Week of {start.strftime('%d %b %Y')}"
+        else:
+            start_day = start.day
+            if start.month == 12:
+                next_month_start = start.replace(year=start.year + 1, month=1, day=1)
+            else:
+                next_month_start = start.replace(month=start.month + 1, day=1)
+            try:
+                next_month_start = next_month_start.replace(day=start_day)
+            except ValueError:
+                pass
+            end = next_month_start - datetime.timedelta(days=1)
+            name = f"{start.strftime('%B %Y')}"
+
+        return name, start, end
 
     @staticmethod
     def compute_loan_breakdown(loan, current_pay_period, payroll_run=None):
@@ -88,19 +128,38 @@ class EmployeeLoanStatistics:
         future_periods_breakdown = []
         remaining = remaining_after_current
         if remaining > 0 and installments_remaining > 0 and current_pay_period:
-            future_periods = PayPeriod.objects.filter(
+            real_future_periods = list(PayPeriod.objects.filter(
                 company=loan.employee.employee_company, start_date__gt=current_pay_period.start_date
-            ).order_by('start_date')[:installments_remaining]
+            ).order_by('start_date')[:installments_remaining])
 
-            for index, period in enumerate(future_periods, start=1):
+            last_end_date = current_pay_period.end_date
+            for index in range(1, installments_remaining + 1):
+                if index <= len(real_future_periods):
+                    period = real_future_periods[index - 1]
+                    period_id, period_name = period.id, period.period_name
+                    last_end_date = period.end_date
+                    is_estimated = False
+                else:
+                    # No PayPeriod row exists yet this far ahead; project one from the
+                    # company's payroll frequency so the borrower still sees a schedule.
+                    period_name, _, period_end = EmployeeLoanStatistics._estimate_next_period(
+                        loan.employee.employee_company, last_end_date
+                    )
+                    period_id = None
+                    last_end_date = period_end
+                    is_estimated = True
+
                 is_last_installment = index == installments_remaining
                 amount_due = remaining if is_last_installment else min(loan.installment_amount, remaining)
                 future_periods_breakdown.append({
-                    'id': period.id,
-                    'name': period.period_name,
+                    'id': period_id,
+                    'name': period_name,
                     'amount_due': amount_due,
+                    'is_estimated': is_estimated,
                 })
                 remaining -= amount_due
+                if remaining <= 0:
+                    break
 
         return {
             'paid_in_past_periods': paid_in_past_periods,
@@ -142,21 +201,6 @@ class EmployeeLoanStatistics:
             'status_display': loan.get_status_display(),
             'remarks': loan.remarks,
         }
-
-    def _repayment_list(self, loan):
-        return [
-            {
-                'id': repayment.id,
-                'pay_period_id': repayment.pay_period_id,
-                'pay_period_name': repayment.pay_period.period_name if repayment.pay_period else None,
-                'repayment_date': repayment.repayment_date,
-                'amount_paid': repayment.amount_paid,
-                'principal_amount': repayment.principal_amount,
-                'interest_amount': repayment.interest_amount,
-                'remarks': repayment.remarks,
-            }
-            for repayment in loan.repayments.all()
-        ]
 
     def company_stats(self, company_id, start_date=None, end_date=None, pay_period_id=None):
         pay_period_stats = None
@@ -241,56 +285,78 @@ class EmployeeLoanStatistics:
             "pay_period": pay_period_stats,   # Only populated when pay_period_id is provided
         }
 
-    def employee_stats(self, employee_id, loan_id=None):
+    def _combined_period_breakdown(self, breakdown):
+        combined = []
+
+        for period in breakdown['past_periods_breakdown']:
+            combined.append({
+                'pay_period_id': period['id'],
+                'pay_period_name': period['name'],
+                'status': 'past',
+                'collected': period['amount_paid'],
+                'due': Decimal('0.00'),
+            })
+
+        current = breakdown['current_period']
+        if current['id'] is not None:
+            combined.append({
+                'pay_period_id': current['id'],
+                'pay_period_name': current['name'],
+                'status': 'current',
+                'collected': current['already_paid'],
+                'due': current['due_amount'],
+            })
+
+        for period in breakdown['remaining_in_future_periods']['periods']:
+            combined.append({
+                'pay_period_id': period['id'],
+                'pay_period_name': period['name'],
+                'status': 'future',
+                'collected': Decimal('0.00'),
+                'due': period['amount_due'],
+                'is_estimated': period.get('is_estimated', False),
+            })
+
+        return combined
+
+    def employee_stats(self, employee_id, loan_id):
         employee = EmployeeBasicInformation.objects.select_related(
             'employee_company', 'employee_department', 'employee_designation'
         ).get(employee_id=employee_id)
-        PrivateUserData.can_action(self.request,employee.employee_company.pk)
+        PrivateUserData.can_action(self.request, employee.employee_company.pk)
         current_pay_period = self.get_current_pay_period(employee.employee_company)
         current_payroll_run = self._get_payroll_run(employee.employee_company, current_pay_period) if current_pay_period else None
-        loans = EmployeeLoan.objects.filter(employee=employee).prefetch_related(
+
+        loan = EmployeeLoan.objects.prefetch_related(
             'repayments__pay_period'
-        ).select_related('loan_type').order_by('-loan_date')
+        ).select_related('loan_type').get(employee=employee, id=loan_id)
 
-        if loan_id:
-            loans = loans.filter(id=loan_id)
+        current_loan = self._loan_summary(loan)
+        breakdown = self.compute_loan_breakdown(loan, current_pay_period, payroll_run=current_payroll_run)
+        current_loan['loan_deduction_skipped'] = breakdown['current_period']['skipped']
+        current_loan['period_breakdown'] = self._combined_period_breakdown(breakdown)
 
-        current_loans = []
-        history = []
-        lifetime_taken = Decimal('0.00')
-        lifetime_recovered = Decimal('0.00')
-        lifetime_outstanding = Decimal('0.00')
-        current_period_due_total = Decimal('0.00')
+        other_loans = EmployeeLoan.objects.filter(
+            employee=employee
+        ).exclude(id=loan_id).select_related('loan_type').order_by('-loan_date')
 
-        for loan in loans:
-            data = self._loan_summary(loan)
-            data['repayments'] = self._repayment_list(loan)
-
-            if loan.status in DISBURSED_STATUSES:
-                lifetime_taken += loan.loan_amount
-                lifetime_recovered += loan.total_paid
-
-            if loan.status in (['PENDING'] + ACTIVE_STATUSES):
-                breakdown = self.compute_loan_breakdown(loan, current_pay_period, payroll_run=current_payroll_run)
-                data['breakdown'] = breakdown
-                data['loan_deduction_skipped'] = breakdown['current_period']['skipped']
-                lifetime_outstanding += loan.remaining_balance
-                current_period_due_total += breakdown['current_period']['due_amount']
-                current_loans.append(data)
-            else:
-                history.append(data)
+        other_loans_list = [
+            {
+                'id': other_loan.id,
+                'loan_date': other_loan.loan_date,
+                'loan_amount': other_loan.loan_amount,
+                'recovered_amount': other_loan.total_paid,
+                'remaining_balance': other_loan.remaining_balance,
+                'status': other_loan.status,
+                'status_display': other_loan.get_status_display(),
+            }
+            for other_loan in other_loans
+        ]
 
         return {
             'employee': self._employee_summary(employee),
-            'current_loans': current_loans,
-            'history': history,
-            'summary': {
-                'total_taken': lifetime_taken,
-                'total_recovered': lifetime_recovered,
-                'total_outstanding': lifetime_outstanding,
-                'active_loan_count': len(current_loans),
-                'current_period_due_total': current_period_due_total,
-            },
+            'current_loan': current_loan,
+            'other_loans': other_loans_list,
         }
 
     def _pay_period_stats(self, period):

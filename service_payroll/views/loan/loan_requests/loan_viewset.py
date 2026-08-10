@@ -269,8 +269,12 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             if not employee_id:
                 return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+            loan_id = request.query_params.get('loan_id')
+            if not loan_id:
+                return Response({'error': "Loan ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
             stats_util = EmployeeLoanStatistics(request)
-            data = stats_util.employee_stats(employee_id=employee_id)
+            data = stats_util.employee_stats(employee_id=employee_id, loan_id=loan_id)
 
             self.log_action(
                 request=request,
