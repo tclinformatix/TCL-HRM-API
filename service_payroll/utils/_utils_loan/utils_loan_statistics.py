@@ -98,10 +98,34 @@ class EmployeeLoanStatistics:
                         'name': repayment.pay_period.period_name if repayment.pay_period else 'Manual',
                         'amount_paid': Decimal('0.00'),
                         'skipped': False,
+                        'sort_date': repayment.pay_period.start_date if repayment.pay_period else repayment.repayment_date,
                     }
                 past_periods_by_id[key]['amount_paid'] += repayment.amount_paid
 
-        past_periods_breakdown = list(past_periods_by_id.values())
+        # Also surface past periods where this loan's deduction was skipped
+        # entirely (no repayment exists because the employee was in that
+        # period's PayrollRun.skip_loan_for_employees).
+        covered_period_ids = {pid for pid in past_periods_by_id if isinstance(pid, int)}
+        skipped_period_qs = PayPeriod.objects.filter(
+            company=loan.employee.employee_company, start_date__gte=loan.loan_date
+        ).exclude(id__in=covered_period_ids).order_by('start_date')
+        if current_pay_period:
+            skipped_period_qs = skipped_period_qs.filter(start_date__lt=current_pay_period.start_date)
+
+        for period in skipped_period_qs:
+            past_payroll_run = EmployeeLoanStatistics._get_payroll_run(loan.employee.employee_company, period)
+            if loan.employee_id in EmployeeLoanStatistics._skipped_employee_ids(past_payroll_run):
+                past_periods_by_id[period.id] = {
+                    'id': period.id,
+                    'name': period.period_name,
+                    'amount_paid': Decimal('0.00'),
+                    'skipped': True,
+                    'sort_date': period.start_date,
+                }
+
+        past_periods_breakdown = sorted(past_periods_by_id.values(), key=lambda p: p['sort_date'])
+        for entry in past_periods_breakdown:
+            entry.pop('sort_date', None)
 
         installments_remaining = max(loan.total_installments - installments_paid, 0)
 
@@ -292,7 +316,7 @@ class EmployeeLoanStatistics:
             combined.append({
                 'pay_period_id': period['id'],
                 'pay_period_name': period['name'],
-                'status': 'past',
+                'status': 'skipped' if period['skipped'] else 'past',
                 'collected': period['amount_paid'],
                 'due': Decimal('0.00'),
             })

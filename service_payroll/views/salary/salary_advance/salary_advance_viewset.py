@@ -282,10 +282,15 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             if not employee_id:
                 return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            advance_id = request.query_params.get('advance_id')
+            if not advance_id:
+                return Response({'error': "Advance ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             PrivateUserData.can_action(self.request,employee.employee_company.pk)
             stats_util = SalaryAdvanceStatistics(request)
-            data = stats_util.employee_stats(employee_id=employee_id)
+            data = stats_util.employee_stats(employee_id=employee_id, advance_id=advance_id)
 
             self.log_action(
                 request=request,

@@ -1,6 +1,7 @@
+import datetime
 from decimal import Decimal
 from django.db.models import Sum, Count
-from ...models import SalaryAdvance, AdvanceRecovery, PayPeriod, EmployeeBasicInformation
+from ...models import SalaryAdvance, AdvanceRecovery, PayPeriod, PayrollRun, PayrollSettings, EmployeeBasicInformation
 from business_company.models import Company
 
 DISBURSED_STATUSES = ['APPROVED', 'PAID', 'RECOVERED']
@@ -15,14 +16,53 @@ class SalaryAdvanceStatistics:
     @staticmethod
     def get_current_pay_period(company):
         """
-        "Current" pay period = the earliest one whose payroll hasn't been
-        processed yet (payment_date is only ever set once payroll
-        actually runs for that period). Not calendar-date based: if March's
-        payroll is paid, April is "current".
+        "Current" pay period = the pay period right after the latest one whose
+        PayrollRun has been PAID. Not calendar-date based: if March's payroll
+        is paid, April is "current". Before any payroll has ever been paid,
+        the earliest pay period is "current".
         """
-        return PayPeriod.objects.filter(
-            company=company, payment_date__isnull=True
-        ).order_by('start_date').first()
+        latest_paid_run = PayrollRun.objects.filter(
+            company=company, status='PAID'
+        ).select_related('pay_period').order_by('-pay_period__start_date').first()
+
+        if latest_paid_run:
+            return PayPeriod.objects.filter(
+                company=company, start_date__gt=latest_paid_run.pay_period.start_date
+            ).order_by('start_date').first()
+
+        return PayPeriod.objects.filter(company=company).order_by('start_date').first()
+
+    @staticmethod
+    def _estimate_next_period(company, prev_end_date):
+        """Project the next pay period's (name, start_date, end_date) from the
+        company's payroll frequency when no real PayPeriod row exists yet for it."""
+        try:
+            frequency = PayrollSettings.objects.get(company=company).payroll_frequency
+        except PayrollSettings.DoesNotExist:
+            frequency = 'MONTHLY'
+
+        start = prev_end_date + datetime.timedelta(days=1)
+
+        if frequency == 'WEEKLY':
+            end = start + datetime.timedelta(days=6)
+            name = f"Week of {start.strftime('%d %b %Y')}"
+        elif frequency == 'BI_WEEKLY':
+            end = start + datetime.timedelta(days=13)
+            name = f"Bi-Week of {start.strftime('%d %b %Y')}"
+        else:
+            start_day = start.day
+            if start.month == 12:
+                next_month_start = start.replace(year=start.year + 1, month=1, day=1)
+            else:
+                next_month_start = start.replace(month=start.month + 1, day=1)
+            try:
+                next_month_start = next_month_start.replace(day=start_day)
+            except ValueError:
+                pass
+            end = next_month_start - datetime.timedelta(days=1)
+            name = f"{start.strftime('%B %Y')}"
+
+        return name, start, end
 
     @staticmethod
     def compute_advance_breakdown(advance, current_pay_period):
@@ -64,19 +104,38 @@ class SalaryAdvanceStatistics:
         future_periods_breakdown = []
         remaining = remaining_after_current
         if remaining > 0 and installments_remaining > 0 and current_pay_period:
-            future_periods = PayPeriod.objects.filter(
+            real_future_periods = list(PayPeriod.objects.filter(
                 company=advance.employee.employee_company, start_date__gt=current_pay_period.start_date
-            ).order_by('start_date')[:installments_remaining]
+            ).order_by('start_date')[:installments_remaining])
 
-            for index, period in enumerate(future_periods, start=1):
+            last_end_date = current_pay_period.end_date
+            for index in range(1, installments_remaining + 1):
+                if index <= len(real_future_periods):
+                    period = real_future_periods[index - 1]
+                    period_id, period_name = period.id, period.period_name
+                    last_end_date = period.end_date
+                    is_estimated = False
+                else:
+                    # No PayPeriod row exists yet this far ahead; project one from the
+                    # company's payroll frequency so the borrower still sees a schedule.
+                    period_name, _, period_end = SalaryAdvanceStatistics._estimate_next_period(
+                        advance.employee.employee_company, last_end_date
+                    )
+                    period_id = None
+                    last_end_date = period_end
+                    is_estimated = True
+
                 is_last_installment = index == installments_remaining
                 amount_due = remaining if is_last_installment else min(advance.installment_amount, remaining)
                 future_periods_breakdown.append({
-                    'id': period.id,
-                    'name': period.period_name,
+                    'id': period_id,
+                    'name': period_name,
                     'amount_due': amount_due,
+                    'is_estimated': is_estimated,
                 })
                 remaining -= amount_due
+                if remaining <= 0:
+                    break
 
         return {
             'paid_in_past_periods': paid_in_past_periods,
@@ -116,18 +175,39 @@ class SalaryAdvanceStatistics:
             'reason': advance.reason,
         }
 
-    def _recovery_list(self, advance):
-        return [
-            {
-                'id': recovery.id,
-                'pay_period_id': recovery.pay_period_id,
-                'pay_period_name': recovery.pay_period.period_name if recovery.pay_period else None,
-                'recovery_date': recovery.recovery_date,
-                'amount_recovered': recovery.amount_recovered,
-                'remarks': recovery.remarks,
-            }
-            for recovery in advance.recoveries.all()
-        ]
+    def _combined_period_breakdown(self, breakdown):
+        combined = []
+
+        for period in breakdown['past_periods_breakdown']:
+            combined.append({
+                'pay_period_id': period['id'],
+                'pay_period_name': period['name'],
+                'status': 'past',
+                'collected': period['amount_paid'],
+                'due': Decimal('0.00'),
+            })
+
+        current = breakdown['current_period']
+        if current['id'] is not None:
+            combined.append({
+                'pay_period_id': current['id'],
+                'pay_period_name': current['name'],
+                'status': 'current',
+                'collected': current['already_paid'],
+                'due': current['due_amount'],
+            })
+
+        for period in breakdown['remaining_in_future_periods']['periods']:
+            combined.append({
+                'pay_period_id': period['id'],
+                'pay_period_name': period['name'],
+                'status': 'future',
+                'collected': Decimal('0.00'),
+                'due': period['amount_due'],
+                'is_estimated': period.get('is_estimated', False),
+            })
+
+        return combined
 
     def company_stats(self, company_id, start_date=None, end_date=None, pay_period_id=None):
         pay_period_stats = None
@@ -212,48 +292,42 @@ class SalaryAdvanceStatistics:
             "pay_period": pay_period_stats,   # Only populated when pay_period_id is provided
         }
 
-    def employee_stats(self, employee_id, advance_id=None):
+    def employee_stats(self, employee_id, advance_id):
         employee = EmployeeBasicInformation.objects.select_related(
             'employee_company', 'employee_department', 'employee_designation'
         ).get(employee_id=employee_id)
 
-
         current_pay_period = self.get_current_pay_period(employee.employee_company)
-        advances = SalaryAdvance.objects.filter(employee=employee).prefetch_related('recoveries__pay_period').order_by('-advance_date')
 
-        if advance_id:
-            advances = advances.filter(id=advance_id)
+        advance = SalaryAdvance.objects.prefetch_related(
+            'recoveries__pay_period'
+        ).get(employee=employee, id=advance_id)
 
-        current_advance = None
-        history = []
-        lifetime_taken = Decimal('0.00')
-        lifetime_recovered = Decimal('0.00')
-        lifetime_outstanding = Decimal('0.00')
+        current_advance = self._advance_summary(advance)
+        breakdown = self.compute_advance_breakdown(advance, current_pay_period)
+        current_advance['period_breakdown'] = self._combined_period_breakdown(breakdown)
 
-        for advance in advances:
-            data = self._advance_summary(advance)
-            data['recoveries'] = self._recovery_list(advance)
+        other_advances = SalaryAdvance.objects.filter(
+            employee=employee
+        ).exclude(id=advance_id).order_by('-advance_date')
 
-            if advance.status in DISBURSED_STATUSES:
-                lifetime_taken += advance.advance_amount
-                lifetime_recovered += advance.total_recovered
-
-            if advance.status in (['PENDING'] + ACTIVE_STATUSES):
-                data['breakdown'] = self.compute_advance_breakdown(advance, current_pay_period)
-                lifetime_outstanding += advance.remaining_balance
-                current_advance = data
-            else:
-                history.append(data)
+        other_advances_list = [
+            {
+                'id': other_advance.id,
+                'advance_date': other_advance.advance_date,
+                'advance_amount': other_advance.advance_amount,
+                'recovered_amount': other_advance.total_recovered,
+                'remaining_balance': other_advance.remaining_balance,
+                'status': other_advance.status,
+                'status_display': other_advance.get_status_display(),
+            }
+            for other_advance in other_advances
+        ]
 
         return {
             'employee': self._employee_summary(employee),
             'current_advance': current_advance,
-            'history': history,
-            'summary': {
-                'total_taken': lifetime_taken,
-                'total_recovered': lifetime_recovered,
-                'total_outstanding': lifetime_outstanding,
-            },
+            'other_advances': other_advances_list,
         }
 
     def _pay_period_stats(self,period):
