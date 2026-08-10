@@ -308,7 +308,7 @@ class SalaryAdvanceStatistics:
         current_advance['period_breakdown'] = self._combined_period_breakdown(breakdown)
 
         other_advances = SalaryAdvance.objects.filter(
-            employee=employee
+            employee=employee, advance_date__lt=advance.advance_date
         ).exclude(id=advance_id).order_by('-advance_date')
 
         other_advances_list = [

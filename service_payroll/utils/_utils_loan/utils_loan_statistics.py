@@ -361,7 +361,7 @@ class EmployeeLoanStatistics:
         current_loan['period_breakdown'] = self._combined_period_breakdown(breakdown)
 
         other_loans = EmployeeLoan.objects.filter(
-            employee=employee
+            employee=employee, loan_date__lt=loan.loan_date
         ).exclude(id=loan_id).select_related('loan_type').order_by('-loan_date')
 
         other_loans_list = [
