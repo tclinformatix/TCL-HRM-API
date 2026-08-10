@@ -17,6 +17,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from ..constants import action_sort_key
 from ..models import (
     Action,
     Feature,
@@ -54,21 +55,35 @@ def _permission_keys(queryset):
     }
 
 
+def _grant_company_filter(company_id):
+    """
+    Scope a grant to a company.
+
+    Company lives on the grant row, not on the Permission definition — the old
+    `permission__company` form was applied in a second `.filter()` over a
+    multi-valued relation, which Django turns into an independent join, so it
+    matched any unrelated permission the subject held in that company. Empty
+    `companies` means the grant applies everywhere.
+    """
+    if not company_id:
+        return Q()
+    return Q(companies__isnull=True) | Q(companies__id=company_id)
+
+
 def role_permission_keys(role_id, company_id=None):
-    company_filter = Q(permission__company__id=company_id) if company_id else Q()
     return _permission_keys(
-        RolePermission.objects.filter(role_id=role_id).filter(company_filter)
+        RolePermission.objects.filter(role_id=role_id)
+        .filter(_grant_company_filter(company_id))
     )
 
 
 def user_direct_keys(user_id, permission_type, company_id=None):
     now = timezone.now()
-    company_filter = Q(permission__company__id=company_id) if company_id else Q()
     return _permission_keys(
         UserPermission.objects.filter(
             user_id=user_id, permission_type=permission_type,
             is_active=True, effective_from__lte=now,
-        ).filter(_active_window()).filter(company_filter)
+        ).filter(_active_window()).filter(_grant_company_filter(company_id))
     )
 
 
@@ -78,9 +93,9 @@ def user_role_keys(user_id, company_id=None):
         user_id=user_id, is_active=True, effective_from__lte=now,
     ).filter(_active_window()).values_list('role__id', flat=True)
 
-    company_filter = Q(permission__company__id=company_id) if company_id else Q()
     return _permission_keys(
-        RolePermission.objects.filter(role__id__in=list(role_ids)).filter(company_filter)
+        RolePermission.objects.filter(role__id__in=list(role_ids))
+        .filter(_grant_company_filter(company_id))
     )
 
 
@@ -162,10 +177,12 @@ def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=
     # Column set: only actions that appear somewhere in the visible features,
     # so a narrow search doesn't render 28 mostly-empty columns.
     used_action_names = {a for actions in grantable.values() for a in actions}
-    action_rows = Action.objects.filter(name__in=used_action_names).order_by('name')
+    action_rows = Action.objects.filter(name__in=used_action_names)
+    # Priority order, applied AFTER the search-dependent column filter above so
+    # the leading columns are stable no matter which subset is showing.
     columns = [
         {'id': a.id, 'name': a.name, 'label': a.label}
-        for a in action_rows
+        for a in sorted(action_rows, key=lambda a: action_sort_key(a.name))
     ]
 
     depth_cache = {}
@@ -180,6 +197,30 @@ def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=
             parent = parent.parent_feature
         depth_cache[feature.id] = depth
         return depth
+
+    def module_of(feature):
+        """The root feature a row belongs under; a root is its own module."""
+        current, seen = feature, set()
+        while current.parent_feature_id and current.id not in seen:
+            seen.add(current.id)
+            current = current.parent_feature
+        return current
+
+    # Group by module: modules alphabetical, each immediately followed by its
+    # own children alphabetically.
+    #
+    # The previous flat `.order_by('name')` interleaved unrelated subtrees, so a
+    # child rarely sat anywhere near its parent while the UI still indented rows
+    # by `depth` — the indentation implied a hierarchy the order contradicted.
+    features = sorted(
+        features,
+        key=lambda f: (
+            (module_of(f).label or module_of(f).name).lower(),
+            module_of(f).id,
+            0 if not f.parent_feature_id else 1,   # module row leads its group
+            (f.label or f.name).lower(),
+        ),
+    )
 
     rows = []
     granted_count = denied_count = 0
@@ -207,6 +248,7 @@ def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=
             else:
                 cells[action_name] = {'state': STATE_NONE, 'source': None}
 
+        module = module_of(feature)
         rows.append({
             'id': feature.id,
             'name': feature.name,
@@ -215,6 +257,12 @@ def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=
             'parent_id': feature.parent_feature_id,
             'depth': depth_of(feature),
             'source': feature.source,
+            # Which module heading this row belongs under. Kept as flat fields
+            # rather than nesting `features`, because the frontend's
+            # toggleColumn/toggleRow/cellState all iterate it as a flat array.
+            'module': module.name,
+            'module_label': module.label,
+            'is_module_root': not feature.parent_feature_id,
             'cells': cells,
         })
 

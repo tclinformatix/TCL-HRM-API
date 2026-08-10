@@ -61,6 +61,44 @@ ACTION_LABELS = {
 # The verbs the UI offers as a one-click preset when granting a whole module.
 STANDARD_ACTION_SET = ('view', 'create', 'update', 'delete')
 
+# Column order for the permission matrix, most-reached-for first.
+#
+# Alphabetical ordering pushed `view` and `update` behind `account_code_edit`,
+# `allocate` and `analysis`, so the four verbs that account for ~60% of all
+# permission rows sat off to the right of a very wide grid.
+#
+# Ordered by what an admin actually toggles, not by raw frequency: `audit-view`
+# and `audit-view-model` are the 5th and 6th most common actions but are
+# generated alongside their feature and rarely changed by hand, so they are
+# pushed to the end rather than given prime columns.
+ACTION_PRIORITY = (
+    # everyday CRUD
+    'view', 'create', 'update', 'delete',
+    # workflow transitions
+    'approve', 'reject', 'submit', 'resubmit', 'cancel',
+    # getting data in and out
+    'export', 'excel_export', 'import',
+)
+
+# Rendered last, after the alphabetical tail.
+ACTION_DEPRIORITISED = ('audit-view', 'audit-view-model')
+
+
+def action_sort_key(name):
+    """
+    Sort key implementing ACTION_PRIORITY, then alphabetical, then the
+    de-prioritised tail.
+
+    Actions are created dynamically from decorators, so an unknown verb must
+    sort sensibly rather than raise or vanish — it lands in the alphabetical
+    middle band.
+    """
+    if name in ACTION_PRIORITY:
+        return (0, ACTION_PRIORITY.index(name), '')
+    if name in ACTION_DEPRIORITISED:
+        return (2, ACTION_DEPRIORITISED.index(name), '')
+    return (1, 0, str(name))
+
 # Actions whose consequences are irreversible or financial. The cross-service
 # cache must never satisfy these from a stale fallback entry.
 HIGH_CONSEQUENCE_ACTIONS = frozenset({

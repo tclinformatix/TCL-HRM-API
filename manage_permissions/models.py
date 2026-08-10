@@ -114,6 +114,19 @@ class Permission(models.Model):
     which is what lets the UI render an honest feature x action matrix and lets
     `sync_permissions` guarantee every decorated endpoint is grantable.
     """
+    # DEPRECATED for authorization — scoping now lives on the grant
+    # (`UserPermission.companies` / `RolePermission.companies`).
+    #
+    # Scoping the *definition* was unworkable: a permission had to be attached to
+    # every company before anyone could hold it, and 589 of 997 rows never were,
+    # so every ERP module silently vanished from company-filtered listings. Worse,
+    # the check applied this in a second `.filter()` on a multi-valued relation,
+    # which Django compiles to an independent join — it matched any unrelated
+    # permission of the user in that company, so scoping never actually enforced
+    # anything.
+    #
+    # Retained only so existing reports/exports reading it keep working. Do not
+    # reintroduce it into any permission check.
     company = models.ManyToManyField(Company,related_name='permissions')
     feature = models.ForeignKey(Feature, on_delete=models.CASCADE, null=False, blank=False,
                                related_name='permissions')
@@ -182,6 +195,10 @@ class RolePermission(models.Model):
     role = models.ForeignKey(Role, on_delete=models.CASCADE, null=False, blank=False,
                              related_name='role_permissions')
     permission = models.ManyToManyField(Permission, related_name='role_permissions')
+    companies = models.ManyToManyField(
+        Company, blank=True, related_name='role_permission_grants',
+        help_text="Companies this grant applies in. Leave empty to apply in every company.",
+    )
     granted_by = models.ForeignKey(HRMUser, on_delete=models.SET_NULL, null=True, blank=True,
                                   help_text="User who granted this permission")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -249,6 +266,10 @@ class UserPermission(models.Model):
     user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, blank=False, null=False,
                              related_name='user_permissions_direct')
     permission = models.ManyToManyField(Permission, related_name='user_permissions_direct')
+    companies = models.ManyToManyField(
+        Company, blank=True, related_name='user_permission_grants',
+        help_text="Companies this grant applies in. Leave empty to apply in every company.",
+    )
 
     permission_type = models.CharField(max_length=10, choices=PERMISSION_TYPE_CHOICES, default='GRANT')
     assigned_by = models.ForeignKey(HRMUser, on_delete=models.SET_NULL, null=True, blank=True,
