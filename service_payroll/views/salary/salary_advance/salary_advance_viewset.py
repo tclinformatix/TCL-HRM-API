@@ -481,7 +481,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['salary-advance-signatory'],['audit-view'])
+    @require_permission(['salary-advance-management'],['audit-view'])
     @action(detail=True, methods=['get'])
     def get_salary_advance_history(self, request, pk=None):
         try:
@@ -493,7 +493,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @require_permission(['salary-advance-management'],['audit-view-model'])
     @action(detail=False, methods=['get'])
     def get_salary_advance_model_history(self, request):
         try:
