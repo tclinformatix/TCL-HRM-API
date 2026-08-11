@@ -747,10 +747,9 @@ class Designation(models.Model):
         ]
         
     def __str__(self):
-        department_name = self.department.name if self.department else "No Department"
         company_name = self.company.name if self.company else "No Company"
         
-        return f"{self.title} - {department_name} - ({company_name})"
+        return f"{self.title} - ({company_name})"
     
 
 class Holiday(models.Model):
