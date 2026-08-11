@@ -11,14 +11,13 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
     """
 
     employee_name = serializers.SerializerMethodField(read_only=True)
-    leave_id = serializers.SerializerMethodField(read_only=True)
     display_notes= serializers.SerializerMethodField()
     designation = serializers.CharField(source='employee.employee_designation.title', read_only=True)
     status = serializers.SerializerMethodField()
     leave_details = serializers.SerializerMethodField()
     created_by = serializers.SerializerMethodField()
     updated_by = serializers.SerializerMethodField()
-    leave = serializers.SerializerMethodField()
+    leave = serializers.SerializerMethodField(read_only=True)
     
     class Meta:
         model = AttendanceRecord
