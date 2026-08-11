@@ -150,3 +150,6 @@ employee_files/
 
 # Mappings
 mappings/
+
+node_modules/
+test-results/

@@ -8,7 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from decimal import Decimal
 
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 import os
@@ -259,20 +259,20 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"error": "Invalid loan type"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
-            # Check if employee has active loans of the same type
-            existing_active = EmployeeLoan.objects.filter(
-                employee=employee,
-                loan_type_id=loan_type_id,
-                status__in=['APPROVED', 'ACTIVE']
-            ).exists()
-            
-            if existing_active:
-                return Response(
-                    {"error": "Employee already has an active loan of this type"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
+
+            if not loan_type.allow_multiple:
+                existing_active = EmployeeLoan.objects.filter(
+                    employee=employee,
+                    loan_type_id=loan_type_id,
+                    status__in=['APPROVED', 'ACTIVE']
+                ).exists()
+
+                if existing_active:
+                    return Response(
+                        {"error": "Employee already has an active loan of this type"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
             request_data['interest_rate'] = loan_type.interest_rate
 
             serializer = EmployeeLoanSerializer(data=request_data)
@@ -290,7 +290,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                         changes=serializer.data
                     )
 
-                    permissions = Permission.objects.filter(feature__name='employee-loans',actions__name__in=['approve', 'reject'])
+                    permissions = Permission.objects.filter(feature__name='employee-loans',action__name__in=['approve', 'reject'])
                     users = ManagePermission.get_users_with_permission(permissions)
 
                     link = notification_service.generate_link('employees/employee-loans')

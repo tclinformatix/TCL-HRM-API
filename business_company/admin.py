@@ -51,6 +51,7 @@ class CompanyLocationAdmin(admin.ModelAdmin):
         'id',
         'name',
         'company',
+        'short_name',
         'location_type',
         'location_code_display',
         'city',
@@ -89,7 +90,7 @@ class CompanyLocationAdmin(admin.ModelAdmin):
     fieldsets = (
         ('Basic Information', {
             'fields': (
-                ('name', 'location_type'),
+                ('name', 'location_type','short_name'),
                 ('company', 'location_id_prefix'),
                 ('location_code'),
                 'is_active',
@@ -491,9 +492,9 @@ class CompanyDepartmentAdmin(admin.ModelAdmin):
                 
 @admin.register(Designation)
 class DesignationAdmin(admin.ModelAdmin):
-    list_display = ['id','company', 'title', 'department', 'designation_code' ,'designation_weight','created_at','is_management','is_executive']
-    search_fields = ['company__name', 'title', 'department__name','designation_code']
-    list_filter = ['department__name', 'created_at','is_management','is_executive']
+    list_display = ['id','company', 'title', 'designation_code' ,'designation_weight','created_at','is_management','is_executive']
+    search_fields = ['company__name', 'title','designation_code']
+    list_filter = ['created_at','is_management','is_executive']
     readonly_fields=[
         'designation_code','created_at','updated_at'
     ]
@@ -557,14 +558,13 @@ class DesignationAdmin(admin.ModelAdmin):
         
         writer = csv.writer(response)
         writer.writerow([
-            'Designation Code', 'Designation Title', 'Company', 'Department','Designation Weight','Is Management','Is Executive' ,'Created At'
+            'Designation Code', 'Designation Title', 'Company','Designation Weight','Is Management','Is Executive' ,'Created At'
         ])
         for designation in queryset:
             writer.writerow([
                 designation.designation_code,
                 designation.title,
                 designation.company.name,
-                designation.department.name,
                 designation.designation_weight,
                 designation.is_management,
                 designation.is_executive,

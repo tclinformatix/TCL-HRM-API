@@ -1,0 +1,88 @@
+import logging
+from notification.utils.service import notification_service
+from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
+from manage_permissions.models import Permission
+from manage_permissions.utils.util_manage_permission import ManagePermission
+from service_payroll.utils.utils_payroll.utils_payroll_approval import PayrollApprovalUtil
+
+logger = logging.getLogger(__name__)
+
+
+class PayrollSignatoryHandler(SignatoryTaskHandler):
+
+    def _get_payroll(self, hrm_object_id):
+        from ...models import PayrollRun
+        return PayrollRun.objects.select_related('company','pay_period').filter(
+            id=hrm_object_id
+        ).first()
+
+    def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
+        payroll = self._get_payroll(hrm_object_id)
+        if not payroll:
+            return
+        link = notification_service.generate_link(
+            f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
+        )
+        if payroll.status == 'CALCULATED':
+            payroll.status = 'FINALIZED'
+            payroll.save(update_fields=['status'])
+
+        for approver in pending_approvers:
+            notification = notification_service.create_notification(
+                title=f"Payroll Approval Required - Month: {payroll.pay_period.start_date.strftime('%B')} {payroll.pay_period.start_date.year}",
+                link=link,
+                description=(
+                    f"Payroll run for {payroll.pay_period.period_name} requires your approval."
+                ),
+                company=payroll.company,
+            )
+            notification_service.send_to_user(notification, approver.get('employee_id'))
+
+    def on_approved(self, hrm_object_id, payload):
+        payroll = self._get_payroll(hrm_object_id)
+        if not payroll or payroll.status == 'APPROVED':
+            return
+
+        payroll.status = 'APPROVED'
+        payroll.save(update_fields=['status'])
+
+        payroll_util = PayrollApprovalUtil()
+        payroll_util._process_financial_updates(payroll)
+
+        link = notification_service.generate_link(
+            f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
+        )
+        notification = notification_service.create_notification(
+            title=f"Payroll Approved for the Month {payroll.pay_period.start_date.strftime('%B')}",
+            description=f"Payroll Run for the Month of {payroll.pay_period.start_date.strftime('%B')} has been approved.",
+            link=link,
+            company=payroll.company,
+        )
+        permissions = Permission.objects.filter(feature__name='payroll-run-management',actions__name__in=['calculate', 'finalize'])
+        users = ManagePermission.get_users_with_permission(permissions)
+        notification_service.send_to_multiple_users(notification=notification,users=users)
+
+    def on_rejected(self, hrm_object_id, payload):
+        payroll = self._get_payroll(hrm_object_id)
+        if not payroll or payroll.status == 'CALCULATED':
+            return
+
+        payroll.status = 'CALCULATED'
+        payroll.save(update_fields=['status'])
+
+        link = notification_service.generate_link(
+            f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
+        )
+        notification = notification_service.create_notification(
+            title=f"Payroll Rejected for the Month {payroll.pay_period.start_date.strftime('%B')}",
+            description=f"Payroll Run for the Month of {payroll.pay_period.start_date.strftime('%B')} has been rejected.",
+            link=link,
+            company=payroll.company,
+        )
+        permissions = Permission.objects.filter(feature__name='payroll-run-management',actions__name__in=['calculate', 'finalize'])
+        users = ManagePermission.get_users_with_permission(permissions)
+        notification_service.send_to_multiple_users(notification=notification,users=users)
+
+
+def register():
+    register_task_handler('payroll_run', PayrollSignatoryHandler())

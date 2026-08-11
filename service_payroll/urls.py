@@ -3,12 +3,21 @@ from django.urls import path, include
 # PayrollSettings routes
 from service_payroll.views.payroll.payroll_settings import PayrollSettingsViewSet
 payroll_settings_routes = [
+
+    path('utils/', PayrollSettingsViewSet.as_view({'get': 'utils'}), name='utils'),
+    path('company-payroll-settings/',PayrollSettingsViewSet.as_view({'get':'fetch_company_payroll_settings'}),name='fetch-company-payroll-settings'),
+    path('create/', PayrollSettingsViewSet.as_view({'post': 'create_payroll_settings'}), name='payroll-settings-create'),
+    path('<int:pk>/update/', PayrollSettingsViewSet.as_view({'patch': 'update_payroll_settings'}), name='payroll-settings-update'),
+    path('<int:pk>/delete/', PayrollSettingsViewSet.as_view({'delete': 'delete_payroll_settings'}), name='payroll-settings-delete'),
+    path('<int:pk>/history/', PayrollSettingsViewSet.as_view({'get': 'get_payroll_settings_history'}), name='get-payroll-settings-history'),
+    path('model-history/', PayrollSettingsViewSet.as_view({'get': 'get_payroll_settings_model_history'}), name='get-payroll-settings-model-history'),
+
+
+
+    #### old apis which might be removed ####
     path('fetch-all/', PayrollSettingsViewSet.as_view({'get': 'fetch_all'}), name='payroll-settings-fetch-all'),
     path('<int:pk>/fetch-payroll-settings/', PayrollSettingsViewSet.as_view({'get': 'fetch_payroll_settings'}), name='payroll-settings-fetch'),
     path('fetch-by-company/', PayrollSettingsViewSet.as_view({'get': 'fetch_by_company'}), name='payroll-settings-fetch-by-company'),
-    path('create/', PayrollSettingsViewSet.as_view({'post': 'create_payroll_settings'}), name='payroll-settings-create'),
-    path('<int:pk>/update/', PayrollSettingsViewSet.as_view({'put': 'update_payroll_settings'}), name='payroll-settings-update'),
-    path('<int:pk>/delete/', PayrollSettingsViewSet.as_view({'delete': 'delete_payroll_settings'}), name='payroll-settings-delete'),
     path('frequency-choices/', PayrollSettingsViewSet.as_view({'get': 'get_frequency_choices'}), name='payroll-settings-frequency-choices'),
     path('currency-choices/', PayrollSettingsViewSet.as_view({'get': 'get_currency_choices'}), name='payroll-settings-currency-choices'),
     path('companies-without-settings/', PayrollSettingsViewSet.as_view({'get': 'get_companies_without_settings'}), name='payroll-settings-companies-without'),
@@ -18,20 +27,22 @@ payroll_settings_routes = [
 # PayPeriod routes
 from service_payroll.views.payroll.pay_period import PayPeriodViewSet
 pay_period_routes = [
+
+    # old to be removed
     path('fetch-all/', PayPeriodViewSet.as_view({'get': 'fetch_all'}), name='pay-period-fetch-all'),
+
+
+    ############### new ###########
+    path('utils/', PayPeriodViewSet.as_view({'get': 'utils'}), name='utils'),
+    path('fetch/', PayPeriodViewSet.as_view({'get': 'fetch'}), name='fetch'),
     path('<int:pk>/fetch-pay-period/', PayPeriodViewSet.as_view({'get': 'fetch_pay_period'}), name='pay-period-fetch'),
-    path('fetch-by-company/', PayPeriodViewSet.as_view({'get': 'fetch_by_company'}), name='pay-period-fetch-by-company'),
-    path('fetch-by-status/', PayPeriodViewSet.as_view({'get': 'fetch_by_status'}), name='pay-period-fetch-by-status'),
     path('create/', PayPeriodViewSet.as_view({'post': 'create_pay_period'}), name='pay-period-create'),
     path('<int:pk>/update/', PayPeriodViewSet.as_view({'put': 'update_pay_period'}), name='pay-period-update'),
-    path('<int:pk>/partial-update/', PayPeriodViewSet.as_view({'patch': 'partial_update_pay_period'}), name='pay-period-partial-update'),
     path('<int:pk>/delete/', PayPeriodViewSet.as_view({'delete': 'delete_pay_period'}), name='pay-period-delete'),
-    path('<int:pk>/update-status/', PayPeriodViewSet.as_view({'post': 'update_status'}), name='pay-period-update-status'),
-    path('status-choices/', PayPeriodViewSet.as_view({'get': 'get_status_choices'}), name='pay-period-status-choices'),
-    path('active-periods/', PayPeriodViewSet.as_view({'get': 'get_active_periods'}), name='pay-period-active'),
-    path('current-period/', PayPeriodViewSet.as_view({'get': 'get_current_period'}), name='pay-period-current'),
     path('generate-periods/', PayPeriodViewSet.as_view({'post': 'generate_periods'}), name='pay-period-generate'),
-    path('bulk-status-update/', PayPeriodViewSet.as_view({'post': 'bulk_status_update'}), name='pay-period-bulk-status-update'),
+    path('bulk-status-update/', PayPeriodViewSet.as_view({'patch': 'bulk_status_update'}), name='pay-period-bulk-status-update'),
+    path('<int:pk>/history/', PayPeriodViewSet.as_view({'get': 'get_history'}), name='get-history'),
+    path('model-history/', PayPeriodViewSet.as_view({'get': 'get_model_history'}), name='get-model-history'),
 ]
 
 # SalaryGrade routes
@@ -228,16 +239,26 @@ employee_salary_management_routes = [
 from service_payroll.views.tax_bracket.tax_bracket import TaxBracketViewSet
 tax_bracket_routes = [
     # Basic CRUD operations
+    path('utils/', TaxBracketViewSet.as_view({'get': 'utils'}), name='tax-bracket-utils'),
     path('fetch-all/', TaxBracketViewSet.as_view({'get': 'fetch_all'}), name='tax-bracket-fetch-all'),
-    path('<int:pk>/fetch-tax-bracket/', TaxBracketViewSet.as_view({'get': 'fetch_tax_bracket'}), name='tax-bracket-fetch'),
+    path('<int:pk>/details/', TaxBracketViewSet.as_view({'get': 'fetch_tax_bracket'}), name='tax-bracket-fetch'),
     path('create/', TaxBracketViewSet.as_view({'post': 'create_tax_bracket'}), name='tax-bracket-create'),
-    path('<int:pk>/update/', TaxBracketViewSet.as_view({'put': 'update_tax_bracket'}), name='tax-bracket-update'),
+    path('<int:pk>/update/', TaxBracketViewSet.as_view({'patch': 'update_tax_bracket'}), name='tax-bracket-update'),
     path('<int:pk>/delete/', TaxBracketViewSet.as_view({'delete': 'delete_tax_bracket'}), name='tax-bracket-delete'),
-    
-    # Additional operations
-    path('<int:pk>/toggle-status/', TaxBracketViewSet.as_view({'patch': 'toggle_active_status'}), name='tax-bracket-toggle-status'),
-    path('company-tax-brackets/', TaxBracketViewSet.as_view({'get': 'fetch_company_tax_brackets'}), name='tax-bracket-by-company'),
-    path('bulk-create/', TaxBracketViewSet.as_view({'post': 'bulk_create_tax_brackets'}), name='tax-bracket-bulk-create'),
+    path('<int:pk>/history/', TaxBracketViewSet.as_view({'get': 'get_tax_bracket_history'}), name='tax-bracket-history'),
+    path('model-history/', TaxBracketViewSet.as_view({'get': 'get_tax_bracket_model_history'}), name='tax-bracket-model-history'),
+]
+
+from service_payroll.views.tax_manual.tax_manual import ManualTaxViewSet
+manual_tax_routes = [
+    path('utils/', ManualTaxViewSet.as_view({'get': 'utils'}), name='manual-tax-utils'),
+    path('fetch-all/', ManualTaxViewSet.as_view({'get': 'fetch_all'}), name='manual-tax-fetch-all'),
+    path('<int:pk>/details/', ManualTaxViewSet.as_view({'get': 'get_detail'}), name='manual-tax-fetch'),
+    path('create/', ManualTaxViewSet.as_view({'post': 'create_manual_tax'}), name='manual-tax-create'),
+    path('<int:pk>/update/', ManualTaxViewSet.as_view({'patch': 'update_manual_tax'}), name='manual-tax-update'),
+    path('<int:pk>/delete/', ManualTaxViewSet.as_view({'delete': 'delete_manual_tax'}), name='manual-tax-delete'),
+    path('<int:pk>/history/', ManualTaxViewSet.as_view({'get': 'get_manual_tax_history'}), name='manual-tax-history'),
+    path('model-history/', ManualTaxViewSet.as_view({'get': 'get_manual_tax_model_history'}), name='manual-tax-model-history'),
 ]
 
 # Overtime Type routes
@@ -306,44 +327,6 @@ loan_type_routes = [
     path('<int:pk>/delete/', LoanTypeViewSet.as_view({'delete': 'delete_loan_type'}), name='loan-type-delete'),
 ]
 
-# Employee Loan routes
-# from service_payroll.views.employee_related.employee_loan import EmployeeLoanViewSet
-# from service_payroll.views.employee_related.my_loan import MyLoanViewSet
-# employee_loan_routes = [
-#     # Reviewer/Admin loan management
-#     path('utils/',EmployeeLoanViewSet.as_view({'get':'fetch_utils'}),name='fetch-utils'),
-#     path('fetch-all/', EmployeeLoanViewSet.as_view({'get': 'fetch_all'}), name='employee-loan-fetch-all'),
-#     path('pending-for-review/', EmployeeLoanViewSet.as_view({'get': 'pending_for_review'}), name='employee-loan-pending-review'),
-#     path('<int:pk>/fetch-loan/', EmployeeLoanViewSet.as_view({'get': 'fetch_loan'}), name='employee-loan-fetch'),
-#     path('<int:pk>/fetch-loan-detail/', EmployeeLoanViewSet.as_view({'get': 'fetch_loan_detail'}), name='employee-loan-fetch-detail'),
-#     path('<int:pk>/approve/', EmployeeLoanViewSet.as_view({'post': 'approve_loan'}), name='employee-loan-approve'),
-#     path('<int:pk>/reject/', EmployeeLoanViewSet.as_view({'post': 'reject_loan'}), name='employee-loan-reject'),
-#     path('<int:pk>/activate/', EmployeeLoanViewSet.as_view({'post': 'activate_loan'}), name='employee-loan-activate'),
-#     path('create/', EmployeeLoanViewSet.as_view({'post': 'create_loan'}), name='create-loan'),
-#     path('<int:pk>/update/', EmployeeLoanViewSet.as_view({'put': 'update_loan'}), name='update-loan'),
-#     path('<int:pk>/delete/', EmployeeLoanViewSet.as_view({'delete': 'delete_loan'}), name='delete-loan'),
-#     path('bulk-approve/', EmployeeLoanViewSet.as_view({'post': 'bulk_approve'}), name='employee-loan-bulk-approve'),
-#     path('bulk-reject/', EmployeeLoanViewSet.as_view({'post': 'bulk_reject'}), name='employee-loan-bulk-reject'),
-#     path('review-dashboard/', EmployeeLoanViewSet.as_view({'get': 'review_dashboard'}), name='employee-loan-review-dashboard'),
-#     path('summary/', EmployeeLoanViewSet.as_view({'get': 'loan_summary'}), name='employee-loan-summary'),
-#     path('download-template/', EmployeeLoanViewSet.as_view({'get': 'download_loan_template'}), name='download-loan-template'),
-#     path('upload-bulk-loans/', EmployeeLoanViewSet.as_view({'post': 'upload_bulk_loans'}), name='upload-bulk-loans'),
-#     path('export-pdf/', EmployeeLoanViewSet.as_view({'get': 'export_loans_pdf'}),name='export-loans-pdf'),
-#     path('export-excel/', EmployeeLoanViewSet.as_view({'get': 'export_loans_excel'}),name='export-loans-excel'),
-#     path('export-employee-loan-periods/',EmployeeLoanViewSet.as_view({'get':'export_employee_loan_period_details'}),name='export-employee-loan-period-details'),
-
-#     # Employee loan requests (My Loans)
-#     path('my-loans/', MyLoanViewSet.as_view({'get': 'my_loans'}), name='my-loans'),
-#     path('loan-type-eligibility/', MyLoanViewSet.as_view({'get': 'loan_type_eligibility'}), name='loan-type-eligibility'),
-#     path('loan-details-table/', MyLoanViewSet.as_view({'get': 'loan_details_table'}), name='loan-details-table'),
-#     path('my-pending-requests/', MyLoanViewSet.as_view({'get': 'pending_requests'}), name='my-pending-requests'),
-#     path('available-loan-types/', MyLoanViewSet.as_view({'get': 'available_loan_types'}), name='available-loan-types'),
-#     path('request-loan/', MyLoanViewSet.as_view({'post': 'request_loan'}), name='request-loan'),
-#     path('<int:pk>/update-loan-request/', MyLoanViewSet.as_view({'put': 'update_loan_request'}), name='update-loan-request'),
-#     path('<int:pk>/cancel-loan-request/', MyLoanViewSet.as_view({'delete': 'cancel_loan_request'}), name='cancel-loan-request'),
-#     path('my-loan-summary/', MyLoanViewSet.as_view({'get': 'loan_summary'}), name='my-loan-summary'),
-# ]
-
 # Loan Repayment routes
 from service_payroll.views.loan.loan_repayment import LoanRepaymentViewSet
 loan_repayment_routes = [
@@ -382,52 +365,20 @@ loan_reporting_routes = [
     path('detailed-report/', LoanReportingViewSet.as_view({'get': 'detailed_loan_report'}), name='loan-report-detailed'),
     path('schedule-report/', LoanReportingViewSet.as_view({'get': 'repayment_schedule_report'}), name='loan-report-schedule'),
 ]
-# from service_payroll.views.loan.loan_approval import LoanApprovalViewSet
-# loan_approval_routes = [
-
-#     path('pending-requests/',LoanApprovalViewSet.as_view({'get':'pending_requests'}),name='pending-requests'),
-#     path('<int:pk>/approve-loan/',LoanApprovalViewSet.as_view({'post':'approve_loan'}),name='approve-loan'),
-#     path('<int:pk>/reject-loan/',LoanApprovalViewSet.as_view({'post':'reject_loan'}),name='reject-loan'),
-#     path('<int:pk>/request-more-info/',LoanApprovalViewSet.as_view({'post':'request_more_info'}),name='request-more-info'),
-#     path('bulk-approve/',LoanApprovalViewSet.as_view({'post':'bulk_approve'}),name='bulk-approve'),
-#     path('bulk-reject/',LoanApprovalViewSet.as_view({'post':'bulk_reject'}),name='bulk-reject'),
-#     path('approval-dashboard/',LoanApprovalViewSet.as_view({'get':'approval_dashboard'}),name='approval-dashboard'),
-#     path('my-approvals/',LoanApprovalViewSet.as_view({'get':'my_approvals'}),name='my-approvals'),
-#     path('<int:pk>/delegate-approval/',LoanApprovalViewSet.as_view({'post':'delegate_approval'}),name='delegate-approval')
-# ]
 
 # Salary Advance routes
 from service_payroll.views.salary.salary_advance.salary_advance_viewset import SalaryAdvanceViewSet
-from service_payroll.views.salary.salary_advance.salary_advance_signatory_viewset import SalaryAdvanceSignatoryLayerViewset
-from service_payroll.views.salary.salary_advance.salary_advance_approval_viewset import SalaryAdvanceApprovalViewset
 from service_payroll.views.salary.salary_advance.salary_advance_employee_viewset import EmployeeSalaryAdvanceViewSet
-from service_payroll.views.salary.salary_advance.salary_advance_settings_viewset import SalaryAdvanceSettingsViewset
 salary_advance_routes = [
 
     #employee
-    path('employee/fetch-all/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('employee/fetch-employee-utils/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
     path('employee/<int:pk>/fetch_advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_advance'}),name='fetch-advance'),
     path('employee/fetch-employee-salary-advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_salary_advance'}),name='fetch-employee-salary-advance'),
     path('employee/create/',EmployeeSalaryAdvanceViewSet.as_view({'post':'create_advance'}),name='create-advance'),
     path('employee/<int:pk>/update/',EmployeeSalaryAdvanceViewSet.as_view({'put':'update_advance'}),name='update-advance'),
     path('employee/<int:pk>/delete/',EmployeeSalaryAdvanceViewSet.as_view({'delete':'delete_advance'}),name='delete-advance'),
-
-    #settings
-    path('settings/utils/',SalaryAdvanceSettingsViewset.as_view({'get':'fetch_utils'}),name='fetch-utils'),
-    path('settings/',SalaryAdvanceSettingsViewset.as_view({'get':'fetch_salary_advance_settings'}),name='fetch-salary-advance-settings'),
-    path('settings/create/',SalaryAdvanceSettingsViewset.as_view({'post':'create_salary_advance_settings'}),name='create-salary-advance-settings'),
-    path('settings/<int:pk>/update/',SalaryAdvanceSettingsViewset.as_view({'patch':'update_salary_advance_settings'}),name='update-salary-advance-settings'),
-    path('settings/<int:pk>/delete/',SalaryAdvanceSettingsViewset.as_view({'delete':'delete_salary_advance_settings'}),name='delete-salary-advance-settings'),
-
-    #signatories
-    path('signatory/fetch-utils/',SalaryAdvanceSignatoryLayerViewset.as_view({'get':'fetch_utils'}),name='fetch-utils'),
-    path('signatory/fetch-all/',SalaryAdvanceSignatoryLayerViewset.as_view({'get':'get_all_signatory_layers'}),name='get-all-signatory-layers'),
-    path('signatory/<int:pk>/',SalaryAdvanceSignatoryLayerViewset.as_view({'get':'get_individual_signatory_layer'}),name='get-individual-signatory-layer'),
-    path('signatory/create/',SalaryAdvanceSignatoryLayerViewset.as_view({'post':'create_salary_advance_signatory_layer'}),name='create-salary-advance-signatory-layer'),
-    path('signatory/<int:pk>/update/',SalaryAdvanceSignatoryLayerViewset.as_view({'patch':'update_salary_advance_signatory_layer'}),name='update-salary-advance-signatory-layer'),
-    path('signatory/<int:pk>/delete/',SalaryAdvanceSignatoryLayerViewset.as_view({'delete':'delete_salary_advance_signatory_layer'}),name='delete-salary-advance-signatory-layer'),
-
+    path('employee/<int:pk>/submit/',EmployeeSalaryAdvanceViewSet.as_view({'post':'submit_advance'}),name='submit-advance'),
 
     # Basic CRUD operations
     path('utils/',SalaryAdvanceViewSet.as_view({'get':'fetch_utils'}),name='fetch-utils'),
@@ -436,50 +387,58 @@ salary_advance_routes = [
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
-    path('salary-table/', SalaryAdvanceViewSet.as_view({'get': 'advance_salary_table'}), name='advance_salary-table'),
-    path('export-pdf/', SalaryAdvanceViewSet.as_view({'get': 'export_advances_pdf'}), name='export-advances-pdf'),
-    path('export-excel/',SalaryAdvanceViewSet.as_view({'get': 'export_advances_excel'}), name='export-advances-excel'),
-    path('export-periodic-report/',SalaryAdvanceViewSet.as_view({'get':'export_employee_advance_period_details'}),name='export-employee-advance-period-details'),
-    path('<int:pk>/export-signatory-details/',SalaryAdvanceViewSet.as_view({'get':'export_salary_advance_signatory_details'}),name='export-salary-advance-signatory-details'),
-
-    # Approval workflow operations
-    path('fetch-request/',SalaryAdvanceApprovalViewset.as_view({'get':'fetch_signatory_requests'}),name='fetch-signatory-requests'),
-    path('<int:pk>/fetch-request/',SalaryAdvanceApprovalViewset.as_view({'get':'fetch_request'}),name='fetch-request'),
-    path('can-override/',SalaryAdvanceApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
-    path('<int:pk>/can-update/',SalaryAdvanceApprovalViewset.as_view({'get':'can_update'}),name='can-update'),
-    path('<int:pk>/update-in-signatory/',SalaryAdvanceApprovalViewset.as_view({'put':'update_salary_advance_in_signatory'}),name='update-salary-advance-in-signatory'),
-    path('<int:pk>/can-approve-or-reject/',SalaryAdvanceApprovalViewset.as_view({'get':'can_approve_or_reject'}),name='can-approve-or-reject'),
-    path('<int:pk>/approve/',SalaryAdvanceApprovalViewset.as_view({'post':'approve'}),name='approve'),
-    path('<int:pk>/reject/',SalaryAdvanceApprovalViewset.as_view({'post':'reject'}),name='reject'),
-    path('<int:pk>/override/',SalaryAdvanceApprovalViewset.as_view({'post':'override'}),name='override'),
     path('<int:pk>/mark-paid/', SalaryAdvanceViewSet.as_view({'post': 'mark_paid'}), name='salary-advance-mark-paid'),
-    
+    path('<int:pk>/submit/', SalaryAdvanceViewSet.as_view({'post': 'submit_advance'}), name='submit-advance'),
+    path('<int:pk>/history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_history'}),name='get-salary-advance-history'),
+    path('history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_model_history'}),name='get-salary-advance-model-history'),
 
-    # Recovery operations
-    path('<int:pk>/record-recovery/', SalaryAdvanceViewSet.as_view({'post': 'record_recovery'}),name='salary-advance-record-recovery'),
+    # export
+    path('reports/company/',SalaryAdvanceViewSet.as_view({'get':'company_advance_report'}),name='advance-report-company'),
+    path('reports/pay-period/',SalaryAdvanceViewSet.as_view({'get':'pay_period_advance_report'}),name='advance-report-pay-period'),
+    path('reports/employee/',SalaryAdvanceViewSet.as_view({'get':'employee_advance_report'}),name='advance-report-employee'),
+    path('reports/<int:pk>/advance-detail/',SalaryAdvanceViewSet.as_view({'get':'advance_detail_report'}),name='advance-report-detail'),
 
-    # Reporting and statistics
-    path('statistics/', SalaryAdvanceViewSet.as_view({'get': 'get_statistics'}), name='salary-advance-statistics'),
-    path('pending-recoveries/', SalaryAdvanceViewSet.as_view({'get': 'pending_recoveries'}),name='salary-advance-pending-recoveries'),
+    # export - excel
+    path('reports/company/excel/',SalaryAdvanceViewSet.as_view({'get':'company_advance_report_excel'}),name='advance-report-company-excel'),
+    path('reports/pay-period/excel/',SalaryAdvanceViewSet.as_view({'get':'pay_period_advance_report_excel'}),name='advance-report-pay-period-excel'),
+    path('reports/employee/excel/',SalaryAdvanceViewSet.as_view({'get':'employee_advance_report_excel'}),name='advance-report-employee-excel'),
+    path('reports/<int:pk>/advance-detail/excel/',SalaryAdvanceViewSet.as_view({'get':'advance_detail_report_excel'}),name='advance-report-detail-excel'),
+
+    # statistics
+    path('company-statistics/',SalaryAdvanceViewSet.as_view({'get':'company_stats'}),name='company-stats'),
+    path('employee-statistics/',SalaryAdvanceViewSet.as_view({'get':'employee_stats'}),name='employee-stats'),
 ]
 
 # PayrollRun routes
 from service_payroll.views.payroll.payroll_run import PayrollRunViewSet
 payroll_run_routes = [
-    # Basic CRUD operations
-    path('fetch-all/', PayrollRunViewSet.as_view({'get': 'fetch_all'}), name='payroll-run-fetch-all'),
-    path('fetch-payroll-employees/',PayrollRunViewSet.as_view({'get':'fetch_payroll_employees'}),name='fetch-payroll-employees'),
-    path('fetch-employees-with-loans/',PayrollRunViewSet.as_view({'get':'fetch_employees_with_loan'}),name='fetch-employee-with-loans'),
-    path('<int:pk>/fetch-payroll-run/', PayrollRunViewSet.as_view({'get': 'fetch_payroll_run'}),name='payroll-run-fetch'),
-    path('create/', PayrollRunViewSet.as_view({'post': 'create_payroll_run'}), name='payroll-run-create'),
-    path('verify/', PayrollRunViewSet.as_view({'post': 'verify_payroll_run'}), name='verify-payroll-run'),
-    path('<int:pk>/update/', PayrollRunViewSet.as_view({'put': 'update_payroll_run'}), name='payroll-run-update'),
-    path('<int:pk>/delete/', PayrollRunViewSet.as_view({'delete': 'delete_payroll_run'}), name='payroll-run-delete'),
 
-    # Payroll processing operations
+    path('utils/', PayrollRunViewSet.as_view({'get': 'utility'}), name='utils'),
+    path('fetch/', PayrollRunViewSet.as_view({'get': '_fetch_all'}), name='_fetch-all'),
+    path('<int:pk>/detail/', PayrollRunViewSet.as_view({'get': '_details'}), name='_fetch-all'),
+    path('verify/', PayrollRunViewSet.as_view({'get': 'verify_payroll_run'}), name='verify-payroll-run'),
+    path('verify/excluded/', PayrollRunViewSet.as_view({'get': 'verify_payroll_run_excluded'}), name='verify-payroll-run-excluded'),
+    path('create/', PayrollRunViewSet.as_view({'post': 'create_payroll_run'}), name='payroll-run-create'),
+    path('<int:pk>/update/', PayrollRunViewSet.as_view({'patch': 'update_payroll_run'}), name='payroll-run-update'),
+    path('<int:pk>/delete/', PayrollRunViewSet.as_view({'delete': 'delete_payroll_run'}), name='payroll-run-delete'),
+    path('<int:pk>/history/', PayrollRunViewSet.as_view({'get': 'get_payroll_history'}), name='get-payroll-history'),
+    path('model-history/', PayrollRunViewSet.as_view({'get': 'get_payroll_model_history'}), name='get-payroll-model-history'),
+    path('employees-loans/',PayrollRunViewSet.as_view({'get':'fetch_employees_due_loan'}),name='fetch-employees-due-loan'),
+    path('payroll-employees/',PayrollRunViewSet.as_view({'get':'fetch_employees_in_payroll_run'}),name='fetch-employees-in-payroll-run'),
     path('<int:pk>/calculate/', PayrollRunViewSet.as_view({'post': 'calculate_payroll'}), name='payroll-run-calculate'),
     path('<int:pk>/finalize/', PayrollRunViewSet.as_view({'post': 'finalize_payroll'}), name='payroll-run-finalize'),
     path('<int:pk>/mark-paid/', PayrollRunViewSet.as_view({'post': 'mark_as_paid'}), name='payroll-run-mark-paid'),
+
+
+    # old apis
+    # Basic CRUD operations
+    path('fetch-all/', PayrollRunViewSet.as_view({'get': 'fetch_all'}), name='payroll-run-fetch-all'),
+    path('fetch-employees-with-loans/',PayrollRunViewSet.as_view({'get':'fetch_employees_with_loan'}),name='fetch-employee-with-loans'),
+    path('fetch-payroll-employees/',PayrollRunViewSet.as_view({'get':'fetch_payroll_employees'}),name='fetch-payroll-employees'),
+    path('<int:pk>/fetch-payroll-run/', PayrollRunViewSet.as_view({'get': 'fetch_payroll_run'}),name='payroll-run-fetch'),
+
+    
+    
 
     # Summary and reporting
     path('<int:pk>/summary/', PayrollRunViewSet.as_view({'get': 'get_payroll_summary'}), name='payroll-run-summary'),
@@ -487,6 +446,7 @@ payroll_run_routes = [
     # Bulk operations
     path('bulk-action/', PayrollRunViewSet.as_view({'post': 'bulk_action'}), name='payroll-run-bulk-action'),
     path('export-payroll/',PayrollRunViewSet.as_view({'get':'export_payroll_run'}),name='export_payroll_run'),
+    path('export-pay-period-summary/',PayrollRunViewSet.as_view({'get':'export_pay_period_summary'}),name='export-pay-period-summary'),
     path('export-main-report/',PayrollRunViewSet.as_view({'get':'export_main_report'}),name='export-main-report'),
     path('export-location-reports/',PayrollRunViewSet.as_view({'get':'export_location_reports'}),name='export-location-reports'),
     path('get-tax-report-by-location/',PayrollRunViewSet.as_view({'get':'get_tax_report_by_location'}),name='get-tax-report-by-location'),
@@ -502,9 +462,11 @@ payroll_run_routes = [
 from service_payroll.views.payroll.payroll_record import PayrollRecordViewSet
 payroll_record_routes = [
     # Basic CRUD operations
+    path('utils/', PayrollRecordViewSet.as_view({'get': 'utils'}), name='utils'),
     path('fetch-all/', PayrollRecordViewSet.as_view({'get': 'fetch_all'}), name='payroll-record-fetch-all'),
     path('<int:pk>/fetch-payroll-record/', PayrollRecordViewSet.as_view({'get': 'fetch_payroll_record'}),name='payroll-record-fetch'),
-    path('update/', PayrollRecordViewSet.as_view({'put': 'update_payroll_record'}),name='payroll-record-update'),
+    path('update/', PayrollRecordViewSet.as_view({'patch': 'update_payroll_record'}),name='payroll-record-update'),
+    path('<int:pk>/delete/', PayrollRecordViewSet.as_view({'delete': 'delete_payroll_record'}),name='payroll-record-delete'),
     path('<int:pk>/update/individual/', PayrollRecordViewSet.as_view({'put': 'update_payroll_record_individual'}),name='update_payroll_record_individual'),
     path('export-template/', PayrollRecordViewSet.as_view({'get': 'export_template'}), name='export-template'),
     path('bulk-update/', PayrollRecordViewSet.as_view({'post': 'bulk_update_from_excel'}), name='bulk-update-from-excel'),
@@ -524,28 +486,9 @@ payment_method_routes = [
     path('<int:pk>/set-primary/', PaymentMethodViewSet.as_view({'post': 'set_as_primary'}),name='payment-method-set-primary'),
 ]
 
-from service_payroll.views.payroll.payroll_signatory_layers import PayrollSignatoryLayerViewSet
-payroll_signatory_layer = [
-    path('fetch-all/',PayrollSignatoryLayerViewSet.as_view({'get':'fetch_all'},name='fetch-all')),
-    path('<int:pk>/fetch-signatory-layer/',PayrollSignatoryLayerViewSet.as_view({'get':'fetch_signatory_layer'}),name='fetch-signatory-layer'),
-    path('create/',PayrollSignatoryLayerViewSet.as_view({'post':'create_payroll_signatory_layer'}),name='create-payroll-signatory-layer'),
-    path('<int:pk>/update/',PayrollSignatoryLayerViewSet.as_view({'put':'update_payroll_signatory_layer'}),name='update-payroll-signatory-layer'),
-    path('<int:pk>/delete/',PayrollSignatoryLayerViewSet.as_view({'delete':'delete_payroll_signatory_layer'}),name='delete-payroll-signatory-layer')
-
-]
-
-from service_payroll.views.payroll.payroll_approval import PayrollApprovalViewSet
-payroll_approval = [
-
-    path('fetch-all-approval-status/',PayrollApprovalViewSet.as_view({'get':'fetch_all_payroll_approval_status'}),name='fetch-all-payroll-approval-status'),
-    path('fetch-all/',PayrollApprovalViewSet.as_view({'get':'fetch_all'},name='fetch-all')),
-    path('<int:pk>/fetch-approval/',PayrollApprovalViewSet.as_view({'get':'fetch_approval'}),name='fetch-approval'),
-    path('<int:pk>/approve/',PayrollApprovalViewSet.as_view({'post':'approve'}),name='approve'),
-    path('<int:pk>/reject/',PayrollApprovalViewSet.as_view({'post':'reject'}),name='reject')
-]
-
 from service_payroll.views.tax.tax_viewset import TaxViewSet
 tax_routes=[
+    path('utils/',TaxViewSet.as_view({'get':'utils'}),name='utils'),
     path('fetch-all/',TaxViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('fiscal-year-summary/',TaxViewSet.as_view({'get':'fiscal_year_summary'}),name='fiscal-year-summary'),
     path('<int:pk>/payroll-run-summary/',TaxViewSet.as_view({'get':'payroll_run_summary'}),name='payroll-run-summary'),
@@ -557,71 +500,53 @@ tax_routes=[
     path('export-employee-tax-details/',TaxViewSet.as_view({'get':'export_employee_tax_details'}), name='export-employee-tax-details')
 ]
 
-from service_payroll.views.loan.loan_requests.loan_settings_viewset import LoanSettingsViewset
-loan_settings=[
-    path('fetch/utils/',LoanSettingsViewset.as_view({'get':'fetch_utils'}),name='fetch-utils'),
-    path('fetch/',LoanSettingsViewset.as_view({'get':'fetch_loan_settings'}),name='fetch-loan-settings'),
-    path('create/',LoanSettingsViewset.as_view({'post':'create_loan_settings'}),name='create-loan-settings'),
-    path('<int:pk>/update/',LoanSettingsViewset.as_view({'patch':'update_loan_settings'}),name='update-loan-settings'),
-    path('<int:pk>/delete/',LoanSettingsViewset.as_view({'delete':'delete_loan_settings'}),name='delete-loan-settings')
-]
-
-from service_payroll.views.loan.loan_requests.loan_signatory_viewset import LoanSignatoryLayerViewset
-loan_signatory_layer = [
-    path('fetch-utils/',LoanSignatoryLayerViewset.as_view({'get':'fetch_utils'}),name='fetch-utils'),
-    path('fetch-all/',LoanSignatoryLayerViewset.as_view({'get':'get_all_signatory_layers'}),name='get-all-signatory-layers'),
-    path('<int:pk>/fetch/',LoanSignatoryLayerViewset.as_view({'get':'get_individual_signatory_layer'}),name='get-individual-signatory-layer'),
-    path('create/',LoanSignatoryLayerViewset.as_view({'post':'create_loan_signatory_layer'}),name='create-loan-signatory-layer'),
-    path('<int:pk>/update/',LoanSignatoryLayerViewset.as_view({'patch':'update_loan_signatory_layer'}),name='update-loan-signatory-layer'),
-    path('<int:pk>/delete/',LoanSignatoryLayerViewset.as_view({'delete':'delete_loan_signatory_layer'}),name='delete-loan-signatory-layer'), 
-]
-
-from service_payroll.views.loan.loan_requests.loan_approval_viewset import LoanApprovalViewset
-loan_approval = [
-    path('fetch-signatory-requests/',LoanApprovalViewset.as_view({'get':'fetch_signatory_requests'}),name='fetch-signatory-requests'),
-    path('<int:pk>/fetch/',LoanApprovalViewset.as_view({'get':'fetch_request'}),name='fetch-request'),
-    path('<int:pk>/can-update/',LoanApprovalViewset.as_view({'get':'can_update'}),name='can-update'),
-    path('<int:pk>/update-in-signatory/',LoanApprovalViewset.as_view({'put':'update_loan_in_signatory'}),name='update-loan-in-signatory'),
-    path('can-override/',LoanApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
-    path('<int:pk>/can-approve-reject/',LoanApprovalViewset.as_view({'get':'can_approve_or_reject'}),name='can-approve-or-reject'),
-    path('<int:pk>/approve/',LoanApprovalViewset.as_view({'post':'approve'}),name='approve'),
-    path('<int:pk>/reject/',LoanApprovalViewset.as_view({'post':'reject'}),name='reject'),
-    path('<int:pk>/override/',LoanApprovalViewset.as_view({'post':'override'}),name='override'),
-]
-
 from service_payroll.views.loan.loan_requests.loan_employee_viewset import EmployeeLoanViewSet
 employee_loan = [
     path('utils/',EmployeeLoanViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
-    path('fetch/',EmployeeLoanViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
-    path('<int:pk>/fetch/',EmployeeLoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    path('<int:pk>/details/',EmployeeLoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    path('suggestive-recovery/',EmployeeLoanViewSet.as_view({'get':'suggestive_recovery_date'},name='suggestive-recovery-date')),
     path('fetch-employee-loan/',EmployeeLoanViewSet.as_view({'get':'fetch_employee_loan'}),name='fetch-employee-loan'),
     path('create/',EmployeeLoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
-    path('<int:pk>/update/',EmployeeLoanViewSet.as_view({'put':'update_loan'}),name='update-loan'),
+    path('<int:pk>/update/',EmployeeLoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),
     path('<int:pk>/delete/',EmployeeLoanViewSet.as_view({'delete':'delete_loan'}),name='delete-loan'),
+    path('<int:pk>/submit/',EmployeeLoanViewSet.as_view({'post':'submit'}),name='submit'),
 ]
 
 from service_payroll.views.loan.loan_requests.loan_viewset import LoanViewSet
 loan = [
     path('utils/',LoanViewSet.as_view({'get':'fetch_loan_utils'}),name='fetch-loan-utils'),
     path('fetch/',LoanViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
-    path('<int:pk>/fetch/',LoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    path('<int:pk>/detail/',LoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    path('suggestive-recovery/',LoanViewSet.as_view({'get':'suggestive_recovery_date'},name='suggestive-recovery-date')),
     path('create/',LoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
-    path('<int:pk>/update/',LoanViewSet.as_view({'put':'update_loan'}),name='update-loan'),
+    path('<int:pk>/update/',LoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),
     path('<int:pk>/delete/',LoanViewSet.as_view({'delete':'delete_loan'}),name='delete_loan'),
+    path('<int:pk>/history/',LoanViewSet.as_view({'get':'get_employee_loan_history'}),name='get-employee-loan-history'),
+    path('model-history/',LoanViewSet.as_view({'get':'get_employee_loan_model_history'}),name='get-employee-loan-model-history'),
+    path('<int:pk>/submit/',LoanViewSet.as_view({'post':'submit'}),name='submit'),
 
-    path('download-template/', LoanViewSet.as_view({'get': 'download_loan_template'}), name='download-loan-template'),
-    path('upload-bulk-loans/', LoanViewSet.as_view({'post': 'upload_bulk_loans'}), name='upload-bulk-loans'),
-    path('export-pdf/', LoanViewSet.as_view({'get': 'export_loans_pdf'}),name='export-loans-pdf'),
-    path('export-excel/', LoanViewSet.as_view({'get': 'export_loans_excel'}),name='export-loans-excel'),
-    path('export-employee-loan-periods/',LoanViewSet.as_view({'get':'export_employee_loan_period_details'}),name='export-employee-loan-period-details'),
-    path('<int:pk>/get_loan_periodic_breakdown/',LoanViewSet.as_view({'get':'get_loan_periodic_breakdown'}),name='get-loan-periodic-breakdown'),
-    path('<int:pk>/export-signatory-details/',LoanViewSet.as_view({'get':'export_loan_signatory_details'}),name='export-loan-signatory-details'),
+    # export
+    path('reports/company/',LoanViewSet.as_view({'get':'company_loan_report'}),name='loan-report-company'),
+    path('reports/pay-period/',LoanViewSet.as_view({'get':'pay_period_loan_report'}),name='loan-report-pay-period'),
+    path('reports/employee/',LoanViewSet.as_view({'get':'employee_loan_report'}),name='loan-report-employee'),
+    path('reports/<int:pk>/loan-detail/',LoanViewSet.as_view({'get':'loan_detail_report'}),name='loan-report-detail'),
+
+    # export - excel
+    path('reports/company/excel/',LoanViewSet.as_view({'get':'company_loan_report_excel'}),name='loan-report-company-excel'),
+    path('reports/pay-period/excel/',LoanViewSet.as_view({'get':'pay_period_loan_report_excel'}),name='loan-report-pay-period-excel'),
+    path('reports/employee/excel/',LoanViewSet.as_view({'get':'employee_loan_report_excel'}),name='loan-report-employee-excel'),
+    path('reports/<int:pk>/loan-detail/excel/',LoanViewSet.as_view({'get':'loan_detail_report_excel'}),name='loan-report-detail-excel'),
+
+    # statistics
+    path('company-statistics/',LoanViewSet.as_view({'get':'company_stats'}),name='company-stats'),
+    path('employee-statistics/',LoanViewSet.as_view({'get':'employee_stats'}),name='employee-stats'),
 ]
 
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
     path('pay-periods/', include(pay_period_routes)),
+
     path('salary-grades/', include(salary_grade_routes)),
     path('allowance-types/', include(allowance_type_routes)),
     path('deduction-types/', include(deduction_type_routes)),
@@ -631,9 +556,10 @@ urlpatterns = [
     path('employee-allowances/', include(employee_allowance_routes)),
     path('employee-deductions/', include(employee_deduction_routes)),
     path('employee-salary-management/', include(employee_salary_management_routes)),
-    path('tax-brackets/', include(tax_bracket_routes)),
+
     path('overtime-types/', include(overtime_type_routes)),
     path('overtime-records/', include(overtime_record_routes)),
+    
     path('bonus-types/', include(bonus_type_routes)),
     path('bonus-records/', include(bonus_record_routes)),
     path('loan-types/', include(loan_type_routes)),
@@ -644,23 +570,16 @@ urlpatterns = [
     path('calculator/', include(loan_calculator_routes)),
     path('reports/', include(loan_reporting_routes)),
     path('salary-advances/', include(salary_advance_routes)),
-    # Payroll Run URLs
+
     path('payroll-runs/', include(payroll_run_routes)),
-    # Payroll Record URLs
     path('payroll-records/', include(payroll_record_routes)),
-    #payroll signatory layer
-    path('payroll-signatory-layers/',include(payroll_signatory_layer)),
-    #payroll Approval urls
-    path('payroll-approval/',include(payroll_approval)),
-    # Payment Method URLs
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),
+    path('tax-brackets/', include(tax_bracket_routes)),
+    path('manual-tax/',include(manual_tax_routes)),
 
     #loans
-    path('loan/settings/',include(loan_settings)),
-    path('loan/signatory-layer/',include(loan_signatory_layer)),
-    path('loan/approval/',include(loan_approval)),
     path('loan/',include(loan)),
     path('loan/employee/',include(employee_loan)),
     

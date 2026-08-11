@@ -178,12 +178,19 @@ class EmployeeBasicInformation(models.Model):
                 'employee_department'
             ).get(pk=self.pk)
 
-            if (
-                old.employee_designation.id != self.employee_designation.id
-                or old.employee_department.id != self.employee_department.id
-            ):
-                self._on_department_or_designation_change(self.employee_id,self.employee_designation.id,self.employee_designation.title,
-                                                          self.employee_department.id,self.employee_department.name)
+            old_designation_id = old.employee_designation.id if old.employee_designation else None
+            new_designation_id = self.employee_designation.id if self.employee_designation else None
+            old_department_id = old.employee_department.id if old.employee_department else None
+            new_department_id = self.employee_department.id if self.employee_department else None
+
+            if old_designation_id != new_designation_id or old_department_id != new_department_id:
+                self._on_department_or_designation_change(
+                    self.employee_id,
+                    new_designation_id,
+                    self.employee_designation.title if self.employee_designation else None,
+                    new_department_id,
+                    self.employee_department.name if self.employee_department else None,
+                )
 
         super().save(*args, **kwargs)
 
@@ -1081,7 +1088,9 @@ class EmployeeSpecificHoliday(models.Model):
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE)
     holiday_days = MultiSelectField(max_length=200, choices=DAY_CHOICES)
 
+    created_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,related_name='employee_specific_holiday_created_by',on_delete=models.DO_NOTHING)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,related_name='employee_specific_holiday_updated_by',on_delete=models.DO_NOTHING)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

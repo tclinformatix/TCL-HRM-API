@@ -4,6 +4,10 @@ from django.dispatch import receiver
 from .models import AttendanceSettings, WorkShift
 from celery.utils.log import get_task_logger
 from .celery_beat import update_company_attendance_schedule, disable_company_attendance_schedule,update_company_auto_lock_schedule,disable_company_auto_lock_schedule
+from django.core.exceptions import ValidationError
+from django.db.models.signals import post_save, pre_delete
+from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+from attendance.models import AttendanceRegularizationRequest
 
 logger = get_task_logger(__name__)
 
@@ -84,3 +88,10 @@ def workshift_company_changed(sender, instance, action, pk_set, **kwargs):
             # When all companies are removed from workshift
             logger.info(f"All companies cleared from workshift '{instance.name}' - schedules will be cleaned up automatically")
             # Note: Tasks will be cleaned up when companies are individually removed or by cleanup functions
+
+@receiver(pre_delete, sender=AttendanceRegularizationRequest)
+def attendance_regularization_request_pre_delete(sender, instance, **kwargs):
+    try:
+        ERPSignatoryClient().delete_approvals('attendance_regularization_request', instance.pk)
+    except ERPSignatoryError as e:
+        raise ValidationError(f"Cannot delete attendance_regularization_request: ERP signatory cleanup failed: {e}")

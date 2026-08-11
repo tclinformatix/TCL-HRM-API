@@ -36,7 +36,8 @@ urlpatterns = [
     path('api/salary_appraisal/',include('salary_appraisal.urls')),
     path('api/sync_provider/', include('sync_provider.urls')),
     path('api/system_manager/', include('system_manager.urls')),
-    path('api/mess-fooding/',include('mess_fooding.urls'))
+    path('api/mess-fooding/',include('mess_fooding.urls')),
+    path('api/signatory/', include('signatory_bridge.urls')),
 ]
 urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

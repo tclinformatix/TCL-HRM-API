@@ -2,7 +2,7 @@ from rest_framework import serializers
 from ..models import AttendanceRecord,AttendanceRegularizationRequest
 from service_leave_management.models import LeaveRequest
 from decimal import Decimal
-from employee.models import EmployeeWorkSchedule
+from employee.models import EmployeeWorkSchedule,EmployeeBasicInformation
 from notification.utils.service import notification_service
 
 class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
@@ -11,11 +11,13 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
     """
 
     employee_name = serializers.SerializerMethodField(read_only=True)
-    leave_id = serializers.SerializerMethodField(read_only=True)
     display_notes= serializers.SerializerMethodField()
     designation = serializers.CharField(source='employee.employee_designation.title', read_only=True)
     status = serializers.SerializerMethodField()
     leave_details = serializers.SerializerMethodField()
+    created_by = serializers.SerializerMethodField()
+    updated_by = serializers.SerializerMethodField()
+    leave = serializers.SerializerMethodField(read_only=True)
     
     class Meta:
         model = AttendanceRecord
@@ -38,7 +40,7 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
             'notes',
             'display_notes',
             'manually_attendance_notes',
-            'leave_id',
+            'leave',
             'leave_details',
             'is_locked',
             'locked_at',
@@ -50,6 +52,37 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
             'designation'
         ]
         read_only_fields = ['created_at', 'updated_at']
+        
+
+    def get_created_by(self,obj):
+        if obj.created_by:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=obj.created_by.username)
+            except:
+                return {}
+            return {
+                'employee_id':employee.employee_id,
+                'employee_full_name':employee.employee_full_name(),
+                'employee_designation':employee.employee_designation.title if employee.employee_designation else None,
+                'employee_department':employee.employee_department.name if employee.employee_department else None
+
+            }
+        return {}
+
+    def get_updated_by(self,obj):
+        if obj.updated_by:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=obj.created_by.username)
+            except:
+                return {}
+            return {
+                'employee_id':employee.employee_id,
+                'employee_full_name':employee.employee_full_name(),
+                'employee_designation':employee.employee_designation.title if employee.employee_designation else None,
+                'employee_department':employee.employee_department.name if employee.employee_department else None
+
+            }
+        return {}
 
     def get_status(self,obj):
         return obj.status
@@ -83,11 +116,14 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
         except:
             return "Employee Name Not Available"
         
-    def get_leave_id(self,obj):
+    def get_leave(self,obj):
         if LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').exists():
-            return LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').first().leave_policy.pk
-        else:
-            return None
+            leave_type = LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').first().leave_policy
+            return {
+                'id':leave_type.pk,
+                'leave_type_name':leave_type.leave_type
+            }
+        return {}
         
     def validate(self, data):
         """Validate data and calculate work hours with proper break handling."""

@@ -10,7 +10,6 @@ from django.db.models import Q
 
 from .models import CRUDLog
 from .serializers import CRUDLogSerializer
-from utils.crud_logging import log_crud_operation
 
 User = get_user_model()
 
@@ -134,15 +133,10 @@ class CRUDLogViewSet(viewsets.ReadOnlyModelViewSet):
                 if not request.user.has_perm(f'{app_label}.view_{model_class.__name__.lower()}'):
                     raise PermissionDenied("You don't have permission to view logs for this model")
         
-        # Log that someone viewed the audit trail (optional)
-        log_crud_operation(
-            request=request,
-            action='READ',
-            model_name='CRUDLog',
-            record_id=f"{model_name}_{record_id}",
-            changes=None
-        )
-        
+        # Deliberately not logging the *viewing* of an audit trail. Once the
+        # frontend surfaces history on every detail page, audit-of-audit rows
+        # would dominate the table and bury the changes that matter.
+
         # Filter logs for this record
         queryset = self.filter_queryset(
             self.get_queryset().filter(

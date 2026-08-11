@@ -65,6 +65,8 @@ class PayrollSettings(models.Model):
     
     # Tax settings
     tax_calculation_enabled = models.BooleanField(default=True)
+    auto_calculate_tax = models.BooleanField(default=True)
+    round_tax = models.BooleanField(default=False)
     auto_calculate_statutory_deductions = models.BooleanField(default=True)
 
     fiscal_start = models.DateField(default=f"2024-06-01")
@@ -560,6 +562,26 @@ class TaxBracket(models.Model):
     def __str__(self):
         return f"{self.company.name} - {self.bracket_name}"
 
+class EmployeeTax(models.Model):
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='employee_tax_brackets')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='employee_tax_brackets')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)],help_text="Fixed tax amount for this employee")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Employee Tax Bracket"
+        verbose_name_plural = "Employee Tax Brackets"
+
+    def __str__(self):
+        return f"{self.company.name} - {self.employee.employee_id} - {self.amount}"
+
+def generate_overtime_type_code(overtime_name):
+    """Generate the base overtime type code prefix from the overtime name"""
+    return ''.join(filter(str.isalnum, overtime_name))[:3].upper() or 'OT'
+
 class OvertimeType(models.Model):
     """Types of overtime work"""
     CALCULATION_TYPE_CHOICES = [
@@ -570,8 +592,8 @@ class OvertimeType(models.Model):
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='overtime_types')
     overtime_name = models.CharField(max_length=100, help_text="e.g., 'Regular Overtime', 'Holiday Overtime'")
-    overtime_code = models.CharField(max_length=20)
-    
+    overtime_code = models.CharField(max_length=20, blank=True,unique=True)
+
     calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='HOURLY')
     rate_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50,  # type: ignore
                                         help_text="Multiplier for overtime rate")
@@ -579,8 +601,10 @@ class OvertimeType(models.Model):
     is_active = models.BooleanField(default=True)
     is_taxable = models.BooleanField(default=True)
     description = models.TextField(blank=True)
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation,blank=True,null=True,on_delete=models.DO_NOTHING,related_name='created_by')
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_by = models.ForeignKey(EmployeeBasicInformation,blank=True,null=True,on_delete=models.DO_NOTHING,related_name='updated_by')
     updated_at = models.DateTimeField(auto_now=True)
     
     class Meta:
@@ -588,7 +612,56 @@ class OvertimeType(models.Model):
         verbose_name_plural = "Overtime Types"
         unique_together = ('company', 'overtime_code')
         ordering = ['overtime_name']
-    
+
+    def _generate_unique_overtime_code(self, max_attempts=1000):
+        """
+        Generate a unique (per company) overtime code based on the overtime name.
+        If the base code is taken, appends a zero-padded sequence suffix
+        (e.g. 'REG', then 'REG-001', 'REG-002', ...).
+
+        Args:
+            max_attempts (int): Maximum number of suffixed codes to try
+
+        Returns:
+            str: Unique overtime code
+
+        Raises:
+            ValidationError: If unable to generate unique code after max attempts
+        """
+        if not self.company_id:
+            raise ValidationError("Company must be set before generating overtime code")
+        if not self.overtime_name:
+            raise ValidationError("Overtime name must be set before generating overtime code")
+
+        base_code = generate_overtime_type_code(self.overtime_name)
+
+        def is_taken(code):
+            existing_query = OvertimeType.objects.filter(company_id=self.company_id, overtime_code=code)
+            if self.pk:  # If updating existing record, exclude self
+                existing_query = existing_query.exclude(pk=self.pk)
+            return existing_query.exists()
+
+        if not is_taken(base_code):
+            return base_code
+
+        for seq in range(1, max_attempts + 1):
+            potential_code = f"{base_code}-{seq:03d}"
+            if not is_taken(potential_code):
+                return potential_code
+
+        raise ValidationError(
+            f"Unable to generate unique overtime code after {max_attempts} attempts for base code '{base_code}'."
+        )
+
+    def save(self, *args, **kwargs):
+        if not self.overtime_code:
+            self.overtime_code = self._generate_unique_overtime_code()
+        elif self.pk:
+            original_name = OvertimeType.objects.filter(pk=self.pk).values_list('overtime_name', flat=True).first()
+            if original_name is not None and original_name != self.overtime_name:
+                self.overtime_code = self._generate_unique_overtime_code()
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.company.name} - {self.overtime_name}"
 
@@ -864,6 +937,7 @@ class LoanType(models.Model):
     
     max_repayment_period_months = models.IntegerField(default=12, validators=[MinValueValidator(1)])
     repayment_type = models.CharField(max_length=20, choices=REPAYMENT_TYPE_CHOICES, default='MONTHLY')
+    allow_multiple = models.BooleanField(default=False)
     
     is_active = models.BooleanField(default=True)
     description = models.TextField(blank=True)
@@ -911,6 +985,7 @@ class LoanType(models.Model):
 class EmployeeLoan(models.Model):
     """Loans given to employees"""
     STATUS_CHOICES = [
+        ('DRAFT','Draft'),
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),
         ('ACTIVE', 'Active'),
@@ -934,14 +1009,16 @@ class EmployeeLoan(models.Model):
     total_paid = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
     remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
     
     approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
                                    related_name='approved_loans')
     approved_at = models.DateTimeField(null=True, blank=True)
     
     remarks = models.TextField(blank=True)
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='employee_loan_created_by')
+    updated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='employee_loan_updated_by')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -957,136 +1034,6 @@ class EmployeeLoan(models.Model):
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.loan_type.loan_name} - {self.loan_amount}"
-    
-    def get_current_pending_approval_layer(self):
-        return self.approval_layers.filter(
-            status='Pending'
-        ).order_by('layer_order', 'pk').first()
-    
-    def get_next_approval_layer(self, current_layer):
-        if not current_layer:
-            return None
-        
-        next_layers = self.approval_layers.filter(
-            layer_order__gt=current_layer.layer_order,
-            status='Pending'
-        ).order_by('layer_order', 'pk')
-        
-        return next_layers.first()
-    
-    @transaction.atomic  
-    def get_or_create_current_approval_layer(self):
-    
-        company = self.employee.employee_company
-        employee = self.employee
-        
-        existing_layers = self.loan_approval_layers.order_by('layer_order')
-        
-        if existing_layers.exists():
-            pending_layer = existing_layers.filter(status='Pending').first()
-            if pending_layer:
-                return pending_layer
-            
-            all_approved_or_bypassed = not existing_layers.filter(status='Pending').exists()
-            has_rejected = existing_layers.filter(status='Rejected').exists()
-            
-            if has_rejected:
-                return {'error': 'Request has been rejected'}
-            
-            if all_approved_or_bypassed:
-                return {'success': 'All layer created'}
-            
-            return existing_layers.first()
-        
-        if LoanSignatoryLayer.is_employee_in_highest_layer(employee, company):
-            return {'success': 'All layer created'}
-        
-        try:
-            settings = LoanSettings.objects.get(company=company)
-        except LoanSettings.DoesNotExist:
-            settings = None
-        
-        layer_order = 1 
-        approval_layers_to_create = []
-
-        line_managers = self._get_line_managers(employee)
-        department_heads = self._get_department_heads(employee)
-        requester_is_line_manager = any(manager.pk == employee.pk for manager in line_managers) if line_managers else True
-        requester_is_department_head = any(head.pk == employee.pk for head in department_heads) if department_heads else True
-        requester_in_signatory_layer = SalaryAdvanceSignatoryLayer.get_employee_signatory_layers(employee, company).exists()
-        
-        # Step 1: Line Manager Layer
-        if settings and settings.allow_line_manager_first_signatory:
-            if line_managers:
-                if not requester_is_line_manager and not requester_is_department_head and not requester_in_signatory_layer:
-                    for manager in line_managers:
-                        approval_layers_to_create.append(
-                            LoanSignatoryApprovalLayer(
-                                loan=self,
-                                line_manager_lead=manager,
-                                layer_type='LINE_MANAGER',
-                                layer_order=layer_order,
-                                status='Pending'
-                            )
-                        )
-                    layer_order += 1
-        
-        # Step 2: Department Head Layer
-        if settings and settings.allow_department_head_first_signatory:
-            if department_heads:
-                if not requester_is_department_head and not requester_in_signatory_layer:
-                    for head in department_heads:
-                        approval_layers_to_create.append(
-                            LoanSignatoryApprovalLayer(
-                                loan=self,
-                                department_lead=head,
-                                layer_type='DEPARTMENT_HEAD',
-                                layer_order=layer_order,
-                                status='Pending'
-                            )
-                        )
-                    layer_order += 1 
-        
-        # Step 3: Signatory Layers
-        requester_layers = LoanSignatoryLayer.get_employee_signatory_layers(employee, company)
-        
-        if requester_layers.exists():
-            requester_layer_number = requester_layers.first().signatory_layer
-            if LoanSignatoryLayer.is_employee_in_highest_layer(employee, company):
-                if not approval_layers_to_create:
-                    return {'success': 'All layer created'}
-                starting_layer_number = None
-            else:
-                starting_layer_number = requester_layer_number + 1
-        else:
-            starting_layer_number = 1
-        
-        if starting_layer_number is not None:
-            all_signatory_layers = LoanSignatoryLayer.objects.filter(
-                company=company,
-                signatory_layer__gte=starting_layer_number
-            ).order_by('signatory_layer')
-            
-            for signatory_layer in all_signatory_layers:
-                if requester_in_signatory_layer and signatory_layer.signatory_layer <= requester_layer_number:
-                    continue
-                approval_layers_to_create.append(
-                    LoanSignatoryApprovalLayer(
-                        loan=self,
-                        signatory=signatory_layer,
-                        layer_type='SIGNATORY',
-                        layer_order=layer_order,
-                        status='Pending'
-                    )
-                )
-                layer_order += 1
-        
-        if not approval_layers_to_create:
-            return {'success': 'All layer created'}
-        
-        LoanSignatoryApprovalLayer.objects.bulk_create(approval_layers_to_create)
-        
-        return self.loan_approval_layers.filter(status='Pending').order_by('layer_order', 'pk').first()
     
     def _get_line_managers(self, employee):
         from employee.models import EmployeeReportingHierarchy
@@ -1148,6 +1095,7 @@ class SalaryAdvanceSettings(models.Model):
 class SalaryAdvance(models.Model):
     """Salary advances given to employees"""
     STATUS_CHOICES = [
+        ('DRAFT','Draft'),
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),
         ('PAID', 'Paid'),
@@ -1170,7 +1118,7 @@ class SalaryAdvance(models.Model):
     total_recovered = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
     
     approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
                                    related_name='approved_advances')
@@ -1178,7 +1126,9 @@ class SalaryAdvance(models.Model):
     
     reason = models.TextField(blank=True)
     remarks = models.TextField(blank=True)
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_created_by')
+    updated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_updated_by')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -1195,135 +1145,6 @@ class SalaryAdvance(models.Model):
     def __str__(self):
         return f"{self.employee.employee_id} - Advance - {self.advance_amount}"
     
-    def get_current_pending_approval_layer(self):
-        return self.approval_layers.filter(
-            status='Pending'
-        ).order_by('layer_order', 'pk').first()
-    
-    def get_next_approval_layer(self, current_layer):
-        if not current_layer:
-            return None
-        
-        next_layers = self.approval_layers.filter(
-            layer_order__gt=current_layer.layer_order,
-            status='Pending'
-        ).order_by('layer_order', 'pk')
-        
-        return next_layers.first()
-
-    @transaction.atomic    
-    def get_or_create_current_approval_layer(self):
-    
-        company = self.employee.employee_company
-        employee = self.employee
-        
-        existing_layers = self.approval_layers.order_by('layer_order')
-        
-        if existing_layers.exists():
-            pending_layer = existing_layers.filter(status='Pending').first()
-            if pending_layer:
-                return pending_layer
-            
-            all_approved_or_bypassed = not existing_layers.filter(status='Pending').exists()
-            has_rejected = existing_layers.filter(status='Rejected').exists()
-            
-            if has_rejected:
-                return {'error': 'Request has been rejected'}
-            
-            if all_approved_or_bypassed:
-                return {'success': 'All layer created'}
-            
-            return existing_layers.first()
-        
-        if SalaryAdvanceSignatoryLayer.is_employee_in_highest_layer(employee, company):
-            return {'success': 'All layer created'}
-        
-        try:
-            settings = SalaryAdvanceSettings.objects.get(company=company)
-        except SalaryAdvanceSettings.DoesNotExist:
-            settings = None
-        
-        layer_order = 1 
-        approval_layers_to_create = []
-
-        line_managers = self._get_line_managers(employee)
-        department_heads = self._get_department_heads(employee)
-        requester_is_line_manager = any(manager.pk == employee.pk for manager in line_managers) if line_managers else True
-        requester_is_department_head = any(head.pk == employee.pk for head in department_heads) if department_heads else True
-        requester_in_signatory_layer = SalaryAdvanceSignatoryLayer.get_employee_signatory_layers(employee, company).exists()
-        
-        # Step 1: Line Manager Layer
-        if settings and settings.allow_line_manager_first_signatory:
-            if line_managers:
-                if not requester_is_line_manager and not requester_is_department_head and not requester_in_signatory_layer:
-                    for manager in line_managers:
-                        approval_layers_to_create.append(
-                            SalaryAdvanceSignatoryApprovalLayer(
-                                salary_advance=self,
-                                line_manager_lead=manager,
-                                layer_type='LINE_MANAGER',
-                                layer_order=layer_order,
-                                status='Pending'
-                            )
-                        )
-                    layer_order += 1
-        
-        # Step 2: Department Head Layer
-        if settings and settings.allow_department_head_first_signatory:
-            if department_heads:
-                if not requester_is_department_head and not requester_in_signatory_layer:
-                    for head in department_heads:
-                        approval_layers_to_create.append(
-                            SalaryAdvanceSignatoryApprovalLayer(
-                                salary_advance=self,
-                                department_lead=head,
-                                layer_type='DEPARTMENT_HEAD',
-                                layer_order=layer_order,
-                                status='Pending'
-                            )
-                        )
-                    layer_order += 1 
-        
-        # Step 3: Signatory Layers
-        requester_layers = SalaryAdvanceSignatoryLayer.get_employee_signatory_layers(employee, company)
-        
-        if requester_layers.exists():
-            requester_layer_number = requester_layers.first().signatory_layer
-            if SalaryAdvanceSignatoryLayer.is_employee_in_highest_layer(employee, company):
-                if not approval_layers_to_create:
-                    return {'success': 'All layer created'}
-                starting_layer_number = None
-            else:
-                starting_layer_number = requester_layer_number + 1
-        else:
-            starting_layer_number = 1
-        
-        if starting_layer_number is not None:
-            all_signatory_layers = SalaryAdvanceSignatoryLayer.objects.filter(
-                company=company,
-                signatory_layer__gte=starting_layer_number
-            ).order_by('signatory_layer')
-            
-            for signatory_layer in all_signatory_layers:
-                if requester_in_signatory_layer and signatory_layer.signatory_layer <= requester_layer_number:
-                    continue
-                approval_layers_to_create.append(
-                    SalaryAdvanceSignatoryApprovalLayer(
-                        salary_advance=self,
-                        signatory=signatory_layer,
-                        layer_type='SIGNATORY',
-                        layer_order=layer_order,
-                        status='Pending'
-                    )
-                )
-                layer_order += 1
-        
-        if not approval_layers_to_create:
-            return {'success': 'All layer created'}
-        
-        SalaryAdvanceSignatoryApprovalLayer.objects.bulk_create(approval_layers_to_create)
-        
-        return self.approval_layers.filter(status='Pending').order_by('layer_order', 'pk').first()
     
     def _get_line_managers(self, employee):
         from employee.models import EmployeeReportingHierarchy
@@ -1384,6 +1205,7 @@ class PayrollRun(models.Model):
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='payroll_runs')
     location = models.ManyToManyField(CompanyLocation)
+    employees = models.ManyToManyField(EmployeeBasicInformation, blank=True, related_name='payroll_runs')
     
     pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE)
     fiscal_start_year = models.DateField(null=True,blank=True)
@@ -1410,11 +1232,11 @@ class PayrollRun(models.Model):
 
     #rebate requirements
     override_rebate_requirement = models.BooleanField(default=False)
-    apply_rebate_for_employees = models.ManyToManyField(EmployeeBasicInformation) 
+    apply_rebate_for_employees = models.ManyToManyField(EmployeeBasicInformation, blank=True)
 
     #skipping
     skip_loan_for_employee = models.BooleanField(default=False)
-    skip_loan_for_employees = models.ManyToManyField(EmployeeBasicInformation,related_name='skip_loan_for_employees')
+    skip_loan_for_employees = models.ManyToManyField(EmployeeBasicInformation,related_name='skip_loan_for_employees', blank=True)
     
     # Processing timestamps
     calculation_started_at = models.DateTimeField(null=True, blank=True)
@@ -1427,7 +1249,9 @@ class PayrollRun(models.Model):
                                    related_name='approved_payroll_runs')
     
     notes = models.TextField(blank=True)
-    
+
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_by_payroll_runs')
+    updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='updated_by_payroll_runs')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -1487,19 +1311,20 @@ class PayrollRecordSystemGenerated(models.Model):
     days_late = models.IntegerField(default=0)
     days_half_day = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
-    
+    leave_breakdown = models.JSONField(default=dict, null=True, blank=True)
+
     # Overtime information
-    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0) 
-    
+    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+
     # Status and notes
     is_paid = models.BooleanField(default=False)
     payment_date = models.DateField(null=True, blank=True)
-    
+
     remarks = models.TextField(blank=True)
-    
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
     class Meta:
         verbose_name = "Payroll Record System Generated"
         verbose_name_plural = "Payroll Records System Generated"
@@ -1615,19 +1440,20 @@ class PayrollRecord(models.Model):
     days_late = models.IntegerField(default=0)
     days_half_day = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
-    
+    leave_breakdown = models.JSONField(default=dict, null=True, blank=True)
+
     # Overtime information
-    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0) 
-    
+    overtime_hours = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+
     # Status and notes
     is_paid = models.BooleanField(default=False)
     payment_date = models.DateField(null=True, blank=True)
-    
+
     remarks = models.TextField(blank=True)
-    
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
     class Meta:
         verbose_name = "Payroll Record"
         verbose_name_plural = "Payroll Records"
