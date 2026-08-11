@@ -1,26 +1,27 @@
 from django.core.management.base import BaseCommand
 import secrets
 
+
 class Command(BaseCommand):
-    help="Generate new sync keys for rotation"
-    
+    help = "Generate a new SERVICE_AUTH_SECRET for HRM<->ERP sync key rotation"
+
     def handle(self, *args, **options):
-        new_api_key=secrets.token_urlsafe(32)
-        new_secret_key=secrets.token_hex(32)
-        
+        # The sync HMAC scheme (both the sync_provider auth and the ERP consumer)
+        # reads a single shared secret: settings.SERVICE_AUTH_SECRET. That is the
+        # only key that must be rotated — generate one strong value for both sides.
+        new_secret = secrets.token_hex(32)
+
         self.stdout.write(
-            self.style.SUCCESS('\n🔄 New Keys Generated for Rotation:\n')
+            self.style.SUCCESS('\n🔄 New shared secret generated for rotation:\n')
         )
-        
-        self.stdout.write(f"SYNC_API_KEY={new_api_key}")
-        self.stdout.write(f"SYNC_SECRET_KEY={new_secret_key}")
-        
+        self.stdout.write(f"SERVICE_AUTH_SECRET={new_secret}")
+
         self.stdout.write(
             self.style.WARNING(
                 '\n⚠️  ROTATION STEPS:'
-                '\n1. Update BOTH HRM and ERP .env files with these new keys'
-                '\n2. Restart both services simultaneously'
-                '\n3. Test connectivity immediately'
-                '\n4. Keep old keys as backup for 24 hours'
+                '\n1. Set SERVICE_AUTH_SECRET to this value in BOTH the HRM and ERP .env files'
+                '\n2. Restart both services simultaneously (the secret must match on both sides)'
+                '\n3. Test connectivity immediately (trigger a webhook and a pull)'
+                '\n4. Keep the old value as a backup for 24 hours'
             )
         )

@@ -197,6 +197,15 @@ class LeaveRequest(models.Model):
         
         # Check if employee has sufficient leave balance
         if hasattr(self, 'employee') and hasattr(self, 'leave_policy'):
+            # Sum of days already requested (and still Pending) for this same leave type,
+            # excluding this instance itself. Approved requests are excluded since they're
+            # already reflected in total_used_days/leave_balance.
+            pending_days_total = LeaveRequest.objects.filter(
+                employee=self.employee,
+                leave_policy=self.leave_policy,
+                status='Pending'
+            ).exclude(pk=self.pk).aggregate(total=models.Sum('leave_days'))['total'] or 0
+
             if self.leave_start_date.year != self.leave_end_date.year:
                 days_per_year = self.get_days_breakdown_for_year_interval()
                 total_balance = 0
@@ -220,6 +229,11 @@ class LeaveRequest(models.Model):
                 if self.pk is None or (self.status == 'Approved' and LeaveRequest.objects.get(pk=self.pk).status != 'Approved'):
                     if working_days > total_balance:
                         raise ValidationError(f"Insufficient leave balance. Available: {total_balance}, Requested: {working_days}")
+                    if working_days + pending_days_total > total_balance:
+                        raise ValidationError(
+                            f"Insufficient leave balance considering other pending requests for this leave type. "
+                            f"Available: {total_balance}, Already Pending: {pending_days_total}, Requested: {working_days}"
+                        )
             else:
                 try:
                     balance = EmployeeLeaveBalance.objects.get(
@@ -229,8 +243,14 @@ class LeaveRequest(models.Model):
                     )
                     # For new leave requests or status changes to 'Approved'
                     if self.pk is None or (self.status == 'Approved' and LeaveRequest.objects.get(pk=self.pk).status != 'Approved'):
-                        if working_days > balance.get_available_balance():
-                            raise ValidationError(f"Insufficient leave balance. Available: {balance.get_available_balance()}, Requested: {working_days}")
+                        available_balance = balance.get_available_balance()
+                        if working_days > available_balance:
+                            raise ValidationError(f"Insufficient leave balance. Available: {available_balance}, Requested: {working_days}")
+                        if working_days + pending_days_total > available_balance:
+                            raise ValidationError(
+                                f"Insufficient leave balance considering other pending requests for this leave type. "
+                                f"Available: {available_balance}, Already Pending: {pending_days_total}, Requested: {working_days}"
+                            )
                 except EmployeeLeaveBalance.DoesNotExist:
                     EmployeeLeaveBalance.objects.create(
                         employee=self.employee,

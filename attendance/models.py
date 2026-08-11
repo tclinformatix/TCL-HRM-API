@@ -109,9 +109,6 @@ class WorkShift(models.Model):
     def clean(self):
         super().clean()
 
-        if WorkShift.objects.filter(name=self.name).exclude(pk=self.pk).exists():
-            raise ValidationError({"Workshift with this name already exists"})
-
     def save(self, *args, **kwargs):
         self.clean()
         return super().save(*args, **kwargs)
@@ -126,13 +123,13 @@ class AttendanceRecord(models.Model):
     """
 
     ATTENDANCE_STATUS=[ 
-        ('present','PRESENT'),
-        ('absent','ABSENT'),
-        ('late','LATE'),
-        ('half day','HALF DAY'),
-        ('on leave','ON LEAVE'),
-        ('exchanged leave','EXCHANGED LEAVE'),
-        ('holiday','HOLIDAY')
+        ('present','Present'),
+        ('absent','Absent'),
+        ('late','Late'),
+        ('half_day','Half Day'),
+        ('on_leave','On Leave'),
+        ('exchanged_leave','Exchanged Leave'),
+        ('holiday','Holiday')
     ]
 
     ATTENDANCE_METHOD_CHOICES = [
@@ -286,27 +283,36 @@ class AttendanceRegularizationRequest(models.Model):
     """
 
     ATTENDANCE_STATUS=[
-        ('present','PRESENT'),
-        ('absent','ABSENT'),
-        ('late','LATE'),
-        ('half day','HALF DAY'),
-        ('on leave','ON LEAVE'),
-        ('exchanged leave','EXCHANGED LEAVE')
+        ('present','Present'),
+        ('absent','Absent'),
+        ('late','Late'),
+        ('half_day','Half Day'),
+        ('on_leave','On Leave'),
+        ('exchanged_leave','Exchanged Leave'),
+        ('holiday','Holiday')
     ]
 
     STATUS_CHOICES=[
-        ('pending','PENDING'),
-        ('approved','APPROVED'),
-        ('rejected','REJECTED')
+        ('draft','Draft'),
+        ('pending','Pending'),
+        ('approved','Approved'),
+        ('rejected','Rejected')
     ]
     attendance_record=models.OneToOneField(AttendanceRecord,on_delete=models.CASCADE,related_name='attendance_regularization_request')
     # new field
     requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='',null=True,blank=True)
     employee=models.ForeignKey('employee.EmployeeBasicInformation',on_delete=models.CASCADE)
     date=models.DateField(auto_now=False,auto_now_add=False)
+    current_check_in_time = models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    current_check_out_time = models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
+    # Snapshot of the attendance record's own fields at request-creation time,
+    # so an approval can be fully reverted if the request is rejected afterwards.
+    current_status=models.CharField(max_length=255,choices=ATTENDANCE_STATUS,null=True,blank=True)
+    current_workhours=models.DecimalField(max_digits=5,decimal_places=2,null=True,blank=True)
+    current_overtime_hours=models.DecimalField(max_digits=5,decimal_places=2,null=True,blank=True)
     requested_check_in_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
     requested_check_out_time=models.DateTimeField(auto_now=False,auto_now_add=False,null=True,blank=True)
-    status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    status=models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
     requested_leave_type=models.ForeignKey('service_leave_management.CompanyLeavePolicy',null=True,blank=True,on_delete=models.CASCADE, related_name='attendance_regularization_requests')
 
     # HR Approvaal

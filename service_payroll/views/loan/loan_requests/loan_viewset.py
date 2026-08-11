@@ -1,17 +1,20 @@
 from django.db import transaction
-from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
-from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils._utils_loan.utils_loan_creation_workflow import LoanUtils
-from ....utils.utils_loan import LoanAnalytics
 from system_manager.utils.pagination import Pagination
+from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
+from system_manager.utils.error_handler import flatten_error
+from ....utils._utils_loan.utils_loan_statistics import EmployeeLoanStatistics
+from ....utils._utils_loan.utils_loan_reports import LoanReportGenerator
+from system_manager.utils.private_user_data import PrivateUserData
+
 
 
 class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -20,36 +23,41 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
 
-    def get_queryset(self,request,filter_status=''):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        if filter_status:
-            return EmployeeLoan.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations,
-                                                status=filter_status).select_related(
-                'employee', 'loan_type', 'approved_by'
-            ).all()
-        else:
-            return EmployeeLoan.objects.filter(employee__employee_company__in=companies,employee__employee_working_location__in=locations).select_related(
-                'employee', 'loan_type', 'approved_by'
-            ).all()
-
+    @require_permission(['loan-management'],['view'])
+    @action(detail=False,methods=['get'])
+    def fetch_loan_utils(self,request):
+        try:
+            utils = LoanUtils(request)
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeLoan',
+                record_id='all'
+            )
+            return Response(utils.utils(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error':f'Error fetching loan utils: {flatten_error(e)}'},status=status.HTTP_400_BAD_REQUEST)
+        
     @require_permission(['loan-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all loan"""
 
-        # Apply filters
+        company_id = request.query_params.get("company_id")
+        if not company_id:
+            return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
+        PrivateUserData.can_action(self.request,company_id)
+        queryset = EmployeeLoan.objects.filter(employee__employee_company__id=company_id)
+
         status_filter = request.query_params.get('status','')
         loan_type_id = request.query_params.get('loan_type_id')
         employee_id = request.query_params.get('employee_id')
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
-        company_id = request.query_params.get('company_id')
         search = request.query_params.get('search')
 
-        queryset = self.get_queryset(request,status_filter)
-
-        if company_id:
-            queryset = queryset.filter(employee__employee_company__id=company_id)
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
 
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)
@@ -78,7 +86,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         queryset = queryset.order_by('-created_at')
         paginator = Pagination()
         page = paginator.paginate_queryset(queryset, self.request)
-        serializer = EmployeeLoanSerializer(page, many=True)
+        serializer = EmployeeLoanListSerializer(page, many=True)
         data = paginator.get_paginated_response(serializer.data)
 
         # Log the read action
@@ -91,21 +99,6 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
         return Response(data)
     
-    @require_permission(['loan-management'],['view'])
-    @action(detail=False,methods=['get'])
-    def fetch_loan_utils(self,request):
-        try:
-            utils = LoanUtils(request)
-            # Log the read action
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='EmployeLoan',
-                record_id='all'
-            )
-            return Response(utils.fetch_utils(),status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error':'Error fetching loan utils in loan management'},status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['loan-management'],['view'])
     @action(detail=True, methods=['get'])
@@ -113,7 +106,8 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         """Fetch a single loan by ID"""
         try:
             loan = get_object_or_404(EmployeeLoan, pk=pk)
-            serializer = EmployeeLoanSerializer(loan)
+            PrivateUserData.can_action(self.request,loan.employee.employee_company.pk)
+            serializer = EmployeeLoanSerializer(loan,context={'request': self.request})
 
             # Log the read action
             self.log_action(
@@ -125,7 +119,40 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return Response(serializer.data)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @require_permission(['loan-management'],['view'])
+    @action(detail=False, methods=['get'])
+    def suggestive_recovery_date(self, request):
+        """Suggest a recovery start date for a new loan of the given loan type"""
+        loan_type_id = request.query_params.get('loan_type')
+        employee_id = request.query_params.get('employee_id')
+        if not loan_type_id:
+            return Response({'error': 'loan_type is required'}, status=status.HTTP_400_BAD_REQUEST)
+        if not employee_id:
+            return Response({'error': 'employee_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=employee_id)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': f'No employee found with the ID: {employee_id}'}, status=status.HTTP_400_BAD_REQUEST)
+
+        PrivateUserData.can_action(self.request, employee.employee_company.pk)
+
+        try:
+            loan_util = LoanUtils(request)
+            data = loan_util.suggestive_recovery_date(employee, loan_type_id)
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'suggestive_recovery_date_{employee.employee_id}'
+            )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['loan-management'],['create'])
     @action(detail=False, methods=['post'])
@@ -135,9 +162,6 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             loan_util = LoanUtils(request)
             with transaction.atomic():
                 create_data = loan_util.create_loan_request()
-                if 'error' in create_data or 'id' not in create_data:
-                    return Response(create_data, status=status.HTTP_400_BAD_REQUEST)
-                
                 # Log the create action
                 self.log_action(
                     request=request,
@@ -148,10 +172,29 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 return Response(create_data, status=status.HTTP_201_CREATED)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['submit'])
+    @action(detail=True, methods=['post'])
+    def submit(self, request,pk=None):
+        try:
+            loan_util = LoanUtils(request)
+            with transaction.atomic():
+                data = loan_util.submit(loan_id=pk,all_false=False)
+                # Log the create action
+                self.log_action(
+                    request=request,
+                    action='UPDATE',
+                    model_name='EmployeeLoan',
+                    record_id=str(data['id'])
+                )
+
+                return Response(data, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['loan-management'],['update'])
-    @action(detail=True, methods=['put'])
+    @action(detail=True, methods=['patch'])
     def update_loan(self, request, pk=None):
         """Update a loan"""
         try:
@@ -159,9 +202,6 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             loan_util = LoanUtils(request)
             with transaction.atomic():
                 update_data = loan_util.update_loan_request(pk)
-                if 'error' in update_data or 'id' not in update_data:
-                    return Response(update_data, status=status.HTTP_400_BAD_REQUEST)
-                
                 self.log_action(
                     request=request,
                     action='UPDATE',
@@ -172,7 +212,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
 
             return Response(update_data,status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
     @require_permission(['loan-management'],['delete'])
     @action(detail=True, methods=['delete'])
@@ -182,10 +222,7 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             loan_util = LoanUtils(request)
             # Only allow deletion of pending loan
             with transaction.atomic():
-                
                 deleted_data = loan_util.delete_loan_request(pk)
-                if 'error' in deleted_data or 'id' not in deleted_data:
-                    return Response(deleted_data, status=status.HTTP_400_BAD_REQUEST)
                 self.log_action(
                     request=request,
                     action='DELETE',
@@ -194,180 +231,258 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-        
-    @require_permission(['loan-management'],['bulk_upload'])
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @require_permission(['loan-management'],['view'])
     @action(detail=False, methods=['get'])
-    def download_loan_template(self, request):
-        """Download Excel template for bulk loan creation (FIXED loan types only)"""
+    def company_stats(self, request):
         try:
-            loan_util = LoanUtils(request)
-            # Log the bulk upload action
-            self.log_action(
-                request=self.request,
-                action='BULK_LOAN_TEMPLATE_DOWNLOAD',
-                model_name='EmployeeLoan',
-                record_id='bulk'
-            )
-            return loan_util.download_bulk_loan_template()         
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-    @require_permission(['loan-management'],['bulk_upload'])
-    @action(detail=False, methods=['post'])
-    def upload_bulk_loans(self, request):
-        """Upload and create employee loans in bulk with auto-approval"""
-        try:
-            loan_util = LoanUtils(request)
-            response = loan_util.upload_bulk_loan()
-            self.log_action(
-                request=self.request,
-                action='BULK_LOAN_UPLOAD',
-                model_name='EmployeeLoan',
-                record_id='bulk'
-            )
-            return Response(response,status=status.HTTP_201_CREATED)
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
-    @require_permission(['loan-management'],['export'])
-    @action(detail=False, methods=['get'], url_path='export-pdf')
-    def export_loans_pdf(self, request):
-        """Export employee loans as PDF report"""
-        try:
-            loan_util = LoanUtils(request)
-            response = loan_util.export_loan_pdf()
-            self.log_action(
-                request=self.request,
-                action='EXPORT',
-                model_name='EmployeeLoan',
-                record_id=f"excel_export_company_{self.request.query_params.get('company_id')}",
-                changes={'filters': self.request.query_params.dict()}
-            )
-            return response
-        except Exception as e:
-            return Response(
-                {"error": str(e)},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
-    @require_permission(['loan-management'],['excel_export'])
-    @action(detail=False, methods=['get'], url_path='export-excel')
-    def export_loans_excel(self, request):
-        """Export employee loans as Excel spreadsheet"""
-        try:
-            loan_util = LoanUtils(request)
-            response = loan_util.export_loan_excel()
-            self.log_action(
-                request=self.request,
-                action='EXPORT',
-                model_name='EmployeeLoan',
-                record_id=f"excel_export_company_{self.request.query_params.get('company_id')}",
-                changes={'filters': self.request.query_params.dict()}
-            )
-            return response
-        except Exception as e:
-            return Response(
-                {"error": str(e)},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
-    @require_permission(['loan-management'],['export'])
-    @action(detail=False, methods=['get'], url_path='export-employee-loan-periods')
-    def export_employee_loan_period_details(self, request):
-        try:
-            export_type = request.query_params.get('export_type', 'PDF').upper()
             company_id = request.query_params.get('company_id')
-            employee_id = request.query_params.get('employee_id')
-            status_filter = request.query_params.get('status')
-            location_id = request.query_params.get('location_id')
-            pay_period_id = request.query_params.get('pay_period_id')
-            
-            loan_analytics = LoanAnalytics(request=request)
-
             if not company_id:
-                return Response(
-                    {"error": "company_id parameter is required"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            try:
-                company = Company.objects.get(id=company_id)
-            except Company.DoesNotExist:
-                return Response(
-                    {"error": f"Company with ID {company_id} not found"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            if export_type == 'PDF':
-                response = loan_analytics.export_employee_loan_period_details_pdf(
-                    company=company,
-                    employee_id=employee_id,
-                    status_filter=status_filter,
-                    location_id=location_id,
-                    pay_period_id=pay_period_id
-                )
-            elif export_type == 'EXCEL':
-                response = loan_analytics.export_employee_loan_period_details_excel(
-                    company=company,
-                    employee_id=employee_id,
-                    status_filter=status_filter,
-                    location_id=location_id,
-                    pay_period_id=pay_period_id
-                )
-            else:
-                return Response(
-                    {"error": "export_type must be 'PDF' or 'EXCEL'"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            pay_period_id = request.query_params.get('pay_period_id')
+
+            stats_util = EmployeeLoanStatistics(request)
+            data = stats_util.company_stats(
+                company_id=company_id, start_date=start_date, end_date=end_date, pay_period_id=pay_period_id
+            )
+
             self.log_action(
                 request=request,
-                action='EXPORT',
-                model_name='LoanAnalytics',
-                record_id=f'period_details_export_{export_type.lower()}_company_{company_id}',
-                changes={'filters': request.query_params.dict()}
-            )
-            
-            return response
-            
-        except Exception as e:
-            return Response(
-                {"error": str(e)},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
-    @require_permission(['loan-management'],['export'])
-    @action(detail=True,methods=['get'])
-    def export_loan_signatory_details(self,request,pk=None):
-        try:
-            loan_utils = LoanUtils(request)
-            return loan_utils.export_loan_signatory_details(pk)
-        except Exception as e:
-            return Response({'error': f'Error exporting loan signatory details: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    @require_permission(['loan-management'], ['view'])
-    @action(detail=True, methods=['get'])
-    def get_loan_periodic_breakdown(self, request, pk=None):
-        try:
-            pay_period_id = request.query_params.get('pay_period_id', None)
-            if pay_period_id:
-                pay_period_id = int(pay_period_id)
-
-            loan_analytics = LoanAnalytics(request)
-            data = loan_analytics.get_single_loan_periodic_breakdown(
-                loan_id=pk,
-                pay_period_id=pay_period_id
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'company_stats_{company_id}'
             )
 
-            if data is None:
-                return Response(
-                    {'error': 'Loan or pay period not found.'},
-                    status=status.HTTP_404_NOT_FOUND
-                )
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['view'])
+    @action(detail=False, methods=['get'])
+    def employee_stats(self, request):
+        try:
+            employee_id = request.query_params.get('employee_id')
+            if not employee_id:
+                return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            loan_id = request.query_params.get('loan_id')
+            if not loan_id:
+                return Response({'error': "Loan ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            stats_util = EmployeeLoanStatistics(request)
+            data = stats_util.employee_stats(employee_id=employee_id, loan_id=loan_id)
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'employee_stats_{employee_id}'
+            )
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['export'])
+    @action(detail=False, methods=['get'])
+    def company_loan_report(self, request):
+        """PDF: all loans for a company, optionally filtered by date range and status."""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request,company_id)
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            status_filter = request.query_params.get('status')
+
+            report = LoanReportGenerator(request)
+            response = report.generate_company_loan_report_pdf(
+                company_id=company_id, start_date=start_date, end_date=end_date, status_filter=status_filter
+            )
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'company_loan_report_{company_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['excel_export'])
+    @action(detail=False, methods=['get'])
+    def company_loan_report_excel(self, request):
+        """Excel: all loans for a company, optionally filtered by date range and status."""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request,company_id)
+            start_date = request.query_params.get('start_date')
+            end_date = request.query_params.get('end_date')
+            status_filter = request.query_params.get('status')
+
+            report = LoanReportGenerator(request)
+            response = report.generate_company_loan_report_excel(
+                company_id=company_id, start_date=start_date, end_date=end_date, status_filter=status_filter
+            )
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'company_loan_report_excel_{company_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['export'])
+    @action(detail=False, methods=['get'])
+    def pay_period_loan_report(self, request):
+        """PDF: loan deduction summary for a single pay period."""
+        try:
+            company_id = request.query_params.get('company_id')
+            pay_period_id = request.query_params.get('pay_period_id')
+            if not pay_period_id:
+                return Response({'error': "Pay Period ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request,company_id)
+            report = LoanReportGenerator(request)
+            response = report.generate_pay_period_report_pdf(pay_period_id=pay_period_id,company_id=company_id)
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'pay_period_loan_report_{pay_period_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['excel_export'])
+    @action(detail=False, methods=['get'])
+    def pay_period_loan_report_excel(self, request):
+        """Excel: loan deduction summary for a single pay period."""
+        try:
+            company_id = request.query_params.get('company_id')
+            pay_period_id = request.query_params.get('pay_period_id')
+            if not pay_period_id:
+                return Response({'error': "Pay Period ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            if not company_id:
+                return Response({'error': "Company ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request,company_id)
+            report = LoanReportGenerator(request)
+            response = report.generate_pay_period_report_excel(pay_period_id=pay_period_id, company_id=company_id)
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'pay_period_loan_report_excel_{pay_period_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['export'])
+    @action(detail=True, methods=['get'])
+    def loan_detail_report(self, request, pk=None):
+        """PDF: statement for a single loan — past repayments and future deduction schedule."""
+        try:
+            report = LoanReportGenerator(request)
+            response = report.generate_loan_detail_report_pdf(loan_id=pk)
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'loan_detail_report_{pk}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['excel_export'])
+    @action(detail=True, methods=['get'])
+    def loan_detail_report_excel(self, request, pk=None):
+        """Excel: statement for a single loan — past repayments and future deduction schedule."""
+        try:
+            report = LoanReportGenerator(request)
+            response = report.generate_loan_detail_report_excel(loan_id=pk)
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'loan_detail_report_excel_{pk}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['export'])
+    @action(detail=False, methods=['get'])
+    def employee_loan_report(self, request):
+        """PDF: full loan report for an employee — every loan, its repayments and future schedule."""
+        try:
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            if not company_id or not employee_id:
+                return Response(
+                    {'error': "Company ID and Employee ID are required"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            PrivateUserData.can_action(self.request,company_id)
+            report = LoanReportGenerator(request)
+            response = report.generate_employee_loan_report_pdf(company_id=company_id, employee_id=employee_id)
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'employee_loan_report_{employee_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['excel_export'])
+    @action(detail=False, methods=['get'])
+    def employee_loan_report_excel(self, request):
+        """Excel: full loan report for an employee — every loan, its repayments and future schedule."""
+        try:
+            company_id = request.query_params.get('company_id')
+            employee_id = request.query_params.get('employee_id')
+            if not company_id or not employee_id:
+                return Response(
+                    {'error': "Company ID and Employee ID are required"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            PrivateUserData.can_action(self.request,company_id)
+            report = LoanReportGenerator(request)
+            response = report.generate_employee_loan_report_excel(company_id=company_id, employee_id=employee_id)
+
+            self.log_action(
+                request=request, action='READ', model_name='EmployeeLoan',
+                record_id=f'employee_loan_report_excel_{employee_id}'
+            )
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['loan-management'],['audit-view'])
+    @action(detail=True, methods=['get'])
+    def get_employee_loan_history(self, request, pk=None):
+        try:
+            history = get_instance_history(model_name='EmployeeLoan',record_id=pk,label='Employee Loan')
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
             return Response(
-                {'error': f'Error fetching loan periodic breakdown: {str(e)}'},
+                {'error': f"Error fetching employee loan history: {flatten_error(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission(['loan-management'],['audit-view-model'])
+    @action(detail=False, methods=['get'])
+    def get_employee_loan_model_history(self, request):
+        try:
+            from service_payroll.models import EmployeeLoan
+            history = get_model_history(EmployeeLoan,request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': f"Error fetching employee loan model history: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )

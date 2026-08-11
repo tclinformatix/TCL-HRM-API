@@ -6,7 +6,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from service_payroll.audit_utils import AuditLogMixin
+from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 from notification.utils.service import notification_service
@@ -218,7 +218,9 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 else:
                     total_with_interest = loan.loan_amount
                 
-                loan.installment_amount = total_with_interest / loan.total_installments
+                loan.installment_amount = (total_with_interest / loan.total_installments).quantize(
+                    Decimal('1'), rounding=ROUND_HALF_UP
+                )
 
                 loan.save()
 
@@ -410,22 +412,22 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"error": "Invalid loan type"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
-            # Check if employee has active loans of the same type
-            existing_active = EmployeeLoan.objects.filter(
-                employee=employee,
-                loan_type_id=loan_type_id,
-                status__in=['APPROVED', 'ACTIVE']
-            ).exists()
-            
-            if existing_active:
-                return Response(
-                    {"error": "Employee already has an active loan of this type"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
+
+            if not loan_type.allow_multiple:
+                existing_active = EmployeeLoan.objects.filter(
+                    employee=employee,
+                    loan_type_id=loan_type_id,
+                    status__in=['APPROVED', 'ACTIVE']
+                ).exists()
+
+                if existing_active:
+                    return Response(
+                        {"error": "Employee already has an active loan of this type"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
             request_data['interest_rate'] = loan_type.interest_rate
-            
+
             serializer = EmployeeLoanSerializer(data=request_data)
             
             if serializer.is_valid():

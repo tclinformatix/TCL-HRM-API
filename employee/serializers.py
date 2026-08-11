@@ -468,8 +468,6 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
         return obj.employee_full_name()
 
 
-
-
 class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
     """
     Serializer for the EmployeeWorkSchedule model.
@@ -1541,6 +1539,8 @@ class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer)
     
 class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
     employee_details = serializers.SerializerMethodField()
+    created_by_details = serializers.SerializerMethodField()
+    updated_by_details = serializers.SerializerMethodField()
     
     holiday_days = serializers.ListField(
         child=serializers.ChoiceField(choices=EmployeeSpecificHoliday.DAY_CHOICES),
@@ -1550,6 +1550,26 @@ class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
     class Meta:
         model = EmployeeSpecificHoliday
         fields = '__all__'
+
+    def get_created_by_details(self,obj):
+        if obj.created_by:
+            return {
+                'employee_name':obj.created_by.employee_full_name(),
+                'employee_id':obj.created_by.employee_id,
+                'department':obj.created_by.employee_department.name,
+                'designation':obj.created_by.employee_designation.title,
+                
+            }
+
+    def get_updated_by_details(self,obj):
+        if obj.updated_by:
+            return {
+                'employee_name':obj.updated_by.employee_full_name(),
+                'employee_id':obj.updated_by.employee_id,
+                'department':obj.updated_by.employee_department.name,
+                'designation':obj.updated_by.employee_designation.title,
+                
+            }
 
     def get_employee_details(self,obj):
         if obj.employee:

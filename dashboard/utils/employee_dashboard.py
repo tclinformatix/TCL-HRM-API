@@ -4,7 +4,7 @@ from datetime import timedelta
 from collections import defaultdict
 from django.db.models import Q
 from django.utils import timezone
-from business_company.utils.utils_employee_specific_holiday_funcs import EmployeeSpecificHolidayUtil
+from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
 
 class EmployeeDashboard:
 

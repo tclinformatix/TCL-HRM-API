@@ -11,22 +11,51 @@ from .models import (
 )
 from django import forms
 
+
+class GrantCompanyScopeActions:
+    """
+    One-click company scoping for grant rows, mirroring
+    `manage.py assign_permission_companies`.
+
+    Company scope lives on the grant (`companies`), and an empty set means the
+    grant applies in every company — so "clear" is the safe, permissive state,
+    not a revocation.
+    """
+
+    @admin.action(description='Apply ALL companies to selected grants')
+    def apply_all_companies(self, request, queryset):
+        from business_company.models import Company
+
+        companies = list(Company.objects.all())
+        if not companies:
+            self.message_user(request, 'No companies exist.', level='warning')
+            return
+        for row in queryset:
+            row.companies.set(companies)
+        self.message_user(
+            request,
+            f"Scoped {queryset.count()} grant(s) to {len(companies)} company(ies).",
+        )
+
+    @admin.action(description='Clear company scope (apply in every company)')
+    def clear_company_scope(self, request, queryset):
+        for row in queryset:
+            row.companies.clear()
+        self.message_user(
+            request,
+            f"Cleared company scope on {queryset.count()} grant(s); they now apply everywhere.",
+        )
+
+
 class PermissionAdminForm(forms.ModelForm):
+    """
+    The "only one action" rule this form used to enforce is now a database
+    constraint on (feature, action), so the form-level check is gone. Company
+    scope stays multi-valued.
+    """
     class Meta:
         model = Permission
         fields = '__all__'
-
-    def clean_actions(self):
-        actions = self.cleaned_data.get('actions')
-        if actions and actions.count() > 1:
-            raise forms.ValidationError("Only one action can be selected.")
-        return actions
-
-    def clean_company(self):
-        companies = self.cleaned_data.get('company')
-        if companies and companies.count() > 1:
-            raise forms.ValidationError("Only one company can be selected.")
-        return companies
 
 @admin.register(Feature)
 class FeatureAdmin(admin.ModelAdmin):
@@ -77,22 +106,18 @@ class FeatureAdmin(admin.ModelAdmin):
 
 @admin.register(Action)
 class ActionAdmin(admin.ModelAdmin):
-    list_display = ['name', 'get_display_name', 'get_permissions_count', 'is_active', 'created_at']
-    list_filter = ['is_active', 'name', 'created_at']
-    search_fields = ['name']
+    list_display = ['name', 'display_name', 'get_permissions_count', 'is_active', 'created_at']
+    list_filter = ['is_active', 'created_at']
+    search_fields = ['name', 'display_name']
     ordering = ['name']
     list_editable = ['is_active']
-    
-    def get_display_name(self, obj):
-        return obj.get_name_display()
-    get_display_name.short_description = 'Display Name'
-    
+
     def get_permissions_count(self, obj):
         count = obj.permissions.count()
         if count > 0:
             url = reverse('admin:manage_permissions_permission_changelist')
             return format_html(
-                '<a href="{}?actions__id__exact={}">{} permissions</a>',
+                '<a href="{}?action__id__exact={}">{} permissions</a>',
                 url, obj.id, count
             )
         return "0"
@@ -102,17 +127,18 @@ class ActionAdmin(admin.ModelAdmin):
 class PermissionAdmin(admin.ModelAdmin):
     form = PermissionAdminForm
     
-    list_display = ['pk', 'get_permission_name', 'feature', 'get_actions_display', 'get_companies_display', 'get_auto_generated_status', 'is_active', 'created_at']
-    list_filter = ['is_active', 'feature', 'actions', 'company', 'created_at']
+    list_display = ['pk', 'get_permission_name', 'feature', 'action', 'get_companies_display', 'get_auto_generated_status', 'is_active', 'created_at']
+    list_filter = ['is_active', 'feature', 'action', 'company', 'created_at']
     search_fields = ['permission_name', 'feature__name', 'description', 'company__name']
-    autocomplete_fields = ['feature']
-    filter_horizontal = ['actions', 'company']
+    autocomplete_fields = ['feature', 'action']
+    filter_horizontal = ['company']
     ordering = ['feature__name', 'permission_name']
     list_editable = ['is_active']
     fieldsets = (
         ('Permission Definition', {
-            'fields': ('feature', 'actions'),
-            'description': 'Define what feature and actions this permission covers.'
+            'fields': ('feature', 'action'),
+            'description': 'One feature and one action. Rows are normally created by '
+                           '`manage.py sync_permissions` from the decorator registry.'
         }),
         ('Company Scope', {
             'fields': ('company',),
@@ -129,17 +155,6 @@ class PermissionAdmin(admin.ModelAdmin):
             return format_html('<span style="color: #888; font-style: italic;">{}</span>', name)
         return name
     get_permission_name.short_description = 'Permission Name'
-    
-    def get_actions_display(self, obj):
-        try:
-            actions = obj.actions.all()[:3]  # Show first 3 actions
-            action_names = [action.get_name_display() for action in actions]
-            if obj.actions.count() > 3:
-                action_names.append(f"... (+{obj.actions.count() - 3} more)")
-            return ", ".join(action_names) if action_names else "No actions"
-        except:
-            return "Error loading actions"
-    get_actions_display.short_description = 'Actions'
     
     def get_companies_display(self, obj):
         try:
@@ -159,7 +174,7 @@ class PermissionAdmin(admin.ModelAdmin):
     get_auto_generated_status.short_description = 'Type'
     
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('feature').prefetch_related('actions', 'company')
+        return super().get_queryset(request).select_related('feature', 'action').prefetch_related('company')
 
 @admin.register(Role)
 class RoleAdmin(admin.ModelAdmin):
@@ -228,15 +243,16 @@ class RoleAdmin(admin.ModelAdmin):
         super().delete_model(request, obj)
 
 @admin.register(RolePermission)
-class RolePermissionAdmin(admin.ModelAdmin):
+class RolePermissionAdmin(GrantCompanyScopeActions, admin.ModelAdmin):
     list_display = ['pk', 'role', 'get_permissions_summary', 'get_auto_generated_count', 'granted_by', 'created_at']
     list_filter = ['role', 'created_at', 'granted_by']
     search_fields = ['role__name', 'permission__permission_name', 'permission__feature__name']
     autocomplete_fields = ['role', 'granted_by']
-    filter_horizontal = ['permission']
+    filter_horizontal = ['permission', 'companies']
     ordering = ['role__name']
     readonly_fields = ['granted_by', 'created_at', 'updated_at']
-    
+    actions = ['apply_all_companies', 'clear_company_scope']
+
     fieldsets = (
         ('Role Assignment', {
             'fields': ('role',)
@@ -244,6 +260,10 @@ class RolePermissionAdmin(admin.ModelAdmin):
         ('Permissions', {
             'fields': ('permission',),
             'description': 'When assigning permissions to child features, parent view permissions will be automatically created.'
+        }),
+        ('Company Scope', {
+            'fields': ('companies',),
+            'description': 'Leave empty for the grant to apply in every company.'
         }),
         ('Audit Information', {
             'fields': ('granted_by', 'created_at', 'updated_at'),
@@ -336,16 +356,17 @@ class UserRoleAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
 @admin.register(UserPermission)
-class UserPermissionAdmin(admin.ModelAdmin):
+class UserPermissionAdmin(GrantCompanyScopeActions, admin.ModelAdmin):
     list_display = ['pk', 'user', 'get_permissions_summary', 'permission_type', 'get_auto_generated_count', 'is_active', 'effective_from', 'effective_to', 'assigned_by']
     list_filter = ['permission_type', 'is_active', 'effective_from', 'assigned_by']
     search_fields = ['user__username', 'user__email', 'reason', 'permission__permission_name', 'permission__feature__name']
     autocomplete_fields = ['user', 'assigned_by']
-    filter_horizontal = ['permission']
+    filter_horizontal = ['permission', 'companies']
     ordering = ['user__username']
     readonly_fields = ['assigned_by','effective_from', 'effective_to', 'created_at', 'updated_at']
     list_editable = ['is_active']
-    
+    actions = ['apply_all_companies', 'clear_company_scope']
+
     fieldsets = (
         ('User Assignment', {
             'fields': ('user', 'permission_type')
@@ -353,6 +374,10 @@ class UserPermissionAdmin(admin.ModelAdmin):
         ('Permissions', {
             'fields': ('permission',),
             'description': 'Direct permission assignments. Assigning permissions to child features will automatically create parent view permissions.'
+        }),
+        ('Company Scope', {
+            'fields': ('companies',),
+            'description': 'Leave empty for the grant to apply in every company.'
         }),
         ('Effective Period', {
             'fields': ('effective_from', 'effective_to')

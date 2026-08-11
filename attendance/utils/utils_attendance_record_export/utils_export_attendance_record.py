@@ -4173,9 +4173,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             while current_date <= end_date:
                 # Find attendance record for this date
                 attendance_record = attendance_records.filter(date=current_date).first()
-                
-                # Check if it's a company holiday
-                is_holiday = True if attendance_record.status == 'holiday' else False
+                is_holiday = attendance_record and attendance_record.status == 'holiday'
             
                 if attendance_record and attendance_record.status not in ['holiday']:
                     working_days_count += 1

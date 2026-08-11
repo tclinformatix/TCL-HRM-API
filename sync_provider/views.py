@@ -18,6 +18,7 @@ from service_leave_management.models import LeaveRequest
 from attendance.models import AttendanceRecord
 from rest_framework.permissions import AllowAny
 from notification.utils.service import notification_service
+from .pull_utils import paginate
 import logging
 
 
@@ -43,18 +44,18 @@ class CompanySyncView(BaseSyncView):
     
     def get(self, request):
         try:
-            companies = Company.objects.all()
-            serializer = CompanySerializer(companies, many=True)
-            
-            logger.info(f"Company sync request successful. Count: {companies.count()}")
-            
+            page_list, meta = paginate(Company.objects.all(), request)
+            serializer = CompanySerializer(page_list, many=True)
+
+            logger.info(f"Company sync request successful. Count: {meta['count']}")
+
             return Response({
                 'success': True,
                 'data': serializer.data,
-                'count': companies.count(),
-                'entity_type': 'company'
+                'entity_type': 'company',
+                **meta,
             })
-        
+
         except Exception as e:
             logger.error(f"Company sync failed: {str(e)}", exc_info=True)
             return Response({
@@ -98,18 +99,18 @@ class LocationSyncView(BaseSyncView):
     
     def get(self, request):
         try:
-            locations = CompanyLocation.objects.all()
-            serializer = CompanyLocationSerializer(locations, many=True)
-            
-            logger.info(f"Location sync request successful. Count: {locations.count()}")
-            
+            page_list, meta = paginate(CompanyLocation.objects.all(), request)
+            serializer = CompanyLocationSerializer(page_list, many=True)
+
+            logger.info(f"Location sync request successful. Count: {meta['count']}")
+
             return Response({
                 'success': True,
                 'data': serializer.data,
-                'count': locations.count(),
-                'entity_type': 'location'
+                'entity_type': 'location',
+                **meta,
             })
-        
+
         except Exception as e:
             logger.error(f"Location sync failed: {str(e)}", exc_info=True)
             return Response({
@@ -126,17 +127,18 @@ class EmployeeSyncView(BaseSyncView):
     
     def get(self, request):
         try:
-            employees = EmployeeBasicInformation.objects.all()
-            serializer = EmployeeSerializer(employees, many=True)
-            logger.info(f"Employee sync request successful. Count: {employees.count()}")
-            
+            page_list, meta = paginate(
+                EmployeeBasicInformation.objects.all(), request, order='employee_id')
+            serializer = EmployeeSerializer(page_list, many=True)
+            logger.info(f"Employee sync request successful. Count: {meta['count']}")
+
             return Response({
                 'success': True,
                 'data': serializer.data,
-                'count': employees.count(),
-                'entity_type': 'employee'
+                'entity_type': 'employee',
+                **meta,
             })
-        
+
         except Exception as e:
             logger.error(f"Employee sync failed: {str(e)}", exc_info=True)
             return Response({
@@ -154,15 +156,16 @@ class SkillSyncView(BaseSyncView):
     def get(self, request):
         try:
             skills = EmployeeSkill.objects.select_related('employee', 'skill', 'skill__company').all()
-            serializer = EmployeeSkillSyncSerializer(skills, many=True)
+            page_list, meta = paginate(skills, request)
+            serializer = EmployeeSkillSyncSerializer(page_list, many=True)
 
-            logger.info(f"Skill sync request successful. Count: {skills.count()}")
+            logger.info(f"Skill sync request successful. Count: {meta['count']}")
 
             return Response({
                 'success': True,
                 'data': serializer.data,
-                'count': skills.count(),
-                'entity_type': 'skill'
+                'entity_type': 'skill',
+                **meta,
             })
 
         except Exception as e:
@@ -186,15 +189,16 @@ class EmployeeSalarySyncView(BaseSyncView):
             salaries = EmployeeSalaryStructure.objects.select_related(
                 'employee', 'employee__employee_company', 'salary_structure'
             ).filter(is_active=True)
-            serializer = EmployeeSalarySyncSerializer(salaries, many=True)
+            page_list, meta = paginate(salaries, request)
+            serializer = EmployeeSalarySyncSerializer(page_list, many=True)
 
-            logger.info(f"Employee salary sync request successful. Count: {salaries.count()}")
+            logger.info(f"Employee salary sync request successful. Count: {meta['count']}")
 
             return Response({
                 'success': True,
                 'data': serializer.data,
-                'count': salaries.count(),
-                'entity_type': 'pay_rate'
+                'entity_type': 'pay_rate',
+                **meta,
             })
 
         except Exception as e:
@@ -220,10 +224,11 @@ class LeaveSyncView(BaseSyncView):
                 qs = qs.filter(leave_end_date__gte=date_from)
             if date_to:
                 qs = qs.filter(leave_start_date__lte=date_to)
-            serializer = LeaveSyncSerializer(qs, many=True)
-            logger.info(f"Leave sync request successful. Count: {qs.count()}")
+            page_list, meta = paginate(qs, request)
+            serializer = LeaveSyncSerializer(page_list, many=True)
+            logger.info(f"Leave sync request successful. Count: {meta['count']}")
             return Response({'success': True, 'data': serializer.data,
-                             'count': qs.count(), 'entity_type': 'leave'})
+                             'entity_type': 'leave', **meta})
         except Exception as e:
             logger.error(f"Leave sync failed: {str(e)}", exc_info=True)
             return Response({'success': False, 'error': 'Failed to fetch leave'},
@@ -245,10 +250,11 @@ class AttendanceSyncView(BaseSyncView):
                 qs = qs.filter(date__gte=date_from)
             if date_to:
                 qs = qs.filter(date__lte=date_to)
-            serializer = AttendanceSyncSerializer(qs, many=True)
-            logger.info(f"Attendance sync request successful. Count: {qs.count()}")
+            page_list, meta = paginate(qs, request)
+            serializer = AttendanceSyncSerializer(page_list, many=True)
+            logger.info(f"Attendance sync request successful. Count: {meta['count']}")
             return Response({'success': True, 'data': serializer.data,
-                             'count': qs.count(), 'entity_type': 'attendance'})
+                             'entity_type': 'attendance', **meta})
         except Exception as e:
             logger.error(f"Attendance sync failed: {str(e)}", exc_info=True)
             return Response({'success': False, 'error': 'Failed to fetch attendance'},
@@ -264,10 +270,11 @@ class ShiftSyncView(BaseSyncView):
         try:
             qs = EmployeeWorkSchedule.objects.select_related(
                 'employee', 'employee__employee_company', 'workshift').filter(is_current=True)
-            serializer = ShiftSyncSerializer(qs, many=True)
-            logger.info(f"Shift sync request successful. Count: {qs.count()}")
+            page_list, meta = paginate(qs, request)
+            serializer = ShiftSyncSerializer(page_list, many=True)
+            logger.info(f"Shift sync request successful. Count: {meta['count']}")
             return Response({'success': True, 'data': serializer.data,
-                             'count': qs.count(), 'entity_type': 'shift'})
+                             'entity_type': 'shift', **meta})
         except Exception as e:
             logger.error(f"Shift sync failed: {str(e)}", exc_info=True)
             return Response({'success': False, 'error': 'Failed to fetch shifts'},

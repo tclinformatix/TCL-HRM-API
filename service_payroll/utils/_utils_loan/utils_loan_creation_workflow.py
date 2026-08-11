@@ -1,16 +1,16 @@
 from employee.models import (EmployeeBasicInformation)
 from rest_framework.response import Response
 from rest_framework import status
-from ...serializers import (EmployeeLoanSerializer,LoanSignatoryApprovalLayerSerializer,PayPeriodSerializer,
-                            EmployeeLoanUpdateSerializer,LoanTypeSerializer)
-from ...models import (EmployeeLoan,LoanSignatoryApprovalLayer,LoanSignatoryLayer,
-                       PayPeriod,LoanType)
+from ...serializers import (EmployeeLoanSerializer)
+from ...models import (EmployeeLoan)
 from notification.utils.service import notification_service
 from system_manager.utils.private_user_data import PrivateUserData
-from business_company.models import CompanyLocation,Company
-from business_company.serializers import CompanySerializer,CompanyLocationSerializer
-from employee.serializers import EmployeeBasicInformationSerializer
-from django.db.models import Q
+from business_company.serializers import CompanyListSerializer
+from system_manager.utils.metadata_builder import MetadataBuilder
+from signatory_bridge.client import ERPSignatoryClient
+from django.db import transaction
+from rest_framework.exceptions import ValidationError
+
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import inch
@@ -19,879 +19,209 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment,Border, Side
-from openpyxl.utils import get_column_letter
 from django.http import HttpResponse
-import openpyxl,os,io
-from datetime import datetime
+import os,io
 from django.db import transaction
 from django.db.models import Sum
-from decimal import Decimal
-from django.utils import timezone
 from django.utils.timezone import localtime, now
+from business_company.models import Company
+from datetime import date
+from dateutil.relativedelta import relativedelta
+
 class LoanUtils:
 
     def __init__(self,request):
         self.request = request
 
-    def get_user_allowed_data(self,request):
-        return PrivateUserData._get_user_company_and_location(request)
-    
-    def fetch_employee_utils(self):
-        try:
-            companies= PrivateUserData._get_user_company_and_location(self.request)[0]
-            pay_periods = PayPeriod.objects.filter(company__in=companies)
-            loan_types = LoanType.objects.filter(company__in=companies)
+    def suggestive_recovery_date(self, employee, loan_type_id):
+        """
+        Suggest a recovery start date for a new loan of the given type.
 
-            data = {
-                'pay_periods':PayPeriodSerializer(pay_periods,many=True).data,
-                'loan_types':LoanTypeSerializer(loan_types,many=True).data
-            }
-            return data
+        If the loan type allows multiple concurrent loans, the suggestion is based
+        on the latest not-yet-completed loan of that type (recovery starts after it
+        finishes its installments). If the loan type only allows a single loan at a
+        time, the suggestion is based on the currently active/approved loan instead,
+        since that is the only loan that can exist for that type.
+        """
+        from ...models import LoanType
 
-        except Exception as e:
-            return {'error':'Error fetching employee utils from loan utils'}
-    
-    def fetch_utils(self):
         try:
-            #employee,company, locations
+            loan_type = LoanType.objects.get(pk=loan_type_id)
+        except LoanType.DoesNotExist:
+            raise ValidationError('Invalid loan type')
+
+        if loan_type.allow_multiple:
+            reference_loan = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type=loan_type,
+                status__in=['PENDING', 'APPROVED', 'ACTIVE']
+            ).order_by('-loan_date').first()
+        else:
+            reference_loan = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type=loan_type,
+                status__in=['APPROVED', 'ACTIVE']
+            ).order_by('-loan_date').first()
+
+        today = date.today()
+        # Recovery should never be suggested to start in the current month - always
+        # push it out to at least the 1st of next month
+        next_month_start = date(today.year, today.month, today.day) + relativedelta(months=1)
+
+        if not reference_loan:
+            suggestive_date = next_month_start
+        else:
+            base_date = reference_loan.repayment_start_date or reference_loan.loan_date
+            suggestive_date = base_date + relativedelta(months=reference_loan.total_installments)
+            if suggestive_date < next_month_start:
+                suggestive_date = next_month_start
+
+        return {
+            'loan_type_id': loan_type.id,
+            'loan_type_name': loan_type.loan_name,
+            'allow_multiple': loan_type.allow_multiple,
+            'reference_loan_id': reference_loan.id if reference_loan else None,
+            'suggestive_recovery_start_date': suggestive_date,
+        }
+    
+    def utils(self):
+        builder = MetadataBuilder(self.request)
+
+        static = self.request.query_params.get("static","false")
+        employee = self.request.query_params.get("employee","false")
+        pay_period = self.request.query_params.get("pay_period","false")
+        loan_type = self.request.query_params.get("loan_type","false")
+        location = self.request.query_params.get("location","false")
+
+        if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            companies_pk = [i.pk for i in companies]
+            builder.add_choices("status",EmployeeLoan.STATUS_CHOICES)
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+        if employee == "true":
+            builder.add_employee(status=['Active'])
+        if pay_period == "true":
+            builder.add_pay_period()
+        if loan_type == "true":
+            builder.add_loan_type()
+        if location == "true":
+            builder.add_location()
 
-            company = Company.objects.filter(pk__in=companies_pk)
-            employee = EmployeeBasicInformation.objects.filter(employee_company__in=companies)
-            locations = CompanyLocation.objects.filter(company__in=companies)
-            pay_periods = PayPeriod.objects.filter(company__in=companies)
-            loan_types = LoanType.objects.filter(company__in=companies)
-
-            data = {
-                'companies':CompanySerializer(company,many=True).data,
-                'locations':CompanyLocationSerializer(locations,many=True).data,
-                'employees':EmployeeBasicInformationSerializer(employee,many=True).data,
-                'loan_types':LoanTypeSerializer(loan_types,many=True).data,
-                'pay_periods':PayPeriodSerializer(pay_periods,many=True).data,
-            }
-            return data
-
-        except Exception as e:
-            return {'error':'Error fetching utils'}
+        return builder.build()
 
     def create_loan_request(self):
-        try:
-            data = self.request.data
-            serializer = EmployeeLoanSerializer(data=data)
-            if serializer.is_valid():
-                serializer.save()
-                loan_data = serializer.data
-                self.create_request_to_signatory(loan_data['id'])
-                return loan_data
-            else:
-                return serializer.errors
+        data = self.request.data
 
-        except Exception as e:
-            return Response({'error':f'Error creating loan request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
-        
+        employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=data.get("employee"))
+        PrivateUserData.can_action(self.request,employee.employee_company.pk)
+
+        serializer = EmployeeLoanSerializer(data=data,context={'request': self.request})
+        if serializer.is_valid():
+            instance = serializer.save(created_by_id=self.request.user.username)
+            return EmployeeLoanSerializer(instance,context={'request': self.request}).data
+        else:
+            raise ValidationError(serializer.errors)
+
     def create_employee_loan_request(self):
-        try:
-            data = self.request.data
-            data['employee'] = self.request.user.username
-            serializer = EmployeeLoanSerializer(data=data)
-            if serializer.is_valid():
-                serializer.save()
-                loan_data = serializer.data
-                self.create_request_to_signatory(loan_data['id'])
-                return loan_data
-            else:
-                return serializer.errors
+        data = self.request.data
+        data['employee'] = self.request.user.username
+        employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=data.get("employee"))
+        PrivateUserData.can_action(self.request,employee.employee_company.pk)
+        serializer = EmployeeLoanSerializer(data=data,context={'request': self.request,'all_false':True})
+        if serializer.is_valid():
+            instance = serializer.save(created_by_id=self.request.user.username)
+            return EmployeeLoanSerializer(instance,context={'request': self.request,'all_false':True}).data
+        else:
+            raise ValidationError(serializer.errors)
 
-        except Exception as e:
-            return Response({'error':f'Error creating employee loan request: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
-        
+    @transaction.atomic
+    def submit(self,loan_id,all_false=False):
+        instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_id)
+        PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
+        if instance.status != 'DRAFT':
+            raise ValidationError('Only draft status can be submitted')
+        self._push_erp_signatory(instance.pk)
+        return EmployeeLoanSerializer(instance,context={'request': self.request,'all_false':all_false}).data
+
+    def _push_erp_signatory(self, employee_loan_id):
+        employee_loan = EmployeeLoan.objects.select_related(
+            'employee', 'employee__employee_company'
+        ).get(pk=employee_loan_id)
+
+        if employee_loan.status != 'DRAFT':
+            return
+
+        employee_loan.status = 'PENDING'
+        employee_loan.save(update_fields=['status'])
+
+        employee = employee_loan.employee
+        company = employee.employee_company
+        if not company:
+            raise ValueError(
+                f"Cannot route employee loan {employee_loan_id} to ERP signatory engine: "
+                f"employee {employee.employee_id} has no company."
+            )
+
+        line_managers = employee_loan._get_line_managers(employee) or []
+        department_heads = employee_loan._get_department_heads(employee) or []
+        line_manager_ids = [m.employee_id for m in line_managers if m.pk != employee.pk]
+        department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
+        ERPSignatoryClient().create_approvals(
+            task_type='employee_loan',
+            hrm_object_id=employee_loan.pk,
+            company_id=company.id,
+            submitter_employee_id=employee.employee_id,
+            line_manager_employee_ids=line_manager_ids,
+            department_head_employee_ids=department_head_ids,
+            status='pending',
+            payload={
+                'loan_amount': str(employee_loan.loan_amount)
+            },
+        )
+       
     def update_employee_loan_request(self, loan_pk):
         try:
             data = self.request.data
             data['employee'] = self.request.user.username
-            instance = EmployeeLoan.objects.get(pk=loan_pk)
-            if instance.status != 'PENDING' or LoanSignatoryApprovalLayer.objects.filter(loan=instance,status__in=['Approved','Rejected','Bypassed']).exists():
-                return {'error': 'Cannot update, as not in pending status'}
-            serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True)
+            instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
+            if instance.status != 'DRAFT':
+                raise ValidationError('Cannot update, as not in draft status')
+            serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request,'all_false':True})
             if serializer.is_valid():
-                serializer.save()
+                serializer.save(updated_by_id=self.request.user.username)
                 return dict(serializer.data)  
             else:
-                return {'error': serializer.errors}      
-        except EmployeeLoan.DoesNotExist:
-            return {'error': 'Employee Loan not found'}
+                raise ValidationError(serializer.errors)
         except Exception as e:
-            return {'error': f'Error updating employee loan: {str(e)}'}
+            raise ValidationError(f'Error updating employee loan: {str(e)}')
         
     def update_loan_request(self, loan_pk):
         try:
             data = self.request.data
-            instance = EmployeeLoan.objects.get(pk=loan_pk)
-            if instance.status != 'PENDING' or LoanSignatoryApprovalLayer.objects.filter(loan=instance,status__in=['Approved','Rejected','Bypassed']).exists():
-                return {'error': 'Cannot update, as not in pending status'}
-            serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True)
+            instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
+            if instance.status != 'DRAFT':
+                raise ValidationError('Cannot update, as not in draft status')
+            serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request})
             if serializer.is_valid():
-                serializer.save()
+                serializer.save(updated_by_id=self.request.user.username)
                 return dict(serializer.data)  
             else:
-                return {'error': serializer.errors}      
-        except EmployeeLoan.DoesNotExist:
-            return {'error': 'Employee Loan not found'}
+                raise ValidationError(serializer.errors)  
         except Exception as e:
-            return {'error': f'Error updating loan: {str(e)}'}
+           raise ValidationError(f'Error updating loan: {str(e)}')
         
     def delete_loan_request(self,loan_pk):
         try:
-            instance = EmployeeLoan.objects.get(pk=loan_pk)
-            if instance.status != 'PENDING' or LoanSignatoryApprovalLayer.objects.filter(loan=instance,status__in=['Approved','Rejected','Bypassed']).exists():
-                return {'error':'Cannot delete, as not in pending status'}
+            instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_pk)
+            PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
+            if instance.status != 'DRAFT':
+                raise ValidationError('Cannot delete, as not in draft status')
             instance.delete()
             return {'id':f'id:{loan_pk} deleted'}
         except Exception as e:
-            return {'error':f'Error deleting loan: {str(e)}'}
-        
-    def fetch_signatory_approvals(self):
-        try:
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
-                return Response({'error': 'No employee matching query'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            signatory_requests = LoanSignatoryApprovalLayer.objects.filter(
-                Q(signatory__signatory__in=[employee]) |
-                Q(line_manager_lead=employee) |
-                Q(department_lead=employee)
-            ).order_by('-pk').distinct()
-            
-            serializer = LoanSignatoryApprovalLayerSerializer(signatory_requests, many=True)
-            return serializer.data
-        except Exception as e:
-            return Response({'error': f'Error fetching requests of signatories: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    def fetch_a_signatory_approval(self,pk):
-        try:
-            signatory_requests = LoanSignatoryApprovalLayer.objects.filter(pk=pk)
-            serializer = LoanSignatoryApprovalLayerSerializer(signatory_requests,many=True)
-            return serializer.data
-        except Exception as e:
-            return Response({'error':f'Error fetching a request of signatories: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
-        
-    def can_approve_or_reject(self, loan_id):
-        try:
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
-                return Response({'error': 'No employee matching query'}, status=status.HTTP_400_BAD_REQUEST)
+            raise ValidationError(f'Error deleting loan: {str(e)}')
 
-            loan = EmployeeLoan.objects.get(pk=loan_id)
-            return LoanSignatoryApprovalLayer.can_approve_or_reject(employee, loan)
-        except Exception as e:
-            return Response({'error': f'Error processing if user can approve or reject for loan management: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-    
-    def can_override(self):
-        try:
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
-                return Response({'error': 'No employee matching query'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            if LoanSignatoryLayer.is_employee_in_highest_layer(employee, employee.employee_company):
-                return True
-            else:
-                return False
-        except Exception as e:
-            return Response({'error': f'Error fetching requests of signatories: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    def can_update_loan_in_signatory(self,loan_id):
-        try:
-            if self.can_approve_or_reject(loan_id) or self.can_override():
-                return True
-            return False
-        
-        except EmployeeLoan.DoesNotExist:
-            return {'error': 'Loan not found'}
-        except Exception as e:
-            return {'error': f'Error checking if loan can be updated in signatory layers: {str(e)}'}
-        
-    def update_loan_in_signatory(self, loan_pk):
-        try:
-            if not (self.can_approve_or_reject(loan_pk) or self.can_override()):
-                return {'error':'You cannot edit now'}
-            data = self.request.data
-            instance = EmployeeLoan.objects.get(pk=loan_pk)
-
-            if instance.status in ['APPROVED','REJECTED']:
-                return {'error':f'Already {instance.status}. Cannot edit now'}
-            serializer = EmployeeLoanUpdateSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
-            if serializer.is_valid():
-                serializer.save()
-                return dict(serializer.data)  
-            else:
-                return {'error': serializer.errors}      
-        except EmployeeLoan.DoesNotExist:
-            return {'error': 'Employee Loan not found'}
-        except Exception as e:
-            return {'error': f'Error updating employee loan: {str(e)}'}
-    
-    
-    def create_request_to_signatory(self, loan_id):
-        try:
-            loan = EmployeeLoan.objects.get(pk=loan_id)
-            get_or_create = loan.get_or_create_current_approval_layer()
-            if type(get_or_create) is dict and 'error' in get_or_create:
-                return Response(get_or_create, status=status.HTTP_400_BAD_REQUEST)
-            elif type(get_or_create) is dict and 'success' in get_or_create:
-                message = self.all_layer_approved(loan)
-                return {'success': f'Loan Approved and {message}'}
-            
-            self._notify_current_approval_layer(loan)
-
-        except Exception as e:
-            return Response({'error': f'Error creating request to signatory: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    def override_loan_by_highest_layer(self, loan_id):
-        try:
-            approval = LoanSignatoryApprovalLayer.objects.get(pk=loan_id)
-            loan = EmployeeLoan.objects.select_related('employee').get(pk=approval.loan.pk)
-            status_ = self.request.data.get('status')
-            comments = self.request.data.get('comments')
-
-            if not comments:
-                comments = {}
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
-                return Response({'error': 'Employee matching query does not exists'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            if not LoanSignatoryLayer.is_employee_in_highest_layer(employee, employee.employee_company):
-                return Response({'error': 'You do not have permission to do this'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            # Find or create highest layer approval
-            highest_layer = LoanSignatoryLayer.objects.filter(
-                company=employee.employee_company
-            ).order_by('-signatory_layer').first()
-            
-            highest_layer_approval = LoanSignatoryApprovalLayer.objects.filter(
-                loan=loan,
-                signatory=highest_layer,
-                layer_type='SIGNATORY'
-            ).first()
-            
-            if highest_layer_approval:
-                highest_layer_approval.status = status_
-                highest_layer_approval.comments = comments
-                highest_layer_approval.action_by = employee
-                highest_layer_approval.save()
-            
-            if status_ == 'Approved':
-                if loan.status == 'APPROVED':
-                    return Response({'error': f'Already approved, you may reject it'}, status=status.HTTP_400_BAD_REQUEST)
-                self.all_layer_approved(loan)
-            else:
-                if loan.status == 'REJECTED':
-                    return Response({'error': f'Already rejected, you may approve it'}, status=status.HTTP_400_BAD_REQUEST)
-                else:
-                    link = notification_service.generate_link(f'employees/employee-loan-request?id={loan.pk}')
-                    notification = notification_service.create_notification(
-                        title=f"Loan Request Rejected",
-                        description=f"Your loan amount og {loan.loan_amount} has been rejected.",
-                        link=link,
-                        company=loan.employee.employee_company
-                    )
-                    notification_service.send_to_user(notification, loan.employee.employee_id)
-                    loan.status = 'REJECTED'
-                    loan.save()
-            return True
-        except Exception as e:
-            return Response({'error': f'Error overriding loan: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    def approve_loan(self, approve_id):
-        try:
-            loan_approve = LoanSignatoryApprovalLayer.objects.get(pk=approve_id)
-            if loan_approve.loan.status != 'PENDING':
-                return Response({'error': 'Cannot Approve Now'}, status=status.HTTP_400_BAD_REQUEST)
-            data = self.request.data
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
-                return Response({'error': 'You cannot approve'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            if not loan_approve.is_previous_layer_approved():
-                return Response({'error': 'Previous layer did not approve yet, cannot accept'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            if not LoanSignatoryApprovalLayer.can_approve_or_reject(employee, loan_approve.loan):
-                return Response({'error': 'You do not have permission to approve'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            comments = data.get('comments', '')
-            
-            # Handle approval based on layer type
-            layer_type = loan_approve.layer_type
-            current_order = loan_approve.layer_order
-            
-            if layer_type in ['LINE_MANAGER', 'DEPARTMENT_HEAD']:
-                # For line manager and department head, approve the specific layer for this employee
-                if layer_type == 'LINE_MANAGER':
-                    employee_layer = LoanSignatoryApprovalLayer.objects.filter(
-                        loan=loan_approve.loan,
-                        layer_type='LINE_MANAGER',
-                        layer_order=current_order,
-                        line_manager_lead=employee,
-                        status='Pending'
-                    ).first()
-                else:
-                    employee_layer = LoanSignatoryApprovalLayer.objects.filter(
-                        loan=loan_approve.loan,
-                        layer_type='DEPARTMENT_HEAD',
-                        layer_order=current_order,
-                        department_lead=employee,
-                        status='Pending'
-                    ).first()
-                
-                if not employee_layer:
-                    return Response({'error': 'You do not have permission to approve this layer'}, status=status.HTTP_400_BAD_REQUEST)
-                
-                employee_layer.comments = comments
-                employee_layer.status = 'Approved'
-                employee_layer.action_by = employee
-                employee_layer.save()
-                
-                # Bypass other pending layers at the same level
-                same_level_pending = LoanSignatoryApprovalLayer.objects.filter(
-                    loan=loan_approve.loan,
-                    layer_type=layer_type,
-                    layer_order=current_order,
-                    status='Pending'
-                ).exclude(pk=employee_layer.pk)
-                
-                same_level_pending.update(status='Approved')
-            else:
-                loan_approve.comments = comments
-                loan_approve.status = 'Approved'
-                loan_approve.action_by = employee
-                loan_approve.save()
-
-            # Create next layer request or complete
-            self.create_request_to_signatory(loan_approve.loan.id)
-            return True
-        except Exception as e:
-            return Response({'error': f'Error approving request by signatory: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    def reject_loan(self, approve_id):
-        try:
-            loan_reject = LoanSignatoryApprovalLayer.objects.get(pk=approve_id)
-            data = self.request.data
-            if loan_reject.loan.status != 'PENDING':
-                return Response({'error': 'Cannot Reject Now'}, status=status.HTTP_400_BAD_REQUEST)
-
-            try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
-                return Response({'error': 'You cannot reject'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            if not loan_reject.is_previous_layer_approved():
-                return Response({'error': 'Previous layer did not approve yet, cannot reject'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            if not LoanSignatoryApprovalLayer.can_approve_or_reject(employee, loan_reject.loan):
-                return Response({'error': 'You do not have permission to reject'}, status=status.HTTP_400_BAD_REQUEST)
-
-            comments = data.get('comments', '')
-            layer_type = loan_reject.layer_type
-            current_order = loan_reject.layer_order
-            
-            if layer_type in ['LINE_MANAGER', 'DEPARTMENT_HEAD']:
-                if layer_type == 'LINE_MANAGER':
-                    employee_layer = LoanSignatoryApprovalLayer.objects.filter(
-                        loan=loan_reject.loan,
-                        layer_type='LINE_MANAGER',
-                        layer_order=current_order,
-                        line_manager_lead=employee,
-                        status='Pending'
-                    ).first()
-                else:
-                    employee_layer = LoanSignatoryApprovalLayer.objects.filter(
-                        loan=loan_reject.loan,
-                        layer_type='DEPARTMENT_HEAD',
-                        layer_order=current_order,
-                        department_lead=employee,
-                        status='Pending'
-                    ).first()
-                
-                if not employee_layer:
-                    return Response({'error': 'You do not have permission to reject this layer'}, status=status.HTTP_400_BAD_REQUEST)
-                
-                employee_layer.comments = comments
-                employee_layer.status = 'Rejected'
-                employee_layer.action_by = employee
-                employee_layer.save()
-            else:
-                loan_reject.comments = comments
-                loan_reject.status = 'Rejected'
-                loan_reject.action_by = employee
-                loan_reject.save()
-
-            loan_reject.loan.status = 'REJECTED'
-            loan_reject.loan.save()
-
-            # Notify user
-            link = notification_service.generate_link(f'employees/employee-loan-request?id={loan_reject.loan.pk}') 
-
-            notification = notification_service.create_notification(
-                title=f"Loan Requested Rejected",
-                description=f"Loan Request for employee, {loan_reject.loan.employee.employee_full_name()}({loan_reject.loan.employee.employee_id}) has been rejected.",
-                link=link,
-                company=loan_reject.loan.employee.employee_company
-            )
-            notification_service.send_to_user(notification, loan_reject.loan.employee.employee_id)
-            return True
-        except Exception as e:
-            return Response({'error': f'Error rejecting request by signatory: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    def all_layer_approved(self, loan):
-        try:
-            loan.status = 'APPROVED'
-            loan.save()
-            
-            all_approval_layers = LoanSignatoryApprovalLayer.objects.filter(loan=loan)
-            for layer in all_approval_layers:
-                if layer.status == 'Pending':
-                    layer.status = 'Bypassed'
-                    layer.save()
-
-            link = notification_service.generate_link(f'employees/employee-loan-request?id={loan.pk}')
-            notification = notification_service.create_notification(
-                title=f"Loan Resquest Approved",
-                description=f"Your loan request of amount {loan.loan_amount} has been approved.",
-                link=link,
-                company=loan.employee.employee_company
-            )
-            notification_service.send_to_user(notification, loan.employee.employee_id)
-        except Exception as e:
-            return Response({'error': f'Error approving effective request for loan: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    def _notify_current_approval_layer(self, loan):
-        current_approval_layer_people = LoanSignatoryApprovalLayer.get_current_approval_layer_people(loan)
-        current_layer = LoanSignatoryApprovalLayer.get_current_approval_layer(loan)
-        
-        if not current_layer:
-            return
-        
-        link = notification_service.generate_link(f'loan/loan-approval?id={current_layer.pk}')
-        
-        for person in current_approval_layer_people:
-            title = f"Approval Required for Loan Request"
-            notification = notification_service.create_notification(
-                title=title,
-                link=link,
-                description=f"Employee, {loan.employee.employee_full_name()}({loan.employee.employee_id}), has a loan request of amount: {loan.loan_amount}",
-                company=loan.employee.employee_company
-            )
-            notification_service.send_to_user(notification, person.employee_id)
-
-    def download_bulk_loan_template(self):
-        try:
-            companies, locations = PrivateUserData._get_user_company_and_location(self.request)
-            
-            # Create workbook
-            wb = Workbook()
-            
-            # Remove default sheet
-            wb.remove(wb.active)
-            
-            # Sheet 1: Instructions
-            ws_instructions = wb.create_sheet("Instructions", 0)
-            ws_instructions.merge_cells('A1:D1')
-            ws_instructions['A1'] = "Employee Loan Bulk Upload Template - Instructions"
-            ws_instructions['A1'].font = Font(bold=True, size=14)
-            ws_instructions['A1'].alignment = Alignment(horizontal='center')
-            
-            instructions = [
-                "",
-                "Instructions:",
-                "1. This template is for FIXED loan types only",
-                "2. Check the 'Loan Types' sheet for available loan types and their codes",
-                "3. Fill in the 'Employee Loan Data' sheet with the required information",
-                "4. Mandatory fields: employee_id, loan_type_code, loan_amount, loan_date, total_installments",
-                "5. Optional fields: repayment_start_date, remarks",
-                "6. Date format: YYYY-MM-DD (e.g., 2025-01-15)",
-                "7. Do not modify the header row",
-                "8. All loans will be auto-approved upon successful upload",
-                "9. Employee must exist in the system",
-                "10. Loan amount cannot exceed the maximum limit for the loan type",
-                "",
-                "Field Descriptions:",
-                "- employee_id: Employee ID (must exist in system)",
-                "- loan_type_code: Loan type code from 'Loan Types' sheet",
-                "- loan_amount: Amount to be loaned (must be <= max_loan_amount)",
-                "- loan_date: Date when loan is given (YYYY-MM-DD)",
-                "- total_installments: Number of installments (must be <= max_repayment_period)",
-                "- repayment_start_date: Date when repayment starts (YYYY-MM-DD) - Optional",
-                "- remarks: Any additional notes - Optional",
-            ]
-            
-            for idx, instruction in enumerate(instructions, start=2):
-                ws_instructions[f'A{idx}'] = instruction
-            
-            # Adjust column width
-            ws_instructions.column_dimensions['A'].width = 80
-            
-            # Sheet 2: Loan Types (FIXED only)
-            ws_loan_types = wb.create_sheet("Loan Types", 1)
-            
-            # Headers
-            headers = ['Loan Code', 'Loan Name', 'Max Loan Amount', 'Interest Rate (%)', 'Max Repayment Period (Months)', 'Description']
-            for col_num, header in enumerate(headers, 1):
-                cell = ws_loan_types.cell(row=1, column=col_num)
-                cell.value = header
-                cell.font = Font(bold=True, color="FFFFFF")
-                cell.fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
-                cell.alignment = Alignment(horizontal='center')
-            
-            # Get FIXED loan types
-            loan_types = LoanType.objects.filter(
-                company__in=companies,
-                is_active=True,
-                max_loan_calculation_type='FIXED'
-            ).order_by('loan_code')
-            
-            # Add loan type data
-            for row_num, loan_type in enumerate(loan_types, start=2):
-                ws_loan_types.cell(row=row_num, column=1, value=loan_type.loan_code)
-                ws_loan_types.cell(row=row_num, column=2, value=loan_type.loan_name)
-                ws_loan_types.cell(row=row_num, column=3, value=float(loan_type.max_loan_amount))
-                ws_loan_types.cell(row=row_num, column=4, value=float(loan_type.interest_rate))
-                ws_loan_types.cell(row=row_num, column=5, value=loan_type.max_repayment_period_months)
-                ws_loan_types.cell(row=row_num, column=6, value=loan_type.description)
-            
-            # Adjust column widths
-            for col_num in range(1, 7):
-                ws_loan_types.column_dimensions[get_column_letter(col_num)].width = 20
-            
-            # Sheet 3: Employee Loan Data Template
-            ws_data = wb.create_sheet("Employee Loan Data", 2)
-            
-            # Headers
-            data_headers = ['employee_id', 'loan_type_code', 'loan_amount', 'loan_date', 'total_installments', 'repayment_start_date', 'remarks']
-            for col_num, header in enumerate(data_headers, 1):
-                cell = ws_data.cell(row=1, column=col_num)
-                cell.value = header
-                cell.font = Font(bold=True, color="FFFFFF")
-                cell.fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
-                cell.alignment = Alignment(horizontal='center')
-            
-            # Add sample row
-            sample_data = ['EMP001', 'LOAN001', '50000', '2025-01-15', '12', '2025-02-01', 'Sample loan']
-            for col_num, value in enumerate(sample_data, 1):
-                cell = ws_data.cell(row=2, column=col_num)
-                cell.value = value
-                cell.font = Font(italic=False, color="000000")
-            
-            # Adjust column widths
-            for col_num in range(1, 8):
-                ws_data.column_dimensions[get_column_letter(col_num)].width = 20
-            
-            # Log the action
-            self.log_action(
-                request=self.request,
-                action='DOWNLOAD',
-                model_name='EmployeeLoan',
-                record_id='template'
-            )
-            
-            # Prepare response
-            response = HttpResponse(
-                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            )
-            response['Content-Disposition'] = f'attachment; filename=Employee_Loan_Template_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.xlsx'
-            
-            wb.save(response)
-            return response
-        except Exception:
-            raise
-
-    def upload_bulk_loan(self):
-        try:
-            companies, locations = PrivateUserData._get_user_company_and_location(self.request)
-            
-            # Check if file is provided
-            if 'file' not in self.request.FILES:
-                return Response(
-                    {"error": "No file provided. Please upload an Excel file."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            uploaded_file = self.request.FILES['file']
-            
-            # Validate file extension
-            if not uploaded_file.name.endswith(('.xlsx', '.xls')):
-                return Response(
-                    {"error": "Invalid file format. Please upload an Excel file (.xlsx or .xls)"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Get uploader as approver
-            approver = None
-            try:
-                if hasattr(self.request.user, 'employee_profile') and self.request.user.employee_profile:
-                    approver = self.request.user.employee_profile
-                else:
-                    approver = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except EmployeeBasicInformation.DoesNotExist:
-                pass
-            
-            # Read Excel file
-            try:
-                wb = openpyxl.load_workbook(uploaded_file)
-                ws = wb['Employee Loan Data']
-            except Exception as e:
-                return Response(
-                    {"error": f"Error reading Excel file: {str(e)}"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Get headers
-            headers = [cell.value for cell in ws[1]]
-            
-            # Validate required headers
-            required_headers = ['employee_id', 'loan_type_code', 'loan_amount', 'loan_date', 'total_installments']
-            missing_headers = [h for h in required_headers if h not in headers]
-            if missing_headers:
-                return Response(
-                    {"error": f"Missing required columns: {', '.join(missing_headers)}"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Process rows
-            created_loans = []
-            failed_rows = []
-            
-            for row_num, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
-                # Skip empty rows
-                if not any(row):
-                    continue
-                
-                # Create dictionary from row
-                row_data = dict(zip(headers, row))
-                
-                # Skip sample/header rows
-                if row_data.get('employee_id') in ['employee_id', 'EMP001', None]:
-                    continue
-                
-                try:
-                    with transaction.atomic():
-                        # Get employee
-                        employee_id = str(row_data.get('employee_id', '')).strip()
-                        if not employee_id:
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': 'Employee ID is required'
-                            })
-                            continue
-                        
-                        try:
-                            employee = EmployeeBasicInformation.objects.get(
-                                employee_id=employee_id,
-                                employee_company__in=companies,
-                                employee_working_location__in=locations
-                            )
-                        except EmployeeBasicInformation.DoesNotExist:
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': 'Employee not found or not in your scope'
-                            })
-                            continue
-                        
-                        # Get loan type
-                        loan_type_code = str(row_data.get('loan_type_code', '')).strip()
-                        try:
-                            loan_type = LoanType.objects.get(
-                                loan_code=loan_type_code,
-                                company__in=companies,
-                                is_active=True,
-                                max_loan_calculation_type='FIXED'
-                            )
-                        except LoanType.DoesNotExist:
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': f'Loan type "{loan_type_code}" not found or not a FIXED type'
-                            })
-                            continue
-                        
-                        # Validate loan amount
-                        try:
-                            loan_amount = Decimal(str(row_data.get('loan_amount', 0)))
-                        except (ValueError, TypeError):
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': 'Invalid loan amount format'
-                            })
-                            continue
-                        
-                        if loan_amount <= 0:
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': 'Loan amount must be greater than 0'
-                            })
-                            continue
-                        
-                        # Check max loan amount
-                        if loan_amount > loan_type.max_loan_amount:
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': f'Loan amount exceeds maximum limit of {loan_type.max_loan_amount}'
-                            })
-                            continue
-                        
-                        # Check for existing active loans of same type
-                        existing_active = EmployeeLoan.objects.filter(
-                            employee=employee,
-                            loan_type=loan_type,
-                            status__in=['APPROVED', 'ACTIVE']
-                        ).exists()
-                        
-                        if existing_active:
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': f'Employee already has an active loan of type {loan_type_code}'
-                            })
-                            continue
-                        
-                        # Parse loan date
-                        loan_date_value = row_data.get('loan_date')
-                        if isinstance(loan_date_value, datetime):
-                            loan_date = loan_date_value.date()
-                        elif isinstance(loan_date_value, str):
-                            try:
-                                loan_date = datetime.strptime(loan_date_value, '%Y-%m-%d').date()
-                            except ValueError:
-                                failed_rows.append({
-                                    'row': row_num,
-                                    'employee_id': employee_id,
-                                    'error': 'Invalid loan_date format. Use YYYY-MM-DD'
-                                })
-                                continue
-                        else:
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': 'Loan date is required'
-                            })
-                            continue
-                        
-                        # Validate total installments
-                        try:
-                            total_installments = int(row_data.get('total_installments', 0))
-                        except (ValueError, TypeError):
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': 'Invalid total_installments format'
-                            })
-                            continue
-                        
-                        if total_installments <= 0 or total_installments > loan_type.max_repayment_period_months:
-                            failed_rows.append({
-                                'row': row_num,
-                                'employee_id': employee_id,
-                                'error': f'Installments must be between 1 and {loan_type.max_repayment_period_months}'
-                            })
-                            continue
-                        
-                        # Parse repayment start date (optional)
-                        repayment_start_date = None
-                        repayment_date_value = row_data.get('repayment_start_date')
-                        if repayment_date_value:
-                            if isinstance(repayment_date_value, datetime):
-                                repayment_start_date = repayment_date_value.date()
-                            elif isinstance(repayment_date_value, str):
-                                try:
-                                    repayment_start_date = datetime.strptime(repayment_date_value, '%Y-%m-%d').date()
-                                except ValueError:
-                                    failed_rows.append({
-                                        'row': row_num,
-                                        'employee_id': employee_id,
-                                        'error': 'Invalid repayment_start_date format. Use YYYY-MM-DD'
-                                    })
-                                    continue
-                        
-                        # Calculate installment amount
-                        interest_rate = loan_type.interest_rate
-                        if interest_rate > 0:
-                            total_with_interest = loan_amount * (1 + (interest_rate / 100))
-                        else:
-                            total_with_interest = loan_amount
-                        
-                        installment_amount = total_with_interest / total_installments
-                        
-                        # Get remarks
-                        remarks = str(row_data.get('remarks', '')).strip() if row_data.get('remarks') else ''
-                        
-                        # Add upload info to remarks
-                        timestamp = timezone.now().strftime("%Y-%m-%d %H:%M")
-                        approver_name = approver.employee_first_name if approver else "System"
-                        upload_remark = f"[{timestamp}] Bulk uploaded and auto-approved by {approver_name}"
-                        
-                        if remarks:
-                            final_remarks = f"{remarks}\n\n{upload_remark}"
-                        else:
-                            final_remarks = upload_remark
-                        
-                        # Create loan
-                        loan = EmployeeLoan.objects.create(
-                            employee=employee,
-                            loan_type=loan_type,
-                            loan_amount=loan_amount,
-                            interest_rate=interest_rate,
-                            loan_date=loan_date,
-                            repayment_start_date=repayment_start_date,
-                            total_installments=total_installments,
-                            installment_amount=installment_amount,
-                            total_paid=Decimal('0'),
-                            remaining_balance=loan_amount,
-                            status='APPROVED',  # Auto-approve
-                            approved_by=approver,
-                            approved_at=timezone.now(),
-                            remarks=final_remarks
-                        )
-                        
-                        created_loans.append({
-                            'row': row_num,
-                            'loan_id': loan.id,
-                            'employee_id': employee_id,
-                            'loan_amount': float(loan_amount),
-                            'loan_type': loan_type_code
-                        })
-                        
-                except Exception as e:
-                    failed_rows.append({
-                        'row': row_num,
-                        'employee_id': row_data.get('employee_id', 'Unknown'),
-                        'error': str(e)
-                    })
-            # Prepare response
-            response_data = {
-                'message': f'Bulk upload completed. {len(created_loans)} loans created, {len(failed_rows)} failed.',
-                'summary': {
-                    'total_processed': len(created_loans) + len(failed_rows),
-                    'successful': len(created_loans),
-                    'failed': len(failed_rows)
-                },
-                'created_loans': created_loans,
-                'failed_rows': failed_rows
-            }
-            
-            return response_data
-        
-        except Exception:
-            raise
-    
     def export_loan_pdf(self):
         try:
             company_id = self.request.query_params.get('company_id')
@@ -938,6 +268,11 @@ class LoanUtils:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if loan_type_id:
                 queryset = queryset.filter(loan_type__id=loan_type_id)
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
             
             queryset = queryset.order_by('-loan_date')
             
@@ -1179,14 +514,6 @@ class LoanUtils:
             
             doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
             
-            self.log_action(
-                request=self.request,
-                action='EXPORT',
-                model_name='EmployeeLoan',
-                record_id=f'pdf_export_company_{company_id}',
-                changes={'filters': self.request.query_params.dict()}
-            )
-            
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
             filename = f'{company.name}_Employee_Loans_{localtime(now()).strftime("%Y%m%d_%H%M%S")}.pdf'
@@ -1242,6 +569,11 @@ class LoanUtils:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if loan_type_id:
                 queryset = queryset.filter(loan_type__id=loan_type_id)
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
             
             queryset = queryset.order_by('-loan_date')
             
@@ -1431,237 +763,3 @@ class LoanUtils:
         
         except Exception:
             raise
-
-    def export_loan_signatory_details(self,loan_pk):
-
-        try:
-            loan = EmployeeLoan.objects.select_related('employee','employee__employee_company','employee__employee_designation',
-                                                                  'employee__employee_department').get(pk=loan_pk)
-            company = Company.objects.get(pk=loan.employee.employee_company.pk)
-            return self.generate_loan_signatory_pdf(loan,company)
-
-        except Exception as e:
-            return Response({'error': f'Error fetching loan signatory details: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
-        
-    def generate_loan_signatory_pdf(self, loan: EmployeeLoan, company: Company):
-    
-        buffer = io.BytesIO()
-        doc = SimpleDocTemplate(
-            buffer,
-            pagesize=A4,
-            rightMargin=0.5 * inch,
-            leftMargin=0.5 * inch,
-            topMargin=0.3 * inch,
-            bottomMargin=0.7 * inch
-        )
-
-        styles = getSampleStyleSheet()
-        story = []
-
-        title_style = ParagraphStyle(
-            'CustomTitle', parent=styles['Heading1'],
-            fontSize=15, spaceAfter=10, alignment=1
-        )
-        subtitle_style = ParagraphStyle(
-            'CustomSubtitle', parent=styles['Heading2'],
-            fontSize=12, spaceAfter=10, alignment=1
-        )
-        cell_style = ParagraphStyle(
-            'CellStyle', parent=styles['Normal'],
-            fontSize=7, leading=9, alignment=0
-        )
-        cell_style_center = ParagraphStyle(
-            'CellStyleCenter', parent=styles['Normal'],
-            fontSize=7, leading=9, alignment=1
-        )
-        cell_style_right = ParagraphStyle(
-            'CellStyleRight', parent=styles['Normal'],
-            fontSize=7, leading=9, alignment=2
-        )
-        header_style = ParagraphStyle(
-            'HeaderStyle', parent=styles['Normal'],
-            fontSize=7, leading=9, alignment=1, textColor=colors.white
-        )
-        approval_name_style = ParagraphStyle(
-            'ApprovalName', parent=styles['Normal'],
-            fontSize=9, leading=11, alignment=1, fontName='Helvetica-Bold'
-        )
-        approval_detail_style = ParagraphStyle(
-            'ApprovalDetail', parent=styles['Normal'],
-            fontSize=7, leading=9, alignment=1, textColor=colors.grey
-        )
-        approval_date_style = ParagraphStyle(
-            'ApprovalDate', parent=styles['Normal'],
-            fontSize=7, leading=9, alignment=1, textColor=colors.black
-        )
-
-        # ── Header ──
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=70, height=70)
-            logo.hAlign = 'LEFT'
-        else:
-            logo = Spacer(1, 70)
-
-        company_title = Paragraph(f"{company.name.upper()}", title_style)
-        nexora_logo = NumberedCanvas.get_nexora_logo()
-
-        header_table = Table(
-            [[logo, company_title, nexora_logo]],
-            colWidths=[70, doc.width - 140, 70],
-            rowHeights=70
-        )
-        header_table.setStyle(TableStyle([
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('ALIGN', (0, 0), (0, 0), 'LEFT'),
-            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
-            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
-            ('LEFTPADDING', (0, 0), (-1, -1), 0),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-        ]))
-        story.append(header_table)
-        story.append(Spacer(1, 5))
-
-        # ── Title ──
-        employee = loan.employee
-        emp_name = employee.employee_full_name()
-        emp_id = employee.employee_id
-        story.append(Paragraph(f"Employee Loan for {emp_name} ({emp_id})", subtitle_style))
-        story.append(Spacer(1, 15))
-
-        # ── Advance Details Table (portrait-friendly widths) ──
-        detail_headers = [
-            Paragraph('<b>Loan Date</b>', header_style),
-            Paragraph('<b>Loan Amt</b>', header_style),
-            Paragraph('<b>Installments</b>', header_style),
-            Paragraph('<b>Inst. Amt</b>', header_style),
-            Paragraph('<b>Recovered</b>', header_style),
-            Paragraph('<b>Remaining</b>', header_style),
-            Paragraph('<b>Status</b>', header_style),
-        ]
-        detail_values = [
-            Paragraph(loan.loan_date.strftime('%Y-%m-%d'), cell_style_center),
-            Paragraph(f"{loan.loan_amount:,.2f}", cell_style_right),
-            Paragraph(str(loan.total_installments), cell_style_center),
-            Paragraph(f"{loan.installment_amount:,.2f}", cell_style_right),
-            Paragraph(f"{loan.total_paid:,.2f}", cell_style_right),
-            Paragraph(f"{loan.remaining_balance:,.2f}", cell_style_right),
-            Paragraph(loan.get_status_display(), cell_style_center),
-        ]
-
-        col_w = doc.width / 7
-        detail_table = Table(
-            [detail_headers, detail_values],
-            colWidths=[col_w] * 7
-        )
-        detail_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ]))
-        story.append(detail_table)
-        story.append(Spacer(1, 25))
-
-        # ── Approval Section (only approved layers) ──
-        all_approval_layers = loan.loan_approval_layers.all().order_by('layer_order', 'pk')
-
-        approved_blocks = []
-        processed_layers = set()
-
-        for layer in all_approval_layers:
-            layer_key = (layer.layer_order, layer.layer_type)
-            if layer_key in processed_layers:
-                continue
-            processed_layers.add(layer_key)
-
-            if layer.layer_type in ('LINE_MANAGER', 'DEPARTMENT_HEAD'):
-                same_level = all_approval_layers.filter(
-                    layer_order=layer.layer_order,
-                    layer_type=layer.layer_type
-                )
-                for sl in same_level:
-                    if sl.status == 'Approved' and sl.action_by:
-                        action_by = sl.action_by
-                        approved_blocks.append({
-                            'name': action_by.employee_full_name(),
-                            'designation': action_by.employee_designation.title if action_by.employee_designation else '',
-                            'department': action_by.employee_department.name if action_by.employee_department else '',
-                            'action_date': sl.updated_at,
-                        })
-            else:
-                if layer.status == 'Approved' and layer.action_by:
-                    action_by = layer.action_by
-                    approved_blocks.append({
-                        'name': action_by.employee_full_name(),
-                        'designation': action_by.employee_designation.title if action_by.employee_designation else '',
-                        'department': action_by.employee_department.name if action_by.employee_department else '',
-                        'action_date': layer.updated_at,
-                    })
-
-        if approved_blocks:
-            story.append(Paragraph("<b>Approved By</b>", ParagraphStyle(
-                'ApprovedByTitle', parent=styles['Normal'], fontSize=11, spaceAfter=10, alignment=0
-            )))
-            story.append(Spacer(1, 5))
-
-            cards_per_row = 3
-            card_width = doc.width / cards_per_row
-
-            rows_of_cards = [
-                approved_blocks[i:i + cards_per_row]
-                for i in range(0, len(approved_blocks), cards_per_row)
-            ]
-
-            for row_blocks in rows_of_cards:
-                row_cells = []
-                for block in row_blocks:
-                    action_date_str = ''
-                    if block['action_date']:
-                        action_date_str = block['action_date'].strftime('%Y-%m-%d %H:%M')
-
-                    desg_dept = ', '.join(filter(None, [block['designation'], block['department']]))
-                    line = '—' * 18
-
-                    inner = Table([
-                        [Paragraph(block['name'], approval_name_style)],
-                        [Paragraph(desg_dept, approval_detail_style)],
-                        [Paragraph(line, approval_detail_style)],
-                        [Paragraph(action_date_str, approval_date_style)],
-                    ], colWidths=[card_width - 10])
-
-                    inner.setStyle(TableStyle([
-                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                        ('TOPPADDING', (0, 0), (-1, -1), 2),
-                        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
-                        ('LEFTPADDING', (0, 0), (-1, -1), 4),
-                        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
-                    ]))
-                    row_cells.append(inner)
-
-                while len(row_cells) < cards_per_row:
-                    row_cells.append(Paragraph('', cell_style))
-
-                approval_row_table = Table(
-                    [row_cells],
-                    colWidths=[card_width] * cards_per_row
-                )
-                approval_row_table.setStyle(TableStyle([
-                    ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-                    ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                    ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-                ]))
-                story.append(approval_row_table)
-                story.append(Spacer(1, 10))
-
-        # ── Build PDF ──
-        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
-        buffer.seek(0)
-
-        response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="Employee_Loan_Signatory_Details_{employee.employee_id}_{timezone.now().strftime("%d/%m/%Y %I:%M:%S %p")}"'
-        return response
-
-
-    

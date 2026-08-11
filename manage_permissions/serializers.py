@@ -69,47 +69,74 @@ class FeatureSerializer(serializers.ModelSerializer):
 
 class ActionSerializer(serializers.ModelSerializer):
     """Serializer for Action model."""
-    
-    display_name = serializers.CharField(source='get_name_display', read_only=True)
-    
+
+    display_name = serializers.SerializerMethodField()
+
     class Meta:
         model = Action
         fields = ['id', 'name', 'display_name', 'is_active', 'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
 
+    def get_display_name(self, obj):
+        return obj.label
+
+
 class PermissionSerializer(serializers.ModelSerializer):
-    """Optimized Serializer for Permission model."""
-    
+    """
+    Serializer for the canonical (feature, action) Permission.
+
+    `actions`, `actions_detail` and `actions_names` are kept as single-element
+    arrays purely so the not-yet-rebuilt frontend pages keep rendering across
+    the deploy boundary. New callers should use `action` / `action_detail` /
+    `key` and treat the plural fields as deprecated.
+    """
+
     feature_name = serializers.CharField(source='feature.name', read_only=True)
-    actions_detail = ActionSerializer(source='actions', many=True, read_only=True)
-    actions_names = serializers.SerializerMethodField()
+    feature_label = serializers.SerializerMethodField()
+    action_detail = ActionSerializer(source='action', read_only=True)
+    action_name = serializers.CharField(source='action.name', read_only=True)
+    key = serializers.CharField(read_only=True)
     company_detail = CompanySerializer(source='company', many=True, read_only=True)
     company_names = serializers.SerializerMethodField()
     is_auto_generated = serializers.SerializerMethodField()
-    
+
+    # --- deprecated compatibility fields -------------------------------
+    actions = serializers.SerializerMethodField()
+    actions_detail = serializers.SerializerMethodField()
+    actions_names = serializers.SerializerMethodField()
+
     class Meta:
         model = Permission
         fields = [
-            'id', 'feature', 'feature_name', 'actions', 'actions_detail', 
-            'actions_names', 'company', 'company_detail', 'company_names',
+            'id', 'feature', 'feature_name', 'feature_label',
+            'action', 'action_detail', 'action_name', 'key',
+            'actions', 'actions_detail', 'actions_names',
+            'company', 'company_detail', 'company_names',
             'permission_name', 'description', 'is_active', 'is_auto_generated',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
-    
+
+    def get_feature_label(self, obj):
+        return obj.feature.label
+
+    def get_actions(self, obj):
+        return [obj.action_id] if obj.action_id else []
+
+    def get_actions_detail(self, obj):
+        return [ActionSerializer(obj.action).data] if obj.action_id else []
+
     def get_actions_names(self, obj):
-        """Get list of action names - optimized with prefetch."""
-        # Since we prefetched actions, this won't hit the database
-        return [action.get_name_display() for action in obj.actions.all()]
-    
+        return [obj.action.label] if obj.action_id else []
+
     def get_company_names(self, obj):
         """Get list of company names - optimized with prefetch."""
         # Since we prefetched company, this won't hit the database
         return [company.name for company in obj.company.all()]
-    
+
     def get_is_auto_generated(self, obj):
         """Check if this permission was auto-generated."""
-        return obj.permission_name and obj.permission_name.startswith('[Auto]')
+        return bool(obj.permission_name and obj.permission_name.startswith('[Auto]'))
 
 
 class RoleSerializer(serializers.ModelSerializer):
@@ -250,14 +277,15 @@ class UserPermissionSerializer(serializers.ModelSerializer):
         """Get summary of permissions."""
         permissions_data = []
         for permission in obj.permission.all():
-            actions = [action.get_name_display() for action in permission.actions.all()]
             companies = [company.name for company in permission.company.all()]
             permissions_data.append({
                 'feature': permission.feature.name,
-                'actions': actions,
+                'action': permission.action.name if permission.action_id else None,
+                # Deprecated single-element array; see PermissionSerializer.
+                'actions': [permission.action.label] if permission.action_id else [],
                 'companies': companies,
                 'permission_name': permission.permission_name,
-                'is_auto_generated': permission.permission_name and permission.permission_name.startswith('[Auto]')
+                'is_auto_generated': bool(permission.permission_name and permission.permission_name.startswith('[Auto]'))
             })
         return permissions_data
     

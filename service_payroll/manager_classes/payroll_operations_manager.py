@@ -10,7 +10,7 @@ from service_payroll.models import (
 from employee.models import EmployeeBasicInformation
 from .payroll_workflow_manager import PayrollWorkflowManager, PayrollValidationManager
 from .payroll_reporting_analytics import PayrollReportingManager, PayrollAnalyticsManager
-from service_payroll.utils.utils_payroll import AdvancedPayrollCalculationUtils, PayrollIntegrationUtils
+from service_payroll.utils.utils_payroll.utils_payroll import AdvancedPayrollCalculationUtils, PayrollIntegrationUtils
 
 
 class PayrollOperationsManager:
