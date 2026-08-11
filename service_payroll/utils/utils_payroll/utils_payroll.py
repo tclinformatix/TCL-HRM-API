@@ -699,7 +699,8 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.save()
                 payroll_record_system_generated.save()
 
-                if send_emails:
+                environment = os.environ.get('PROJECT_ENVIRONMENT')
+                if send_emails and environment == 'production':
                     try:
                         payload = PayrollUtils._build_payroll_email_payload(
                             self.request, payroll_record.employee, payroll_record
@@ -760,7 +761,7 @@ class PayrollUtils(AuditLogMixin):
                         'payment_method_failed':payment_method_results['failed']
                     }
                 )
-            if email_payloads:
+            if email_payloads and environment == 'production':
                 for chunk_index, chunk_start in enumerate(range(0, len(email_payloads), CHUNK_SIZE)):
                     chunk = email_payloads[chunk_start:chunk_start + CHUNK_SIZE]
                     send_payroll_email_chunk.apply_async(

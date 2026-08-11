@@ -4,6 +4,7 @@ from business_company.serializers import CompanySerializer
 from .models import *
 from business_company.models import Company
 from datetime import date
+from django.db.models import Sum
 
 logger = logging.getLogger(__name__)
 
@@ -3002,6 +3003,8 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
     total_employees = serializers.SerializerMethodField()
+    total_paid = serializers.SerializerMethodField()
+    total_unpaid = serializers.SerializerMethodField()
     
 
     class Meta:
@@ -3019,12 +3022,37 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'can_view_payroll_records',
             'signatory_details','signatory_history',
             'created_at', 'updated_at','created_by_info',
-            'updated_by_info'
+            'updated_by_info',
+            'total_paid','total_unpaid'
 
         ]
         read_only_fields = [
             'id'
         ]
+
+    def get_total_paid(self,obj):
+        paid_records = PayrollRecord.objects.filter(
+            payroll_run=obj,
+            is_paid=True
+        )
+        return {
+            'total_paid_count': paid_records.count(),
+            'total_paid_amount': paid_records.aggregate(
+                total=Sum('net_salary')
+            )['total'] or 0
+        }
+
+    def get_total_unpaid(self,obj):
+        unpaid_records = PayrollRecord.objects.filter(
+            payroll_run=obj,
+            is_paid=False
+        )
+        return {
+            'total_unpaid_count': unpaid_records.count(),
+            'total_unpaid_amount': unpaid_records.aggregate(
+                total=Sum('net_salary')
+            )['total'] or 0
+        }
 
     def get_total_employees(self,obj):
         return obj.employees.count()
