@@ -5823,19 +5823,6 @@ class PayrollRunExportUtils:
                             })
 
                 if signatory_details:
-                    # signatory_title = Paragraph(
-                    #     "Authorized Signatories",
-                    #     ParagraphStyle(
-                    #         'SignatoryTitle',
-                    #         parent=styles['Heading2'],
-                    #         fontSize=12,
-                    #         spaceAfter=10,
-                    #         alignment=TA_CENTER,
-                    #         textColor=colors.black,
-                    #         fontName='Helvetica-Bold'
-                    #     )
-                    # )
-                    # elements.append(signatory_title)
 
                     total_signatories = len(signatory_details)
 
@@ -5868,7 +5855,7 @@ class PayrollRunExportUtils:
                             complete_signature_text = "<br/>".join(signature_text_parts)
 
                             # Calculate underline length based on longest line
-                            max_length = max(len(part) for part in signature_text_parts) if signature_text_parts else 25
+                            max_length = 25
                             underline_length = max(max_length + 5, 25)
                             underline = "_" * underline_length
 
