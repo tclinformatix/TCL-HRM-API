@@ -58,7 +58,7 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['manual-attendance'],['create'])
+    @require_permission(['manual-attendance'],['update'])
     @action(detail=False, methods=['GET'], url_path='download-template',url_name='download-template')
     def download_bulk_upload_template(self,request):
         try:
@@ -73,7 +73,7 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['manual-attendance'],['create'])
+    @require_permission(['manual-attendance'],['update'])
     @action(detail=False, methods=['POST'], url_path='bulk-upload',url_name='bulk-upload')
     def bulk_upload_attendance_record(self,request):
         try:
