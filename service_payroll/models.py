@@ -1080,7 +1080,17 @@ class EmployeeLoan(models.Model):
         ).exclude(pk=employee.pk))
         
         return department_heads if department_heads else None
-    
+
+    def _get_project_managers(self, employee):
+        """
+        Employees at `employee`'s working location holding the
+        Project Manager designation. Returns a list of
+        EmployeeBasicInformation instances (excluding `employee`
+        themself), or None if none found.
+        """
+        # TODO: implement lookup by employee.employee_working_location + Project Manager designation
+        return None
+
 class SalaryAdvanceSettings(models.Model):
 
     company = models.ForeignKey(Company,on_delete=models.CASCADE)
@@ -1191,6 +1201,16 @@ class SalaryAdvance(models.Model):
         ).exclude(pk=employee.pk))
         
         return department_heads if department_heads else None
+
+    def _get_project_managers(self, employee):
+        """
+        Employees at `employee`'s working location holding the
+        Project Manager designation. Returns a list of
+        EmployeeBasicInformation instances (excluding `employee`
+        themself), or None if none found.
+        """
+        # TODO: implement lookup by employee.employee_working_location + Project Manager designation
+        return None
 
 class PayrollRun(models.Model):
     """Payroll processing run for a specific pay period"""

@@ -778,12 +778,11 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
         """Get all designations for a department."""
         try:
             department = CompanyDepartment.objects.get(pk=pk)
-            
+
             designations = Designation.objects.filter(
-                Q(department=department) | Q(department__isnull=True),
                 company=department.company
             ).order_by('designation_weight', 'title')
-            
+
             designations_data = []
             for designation in designations:
                 designations_data.append({
@@ -792,8 +791,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                     'description': designation.description,
                     'weight': designation.designation_weight,
                     'is_management': designation.is_management,
-                    'is_executive': designation.is_executive,
-                    'department_specific': designation.department == department
+                    'is_executive': designation.is_executive
                 })
             
             self.log_action(
@@ -1976,15 +1974,9 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
     def get_by_department(self, request, department_id=None):
         """Get all designations for a specific department."""
         try:
-            if department_id == 'null':
-                designations = Designation.objects.filter(department__isnull=True)
-            else:
-                department = CompanyDepartment.objects.get(pk=department_id)
-                designations = Designation.objects.filter(
-                    Q(department=department) | Q(department__isnull=True),
-                    company=department.company
-                )
-            
+            department = CompanyDepartment.objects.get(pk=department_id)
+            designations = Designation.objects.filter(company=department.company)
+
             designations = designations.order_by('designation_weight', 'title')
             serializer = DesignationSerializer(designations, many=True)
             
@@ -2069,7 +2061,6 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
             "designations": [
                 {
                     "company": 1,
-                    "department": 2,
                     "title": "Senior Developer",
                     "description": "Leads development projects",
                     "designation_weight": 10,
@@ -2126,7 +2117,6 @@ class DesignationViewSet(AuditLogMixin, viewsets.ViewSet):
                                 'id': instance.id,
                                 'title': instance.title,
                                 'company': instance.company.name,
-                                'department': instance.department.name if instance.department else None,
                                 'designation_weight': instance.designation_weight,
                                 'is_management': instance.is_management,
                                 'is_executive': instance.is_executive,
