@@ -6,6 +6,7 @@ from system_manager.utils.error_handler import flatten_error
 from manage_permissions.manage_permission_decorators import require_permission
 from ..utils.utils_manual_attendance.utils_manual_attendance import ManualAttendanceUtils
 from rest_framework.response import Response
+from django.http import HttpResponse
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
 
 
@@ -54,6 +55,29 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
     def bulk_update_attendance_record(self,request):
         try:
             return Response(self.manual_attendance_utils.bulk_update_attendance_record(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['manual-attendance'],['bulk-upload'])
+    @action(detail=False, methods=['GET'], url_path='download-template',url_name='download-template')
+    def download_bulk_upload_template(self,request):
+        try:
+            output, company_name = self.manual_attendance_utils.generate_bulk_upload_template()
+            filename = f"{company_name.replace(' ', '_')}_bulk_attendance_template.xlsx"
+            response = HttpResponse(
+                output,
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['manual-attendance'],['bulk-upload'])
+    @action(detail=False, methods=['POST'], url_path='bulk-upload',url_name='bulk-upload')
+    def bulk_upload_attendance_record(self,request):
+        try:
+            return Response(self.manual_attendance_utils.bulk_upload_attendance_record(),status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 

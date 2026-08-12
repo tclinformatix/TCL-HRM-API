@@ -14,8 +14,12 @@ from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from django.utils import timezone
 import pytz
 from django.db.models import Q, OuterRef, Subquery, Case, When
-from datetime import timedelta,datetime
+from datetime import timedelta,datetime,date,time as dtime
 from audit.models import CRUDLog
+import io
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill, Protection
+from openpyxl.worksheet.datavalidation import DataValidation
 
 class ManualAttendanceUtils(AuditLogMixin):
 
@@ -892,6 +896,455 @@ class ManualAttendanceUtils(AuditLogMixin):
                 'created_records': created_records,
                 'updated_records': updated_records,
                 'errors': errors
+            }
+        except Exception:
+            raise
+
+    def _row_error(self,row,message,employee_id=None):
+        if employee_id:
+            return f"Row {row} (Employee {employee_id}): {message}"
+        return f"Row {row}: {message}"
+
+    def _bulk_upload_status_choices(self):
+        # 'holiday' removes the record rather than setting a status, so it is
+        # excluded from the choices offered for the excel upload.
+        return [choice for choice in AttendanceRecord.ATTENDANCE_STATUS if choice[0] != 'holiday']
+
+    def _parse_excel_date(self,value):
+        if value in (None,''):
+            return None
+        if isinstance(value,datetime):
+            return value.date()
+        if isinstance(value,date):
+            return value
+        text = str(value).strip()
+        for fmt in ('%d/%m/%Y','%d-%m-%Y','%Y-%m-%d'):
+            try:
+                return datetime.strptime(text,fmt).date()
+            except ValueError:
+                continue
+        raise ValueError(f"Invalid date '{value}'. Use DD/MM/YYYY")
+
+    def _parse_excel_time(self,value):
+        if value in (None,''):
+            return None
+        if isinstance(value,datetime):
+            return value.time()
+        if isinstance(value,dtime):
+            return value
+        text = str(value).strip()
+        for fmt in ('%H:%M:%S','%H:%M'):
+            try:
+                return datetime.strptime(text,fmt).time()
+            except ValueError:
+                continue
+        raise ValueError(f"Invalid time '{value}'. Use HH:MM:SS")
+
+    def _calculate_work_hours(self,employee,target_date,check_in_time,check_out_time):
+        work_hours = 0.0
+        overtime_hours = 0.0
+
+        if check_in_time and check_out_time:
+            time_diff = check_out_time - check_in_time
+            total_minutes = int(time_diff.total_seconds() / 60)
+
+            work_schedule = EmployeeWorkSchedule.objects.filter(
+                employee=employee,
+                is_current=True,
+                effective_from__lte=target_date,
+                effective_to__gte=target_date
+            ).select_related('workshift').first()
+
+            break_minutes = 60  # Default break time
+            standard_hours = 8.0  # Default standard hours
+
+            if work_schedule and work_schedule.workshift:
+                break_minutes = work_schedule.workshift.break_duration_minutes
+
+                shift = work_schedule.workshift
+                shift_start = datetime.combine(target_date, shift.start_time)
+                shift_end = datetime.combine(target_date, shift.end_time)
+
+                if shift.is_night_shift and shift.end_time <= shift.start_time:
+                    shift_end = shift_end + timedelta(days=1)
+
+                standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
+                standard_hours = max(0, standard_minutes / 60)
+
+            net_working_minutes = max(0, total_minutes - break_minutes)
+            work_hours = round(net_working_minutes / 60, 2)
+            overtime_hours = max(0, work_hours - standard_hours)
+
+        return work_hours, overtime_hours
+
+    def generate_bulk_upload_template(self):
+        try:
+            company_id = self.request.query_params.get('company_id')
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request,company_id)
+
+            company = Company.objects.filter(pk=company_id).first()
+            if not company:
+                raise ValidationError("Company not found")
+
+            status_choices = self._bulk_upload_status_choices()
+            leave_policies = list(
+                CompanyLeavePolicy.objects.filter(company_id=company_id,is_active=True).order_by('leave_type')
+            )
+
+            wb = Workbook()
+            ws = wb.active
+            ws.title = 'Bulk Attendance Upload'
+
+            headers = [
+                'S/N','Employee ID*','Date (DD/MM/YYYY)*',
+                'Check In (HH:MM:SS)','Check Out (HH:MM:SS)',
+                'Status*','Leave Type'
+            ]
+            ws.append(headers)
+
+            header_fill = PatternFill(start_color="00B050", end_color="00B050", fill_type="solid")
+            header_font = Font(bold=True, color="FFFFFF")
+            for col_idx in range(1, len(headers) + 1):
+                cell = ws.cell(1, col_idx)
+                cell.fill = header_fill
+                cell.font = header_font
+
+            ws.append([
+                None,'EMP001', timezone.localdate().strftime('%d/%m/%Y'),
+                '09:00:00','18:00:00', status_choices[0][1] if status_choices else '', ''
+            ])
+
+            total_rows = 500
+            last_data_row = total_rows + 1
+
+            # S/N is a formula (=ROW()-1) rather than a static number so that it
+            # renumbers itself automatically when rows are inserted/deleted, and
+            # the column is left locked (see sheet protection below) so users
+            # can't overwrite it by hand.
+            for row_idx in range(2, last_data_row + 1):
+                ws.cell(row_idx, 1, "=ROW()-1")
+                ws.cell(row_idx, 1).protection = Protection(locked=True)
+                for col_idx in range(2, len(headers) + 1):
+                    ws.cell(row_idx, col_idx).protection = Protection(locked=False)
+
+            # Lock the sheet but explicitly allow the actions needed for the
+            # S/N formula to keep working (inserting/deleting/sorting rows);
+            # only the S/N column itself stays locked/uneditable.
+            ws.protection.sheet = True
+            ws.protection.formatCells = False
+            ws.protection.formatRows = False
+            ws.protection.formatColumns = False
+            ws.protection.insertRows = False
+            ws.protection.deleteRows = False
+            ws.protection.sort = False
+            ws.protection.autoFilter = False
+
+            # Hidden reference sheet backing the dropdown lists so that the
+            # cells show human readable labels while the code maps them back
+            # to the underlying status/leave-policy values on upload.
+            ws_lists = wb.create_sheet('Lists')
+            ws_lists.sheet_state = 'hidden'
+            ws_lists.cell(1, 1, 'Status')
+            ws_lists.cell(1, 2, 'Leave Type')
+            for i, (_, label) in enumerate(status_choices, start=2):
+                ws_lists.cell(i, 1, label)
+            for i, leave_policy in enumerate(leave_policies, start=2):
+                ws_lists.cell(i, 2, leave_policy.leave_type)
+
+            status_count = max(len(status_choices), 1)
+            leave_count = max(len(leave_policies), 1)
+
+            status_dv = DataValidation(
+                type="list",
+                formula1=f"=Lists!$A$2:$A${status_count + 1}",
+                allow_blank=True,
+                showErrorMessage=True,
+                errorTitle="Invalid Status",
+                error="Please select a status from the dropdown list."
+            )
+            ws.add_data_validation(status_dv)
+            status_dv.add(f"F2:F{total_rows + 1}")
+
+            leave_dv = DataValidation(
+                type="list",
+                formula1=f"=Lists!$B$2:$B${leave_count + 1}",
+                allow_blank=True,
+                showErrorMessage=True,
+                errorTitle="Invalid Leave Type",
+                error="Please select a leave type from the dropdown list."
+            )
+            ws.add_data_validation(leave_dv)
+            leave_dv.add(f"G2:G{total_rows + 1}")
+
+            ws_info = wb.create_sheet('Instructions')
+            ws_info.append(['BULK ATTENDANCE UPLOAD - INSTRUCTIONS'])
+            ws_info.append([])
+            ws_info.append(['Date format: DD/MM/YYYY (e.g. 11/08/2026)'])
+            ws_info.append(['Check In / Check Out format: HH:MM:SS (24-hour). Leave blank if not applicable'])
+            ws_info.append(['Status: select from the dropdown. Choose "On Leave" to mark the employee on approved leave'])
+            ws_info.append(['Leave Type: required only when Status is "On Leave". Select from the dropdown'])
+            ws_info.append(['If a row date already has an attendance record, it will be updated. Locked records are skipped and reported as errors'])
+            ws_info.append(['Uploaded records are marked as regularized, same as the manual bulk update'])
+
+            column_widths = {'A': 6, 'B': 16, 'C': 20, 'D': 20, 'E': 20, 'F': 16, 'G': 22}
+            for col, width in column_widths.items():
+                ws.column_dimensions[col].width = width
+
+            output = io.BytesIO()
+            wb.save(output)
+            output.seek(0)
+
+            return output, company.name
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def bulk_upload_attendance_record(self):
+        try:
+            company_id = self.request.data.get('company_id')
+            file_obj = self.request.FILES.get('file')
+
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            if not file_obj:
+                raise ValidationError("Excel file is required")
+
+            PrivateUserData.can_action(self.request,company_id)
+
+            attendance_settings = AttendanceSettings.objects.filter(company_id=company_id).first()
+            if not attendance_settings:
+                raise ValidationError("No Attendance Settings Configured")
+
+            try:
+                wb = load_workbook(filename=io.BytesIO(file_obj.read()), data_only=True)
+            except Exception:
+                raise ValidationError("Invalid Excel file")
+
+            ws = wb['Bulk Attendance Upload'] if 'Bulk Attendance Upload' in wb.sheetnames else wb.active
+
+            status_choices = self._bulk_upload_status_choices()
+            status_label_to_code = {label.strip().lower(): code for code, label in status_choices}
+            status_label_to_code.update({code.lower(): code for code, _ in status_choices})
+
+            leave_policies = {
+                leave_policy.leave_type.strip().lower(): leave_policy
+                for leave_policy in CompanyLeavePolicy.objects.filter(company_id=company_id)
+            }
+
+            created_records = []
+            updated_records = []
+            errors = []
+            pending_logs = []
+            current_year = timezone.now().year
+
+            for index, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+                if not row or all(cell in (None, '') for cell in row[1:6]):
+                    continue
+
+                employee_id = None
+
+                try:
+                    employee_id = str(row[1]).strip() if len(row) > 1 and row[1] not in (None, '') else None
+                    date_value = row[2] if len(row) > 2 else None
+                    check_in_value = row[3] if len(row) > 3 else None
+                    check_out_value = row[4] if len(row) > 4 else None
+                    status_value = str(row[5]).strip() if len(row) > 5 and row[5] not in (None, '') else None
+                    leave_value = str(row[6]).strip() if len(row) > 6 and row[6] not in (None, '') else None
+
+                    if not employee_id:
+                        errors.append(self._row_error(index, "Employee ID is required"))
+                        continue
+                    if not date_value:
+                        errors.append(self._row_error(index, "Date is required"))
+                        continue
+                    if not status_value:
+                        errors.append(self._row_error(index, "Status is required", employee_id))
+                        continue
+
+                    try:
+                        employee = EmployeeBasicInformation.objects.select_related('employee_company').get(
+                            employee_id=employee_id, employee_company_id=company_id
+                        )
+                    except EmployeeBasicInformation.DoesNotExist:
+                        errors.append(self._row_error(index, "Employee not found in this company", employee_id))
+                        continue
+
+                    try:
+                        target_date = self._parse_excel_date(date_value)
+                    except ValueError as e:
+                        errors.append(self._row_error(index, str(e), employee_id))
+                        continue
+
+                    try:
+                        check_in_time_only = self._parse_excel_time(check_in_value)
+                        check_out_time_only = self._parse_excel_time(check_out_value)
+                    except ValueError as e:
+                        errors.append(self._row_error(index, str(e), employee_id))
+                        continue
+
+                    status_code = status_label_to_code.get(status_value.lower())
+                    if not status_code:
+                        errors.append(self._row_error(
+                            index,
+                            f"Invalid status '{status_value}'. Choose from: {[label for _, label in status_choices]}",
+                            employee_id
+                        ))
+                        continue
+
+                    leave_policy = None
+                    if status_code == 'on_leave':
+                        if not leave_value:
+                            errors.append(self._row_error(index, "Leave Type is required when Status is On Leave", employee_id))
+                            continue
+                        leave_policy = leave_policies.get(leave_value.lower())
+                        if not leave_policy:
+                            errors.append(self._row_error(index, f"Invalid leave type '{leave_value}'", employee_id))
+                            continue
+
+                    check_in_time = None
+                    check_out_time = None
+                    if check_in_time_only:
+                        check_in_time = timezone.make_aware(
+                            datetime.combine(target_date, check_in_time_only),
+                            pytz.timezone(attendance_settings.time_zone)
+                        )
+                    if check_out_time_only:
+                        check_out_time = timezone.make_aware(
+                            datetime.combine(target_date, check_out_time_only),
+                            pytz.timezone(attendance_settings.time_zone)
+                        )
+
+                    if check_in_time and check_out_time and check_in_time >= check_out_time:
+                        errors.append(self._row_error(index, "Check-out time must be after check-in time", employee_id))
+                        continue
+
+                    existing_record = AttendanceRecord.objects.filter(employee=employee, date=target_date).first()
+                    if existing_record and existing_record.is_locked:
+                        errors.append(self._row_error(index, "Attendance is Locked.", employee_id))
+                        continue
+
+                    # Release a same-day approved leave request when the row moves the
+                    # employee off 'on_leave' status.
+                    if existing_record and existing_record.status == 'on_leave' and status_code != 'on_leave':
+                        released_leave_request = LeaveRequest.objects.filter(
+                            employee=employee, leave_start_date=target_date, leave_end_date=target_date, status='Approved'
+                        ).first()
+                        if released_leave_request:
+                            released_balance, _created = EmployeeLeaveBalance.objects.get_or_create(
+                                employee=employee, leave_policy=released_leave_request.leave_policy, year=current_year
+                            )
+                            released_balance.total_used_days = max(0, released_balance.total_used_days - released_leave_request.leave_days)
+                            released_balance.save()
+                            released_leave_request.delete()
+
+                    if status_code == 'on_leave' and not (existing_record and existing_record.status == 'on_leave'):
+                        if LeaveRequest.objects.filter(
+                            employee=employee, leave_start_date__lte=target_date, leave_end_date__gte=target_date, status='Approved'
+                        ).exists():
+                            errors.append(self._row_error(index, "Employee already has an approved leave request on this date", employee_id))
+                            continue
+
+                        employee_leave_balance, _created = EmployeeLeaveBalance.objects.get_or_create(
+                            employee=employee, leave_policy=leave_policy, year=current_year
+                        )
+                        if employee_leave_balance.get_available_balance() <= 0:
+                            errors.append(self._row_error(
+                                index, f"No more leave days available for leave type '{leave_policy.leave_type}'", employee_id
+                            ))
+                            continue
+
+                        leave_request = LeaveRequest(
+                            employee=employee,
+                            leave_policy=leave_policy,
+                            leave_start_date=target_date,
+                            leave_end_date=target_date,
+                            leave_days=1,
+                            status='Approved',
+                            balance_already_updated=True
+                        )
+                        leave_request.save(skip_custom_logic=True)
+                        employee_leave_balance.total_used_days += 1
+                        employee_leave_balance.save()
+
+                    work_hours, overtime_hours = self._calculate_work_hours(
+                        employee, target_date, check_in_time, check_out_time
+                    )
+
+                    created = existing_record is None
+                    attendance_record = existing_record or AttendanceRecord(employee=employee, date=target_date)
+                    attendance_record.check_in_time = check_in_time
+                    attendance_record.check_out_time = check_out_time
+                    attendance_record.status = status_code
+                    attendance_record.check_in_method = 'manual'
+                    attendance_record.check_out_method = 'manual'
+                    attendance_record.check_in_location = 'Manual Entry'
+                    attendance_record.check_out_location = 'Manual Entry'
+                    attendance_record.workhours = work_hours
+                    attendance_record.overtime_hours = overtime_hours
+                    attendance_record.manually_attendance_notes = 'Bulk Excel Upload'
+                    if created:
+                        attendance_record.created_by = self.request.user
+                    else:
+                        attendance_record.updated_by = self.request.user
+                    attendance_record.is_regularized = True
+                    attendance_record.save()
+
+                    serializer = AttendanceRecordSerializer(attendance_record)
+                    if created:
+                        created_records.append(serializer.data)
+                    else:
+                        updated_records.append(serializer.data)
+
+                    pending_logs.append((
+                        'CREATE' if created else 'UPDATE',
+                        attendance_record.id,
+                        {
+                            'action': 'BULK_EXCEL_UPLOAD',
+                            'employee_id': employee_id,
+                            'date': str(target_date)
+                        }
+                    ))
+
+                except Exception as e:
+                    errors.append(self._row_error(index, str(e), employee_id))
+
+            if errors:
+                # Fail the whole upload atomically: nothing gets persisted if
+                # even one row is invalid, and the caller gets back exactly
+                # which rows failed and why.
+                raise ValidationError(errors)
+
+            if pending_logs:
+                try:
+                    user = self.request.user if self.request.user.is_authenticated else None
+                    ip_address = PrivateUserData._get_client_ip(self.request)
+                    user_agent = self.request.META.get('HTTP_USER_AGENT', '')
+                    now = timezone.now()
+                    CRUDLog.objects.bulk_create([
+                        CRUDLog(
+                            user=user,
+                            action=action,
+                            model_name='AttendanceRecord',
+                            record_id=str(record_id),
+                            timestamp=now,
+                            ip_address=ip_address,
+                            user_agent=user_agent,
+                            changes=changes
+                        )
+                        for action, record_id, changes in pending_logs
+                    ])
+                except Exception as e:
+                    print(f"Failed to create audit logs: {str(e)}")
+
+            return {
+                'summary': {
+                    'total_created': len(created_records),
+                    'total_updated': len(updated_records)
+                },
+                'created_records': created_records,
+                'updated_records': updated_records
             }
         except Exception:
             raise

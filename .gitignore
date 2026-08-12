@@ -154,5 +154,6 @@ mappings/
 node_modules/
 test-results/
 
-node_modules/
-test-results/
+# Logs
+logs/
+*.log

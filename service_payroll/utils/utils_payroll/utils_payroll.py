@@ -163,6 +163,13 @@ class PayrollUtils(AuditLogMixin):
         if not company or not pay_period or not locations.exists():
             raise ValidationError("Invalid data provided for verification")
 
+        employee_ids_already_in_pay_period = (
+            PayrollRecord.objects
+            .filter(payroll_run__pay_period=pay_period)
+            .exclude(payroll_run__status='CANCELLED')
+            .values_list('employee_id', flat=True)
+        )
+
         eligible_employee_filter = (
             Q(employee_joining_date__lte=pay_period.end_date)
             &
@@ -202,6 +209,7 @@ class PayrollUtils(AuditLogMixin):
                 ]
             )
             .filter(eligible_employee_filter)
+            .exclude(pk__in=employee_ids_already_in_pay_period)
             .select_related(
                 'employee_department',
                 'employee_designation',
@@ -268,16 +276,25 @@ class PayrollUtils(AuditLogMixin):
 
     def verify_payroll_excluded(self):
         try:
+            pay_period_id = self.request.query_params.get('pay_period_id')
             company, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
 
             employee_ids_with_salary_structure = set(
                 company_employees_with_salary_structure.values_list('employee_id', flat=True)
             )
 
+            employee_ids_already_in_pay_period = (
+                PayrollRecord.objects
+                .filter(payroll_run__pay_period_id=pay_period_id)
+                .exclude(payroll_run__status='CANCELLED')
+                .values_list('employee_id', flat=True)
+            )
+
             company_employees_excluded = (
                 EmployeeBasicInformation.objects
                 .filter(employee_company=company)
                 .exclude(employee_id__in=employee_ids_with_salary_structure)
+                .exclude(pk__in=employee_ids_already_in_pay_period)
                 .select_related(
                     'employee_department',
                     'employee_designation',
