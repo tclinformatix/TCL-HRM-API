@@ -1,16 +1,11 @@
 from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator
-from django.contrib.postgres.fields import ArrayField
+from employee.models import EmployeeBasicInformation
 from business_company.models import Company,CompanyDepartment,CompanyLocation
 from multiselectfield import MultiSelectField
 from django.contrib.auth.models import User
-from django.utils import timezone
-from datetime import timedelta
-import uuid
 from django.conf import settings 
 from django.contrib.auth import get_user_model 
-from datetime import datetime, timedelta
-from django.core.exceptions import ValidationError
 
 
 User = get_user_model()
@@ -343,6 +338,35 @@ class AttendanceRegularizationRequest(models.Model):
     class Meta:
         verbose_name="AttendanceRegularizationRequest"
         verbose_name_plural="AttendanceRegularizationRequests"
+
+    def _get_department_heads(self, employee):
+        from django.db.models import Max
+        
+        if not employee.employee_department:
+            return None
+        
+        department_employees = EmployeeBasicInformation.objects.filter(
+            employee_status = 'Active',
+            employee_department=employee.employee_department,
+            employee_designation__isnull=False
+        ).select_related('employee_designation')
+        
+        if not department_employees.exists():
+            return None
+        
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
+        
+        if highest_weight is None:
+            return None
+        
+        department_heads = list(department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
+        ).exclude(pk=employee.pk))
+        
+        return department_heads if department_heads else None
 
 class BioTime(models.Model):
 
