@@ -46,10 +46,19 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
                 raise ValidationError("Company ID is required")
             PrivateUserData.can_action(self.request,company_id)
 
+            location_id = self.request.query_params.get("location_id")
+            department_id = self.request.query_params.get("department_id")
+            designation_id = self.request.query_params.get("designation_id")
             employee_id = self.request.query_params.get('employee_id')
             queryset = EmployeeSpecificHoliday.objects.filter(employee__employee_company__id=company_id).order_by('-pk')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
+            if location_id:
+                queryset = queryset.filter(employee__employee_working_location__id=location_id)
+            if department_id:
+                queryset = queryset.filter(employee__employee_department__id=department_id)
+            if designation_id:
+                queryset = queryset.filter(employee__employee_designation__id=designation_id)
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
