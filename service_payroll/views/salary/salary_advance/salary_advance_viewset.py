@@ -282,10 +282,15 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             employee_id = request.query_params.get('employee_id')
             if not employee_id:
                 return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+            advance_id = request.query_params.get('advance_id')
+            if not advance_id:
+                return Response({'error': "Advance ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             PrivateUserData.can_action(self.request,employee.employee_company.pk)
             stats_util = SalaryAdvanceStatistics(request)
-            data = stats_util.employee_stats(employee_id=employee_id)
+            data = stats_util.employee_stats(employee_id=employee_id, advance_id=advance_id)
 
             self.log_action(
                 request=request,
@@ -476,7 +481,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['salary-advance-signatory'],['audit-view'])
+    @require_permission(['salary-advance-management'],['audit-view'])
     @action(detail=True, methods=['get'])
     def get_salary_advance_history(self, request, pk=None):
         try:
@@ -488,7 +493,7 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @require_permission(['salary-advance-management'],['audit-view-model'])
     @action(detail=False, methods=['get'])
     def get_salary_advance_model_history(self, request):
         try:

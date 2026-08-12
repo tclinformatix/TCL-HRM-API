@@ -11,13 +11,13 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
     """
 
     employee_name = serializers.SerializerMethodField(read_only=True)
-    leave_id = serializers.SerializerMethodField(read_only=True)
     display_notes= serializers.SerializerMethodField()
     designation = serializers.CharField(source='employee.employee_designation.title', read_only=True)
     status = serializers.SerializerMethodField()
     leave_details = serializers.SerializerMethodField()
     created_by = serializers.SerializerMethodField()
     updated_by = serializers.SerializerMethodField()
+    leave = serializers.SerializerMethodField(read_only=True)
     
     class Meta:
         model = AttendanceRecord
@@ -40,7 +40,7 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
             'notes',
             'display_notes',
             'manually_attendance_notes',
-            'leave_id',
+            'leave',
             'leave_details',
             'is_locked',
             'locked_at',
@@ -52,6 +52,7 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
             'designation'
         ]
         read_only_fields = ['created_at', 'updated_at']
+        
 
     def get_created_by(self,obj):
         if obj.created_by:
@@ -115,11 +116,14 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
         except:
             return "Employee Name Not Available"
         
-    def get_leave_id(self,obj):
+    def get_leave(self,obj):
         if LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').exists():
-            return LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').first().leave_policy.pk
-        else:
-            return None
+            leave_type = LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte = obj.date,leave_end_date__gte=obj.date,status='Approved').first().leave_policy
+            return {
+                'id':leave_type.pk,
+                'leave_type_name':leave_type.leave_type
+            }
+        return {}
         
     def validate(self, data):
         """Validate data and calculate work hours with proper break handling."""

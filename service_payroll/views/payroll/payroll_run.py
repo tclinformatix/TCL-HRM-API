@@ -18,7 +18,7 @@ import calendar
 from django.http import HttpResponse
 from notification.utils.service import notification_service
 from business_company.models import Designation
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from business_company.models import CompanyDepartment,Designation
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
@@ -1081,7 +1081,213 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Export failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-                    
+
+    @require_permission(['payroll-record-management','payroll-run-management'],['export','export-system-generated','excel_export'])
+    @action(detail=False, methods=['get'])
+    def export_pay_period_summary(self, request):
+        """
+        Export a pay-period-wide summary covering every eligible payroll run
+        tied to a pay period: the same four matrix tables as the summary
+        page of `export_payroll_run` (Particulars, Salary Payment, Salary
+        Already Paid, Due Salary) - no signatories, no per-location employee
+        detail tables. Since the same location can appear in more than one
+        payroll run for a pay period, columns are grouped by payroll run.
+
+        Query Parameters:
+        - type: excel or pdf (default: excel)
+        - company: Company ID (required)
+        - pay_period: PayPeriod ID (required)
+        - system_generated: true/false (default: false)
+        """
+        export_format = request.query_params.get('type', 'pdf').lower()
+        company_id = request.query_params.get('company')
+        pay_period_id = request.query_params.get('pay_period')
+        system_generated = request.query_params.get('system_generated', 'false').lower() == 'true'
+
+        try:
+            if not company_id:
+                return Response({'error': 'Company Id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            if not pay_period_id:
+                return Response({'error': 'Pay Period Id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            if export_format not in ['excel', 'pdf']:
+                return Response(
+                    {"error": "Invalid format. Use 'excel' or 'pdf'"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            companies, _user_locations = PrivateUserData._get_user_company_and_location(request)
+
+            try:
+                company = Company.objects.get(id=company_id)
+            except Company.DoesNotExist:
+                return Response({"error": "Company not found"}, status=status.HTTP_404_NOT_FOUND)
+            if company not in companies:
+                return Response(
+                    {"error": "You don't have access to this company"},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            try:
+                pay_period = PayPeriod.objects.get(id=pay_period_id, company=company)
+            except PayPeriod.DoesNotExist:
+                return Response({"error": "Pay period not found"}, status=status.HTTP_404_NOT_FOUND)
+
+            payroll_runs = PayrollRun.objects.filter(
+                company=company,
+                pay_period=pay_period,
+                status__in=['CALCULATED', 'FINALIZED', 'APPROVED', 'PAID']
+            ).order_by('id')
+
+            if not payroll_runs.exists():
+                return Response(
+                    {"error": "No eligible payroll runs found for this pay period"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            record_model = PayrollRecordSystemGenerated if system_generated else PayrollRecord
+            CASH_KEY = 'Cash Payment'
+
+            loc_gross = defaultdict(lambda: Decimal('0.00'))
+            loc_net_payable = defaultdict(lambda: Decimal('0.00'))
+            loc_payment_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
+            loc_paid_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
+            loc_due_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
+            location_wise_deductions = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
+            payroll_location_short_names = {}
+            runs_meta = []
+
+            for payroll_run in payroll_runs:
+                records = record_model.objects.filter(payroll_run=payroll_run).select_related(
+                    'employee', 'employee__employee_working_location'
+                )
+                if not records.exists():
+                    continue
+
+                for loc_obj in payroll_run.location.all():
+                    if loc_obj.short_name:
+                        payroll_location_short_names[loc_obj.name] = loc_obj.short_name
+
+                month = payroll_run.pay_period.start_date.strftime("%B")
+                year = payroll_run.pay_period.end_date.year
+                line_item_types = [
+                    f"MONTHLY-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-LOAN-{month}-{year}",
+                    f"MONTHLY-ADVANCE-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-LATE-DEDUCTION-{month}-{year}",
+                    f"MONTHLY-TAX-{month}-{year}",
+                    f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
+                    f"MONTHLY-ATTENDANCE-USER-OVERRIDE-{month}-{year}",
+                ]
+
+                run_locations = set()
+                for record in records:
+                    loc = record.employee.employee_working_location.name if record.employee.employee_working_location else 'Unknown'
+                    run_locations.add(loc)
+                    key = (payroll_run.id, loc)
+
+                    gross = Decimal(str(record.gross_salary or 0))
+                    net = Decimal(str(max(0, record.net_salary or 0)))
+
+                    payment_method = PaymentMethod.objects.filter(employee=record.employee).first()
+                    try:
+                        if payment_method:
+                            if payment_method.method_type == 'BANK':
+                                bank_info = record.employee.employeebankinformation
+                                bank_name = payment_method.credentials.get('bank_name') or bank_info.bank_name or "Not Available"
+                                payment_method_type = 'BANK'
+                            else:
+                                bank_name = 'Cash'
+                                payment_method_type = 'CASH'
+                        else:
+                            bank_info = record.employee.employeebankinformation
+                            bank_name = bank_info.bank_name or "Not Available"
+                            payment_method_type = 'BANK'
+                    except Exception:
+                        bank_name = "Cash"
+                        payment_method_type = 'CASH'
+
+                    is_bank = payment_method_type == 'BANK'
+                    bank_name = str(bank_name or '').strip()
+                    payment_key = bank_name if is_bank and bank_name not in ('Not Available', '-', 'Cash') else CASH_KEY
+
+                    loc_gross[key] += gross
+                    loc_net_payable[key] += net
+                    loc_payment_breakdown[key][payment_key] += net
+                    if record.is_paid:
+                        loc_paid_breakdown[key][payment_key] += net
+                    else:
+                        loc_due_breakdown[key][payment_key] += net
+
+                    line_items_related = record.line_items_system_generated if system_generated else record.line_items
+                    for item in line_items_related.filter(line_item_type__in=line_item_types):
+                        location_wise_deductions[key][item.description] += Decimal(item.amount)
+
+                if run_locations:
+                    runs_meta.append({
+                        'id': payroll_run.id,
+                        'name': payroll_run.run_name,
+                        'locations': sorted(run_locations),
+                    })
+
+            if not runs_meta:
+                return Response(
+                    {"error": "No payroll records found for this pay period"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            totals_data = {
+                'company': company.name,
+                'payroll_name': pay_period.period_name,
+                'pay_period_month_year': pay_period.start_date.strftime("%b'%y"),
+                'runs': runs_meta,
+                'loc_gross': loc_gross,
+                'loc_net_payable': loc_net_payable,
+                'loc_payment_breakdown': loc_payment_breakdown,
+                'loc_paid_breakdown': loc_paid_breakdown,
+                'loc_due_breakdown': loc_due_breakdown,
+                'location_wise_deductions': location_wise_deductions,
+                'payroll_location_short_names': payroll_location_short_names,
+            }
+
+            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+            filename_base = f"{company.name.replace(' ', '_')}_Pay_Period_Summary_{pay_period.period_name.replace(' ', '_')}_{timestamp}"
+
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='PayrollRun',
+                record_id='pay_period_summary_export',
+                changes={
+                    'export_format': export_format,
+                    'company_id': company_id,
+                    'pay_period_id': pay_period_id,
+                    'payroll_run_ids': [r['id'] for r in runs_meta],
+                }
+            )
+
+            if export_format == 'excel':
+                return PayrollRunExportUtils._export_pay_period_summary_excel(filename_base, totals_data)
+            return PayrollRunExportUtils._export_pay_period_summary_pdf(request, filename_base, totals_data)
+
+        except Exception as e:
+            self.log_action(
+                request=request,
+                action='EXPORT',
+                model_name='PayrollRun',
+                record_id='pay_period_summary_export_failed',
+                changes={
+                    'error': str(e),
+                    'export_format': export_format,
+                    'company_id': company_id,
+                    'pay_period_id': pay_period_id,
+                }
+            )
+            return Response(
+                {"error": f"Export failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     @require_permission(['payroll-run-management'],['export','export-system-generated','excel_export'])
     @action(detail=False, methods=['get'])
     def export_main_report(self, request):

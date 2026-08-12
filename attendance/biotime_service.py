@@ -336,19 +336,204 @@ class BiotimeService:
         )
 
         all_company_employees = queryset
-        
+        all_company_employees_list = list(all_company_employees)
+
+        # Seed every company employee with a bare "Absent" record upfront (regardless of
+        # whether they punched in BioTime), so every later step only ever UPDATEs an
+        # existing row instead of branching on create-vs-update.
+        existing_employee_ids = set(AttendanceRecord.objects.filter(
+            employee__in=all_company_employees_list,
+            date=attendance_date
+        ).values_list('employee_id', flat=True))
+
+        seed_records = [
+            AttendanceRecord(
+                employee=employee,
+                date=attendance_date,
+                check_in_time=None,
+                check_out_time=None,
+                status='absent',
+                check_in_method='',
+                check_out_method='',
+                check_in_location='N/A',
+                check_out_location='N/A',
+                workhours=0,
+                overtime_hours=0,
+                late_minutes=0,
+                is_regularized=False,
+                notes='Auto-marked absent - No punch records found'
+            )
+            for employee in all_company_employees_list if employee.pk not in existing_employee_ids
+        ]
+
+        if seed_records:
+            AttendanceRecord.objects.bulk_create(seed_records)
+
+        # Resolve employees for all punched emp_codes upfront so we know which company
+        # employees will be updated from BioTime data and which ones need their seeded
+        # absent record refined into on-leave/holiday.
+        employee_lookup = {emp_code: self._find_employee_by_numeric_id(emp_code) for emp_code in employee_punches.keys()}
+
         processed_employee_ids = set()
-        # Process each employee's punches
+        for emp_code, employee in employee_lookup.items():
+            if not employee:
+                continue
+            if company_id and str(employee.employee_company.pk) != str(company_id):
+                continue
+            processed_employee_ids.add(employee.employee_id)
+
+        # Refine the seeded absent record into on-leave/holiday (where applicable) for the
+        # remaining (non-punched) company employees, BEFORE processing individual punches.
+        remaining_employees = list(all_company_employees.exclude(employee_id__in=processed_employee_ids))
+
+        existing_map = {
+            record.employee_id: record
+            for record in AttendanceRecord.objects.filter(
+                employee__in=remaining_employees,
+                date=attendance_date
+            )
+        }
+
+        with transaction.atomic():
+            if not is_holiday:
+                on_leave_ids = set(LeaveRequest.objects.filter(
+                    employee__in=remaining_employees,
+                    leave_start_date__lte=attendance_date,
+                    leave_end_date__gte=attendance_date,
+                    status='Approved'
+                ).values_list('employee_id', flat=True))
+
+                to_create = []
+                update_ids_by_status = {'on leave': [], 'absent': [], 'holiday': []}
+                notes_by_status = {
+                    'on leave': 'Employee on approved leave',
+                    'absent': 'Auto-marked absent - No punch records found',
+                    'holiday': ''
+                }
+
+                for employee in remaining_employees:
+                    existing = existing_map.get(employee.pk)
+
+                    if existing and existing.status == 'on leave':
+                        continue
+
+                    if employee.pk in on_leave_ids:
+                        status = 'on leave'
+                    else:
+                        status = 'absent'
+                        if EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee, attendance_date):
+                            status = 'holiday'
+
+                    if not existing:
+                        to_create.append(AttendanceRecord(
+                            employee=employee,
+                            date=attendance_date,
+                            check_in_time=None,
+                            check_out_time=None,
+                            status=status,
+                            check_in_method='',
+                            check_out_method='',
+                            check_in_location='N/A',
+                            check_out_location='N/A',
+                            workhours=0,
+                            overtime_hours=0,
+                            late_minutes=0,
+                            is_regularized=False,
+                            notes=notes_by_status[status]
+                        ))
+                    elif not existing.is_locked or not existing.is_regularized:
+                        update_ids_by_status[status].append(employee.pk)
+                    else:
+                        errors.append({
+                            'employee_id': employee.employee_id,
+                            'error': f'Cannot mark absent/on leave as Attendance Date: {attendance_date} is locked/regularized. Cannot change now'
+                        })
+                        error_count += 1
+
+                if to_create:
+                    AttendanceRecord.objects.bulk_create(to_create)
+
+                for status, ids in update_ids_by_status.items():
+                    if not ids:
+                        continue
+                    AttendanceRecord.objects.filter(
+                        employee_id__in=ids,
+                        date=attendance_date,
+                        is_locked=False
+                    ).update(
+                        status=status,
+                        check_in_method='',
+                        check_out_method='',
+                        check_in_location='N/A',
+                        check_out_location='N/A',
+                        workhours=0,
+                        overtime_hours=0,
+                        late_minutes=0,
+                        is_regularized=False,
+                        notes=notes_by_status[status]
+                    )
+            else:
+                to_create = []
+                update_ids = []
+
+                for employee in remaining_employees:
+                    existing = existing_map.get(employee.pk)
+
+                    if not existing:
+                        to_create.append(AttendanceRecord(
+                            employee=employee,
+                            date=attendance_date,
+                            check_in_method='',
+                            check_out_method='',
+                            check_in_location='N/A',
+                            check_out_location='N/A',
+                            workhours=0,
+                            overtime_hours=0,
+                            late_minutes=0,
+                            is_locked=False,
+                            notes='',
+                            status='holiday'
+                        ))
+                    elif existing.is_locked or existing.is_regularized:
+                        errors.append({
+                            'employee_id': employee.employee_id,
+                            'error': f'Cannot mark Attendance Date as holiday: {attendance_date} is locked/regularized. Cannot change now'
+                        })
+                        error_count += 1
+                    else:
+                        update_ids.append(employee.pk)
+
+                if to_create:
+                    AttendanceRecord.objects.bulk_create(to_create)
+
+                if update_ids:
+                    AttendanceRecord.objects.filter(
+                        employee_id__in=update_ids,
+                        date=attendance_date
+                    ).update(
+                        check_in_method='',
+                        check_out_method='',
+                        check_in_location='N/A',
+                        check_out_location='N/A',
+                        workhours=0,
+                        overtime_hours=0,
+                        late_minutes=0,
+                        is_locked=False,
+                        notes='',
+                        status='holiday'
+                    )
+
+        # Process each employee's punches - records already exist (bulk-created above as
+        # absent/on leave/holiday) so this loop updates them with actual BioTime data.
         for emp_code, punches in employee_punches.items():
             with transaction.atomic():
                 employee = None
                 lock_acquired = False
                 try:
                     try:
-                        employee = self._find_employee_by_numeric_id(emp_code)
+                        employee = employee_lookup.get(emp_code)
                         if not employee:
                             raise EmployeeBasicInformation.DoesNotExist()
-                        processed_employee_ids.add(employee.employee_id)
                     except EmployeeBasicInformation.DoesNotExist:
                         self.logger.warning(f"Employee {emp_code} not found in database")
                         errors.append({
@@ -393,7 +578,6 @@ class BiotimeService:
                     
                     # Filter by company if specified
                     if company_id and str(employee.employee_company.pk) != str(company_id):
-                        processed_employee_ids.discard(employee.employee_id)
                         continue
 
                     lock_key = f"att-processing-{employee.employee_id}-{attendance_date}"
@@ -779,127 +963,6 @@ class BiotimeService:
                     if lock_acquired:
                         cache.delete(lock_key)
 
-        #marking others as absent for the company employees if not holiday
-        remaining_employees = all_company_employees.exclude(employee_id__in=processed_employee_ids)
-        if not is_holiday:
-            for employee in remaining_employees:
-                with transaction.atomic():
-                    attendance_exists = AttendanceRecord.objects.filter(
-                        employee=employee,
-                        date=attendance_date
-                    ).first()
-
-                    if attendance_exists:
-                        if attendance_exists.status == 'on leave':
-                            continue
-                    
-                    # work_schedule = EmployeeWorkSchedule.objects.filter(
-                    #     employee=employee,
-                    #     effective_from__lte=attendance_date,
-                    #     is_current=True
-                    # ).first()
-                    # if not work_schedule:
-                    #     continue
-
-                    on_leave = LeaveRequest.objects.filter(
-                        employee=employee,
-                        leave_start_date__lte=attendance_date, 
-                        leave_end_date__gte=attendance_date, 
-                        status='Approved'
-                    ).exists()
-
-                    if on_leave:
-                        status = 'on leave'
-                        notes = 'Employee on approved leave'
-                    else:
-                        status = 'absent'
-                        notes = 'Auto-marked absent - No punch records found'
-                        if EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,attendance_date):
-                            status = 'holiday'
-                            notes = ''
-
-
-                    if not attendance_exists:
-                        # Create absent record
-                        AttendanceRecord.objects.create(
-                            employee=employee,
-                            date=attendance_date,
-                            check_in_time=None,
-                            check_out_time=None,
-                            status=status,
-                            check_in_method='',
-                            check_out_method='',
-                            check_in_location='N/A',
-                            check_out_location='N/A',
-                            workhours=0,
-                            overtime_hours=0,
-                            late_minutes=0,
-                            is_regularized=False,
-                            notes=notes
-                        )
-                        
-                    elif not attendance_exists.is_locked or not attendance_exists.is_regularized:
-                        AttendanceRecord.objects.filter(
-                            employee=employee,
-                            date=attendance_date,
-                            is_locked=False
-                        ).update(
-                            status=status,
-                            check_in_method='',
-                            check_out_method='',
-                            check_in_location='N/A',
-                            check_out_location='N/A',
-                            workhours=0,
-                            overtime_hours=0,
-                            late_minutes=0,
-                            is_regularized=False,
-                            notes=notes
-                        )
-                    else:
-                        errors.append({
-                            'employee_id': employee.employee_id,
-                            'error': f'Cannot mark absent/on leave as Attendance Date: {attendance_date} is locked/regularized. Cannot change now'
-                        })
-                        error_count += 1
-        else:
-            for employee in remaining_employees:
-                with transaction.atomic():
-                    attendance_record,created = AttendanceRecord.objects.get_or_create(
-                        employee=employee,
-                        date=attendance_date
-                    )
-                    if created:
-                        attendance_record.check_in_method = ''
-                        attendance_record.check_out_method = ''
-                        attendance_record.check_in_location = 'N/A'
-                        attendance_record.check_out_location = 'N/A'
-                        attendance_record.workhours = 0
-                        attendance_record.overtime_hours = 0
-                        attendance_record.late_minutes = 0
-                        attendance_record.is_locked = False
-                        attendance_record.notes = ''
-                        attendance_record.status = 'holiday'
-                        attendance_record.save()
-                    elif attendance_record.is_locked or attendance_record.is_regularized:
-                        errors.append({
-                            'employee_id': employee.employee_id,
-                            'error': f'Cannot mark Attendance Date as holiday: {attendance_date} is locked/regularized. Cannot change now'
-                        })
-                        error_count += 1
-                    else: #updating
-                        attendance_record.check_in_method = ''
-                        attendance_record.check_out_method = ''
-                        attendance_record.check_in_location = 'N/A'
-                        attendance_record.check_out_location = 'N/A'
-                        attendance_record.workhours = 0
-                        attendance_record.overtime_hours = 0
-                        attendance_record.late_minutes = 0
-                        attendance_record.is_locked = False
-                        attendance_record.notes = ''
-                        attendance_record.status = 'holiday'
-                        attendance_record.save()
-                        
-                    
         return {
             'processed_count': processed_count,
             'error_count': error_count,

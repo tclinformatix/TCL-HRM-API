@@ -64,6 +64,38 @@ def _erp_api_base():
     return f"{parts.scheme}://{parts.netloc}/api/"
 
 
+def get_erp_company_uuid(reference_id, timeout=5):
+    """
+    Look up ERP's CompanyModelSnapShot uuid for HRM company `reference_id`.
+
+    Never raises: display code (e.g. system_manager.utils.common.Common)
+    just wants the uuid to show alongside HRM's own id, and should fall back
+    to None on any failure (ERP down, timeout, company not yet synced) rather
+    than break the page that's requesting it. Uses a short timeout for the
+    same reason — this runs inline in a request/response cycle, not a
+    background job like ERPSignatoryClient's other calls.
+    """
+    if reference_id is None:
+        return None
+
+    url = _erp_api_base() + 'sync_consumer/company/lookup/'
+    headers = _sign('')
+
+    try:
+        response = requests.get(
+            url, headers=headers, params={'reference_id': reference_id}, timeout=timeout
+        )
+        payload = response.json()
+    except (requests.exceptions.RequestException, ValueError) as e:
+        logger.warning("ERP company lookup failed for reference_id=%s: %s", reference_id, e)
+        return None
+
+    if not response.ok or not payload.get('success'):
+        return None
+
+    return payload.get('data', {}).get('uuid')
+
+
 class ERPSignatoryClient:
 
     def _call(self, method, endpoint, data=None, params=None):
@@ -95,13 +127,15 @@ class ERPSignatoryClient:
     def create_approvals(self, task_type, hrm_object_id, company_id, submitter_employee_id=None,
                           auto_approve_by_submitter=False,
                           line_manager_employee_ids=None, department_head_employee_ids=None,
+                          project_manager_employee_ids=None,
                           status='pending', payload=None):
         """
-        line_manager_employee_ids / department_head_employee_ids: who HRM
-        resolved as the current line manager(s) / department head(s) for this
-        task — used only if the ERP engine has
-        allow_line_manager_first_signatory / allow_department_head_first_signatory
-        enabled, same gating as allow_project_manager_first_signatory.
+        line_manager_employee_ids / department_head_employee_ids /
+        project_manager_employee_ids: who HRM resolved as the current line
+        manager(s) / department head(s) / project manager(s) for this task —
+        used only if the ERP engine has allow_line_manager_first_signatory /
+        allow_department_head_first_signatory / allow_project_manager_first_signatory
+        enabled respectively.
 
         company_id/status/payload create-or-update the HRMTaskSnapshot on
         ERP's side synchronously, in this same call — there's no separate
@@ -116,6 +150,7 @@ class ERPSignatoryClient:
             'auto_approve_by_submitter': auto_approve_by_submitter,
             'line_manager_employee_ids': line_manager_employee_ids or [],
             'department_head_employee_ids': department_head_employee_ids or [],
+            'project_manager_employee_ids': project_manager_employee_ids or [],
             'status': status,
             'payload': payload or {},
         }

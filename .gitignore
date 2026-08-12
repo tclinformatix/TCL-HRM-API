@@ -153,3 +153,7 @@ mappings/
 
 node_modules/
 test-results/
+
+# Logs
+logs/
+*.log

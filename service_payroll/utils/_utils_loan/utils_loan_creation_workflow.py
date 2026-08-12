@@ -25,11 +25,64 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils.timezone import localtime, now
 from business_company.models import Company
+from datetime import date
+from dateutil.relativedelta import relativedelta
 
 class LoanUtils:
 
     def __init__(self,request):
         self.request = request
+
+    def suggestive_recovery_date(self, employee, loan_type_id):
+        """
+        Suggest a recovery start date for a new loan of the given type.
+
+        If the loan type allows multiple concurrent loans, the suggestion is based
+        on the latest not-yet-completed loan of that type (recovery starts after it
+        finishes its installments). If the loan type only allows a single loan at a
+        time, the suggestion is based on the currently active/approved loan instead,
+        since that is the only loan that can exist for that type.
+        """
+        from ...models import LoanType
+
+        try:
+            loan_type = LoanType.objects.get(pk=loan_type_id)
+        except LoanType.DoesNotExist:
+            raise ValidationError('Invalid loan type')
+
+        if loan_type.allow_multiple:
+            reference_loan = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type=loan_type,
+                status__in=['PENDING', 'APPROVED', 'ACTIVE']
+            ).order_by('-loan_date').first()
+        else:
+            reference_loan = EmployeeLoan.objects.filter(
+                employee=employee,
+                loan_type=loan_type,
+                status__in=['APPROVED', 'ACTIVE']
+            ).order_by('-loan_date').first()
+
+        today = date.today()
+        # Recovery should never be suggested to start in the current month - always
+        # push it out to at least the 1st of next month
+        next_month_start = date(today.year, today.month, today.day) + relativedelta(months=1)
+
+        if not reference_loan:
+            suggestive_date = next_month_start
+        else:
+            base_date = reference_loan.repayment_start_date or reference_loan.loan_date
+            suggestive_date = base_date + relativedelta(months=reference_loan.total_installments)
+            if suggestive_date < next_month_start:
+                suggestive_date = next_month_start
+
+        return {
+            'loan_type_id': loan_type.id,
+            'loan_type_name': loan_type.loan_name,
+            'allow_multiple': loan_type.allow_multiple,
+            'reference_loan_id': reference_loan.id if reference_loan else None,
+            'suggestive_recovery_start_date': suggestive_date,
+        }
     
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -110,8 +163,10 @@ class LoanUtils:
 
         line_managers = employee_loan._get_line_managers(employee) or []
         department_heads = employee_loan._get_department_heads(employee) or []
+        project_managers = employee_loan._get_project_managers(employee) or []
         line_manager_ids = [m.employee_id for m in line_managers if m.pk != employee.pk]
         department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
+        project_manager_ids = [p.employee_id for p in project_managers if p.pk != employee.pk]
         ERPSignatoryClient().create_approvals(
             task_type='employee_loan',
             hrm_object_id=employee_loan.pk,
@@ -119,6 +174,7 @@ class LoanUtils:
             submitter_employee_id=employee.employee_id,
             line_manager_employee_ids=line_manager_ids,
             department_head_employee_ids=department_head_ids,
+            project_manager_employee_ids=project_manager_ids,
             status='pending',
             payload={
                 'loan_amount': str(employee_loan.loan_amount)

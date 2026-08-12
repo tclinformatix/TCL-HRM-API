@@ -66,6 +66,7 @@ class PayrollSettings(models.Model):
     # Tax settings
     tax_calculation_enabled = models.BooleanField(default=True)
     auto_calculate_tax = models.BooleanField(default=True)
+    round_tax = models.BooleanField(default=False)
     auto_calculate_statutory_deductions = models.BooleanField(default=True)
 
     fiscal_start = models.DateField(default=f"2024-06-01")
@@ -936,6 +937,7 @@ class LoanType(models.Model):
     
     max_repayment_period_months = models.IntegerField(default=12, validators=[MinValueValidator(1)])
     repayment_type = models.CharField(max_length=20, choices=REPAYMENT_TYPE_CHOICES, default='MONTHLY')
+    allow_multiple = models.BooleanField(default=False)
     
     is_active = models.BooleanField(default=True)
     description = models.TextField(blank=True)
@@ -1078,7 +1080,17 @@ class EmployeeLoan(models.Model):
         ).exclude(pk=employee.pk))
         
         return department_heads if department_heads else None
-    
+
+    def _get_project_managers(self, employee):
+        """
+        Employees at `employee`'s working location holding the
+        Project Manager designation. Returns a list of
+        EmployeeBasicInformation instances (excluding `employee`
+        themself), or None if none found.
+        """
+        # TODO: implement lookup by employee.employee_working_location + Project Manager designation
+        return None
+
 class SalaryAdvanceSettings(models.Model):
 
     company = models.ForeignKey(Company,on_delete=models.CASCADE)
@@ -1189,6 +1201,16 @@ class SalaryAdvance(models.Model):
         ).exclude(pk=employee.pk))
         
         return department_heads if department_heads else None
+
+    def _get_project_managers(self, employee):
+        """
+        Employees at `employee`'s working location holding the
+        Project Manager designation. Returns a list of
+        EmployeeBasicInformation instances (excluding `employee`
+        themself), or None if none found.
+        """
+        # TODO: implement lookup by employee.employee_working_location + Project Manager designation
+        return None
 
 class PayrollRun(models.Model):
     """Payroll processing run for a specific pay period"""

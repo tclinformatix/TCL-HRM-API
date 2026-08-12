@@ -412,22 +412,22 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"error": "Invalid loan type"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
-            # Check if employee has active loans of the same type
-            existing_active = EmployeeLoan.objects.filter(
-                employee=employee,
-                loan_type_id=loan_type_id,
-                status__in=['APPROVED', 'ACTIVE']
-            ).exists()
-            
-            if existing_active:
-                return Response(
-                    {"error": "Employee already has an active loan of this type"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
+
+            if not loan_type.allow_multiple:
+                existing_active = EmployeeLoan.objects.filter(
+                    employee=employee,
+                    loan_type_id=loan_type_id,
+                    status__in=['APPROVED', 'ACTIVE']
+                ).exists()
+
+                if existing_active:
+                    return Response(
+                        {"error": "Employee already has an active loan of this type"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
             request_data['interest_rate'] = loan_type.interest_rate
-            
+
             serializer = EmployeeLoanSerializer(data=request_data)
             
             if serializer.is_valid():

@@ -610,17 +610,17 @@ class CompanyDepartment(models.Model):
         ]
         ordering=['-pk']
 
-def generate_designation_code(company_pk,department_pk,designation_title):
+def generate_designation_code(company_pk,designation_title):
     """Generate a unique designation code"""
     # Take first 3 characters of location name (uppercase)
     designation_prefix = designation_title[:3].upper()
-    
+
     # Generate a shorter unique identifier using uuid4 (first 8 characters)
     unique_id = str(uuid.uuid4())[:8].upper()
-    
+
     # Combine with company primary key
-    generated_code = f"{designation_prefix}-{unique_id}-{company_pk}-{department_pk}"
-    
+    generated_code = f"{designation_prefix}-{unique_id}-{company_pk}"
+
     return generated_code
 
 class Designation(models.Model):
@@ -653,17 +653,15 @@ class Designation(models.Model):
         """
         if not self.company_id:
             raise ValidationError(message="Company must be set before generating designation code")
-        if not self.department.pk:
-            raise ValidationError(message="Department must be set before generating designation code")
         if not self.title:
             raise ValidationError("Designation title must be set before generating designation code")
-        
+
         collision_codes = []  # Track collisions for debugging
-        
+
         for attempt in range(max_attempts):
             try:
                 potential_code = generate_designation_code(
-                    company_pk=self.company.pk, department_pk=self.department.pk,
+                    company_pk=self.company.pk,
                     designation_title=self.title
                 )
                 
@@ -747,10 +745,9 @@ class Designation(models.Model):
         ]
         
     def __str__(self):
-        department_name = self.department.name if self.department else "No Department"
         company_name = self.company.name if self.company else "No Company"
         
-        return f"{self.title} - {department_name} - ({company_name})"
+        return f"{self.title} - ({company_name})"
     
 
 class Holiday(models.Model):

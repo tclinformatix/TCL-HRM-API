@@ -133,10 +133,9 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                     departments = CompanyDepartment.objects.filter(company__pk=company_pk,location__pk=location_id).order_by('-created_at')
                     data['departments'] = CompanyDepartmentListSerializer(departments,many=True).data
 
-                    if department_id:
-                        designations = Designation.objects.filter(company__pk=company_pk,department__pk=department_id).order_by('-created_at')
-                        data['designations'] = DesignationListSerializer(designations,many=True).data
-                
+                designations = Designation.objects.filter(company__pk=company_pk).order_by('-created_at')
+                data['designations'] = DesignationListSerializer(designations,many=True).data
+
             return Response(data,status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error':f'Error fetching utils for employee list: {str(e)}'},status=status.HTTP_400_BAD_REQUEST)

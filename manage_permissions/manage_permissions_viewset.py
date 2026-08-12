@@ -249,20 +249,19 @@ class PermissionViewSet(PermissionMatrixMixin, AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_permissions(self, request):
         """Retrieves all permissions with optimized queries."""
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        if request.user.is_superuser:
-            permissions = Permission.objects.filter(is_active=True).select_related(
-                'feature', 'action'
-            ).prefetch_related(
-                'company'
-            ).order_by('feature__name', 'permission_name')
-        else:
-            permissions = Permission.objects.filter(is_active=True,company__in=companies).select_related(
-                'feature', 'action'
-            ).prefetch_related(
-                'company'
-            ).order_by('feature__name', 'permission_name')
-        
+        # Deliberately unfiltered by company for everyone.
+        #
+        # This is the catalogue of what CAN be granted, not what the caller
+        # holds — company scope belongs to the grant now, not the definition.
+        # Filtering on `company__in=...` hid every Permission whose legacy
+        # `company` M2M was empty, which was 589 of 997 rows and covered the
+        # entire ERP tree, so admins could not see (let alone assign) any of it.
+        permissions = Permission.objects.filter(is_active=True).select_related(
+            'feature', 'action'
+        ).prefetch_related(
+            'company'
+        ).order_by('feature__name', 'permission_name')
+
         serializer = PermissionSerializer(permissions, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
     
@@ -1708,6 +1707,55 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
 
             # Add direct feature names to set
             feature_names.update(name for name in direct_feature_names if name)
+
+            # Subtract direct DENY grants. Everywhere else a DENY beats a GRANT
+            # (see `_check_user_permission_uncached`); the menu ignored them, so
+            # a denied user still saw — and could click into — the item, only to
+            # be refused by the endpoint.
+            #
+            # A feature is withheld only when EVERY permission the user holds on
+            # it is denied. Denying one action (say `delete`) must not hide a
+            # page the user can still legitimately view.
+            denied_pairs = set(UserPermission.objects.filter(
+                user=user,
+                is_active=True,
+                effective_from__lte=current_time,
+                permission_type='DENY'
+            ).filter(
+                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+            ).values_list(
+                'permission__feature__name', 'permission__action__name'
+            ).distinct())
+
+            if denied_pairs:
+                granted_pairs = set(UserRole.objects.filter(
+                    user=user,
+                    is_active=True,
+                    effective_from__lte=current_time
+                ).filter(
+                    Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+                ).values_list(
+                    'role__role_permissions__permission__feature__name',
+                    'role__role_permissions__permission__action__name',
+                ).distinct())
+                granted_pairs.update(UserPermission.objects.filter(
+                    user=user,
+                    is_active=True,
+                    effective_from__lte=current_time,
+                    permission_type='GRANT'
+                ).filter(
+                    Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+                ).values_list(
+                    'permission__feature__name', 'permission__action__name'
+                ).distinct())
+
+                for feature_name in list(feature_names):
+                    remaining = {
+                        pair for pair in granted_pairs
+                        if pair[0] == feature_name and pair not in denied_pairs
+                    }
+                    if not remaining:
+                        feature_names.discard(feature_name)
 
             # Convert set back to list for the hierarchy function
             features_list = list(feature_names)

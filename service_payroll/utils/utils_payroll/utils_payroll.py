@@ -163,6 +163,13 @@ class PayrollUtils(AuditLogMixin):
         if not company or not pay_period or not locations.exists():
             raise ValidationError("Invalid data provided for verification")
 
+        employee_ids_already_in_pay_period = (
+            PayrollRecord.objects
+            .filter(payroll_run__pay_period=pay_period)
+            .exclude(payroll_run__status='CANCELLED')
+            .values_list('employee_id', flat=True)
+        )
+
         eligible_employee_filter = (
             Q(employee_joining_date__lte=pay_period.end_date)
             &
@@ -202,6 +209,7 @@ class PayrollUtils(AuditLogMixin):
                 ]
             )
             .filter(eligible_employee_filter)
+            .exclude(pk__in=employee_ids_already_in_pay_period)
             .select_related(
                 'employee_department',
                 'employee_designation',
@@ -268,16 +276,25 @@ class PayrollUtils(AuditLogMixin):
 
     def verify_payroll_excluded(self):
         try:
+            pay_period_id = self.request.query_params.get('pay_period_id')
             company, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
 
             employee_ids_with_salary_structure = set(
                 company_employees_with_salary_structure.values_list('employee_id', flat=True)
             )
 
+            employee_ids_already_in_pay_period = (
+                PayrollRecord.objects
+                .filter(payroll_run__pay_period_id=pay_period_id)
+                .exclude(payroll_run__status='CANCELLED')
+                .values_list('employee_id', flat=True)
+            )
+
             company_employees_excluded = (
                 EmployeeBasicInformation.objects
                 .filter(employee_company=company)
                 .exclude(employee_id__in=employee_ids_with_salary_structure)
+                .exclude(pk__in=employee_ids_already_in_pay_period)
                 .select_related(
                     'employee_department',
                     'employee_designation',
@@ -285,6 +302,15 @@ class PayrollUtils(AuditLogMixin):
                 )
                 .order_by('employee_id')
             )
+            search = self.request.query_params.get('employee_search')
+
+            if search:
+                company_employees_excluded = company_employees_excluded.filter(
+                    Q(employee_id__icontains=search) |
+                    Q(employee_first_name__icontains=search) |
+                    Q(employee_middle_name__icontains=search) |
+                    Q(employee_last_name__icontains=search)
+                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(company_employees_excluded, self.request)
@@ -353,7 +379,7 @@ class PayrollUtils(AuditLogMixin):
                 raise ValidationError("Company ID is required")
             PrivateUserData.can_action(self.request,company_id) 
             employees_with_loans_remaining = EmployeeLoan.objects.filter(employee__employee_company__id=company_id,
-                                                                         remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation')
+                                                                         remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation').distinct()
             employee_with_loans = {}
             for i,v in enumerate(employees_with_loans_remaining):
                 employee_with_loans[i] = {
@@ -362,7 +388,7 @@ class PayrollUtils(AuditLogMixin):
                     'employee_company_name':v.employee.employee_company.name,
                     'employee_designation_name':v.employee.employee_designation.title,
                     'employee_department_name':v.employee.employee_department.name,
-                    'employee_working_location_name':v.employee.employee_working_location.name
+                    'employee_working_location_name':v.employee.employee_working_location.name,
                 }
             return employee_with_loans
         except Exception:
@@ -551,12 +577,42 @@ class PayrollUtils(AuditLogMixin):
         except Exception:
             raise
 
+    def _validate_no_duplicate_employees_in_pay_period(self, payroll_run):
+        """
+        A pay period can have more than one payroll run. Ensure no employee
+        in this payroll run already exists in another (non-cancelled) payroll
+        run for the same pay period before it gets finalized.
+        """
+        employee_ids = list(
+            PayrollRecord.objects.filter(payroll_run=payroll_run)
+            .values_list('employee_id', flat=True)
+        )
+        if not employee_ids:
+            return
+
+        conflicting_records = PayrollRecord.objects.filter(
+            payroll_run__pay_period=payroll_run.pay_period,
+            employee_id__in=employee_ids
+        ).exclude(payroll_run=payroll_run).exclude(payroll_run__status='CANCELLED').select_related('employee', 'payroll_run')
+
+        if conflicting_records.exists():
+            conflicts = [
+                f"{record.employee.employee_id} ({record.employee.employee_full_name()}) "
+                f"is already in payroll run '{record.payroll_run.run_name}' (ID: {record.payroll_run.pk})"
+                for record in conflicting_records
+            ]
+            raise ValidationError(
+                {"error": "Duplicate employees found across payroll runs for this pay period", "details": conflicts}
+            )
+
     def finalize(self,pk):
         with transaction.atomic():
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
             if payroll_run.status != 'CALCULATED':
                 raise ValidationError("Payroll run must be calculated before finalization")
+
+            self._validate_no_duplicate_employees_in_pay_period(payroll_run)
 
             payroll_run.status = 'FINALIZED'
             payroll_run.finalized_at = timezone.now()
@@ -660,7 +716,8 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.save()
                 payroll_record_system_generated.save()
 
-                if send_emails:
+                environment = os.environ.get('PROJECT_ENVIRONMENT')
+                if send_emails and environment == 'production':
                     try:
                         payload = PayrollUtils._build_payroll_email_payload(
                             self.request, payroll_record.employee, payroll_record
@@ -721,7 +778,7 @@ class PayrollUtils(AuditLogMixin):
                         'payment_method_failed':payment_method_results['failed']
                     }
                 )
-            if email_payloads:
+            if email_payloads and environment == 'production':
                 for chunk_index, chunk_start in enumerate(range(0, len(email_payloads), CHUNK_SIZE)):
                     chunk = email_payloads[chunk_start:chunk_start + CHUNK_SIZE]
                     send_payroll_email_chunk.apply_async(
@@ -2976,8 +3033,9 @@ class PayrollUtils(AuditLogMixin):
         monthly_payable_tax = Decimal(company_tax_amount / 12).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
         #rounding
-        monthly_remaining_tax = PayrollUtils.round_with_threshold(monthly_remaining_tax)
-        monthly_payable_tax = PayrollUtils.round_with_threshold(monthly_payable_tax)
+        if payroll_settings.round_tax:
+            monthly_remaining_tax = PayrollUtils.round_with_threshold(monthly_remaining_tax)
+            monthly_payable_tax = PayrollUtils.round_with_threshold(monthly_payable_tax)
         
         line_items.append({
             'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
@@ -3158,18 +3216,29 @@ class PayrollUtils(AuditLogMixin):
             start_date = pay_period.start_date
             end_date = pay_period.end_date
         
-        # Get active loans for the employee
+        # Get active loans for the employee, oldest loan recovered first
         active_loans = EmployeeLoan.objects.filter(
             employee=employee,
             status__in=['APPROVED','ACTIVE'],
             remaining_balance__gt=0,
             repayment_start_date__lte=end_date
-        ).select_related('loan_type')
+        ).select_related('loan_type').order_by('loan_date')
+
+        # For loan types that don't allow multiple concurrent loans, only the
+        # oldest unrecovered loan of that type is deducted until it is fully paid
+        single_loan_types_seen = set()
+        loans_to_process = []
+        for loan in active_loans:
+            if not loan.loan_type.allow_multiple:
+                if loan.loan_type_id in single_loan_types_seen:
+                    continue
+                single_loan_types_seen.add(loan.loan_type_id)
+            loans_to_process.append(loan)
 
         loan_deductions = Decimal('0.00')
         line_items = []
 
-        for loan in active_loans:
+        for loan in loans_to_process:
             if annual:
                 # Calculate annual loan deductions
                 deduction_amount = PayrollUtils._calculate_annual_loan_deduction(
@@ -3801,17 +3870,28 @@ class AdvancedPayrollCalculationUtils:
             Tuple of (total_loan_deductions, loan_details_list)
         """
         try:
-            # Get active loans for the employee
+            # Get active loans for the employee, oldest loan recovered first
             active_loans = EmployeeLoan.objects.filter(
                 employee=employee,
                 status='ACTIVE',
                 remaining_balance__gt=0
-            )
+            ).select_related('loan_type').order_by('loan_date')
+
+            # For loan types that don't allow multiple concurrent loans, only the
+            # oldest unrecovered loan of that type is deducted until it is fully paid
+            single_loan_types_seen = set()
+            loans_to_process = []
+            for loan in active_loans:
+                if not loan.loan_type.allow_multiple:
+                    if loan.loan_type_id in single_loan_types_seen:
+                        continue
+                    single_loan_types_seen.add(loan.loan_type_id)
+                loans_to_process.append(loan)
 
             total_deductions = Decimal('0.00')
             loan_details = []
 
-            for loan in active_loans:
+            for loan in loans_to_process:
                 # Check if installment is due in this pay period
                 if loan.repayment_start_date <= pay_period.end_date:
                     installment_amount = min(loan.installment_amount, loan.remaining_balance)
@@ -5743,19 +5823,6 @@ class PayrollRunExportUtils:
                             })
 
                 if signatory_details:
-                    # signatory_title = Paragraph(
-                    #     "Authorized Signatories",
-                    #     ParagraphStyle(
-                    #         'SignatoryTitle',
-                    #         parent=styles['Heading2'],
-                    #         fontSize=12,
-                    #         spaceAfter=10,
-                    #         alignment=TA_CENTER,
-                    #         textColor=colors.black,
-                    #         fontName='Helvetica-Bold'
-                    #     )
-                    # )
-                    # elements.append(signatory_title)
 
                     total_signatories = len(signatory_details)
 
@@ -5788,7 +5855,7 @@ class PayrollRunExportUtils:
                             complete_signature_text = "<br/>".join(signature_text_parts)
 
                             # Calculate underline length based on longest line
-                            max_length = max(len(part) for part in signature_text_parts) if signature_text_parts else 25
+                            max_length = 25
                             underline_length = max(max_length + 5, 25)
                             underline = "_" * underline_length
 
@@ -6578,6 +6645,430 @@ class PayrollRunExportUtils:
                 cell.border = border
             
             col_idx += len(section_cols_in_df)
+
+    @staticmethod
+    def _export_pay_period_summary_pdf(request, filename_base, totals_data):
+        """
+        Pay-period-wide summary export: the same four matrix tables as the
+        per-payroll-run summary page in `_export_pdf` (Particulars, Salary
+        Payment, Salary Already Paid, Due Salary), but with an extra header
+        row grouping location columns under their payroll run - since the
+        same location can appear in more than one payroll run for a pay
+        period. No signatories, no per-location employee detail tables.
+        """
+        from system_manager.utils.numbered_canvas import NumberedCanvas
+
+        buffer = io.BytesIO()
+        page_size = landscape(legal)
+
+        doc = SimpleDocTemplate(
+            buffer,
+            pagesize=page_size,
+            rightMargin=20,
+            leftMargin=20,
+            topMargin=10,
+            bottomMargin=50
+        )
+
+        elements = []
+        styles = getSampleStyleSheet()
+
+        title_style = ParagraphStyle(
+            'CustomTitle', parent=styles['Heading1'], fontSize=16, spaceAfter=0,
+            alignment=TA_CENTER, textColor=colors.black, fontName='Helvetica-Bold'
+        )
+        section_header_style = ParagraphStyle(
+            'SectionHeader', fontSize=13, leading=16, alignment=TA_CENTER,
+            textColor=colors.black, fontName='Helvetica-Bold', spaceAfter=2
+        )
+        section_subheader_style = ParagraphStyle(
+            'SectionSubHeader', fontSize=10, leading=12, alignment=TA_CENTER,
+            textColor=colors.grey, fontName='Helvetica', spaceAfter=10
+        )
+
+        company = Company.objects.get(name=totals_data['company'])
+        if company.logo and os.path.exists(company.logo.path):
+            logo = Image(company.logo.path, width=150, height=150)
+            logo.hAlign = 'LEFT'
+        else:
+            logo = Spacer(1, 60)
+
+        title = Paragraph(f"{totals_data['company'].upper()}", title_style)
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=80, height=80)
+        header_table = Table([[logo, title, nexora_logo]], colWidths=[90, doc.width - 180, 90])
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
+        elements.append(header_table)
+        elements.append(Spacer(1, 6))
+
+        month_label = totals_data.get('pay_period_month_year', '')
+        runs = totals_data.get('runs') or []
+        columns = [(run['id'], loc) for run in runs for loc in run['locations']]
+
+        if columns:
+            CASH_KEY = 'Cash Payment'
+            loc_gross = totals_data.get('loc_gross', {})
+            loc_net_payable = totals_data.get('loc_net_payable', {})
+            loc_payment_breakdown = totals_data.get('loc_payment_breakdown', {})
+            loc_paid_breakdown = totals_data.get('loc_paid_breakdown', {})
+            loc_due_breakdown = totals_data.get('loc_due_breakdown', {})
+            location_deductions_map = totals_data.get('location_wise_deductions', {})
+
+            stored_short_names = totals_data.get('payroll_location_short_names') or {}
+            short_name_map = {
+                loc: stored_short_names.get(loc) or PayrollRunExportUtils._shorten_location_name(loc)
+                for _, loc in columns
+            }
+
+            all_deduction_descs = set()
+            for key_map in location_deductions_map.values():
+                all_deduction_descs.update(key_map.keys())
+            tax_descs = sorted(d for d in all_deduction_descs if 'tax' in d.lower())
+            other_descs = sorted(d for d in all_deduction_descs if d not in tax_descs)
+
+            def deduction_value(desc_list, key):
+                total = Decimal('0.00')
+                for desc in desc_list:
+                    total += Decimal(str(location_deductions_map.get(key, {}).get(desc, 0) or 0))
+                return total
+
+            def payment_keys_from(*breakdowns):
+                keys = set()
+                for breakdown in breakdowns:
+                    for key_map in breakdown.values():
+                        keys.update(key_map.keys())
+                bank_keys = sorted(k for k in keys if k != CASH_KEY)
+                return bank_keys + ([CASH_KEY] if CASH_KEY in keys else [])
+
+            def payment_rows_from(breakdown, total_values, total_label):
+                keys = payment_keys_from(breakdown)
+                rows = [
+                    (key, {col: breakdown.get(col, {}).get(key, Decimal('0.00')) for col in columns}, False, False)
+                    for key in keys
+                ]
+                rows.append((total_label, total_values, True, False))
+                return rows
+
+            def build_matrix_table(rows, particulars_label='Particulars'):
+                """rows: list of (label, values_by_column, is_total_row, is_text_row)"""
+                header_style = ParagraphStyle(
+                    'MatrixHeader', fontSize=7, leading=8, fontName='Helvetica-Bold',
+                    alignment=TA_CENTER, textColor=colors.black, wordWrap='CJK'
+                )
+                label_style = ParagraphStyle(
+                    'MatrixLabel', fontSize=7, leading=8, fontName='Helvetica-Bold', alignment=TA_LEFT
+                )
+                value_style = ParagraphStyle(
+                    'MatrixValue', fontSize=7, leading=8, fontName='Helvetica', alignment=TA_CENTER
+                )
+                total_value_style = ParagraphStyle(
+                    'MatrixTotalValue', fontSize=7, leading=8, fontName='Helvetica-Bold', alignment=TA_CENTER
+                )
+
+                header_row_1 = [Paragraph(particulars_label, header_style)]
+                header_row_2 = ['']
+                for run in runs:
+                    header_row_1.append(Paragraph(run['name'], header_style))
+                    header_row_1.extend([''] * (len(run['locations']) - 1))
+                    header_row_2.extend([Paragraph(short_name_map[loc], header_style) for loc in run['locations']])
+                header_row_1.append(Paragraph('Total', header_style))
+                header_row_2.append('')
+
+                table_data = [header_row_1, header_row_2]
+                total_row_indices = []
+
+                for row_idx, (label, values, is_total_row, is_text_row) in enumerate(rows, start=2):
+                    v_style = total_value_style if is_total_row else value_style
+                    row_cells = [Paragraph(label, label_style)]
+
+                    if is_text_row:
+                        for col in columns:
+                            row_cells.append(Paragraph(str(values.get(col, '')), v_style))
+                        row_cells.append(Paragraph(str(values.get('__total__', '')), v_style))
+                    else:
+                        row_total = Decimal('0.00')
+                        for col in columns:
+                            v = values.get(col, Decimal('0.00'))
+                            row_total += v
+                            row_cells.append(Paragraph(f"{v:,.0f}" if v else '-', v_style))
+                        row_cells.append(Paragraph(f"{row_total:,.0f}" if row_total else '-', v_style))
+
+                    table_data.append(row_cells)
+                    if is_total_row:
+                        total_row_indices.append(row_idx)
+
+                particulars_width = 105
+                available = doc.width - particulars_width
+                per_col = available / (len(columns) + 1)
+                col_widths = [particulars_width] + [per_col] * (len(columns) + 1)
+
+                table = Table(table_data, colWidths=col_widths, repeatRows=2)
+                table_style = [
+                    ('SPAN', (0, 0), (0, 1)),
+                    ('SPAN', (-1, 0), (-1, 1)),
+                    ('BACKGROUND', (0, 0), (-1, 1), colors.HexColor('#D9D9D9')),
+                    ('TEXTCOLOR', (0, 0), (-1, 1), colors.black),
+                    ('GRID', (0, 0), (-1, -1), 0.4, colors.grey),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 3),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+                ]
+                col_idx = 1
+                for run in runs:
+                    if len(run['locations']) > 1:
+                        table_style.append(('SPAN', (col_idx, 0), (col_idx + len(run['locations']) - 1, 0)))
+                    col_idx += len(run['locations'])
+                for idx in total_row_indices:
+                    table_style.append(('BACKGROUND', (0, idx), (-1, idx), colors.HexColor('#D9D9D9')))
+                for i in range(2, len(table_data)):
+                    if i % 2 == 0 and i not in total_row_indices:
+                        table_style.append(('BACKGROUND', (0, i), (-1, i), colors.Color(0.97, 0.98, 0.97)))
+                table.setStyle(TableStyle(table_style))
+                return table
+
+            elements.append(Paragraph("Summary of Salary", section_header_style))
+            elements.append(Paragraph(f"Pay Period Summary for {totals_data.get('payroll_name', '')}", section_subheader_style))
+
+            month_values = {col: month_label for col in columns}
+            month_values['__total__'] = month_label
+
+            summary_rows = [('Month', month_values, False, True)]
+            summary_rows.append(('Gross Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
+            for desc in other_descs:
+                summary_rows.append((f'Less: {desc}', {col: deduction_value([desc], col) for col in columns}, False, False))
+            if tax_descs:
+                summary_rows.append(('Tax Deduction', {col: deduction_value(tax_descs, col) for col in columns}, False, False))
+            summary_rows.append(('Total Salary Payable', {col: loc_net_payable.get(col, Decimal('0.00')) for col in columns}, True, False))
+
+            elements.append(build_matrix_table(summary_rows))
+            elements.append(Spacer(1, 8))
+
+            loc_net_payable_map = {col: loc_net_payable.get(col, Decimal('0.00')) for col in columns}
+            elements.append(build_matrix_table(
+                payment_rows_from(loc_payment_breakdown, loc_net_payable_map, 'Grand Total'),
+                particulars_label='Salary Payment'
+            ))
+            elements.append(Spacer(1, 8))
+
+            loc_total_paid = {
+                col: sum(loc_paid_breakdown.get(col, {}).values(), Decimal('0.00'))
+                for col in columns
+            }
+            elements.append(build_matrix_table(
+                payment_rows_from(loc_paid_breakdown, loc_total_paid, 'Total Payment'),
+                particulars_label='Salary Already Paid'
+            ))
+            elements.append(Spacer(1, 8))
+
+            loc_total_due = {
+                col: sum(loc_due_breakdown.get(col, {}).values(), Decimal('0.00'))
+                for col in columns
+            }
+            elements.append(build_matrix_table(
+                payment_rows_from(loc_due_breakdown, loc_total_due, 'Total Payment'),
+                particulars_label='Due Salary'
+            ))
+
+        try:
+            doc.build(elements, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return None
+
+        buffer.seek(0)
+        response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.pdf"'
+        response['Access-Control-Expose-Headers'] = 'Content-Disposition'
+        return response
+
+    @staticmethod
+    def _export_pay_period_summary_excel(filename_base, totals_data):
+        """
+        Pay-period-wide summary export as Excel, built directly with
+        openpyxl (not pandas) to mirror the PDF matrix-table layout: a
+        payroll-run header row spanning its location columns, a location
+        row beneath it, then the same four summary tables as
+        `_export_pay_period_summary_pdf`.
+        """
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Summary'
+
+        runs = totals_data.get('runs') or []
+        columns = [(run['id'], loc) for run in runs for loc in run['locations']]
+
+        header_fill = PatternFill(start_color='D9D9D9', end_color='D9D9D9', fill_type='solid')
+        total_fill = PatternFill(start_color='D9D9D9', end_color='D9D9D9', fill_type='solid')
+        header_font = Font(bold=True, size=9)
+        label_font = Font(bold=True, size=9)
+        total_font = Font(bold=True, size=9)
+        border = Border(left=Side(style='thin'), right=Side(style='thin'), top=Side(style='thin'), bottom=Side(style='thin'))
+        center = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        left = Alignment(horizontal='left', vertical='center')
+
+        stored_short_names = totals_data.get('payroll_location_short_names') or {}
+        short_name_map = {
+            loc: stored_short_names.get(loc) or PayrollRunExportUtils._shorten_location_name(loc)
+            for _, loc in columns
+        }
+
+        row_cursor = [1]
+
+        def write_title():
+            cell = ws.cell(row=row_cursor[0], column=1, value=totals_data.get('company', ''))
+            cell.font = Font(bold=True, size=13)
+            row_cursor[0] += 1
+            cell = ws.cell(row=row_cursor[0], column=1, value=f"Pay Period Summary - {totals_data.get('payroll_name', '')}")
+            cell.font = Font(italic=True, size=10)
+            row_cursor[0] += 2
+
+        def write_table(rows, particulars_label):
+            if not columns:
+                return
+
+            header_row_1 = row_cursor[0]
+            header_row_2 = row_cursor[0] + 1
+
+            ws.merge_cells(start_row=header_row_1, start_column=1, end_row=header_row_2, end_column=1)
+            c = ws.cell(row=header_row_1, column=1, value=particulars_label)
+            c.font = header_font; c.fill = header_fill; c.alignment = center; c.border = border
+            ws.cell(row=header_row_2, column=1).border = border
+            ws.cell(row=header_row_2, column=1).fill = header_fill
+
+            col_idx = 2
+            for run in runs:
+                span = len(run['locations'])
+                if span > 1:
+                    ws.merge_cells(start_row=header_row_1, start_column=col_idx, end_row=header_row_1, end_column=col_idx + span - 1)
+                c = ws.cell(row=header_row_1, column=col_idx, value=run['name'])
+                c.font = header_font; c.fill = header_fill; c.alignment = center; c.border = border
+                for offset in range(span):
+                    hc = ws.cell(row=header_row_1, column=col_idx + offset)
+                    hc.border = border; hc.fill = header_fill
+                    loc = run['locations'][offset]
+                    lc = ws.cell(row=header_row_2, column=col_idx + offset, value=short_name_map[loc])
+                    lc.font = header_font; lc.fill = header_fill; lc.alignment = center; lc.border = border
+                col_idx += span
+
+            total_col = col_idx
+            ws.merge_cells(start_row=header_row_1, start_column=total_col, end_row=header_row_2, end_column=total_col)
+            c = ws.cell(row=header_row_1, column=total_col, value='Total')
+            c.font = header_font; c.fill = header_fill; c.alignment = center; c.border = border
+            ws.cell(row=header_row_2, column=total_col).border = border
+            ws.cell(row=header_row_2, column=total_col).fill = header_fill
+
+            data_row = header_row_2 + 1
+            for label, values, is_total_row, is_text_row in rows:
+                lc = ws.cell(row=data_row, column=1, value=label)
+                lc.font = label_font; lc.alignment = left; lc.border = border
+                if is_total_row:
+                    lc.fill = total_fill
+
+                row_total = Decimal('0.00')
+                col_idx = 2
+                for col in columns:
+                    v = values.get(col, '' if is_text_row else Decimal('0.00'))
+                    vc = ws.cell(row=data_row, column=col_idx, value=(str(v) if is_text_row else float(v)))
+                    vc.alignment = center; vc.border = border
+                    if not is_text_row:
+                        vc.number_format = '#,##0'
+                        row_total += v
+                    if is_total_row:
+                        vc.fill = total_fill; vc.font = total_font
+                    col_idx += 1
+
+                tc = ws.cell(row=data_row, column=total_col, value=('' if is_text_row else float(row_total)))
+                tc.alignment = center; tc.border = border
+                if not is_text_row:
+                    tc.number_format = '#,##0'
+                if is_total_row:
+                    tc.fill = total_fill; tc.font = total_font
+                data_row += 1
+
+            row_cursor[0] = data_row + 1
+
+        write_title()
+
+        CASH_KEY = 'Cash Payment'
+        loc_gross = totals_data.get('loc_gross', {})
+        loc_net_payable = totals_data.get('loc_net_payable', {})
+        loc_payment_breakdown = totals_data.get('loc_payment_breakdown', {})
+        loc_paid_breakdown = totals_data.get('loc_paid_breakdown', {})
+        loc_due_breakdown = totals_data.get('loc_due_breakdown', {})
+        location_deductions_map = totals_data.get('location_wise_deductions', {})
+        month_label = totals_data.get('pay_period_month_year', '')
+
+        all_deduction_descs = set()
+        for key_map in location_deductions_map.values():
+            all_deduction_descs.update(key_map.keys())
+        tax_descs = sorted(d for d in all_deduction_descs if 'tax' in d.lower())
+        other_descs = sorted(d for d in all_deduction_descs if d not in tax_descs)
+
+        def deduction_value(desc_list, key):
+            total = Decimal('0.00')
+            for desc in desc_list:
+                total += Decimal(str(location_deductions_map.get(key, {}).get(desc, 0) or 0))
+            return total
+
+        def payment_keys_from(*breakdowns):
+            keys = set()
+            for breakdown in breakdowns:
+                for key_map in breakdown.values():
+                    keys.update(key_map.keys())
+            bank_keys = sorted(k for k in keys if k != CASH_KEY)
+            return bank_keys + ([CASH_KEY] if CASH_KEY in keys else [])
+
+        def payment_rows_from(breakdown, total_values, total_label):
+            keys = payment_keys_from(breakdown)
+            rows = [
+                (key, {col: breakdown.get(col, {}).get(key, Decimal('0.00')) for col in columns}, False, False)
+                for key in keys
+            ]
+            rows.append((total_label, total_values, True, False))
+            return rows
+
+        month_values = {col: month_label for col in columns}
+        summary_rows = [('Month', month_values, False, True)]
+        summary_rows.append(('Gross Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
+        for desc in other_descs:
+            summary_rows.append((f'Less: {desc}', {col: deduction_value([desc], col) for col in columns}, False, False))
+        if tax_descs:
+            summary_rows.append(('Tax Deduction', {col: deduction_value(tax_descs, col) for col in columns}, False, False))
+        summary_rows.append(('Total Salary Payable', {col: loc_net_payable.get(col, Decimal('0.00')) for col in columns}, True, False))
+        write_table(summary_rows, 'Particulars')
+
+        loc_net_payable_map = {col: loc_net_payable.get(col, Decimal('0.00')) for col in columns}
+        write_table(payment_rows_from(loc_payment_breakdown, loc_net_payable_map, 'Grand Total'), 'Salary Payment')
+
+        loc_total_paid = {col: sum(loc_paid_breakdown.get(col, {}).values(), Decimal('0.00')) for col in columns}
+        write_table(payment_rows_from(loc_paid_breakdown, loc_total_paid, 'Total Payment'), 'Salary Already Paid')
+
+        loc_total_due = {col: sum(loc_due_breakdown.get(col, {}).values(), Decimal('0.00')) for col in columns}
+        write_table(payment_rows_from(loc_due_breakdown, loc_total_due, 'Total Payment'), 'Due Salary')
+
+        ws.column_dimensions['A'].width = 24
+        for col_idx in range(2, len(columns) + 3):
+            ws.column_dimensions[get_column_letter(col_idx)].width = 16
+
+        response = HttpResponse(
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
+        wb.save(response)
+        return response
 
     @staticmethod
     def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):

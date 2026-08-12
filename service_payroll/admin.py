@@ -1855,7 +1855,8 @@ class LoanTypeAdmin(admin.ModelAdmin):
     list_display = [
         'loan_name', 'company', 'loan_code', 'max_loan_amount',
         'interest_rate', 'max_repayment_period_months', 'repayment_type',
-        'is_active', 'active_loans_count', 'created_at'
+        'is_active', 'active_loans_count', 'created_at',
+        'allow_multiple'
     ]
     list_filter = [
         'company', 'repayment_type', 'is_active', 'created_at'
@@ -1870,7 +1871,7 @@ class LoanTypeAdmin(admin.ModelAdmin):
         }),
         ('Loan Configuration', {
             'fields': (
-                'max_loan_amount', 'interest_rate',
+                'allow_multiple','max_loan_amount', 'interest_rate',
                 'max_repayment_period_months', 'repayment_type'
             )
         }),

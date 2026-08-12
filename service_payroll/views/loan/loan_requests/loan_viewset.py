@@ -121,6 +121,39 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
+    @require_permission(['loan-management'],['view'])
+    @action(detail=False, methods=['get'])
+    def suggestive_recovery_date(self, request):
+        """Suggest a recovery start date for a new loan of the given loan type"""
+        loan_type_id = request.query_params.get('loan_type')
+        employee_id = request.query_params.get('employee_id')
+        if not loan_type_id:
+            return Response({'error': 'loan_type is required'}, status=status.HTTP_400_BAD_REQUEST)
+        if not employee_id:
+            return Response({'error': 'employee_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=employee_id)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response({'error': f'No employee found with the ID: {employee_id}'}, status=status.HTTP_400_BAD_REQUEST)
+
+        PrivateUserData.can_action(self.request, employee.employee_company.pk)
+
+        try:
+            loan_util = LoanUtils(request)
+            data = loan_util.suggestive_recovery_date(employee, loan_type_id)
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'suggestive_recovery_date_{employee.employee_id}'
+            )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['loan-management'],['create'])
     @action(detail=False, methods=['post'])
     def create_loan(self, request):
@@ -236,8 +269,12 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             if not employee_id:
                 return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+            loan_id = request.query_params.get('loan_id')
+            if not loan_id:
+                return Response({'error': "Loan ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
             stats_util = EmployeeLoanStatistics(request)
-            data = stats_util.employee_stats(employee_id=employee_id)
+            data = stats_util.employee_stats(employee_id=employee_id, loan_id=loan_id)
 
             self.log_action(
                 request=request,

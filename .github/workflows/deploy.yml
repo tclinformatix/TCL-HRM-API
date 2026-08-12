@@ -9,6 +9,7 @@ jobs:
   deploy:
     name: SSH Deploy to VPS
     runs-on: ubuntu-latest
+    environment: production
 
     steps:
       - name: Deploy via SSH
@@ -33,6 +34,14 @@ jobs:
               pip install -r requirements.txt --quiet
               python3 manage.py makemigrations
               python3 manage.py migrate
+              # Self-healing: create any Feature/Action/Permission the new code
+              # requires. Only ever ADDS rows (deactivation is opt-in and off),
+              # so a deploy can never revoke access.
+              python3 manage.py reconcile_permissions --apply
+              # Then fail loudly if anything is still ungrantable — e.g. ERP was
+              # unreachable, so its decorators were never seen and the run was
+              # incomplete.
+              python3 manage.py reconcile_permissions --check
               sudo systemctl restart hrm-api.tclinformatix.socket hrm-api.tclinformatix.service nginx
               supervisorctl restart hrm-celery-worker hrm-celery-beat
               echo "Deployment complete!"

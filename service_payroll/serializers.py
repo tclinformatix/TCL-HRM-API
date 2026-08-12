@@ -4,6 +4,7 @@ from business_company.serializers import CompanySerializer
 from .models import *
 from business_company.models import Company
 from datetime import date
+from django.db.models import Sum
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
             'overtime_multiplier',
             'tax_calculation_enabled',
             'auto_calculate_tax',
+            'round_tax',
             'auto_calculate_statutory_deductions',
             'allow_negative_pay',
             'allow_late_penalty',
@@ -108,6 +110,23 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
         if pay_start and pay_end and pay_start > pay_end:
             raise serializers.ValidationError({
                 'pay_period_end_day': 'Pay period end day must be greater than or equal to start day.'
+            })
+
+        auto_calculate_tax = data.get(
+            'auto_calculate_tax',
+            getattr(self.instance, 'auto_calculate_tax', None)
+        )
+
+        round_tax = data.get(
+            'round_tax',
+            getattr(self.instance, 'round_tax', None)
+        )
+
+        if not auto_calculate_tax and round_tax:
+            raise serializers.ValidationError({
+                'round_tax': (
+                    'Round tax cannot be enabled when auto tax calculation is disabled.'
+                )
             })
         
         return data
@@ -1857,6 +1876,7 @@ class LoanTypeSerializer(serializers.ModelSerializer):
         model = LoanType
         fields = [
             'id', 'company', 'loan_name', 'loan_code', 'max_loan_amount',
+            'allow_multiple',
             'max_loan_calculation_type', 'max_loan_percentage',
             'interest_rate', 'max_repayment_period_months', 'repayment_type',
             'is_active', 'description', 'created_at', 'updated_at'
@@ -2117,12 +2137,17 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
 
         if not self.instance:
             employee = data.get('employee')
+            loan_type = data.get('loan_type')
             if EmployeeLoan.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Employee Loan already exists')
-            if EmployeeLoan.objects.filter(employee=employee, status__in=['APPROVED', 'ACTIVE']).exists():
-                raise serializers.ValidationError(
-                    'Employee already has an active or approved loan. Cannot create a new loan until it is completed or cancelled.'
-                )
+            if loan_type and not loan_type.allow_multiple:
+                if EmployeeLoan.objects.filter(
+                    employee=employee, loan_type=loan_type, status__in=['APPROVED', 'ACTIVE']
+                ).exists():
+                    raise serializers.ValidationError(
+                        'Employee already has an active or approved loan of this type. '
+                        'Cannot create a new loan until it is completed or cancelled.'
+                    )
 
         return data
 
@@ -2978,6 +3003,8 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
     total_employees = serializers.SerializerMethodField()
+    total_paid = serializers.SerializerMethodField()
+    total_unpaid = serializers.SerializerMethodField()
     
 
     class Meta:
@@ -2995,12 +3022,37 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'can_view_payroll_records',
             'signatory_details','signatory_history',
             'created_at', 'updated_at','created_by_info',
-            'updated_by_info'
+            'updated_by_info',
+            'total_paid','total_unpaid'
 
         ]
         read_only_fields = [
             'id'
         ]
+
+    def get_total_paid(self,obj):
+        paid_records = PayrollRecord.objects.filter(
+            payroll_run=obj,
+            is_paid=True
+        )
+        return {
+            'total_paid_count': paid_records.count(),
+            'total_paid_amount': paid_records.aggregate(
+                total=Sum('net_salary')
+            )['total'] or 0
+        }
+
+    def get_total_unpaid(self,obj):
+        unpaid_records = PayrollRecord.objects.filter(
+            payroll_run=obj,
+            is_paid=False
+        )
+        return {
+            'total_unpaid_count': unpaid_records.count(),
+            'total_unpaid_amount': unpaid_records.aggregate(
+                total=Sum('net_salary')
+            )['total'] or 0
+        }
 
     def get_total_employees(self,obj):
         return obj.employees.count()

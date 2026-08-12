@@ -382,10 +382,12 @@ class EffectiveAccessMixin:
         permissions = Permission.objects.filter(
             feature__name=feature, action__name=action_name,
         )
-        if company_id:
-            permissions = permissions.filter(company__id=company_id)
 
-        users = ManagePermission.get_users_with_permission(permissions)
+        # Company scope is applied to the GRANT inside the helper, not to the
+        # Permission rows here — filtering definitions by `company__id` matched
+        # nothing whenever the permission carried no company, which silently
+        # returned an empty approver list to ERP.
+        users = ManagePermission.get_users_with_permission(permissions, company_id=company_id)
         return Response({
             'feature': feature,
             'action': action_name,
