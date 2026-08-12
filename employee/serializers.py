@@ -1575,7 +1575,9 @@ class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
         if obj.employee:
             return {
                 'employee_name':obj.employee.employee_full_name(),
-                'designation':obj.employee.employee_designation.title,
+                'designation':obj.employee.employee_designation.title if obj.employee.employee_designation else None,
+                'department':obj.employee.employee_department.name if obj.employee.employee_department else  None,
+                'location':obj.employee.employee_working_location.name,
                 'company':obj.employee.employee_company.name,
                 'company_id':obj.employee.employee_company.pk
             }
