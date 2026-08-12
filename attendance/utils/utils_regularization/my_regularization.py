@@ -468,11 +468,13 @@ class MyRegularizationUtils(AuditLogMixin):
                 f"Cannot route regularization request {regularization_request} to ERP signatory engine: "
                 f"employee {employee.employee_id} has no company."
             )
-
+        department_heads = regularization_request._get_department_heads(employee) or []
+        department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
         ERPSignatoryClient().create_approvals(
             task_type='attendance_regularization_request',
             hrm_object_id=regularization_request.pk,
             company_id=company.id,
+            department_head_employee_ids=department_head_ids,
             submitter_employee_id=employee.employee_id,
             status='pending'
         )
