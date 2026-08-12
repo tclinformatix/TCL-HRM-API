@@ -1012,7 +1012,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 cell.font = header_font
 
             ws.append([
-                None,'EMP001', timezone.localdate().strftime('%d/%m/%Y'),
+                None,'TCL001', timezone.localdate().strftime('%d/%m/%Y'),
                 '09:00:00','18:00:00', status_choices[0][1] if status_choices else '', ''
             ])
 
