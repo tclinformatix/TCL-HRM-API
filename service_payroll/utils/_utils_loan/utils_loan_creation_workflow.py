@@ -163,8 +163,10 @@ class LoanUtils:
 
         line_managers = employee_loan._get_line_managers(employee) or []
         department_heads = employee_loan._get_department_heads(employee) or []
+        project_managers = employee_loan._get_project_managers(employee) or []
         line_manager_ids = [m.employee_id for m in line_managers if m.pk != employee.pk]
         department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
+        project_manager_ids = [p.employee_id for p in project_managers if p.pk != employee.pk]
         ERPSignatoryClient().create_approvals(
             task_type='employee_loan',
             hrm_object_id=employee_loan.pk,
@@ -172,6 +174,7 @@ class LoanUtils:
             submitter_employee_id=employee.employee_id,
             line_manager_employee_ids=line_manager_ids,
             department_head_employee_ids=department_head_ids,
+            project_manager_employee_ids=project_manager_ids,
             status='pending',
             payload={
                 'loan_amount': str(employee_loan.loan_amount)

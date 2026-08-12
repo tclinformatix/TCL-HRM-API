@@ -235,25 +235,23 @@ class CompanyDepartmentListSerializer(serializers.ModelSerializer):
 
 class DesignationSerializer(serializers.ModelSerializer):
     company_name = serializers.StringRelatedField(source='company', read_only=True)
-    department_name = serializers.StringRelatedField(source='department', read_only=True)
-    
+
     class Meta:
         model = Designation
         fields = '__all__'
         read_only_fields = ['id', 'created_at', 'updated_at']
-    
+
     def validate_designation_weight(self, value):
         if value < 0:
             raise serializers.ValidationError("Designation weight must be non-negative.")
         return value
-    
+
 class DesignationListSerializer(serializers.ModelSerializer):
     company_name = serializers.StringRelatedField(source='company', read_only=True)
-    department_name = serializers.StringRelatedField(source='department', read_only=True)
-    
+
     class Meta:
         model = Designation
-        fields = ['id','company_name','department_name','title']
+        fields = ['id','company_name','title']
     
     
 class EmployeeIDCreationSettingsSerializer(serializers.ModelSerializer):

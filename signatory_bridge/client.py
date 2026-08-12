@@ -127,13 +127,15 @@ class ERPSignatoryClient:
     def create_approvals(self, task_type, hrm_object_id, company_id, submitter_employee_id=None,
                           auto_approve_by_submitter=False,
                           line_manager_employee_ids=None, department_head_employee_ids=None,
+                          project_manager_employee_ids=None,
                           status='pending', payload=None):
         """
-        line_manager_employee_ids / department_head_employee_ids: who HRM
-        resolved as the current line manager(s) / department head(s) for this
-        task — used only if the ERP engine has
-        allow_line_manager_first_signatory / allow_department_head_first_signatory
-        enabled, same gating as allow_project_manager_first_signatory.
+        line_manager_employee_ids / department_head_employee_ids /
+        project_manager_employee_ids: who HRM resolved as the current line
+        manager(s) / department head(s) / project manager(s) for this task —
+        used only if the ERP engine has allow_line_manager_first_signatory /
+        allow_department_head_first_signatory / allow_project_manager_first_signatory
+        enabled respectively.
 
         company_id/status/payload create-or-update the HRMTaskSnapshot on
         ERP's side synchronously, in this same call — there's no separate
@@ -148,6 +150,7 @@ class ERPSignatoryClient:
             'auto_approve_by_submitter': auto_approve_by_submitter,
             'line_manager_employee_ids': line_manager_employee_ids or [],
             'department_head_employee_ids': department_head_employee_ids or [],
+            'project_manager_employee_ids': project_manager_employee_ids or [],
             'status': status,
             'payload': payload or {},
         }

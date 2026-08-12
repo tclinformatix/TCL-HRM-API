@@ -59,7 +59,7 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             # Fetch All Designations of the Company
             all_company_designations = Designation.objects.filter(
                 company=company_obj
-            ).values('title', 'designation_code', 'department__name', 'department__location__name')
+            ).values('title', 'designation_code')
             
             # Fetch all departments
             all_company_departments = CompanyDepartment.objects.filter(
@@ -247,13 +247,11 @@ class BulkEmployeeAddViewset(AuditLogMixin, viewsets.ViewSet):
             
             # ==================== 2) DESIGNATIONS REFERENCE SHEET ====================
             ws_desig = wb.create_sheet('Designations Reference')
-            ws_desig.append(['Designation Code', 'Title', 'Department Name', 'Location Name'])
+            ws_desig.append(['Designation Code', 'Title'])
             for d in all_company_designations:
                 ws_desig.append([
-                    d['designation_code'], 
-                    d['title'], 
-                    d['department__name'], 
-                    d['department__location__name']
+                    d['designation_code'],
+                    d['title']
                 ])
             
             # Format header

@@ -936,10 +936,8 @@ class DocumentGeneration(models.Model):
             employee_phone = ''
             employee_email = ''
         
-        md_department = CompanyDepartment.objects.filter(name='Top Management').first()
-        md = Designation.objects.filter(title='Managing Director (MD)',department=md_department).first()
-        hr_department = CompanyDepartment.objects.filter(name='HR & Admin').first()
-        hr_designation = Designation.objects.filter(title='General Manager (GM)',department=hr_department).first()
+        md = Designation.objects.filter(title='Managing Director (MD)',company=self.employee.employee_company).first()
+        hr_designation = Designation.objects.filter(title='General Manager (GM)',company=self.employee.employee_company).first()
         hr = EmployeeBasicInformation.objects.filter(employee_designation=hr_designation,employee_company=self.employee.employee_company).first()
         current_salary_assignment = self.employee.salary_assignments.filter(is_active=True).first()
         

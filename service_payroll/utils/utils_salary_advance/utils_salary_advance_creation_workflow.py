@@ -87,8 +87,10 @@ class SalaryAdvanceUtils:
 
         line_managers = salary_advance._get_line_managers(employee) or []
         department_heads = salary_advance._get_department_heads(employee) or []
+        project_managers = salary_advance._get_project_managers(employee) or []
         line_manager_ids = [m.employee_id for m in line_managers if m.pk != employee.pk]
         department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
+        project_manager_ids = [p.employee_id for p in project_managers if p.pk != employee.pk]
         ERPSignatoryClient().create_approvals(
             task_type='salary_advance',
             hrm_object_id=salary_advance.pk,
@@ -96,6 +98,7 @@ class SalaryAdvanceUtils:
             submitter_employee_id=employee.employee_id,
             line_manager_employee_ids=line_manager_ids,
             department_head_employee_ids=department_head_ids,
+            project_manager_employee_ids=project_manager_ids,
             status='pending',
             payload={
                 'advance_amount': str(salary_advance.advance_amount),
