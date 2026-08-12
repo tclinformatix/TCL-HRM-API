@@ -1,6 +1,5 @@
 from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator
-from employee.models import EmployeeBasicInformation
 from business_company.models import Company,CompanyDepartment,CompanyLocation
 from multiselectfield import MultiSelectField
 from django.contrib.auth.models import User
@@ -341,7 +340,7 @@ class AttendanceRegularizationRequest(models.Model):
 
     def _get_department_heads(self, employee):
         from django.db.models import Max
-        
+        from employee.models import EmployeeBasicInformation
         if not employee.employee_department:
             return None
         
