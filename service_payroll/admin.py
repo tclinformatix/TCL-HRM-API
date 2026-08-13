@@ -769,14 +769,12 @@ class SalaryAdvanceSettingsAdmin(admin.ModelAdmin):
     list_display = (
         'pk',
         'company',
-        'allow_line_manager_first_signatory',
-        'allow_department_head_first_signatory',
+        'enforce_default_template',
         'created_at',
         'updated_at',
     )
     list_filter = (
-        'allow_line_manager_first_signatory',
-        'allow_department_head_first_signatory',
+        'enforce_default_template',
         'company',
     )
     search_fields = ('company__name',)
@@ -2380,14 +2378,12 @@ class LoanSettingsAdmin(admin.ModelAdmin):
     list_display = (
         'pk',
         'company',
-        'allow_line_manager_first_signatory',
-        'allow_department_head_first_signatory',
+        'enforce_default_template',
         'created_at',
         'updated_at',
     )
     list_filter = (
-        'allow_line_manager_first_signatory',
-        'allow_department_head_first_signatory',
+        'enforce_default_template',
         'company',
     )
     search_fields = ('company__name',)

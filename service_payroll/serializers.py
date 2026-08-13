@@ -1947,6 +1947,9 @@ class LoanTypeSerializer(serializers.ModelSerializer):
 
 class EmployeeLoanListSerializer(serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
+    # Human-readable label for the reportable purpose category; the raw
+    # code stays writable so clients post the choice value.
+    purpose_display = serializers.CharField(source='get_purpose_display', read_only=True)
     
     employee_details = serializers.SerializerMethodField()
     approved_by_name = serializers.CharField(source='approved_by.employee_first_name', read_only=True)
@@ -1962,6 +1965,7 @@ class EmployeeLoanListSerializer(serializers.ModelSerializer):
             'can_delete',
             'total_installments', 'installment_amount', 'total_paid',
             'remaining_balance', 'status','approved_by_name','approved_at',
+            'reason', 'purpose', 'purpose_display',
             'remarks', 'created_at', 'updated_at',
         ]
         read_only_fields = [
@@ -1999,6 +2003,9 @@ class EmployeeLoanListSerializer(serializers.ModelSerializer):
 
 class EmployeeLoanSerializer(serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
+    # Human-readable label for the reportable purpose category; the raw
+    # code stays writable so clients post the choice value.
+    purpose_display = serializers.CharField(source='get_purpose_display', read_only=True)
     
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     employee_details = serializers.SerializerMethodField()
@@ -2022,6 +2029,7 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
             'can_edit','can_delete','signatory_details','signatory_history',
             'total_installments', 'installment_amount', 'total_paid',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name','approved_at',
+            'reason', 'purpose', 'purpose_display',
             'remarks', 'created_at', 'updated_at','created_by_info','updated_by_info'
         ]
         read_only_fields = [
@@ -2189,6 +2197,9 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
 
 class EmployeeLoanUpdateSerializer(serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
+    # Human-readable label for the reportable purpose category; the raw
+    # code stays writable so clients post the choice value.
+    purpose_display = serializers.CharField(source='get_purpose_display', read_only=True)
     
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     loan_type_name = serializers.CharField(source='loan_type.loan_name', read_only=True)
@@ -2200,6 +2211,7 @@ class EmployeeLoanUpdateSerializer(serializers.ModelSerializer):
             'loan_amount', 'interest_rate', 'loan_date', 'repayment_start_date',
             'total_installments', 'installment_amount', 'total_paid',
             'remaining_balance', 'status', 'approved_by', 'approved_at',
+            'reason', 'purpose', 'purpose_display',
             'remarks', 'created_at', 'updated_at'
         ]
         read_only_fields = [
@@ -2289,17 +2301,30 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
     """Serializer for LoanRepayment model"""
     
     employee_id = serializers.CharField(source='loan.employee.employee_id', read_only=True)
+    # The repayments list is read by people who know staff by name, not by
+    # payroll id — without this the page could only ever be searched by id, and
+    # its name filter matched an undefined field.
+    employee_full_name = serializers.CharField(
+        source='loan.employee.employee_full_name', read_only=True)
+    employee_department = serializers.CharField(
+        source='loan.employee.employee_department.name', read_only=True, default=None)
+    employee_designation = serializers.CharField(
+        source='loan.employee.employee_designation.title', read_only=True, default=None)
     loan_type_name = serializers.CharField(source='loan.loan_type.loan_name', read_only=True)
     pay_period_name = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = LoanRepayment
         fields = [
-            'id', 'loan', 'employee_id', 'loan_type_name', 'pay_period','pay_period_name',
+            'id', 'loan', 'employee_id', 'employee_full_name', 'employee_department',
+            'employee_designation', 'loan_type_name', 'pay_period','pay_period_name',
             'repayment_date', 'amount_paid', 'principal_amount', 'interest_amount',
             'remarks', 'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at', 'employee_id', 'loan_type_name']
+        read_only_fields = [
+            'id', 'created_at', 'updated_at', 'employee_id', 'employee_full_name',
+            'employee_department', 'employee_designation', 'loan_type_name',
+        ]
     
     def validate_amount_paid(self, value):
         """Validate amount paid"""
@@ -2717,6 +2742,9 @@ class BulkLoanActionSerializer(serializers.Serializer):
     
 class SalaryAdvanceSerializer(serializers.ModelSerializer):
     """Serializer for SalaryAdvance model with validation"""
+    # Human-readable label for the reportable purpose category; the raw
+    # code stays writable so clients post the choice value.
+    purpose_display = serializers.CharField(source='get_purpose_display', read_only=True)
 
     employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
     employee_full_name = serializers.SerializerMethodField(read_only=True)
@@ -2739,7 +2767,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'advance_amount', 'advance_date', 'recovery_start_period', 'recovery_period_name',
             'recovery_installments', 'installment_amount', 'total_recovered',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
-            'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
+            'approved_at', 'reason', 'purpose', 'purpose_display', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info'
         ]
@@ -3740,3 +3768,37 @@ class EmployeeTaxCreateUpdateSerializer(serializers.ModelSerializer):
             )
         
         return data
+
+class BaseModuleSettingsSerializer(serializers.ModelSerializer):
+    """
+    Shared shape for the two one-row-per-company module settings models.
+
+    ``configured`` lets the page distinguish "the company chose these values"
+    from "nothing is saved and these are the model defaults" — the read
+    endpoint returns the defaults either way, because every other reader of
+    these settings already falls back to exactly them when the row is absent.
+    """
+
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    configured = serializers.SerializerMethodField()
+
+    class Meta:
+        fields = [
+            'id', 'company', 'company_name', 'configured',
+            'enforce_default_template',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_configured(self, obj):
+        return obj.pk is not None
+
+
+class LoanSettingsSerializer(BaseModuleSettingsSerializer):
+    class Meta(BaseModuleSettingsSerializer.Meta):
+        model = LoanSettings
+
+
+class SalaryAdvanceSettingsSerializer(BaseModuleSettingsSerializer):
+    class Meta(BaseModuleSettingsSerializer.Meta):
+        model = SalaryAdvanceSettings

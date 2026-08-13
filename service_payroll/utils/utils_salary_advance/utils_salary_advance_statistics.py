@@ -356,6 +356,13 @@ class SalaryAdvanceStatistics:
                 (entry["amount_recovered"] for entry in entries),
                 Decimal("0.00"),
             )
+            # See the loan version: returned unconditionally but only assigned
+            # in the unprocessed branch, so every processed period raised
+            # UnboundLocalError.
+            total_remaining = sum(
+                (entry["balance_after"] for entry in entries),
+                Decimal("0.00"),
+            )
 
         else:
             active_advances = SalaryAdvance.objects.filter(

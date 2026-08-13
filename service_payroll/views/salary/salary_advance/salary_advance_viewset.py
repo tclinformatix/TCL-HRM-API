@@ -27,7 +27,6 @@ from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from django.utils.timezone import localtime, now
 from django.http import HttpResponse
-from ....utils.utils_salary_advance.utils_salary_advance import AdvanceAnalytics
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
