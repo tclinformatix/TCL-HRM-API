@@ -208,7 +208,7 @@ class EmployeeLoanStatistics:
             'employee_full_name': employee.employee_full_name(),
             'department': employee.employee_department.name if employee.employee_department else None,
             'designation': employee.employee_designation.title if employee.employee_designation else None,
-            'location': employee.employee_working_location if employee.employee_working_location else None
+            'location': employee.employee_working_location.name if employee.employee_working_location else None
         }
 
     def _loan_summary(self, loan):
