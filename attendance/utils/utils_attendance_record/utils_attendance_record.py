@@ -53,7 +53,8 @@ class AttendanceRecordUtil:
 
             queryset = AttendanceRecord.objects.select_related('employee').filter(
                 date=date,
-                employee__employee_company__id=company_id
+                employee__employee_company__id=company_id,
+                employee__employee_status__in=['Active','On Leave','Resigned','Terminated','Retired']
             )
 
             if location_id:
@@ -96,7 +97,7 @@ class AttendanceRecordUtil:
 
             return {
                 'date': date,
-                'is_locked':queryset.first().is_locked,
+                'is_locked':queryset.first().is_locked if queryset else False,
                 'weekday':datetime.strptime(date, '%Y-%m-%d').date().strftime('%A'),
                 **holiday_data,
                 'paginated_data': paginated_data,
