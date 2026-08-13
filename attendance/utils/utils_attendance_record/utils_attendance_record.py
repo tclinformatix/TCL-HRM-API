@@ -97,7 +97,7 @@ class AttendanceRecordUtil:
 
             return {
                 'date': date,
-                'is_locked':queryset.first().is_locked,
+                'is_locked':queryset.first().is_locked if queryset else False,
                 'weekday':datetime.strptime(date, '%Y-%m-%d').date().strftime('%A'),
                 **holiday_data,
                 'paginated_data': paginated_data,
