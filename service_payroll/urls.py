@@ -542,6 +542,68 @@ loan = [
     path('employee-statistics/',LoanViewSet.as_view({'get':'employee_stats'}),name='employee-stats'),
 ]
 
+from service_payroll.reports.urls import (
+    advance_dashboard_routes, advance_report_routes, loan_dashboard_routes,
+    loan_report_routes,
+)
+from service_payroll.views.application_template_viewset import (
+    AdvanceApplicationDocumentViewSet, ApplicationTemplateViewSet,
+    EmployeeAdvanceApplicationDocumentViewSet, EmployeeLoanApplicationDocumentViewSet,
+    LoanApplicationDocumentViewSet,
+)
+
+application_template_routes = [
+    path('', ApplicationTemplateViewSet.as_view({'get': 'fetch_all', 'post': 'create_template'}), name='application-templates'),
+    path('placeholders/', ApplicationTemplateViewSet.as_view({'get': 'placeholder_catalogue'}), name='application-template-placeholders'),
+    path('preview/', ApplicationTemplateViewSet.as_view({'post': 'preview_draft'}), name='application-template-preview-draft'),
+    path('<int:pk>/', ApplicationTemplateViewSet.as_view({'get': 'fetch_one', 'patch': 'update_template', 'delete': 'delete_template'}), name='application-template-detail'),
+    path('<int:pk>/preview/', ApplicationTemplateViewSet.as_view({'get': 'preview'}), name='application-template-preview'),
+    path('<int:pk>/preview/pdf/', ApplicationTemplateViewSet.as_view({'get': 'preview_pdf'}), name='application-template-preview-pdf'),
+    path('<int:pk>/set-default/', ApplicationTemplateViewSet.as_view({'post': 'set_default'}), name='application-template-set-default'),
+    path('<int:pk>/duplicate/', ApplicationTemplateViewSet.as_view({'post': 'duplicate'}), name='application-template-duplicate'),
+]
+
+# The Download Application button on each details page.
+loan_application_routes = [
+    path('<int:pk>/application/pdf/', LoanApplicationDocumentViewSet.as_view({'get': 'download'}), name='loan-application-pdf'),
+    path('<int:pk>/application/templates/', LoanApplicationDocumentViewSet.as_view({'get': 'options'}), name='loan-application-templates'),
+]
+employee_loan_application_routes = [
+    path('<int:pk>/application/pdf/', EmployeeLoanApplicationDocumentViewSet.as_view({'get': 'download'}), name='employee-loan-application-pdf'),
+    path('<int:pk>/application/templates/', EmployeeLoanApplicationDocumentViewSet.as_view({'get': 'options'}), name='employee-loan-application-templates'),
+]
+advance_application_routes = [
+    path('<int:pk>/application/pdf/', AdvanceApplicationDocumentViewSet.as_view({'get': 'download'}), name='advance-application-pdf'),
+    path('<int:pk>/application/templates/', AdvanceApplicationDocumentViewSet.as_view({'get': 'options'}), name='advance-application-templates'),
+]
+employee_advance_application_routes = [
+    path('<int:pk>/application/pdf/', EmployeeAdvanceApplicationDocumentViewSet.as_view({'get': 'download'}), name='employee-advance-application-pdf'),
+    path('<int:pk>/application/templates/', EmployeeAdvanceApplicationDocumentViewSet.as_view({'get': 'options'}), name='employee-advance-application-templates'),
+]
+
+# Per-company module settings — the General tab of each settings page.
+from service_payroll.views.module_settings_viewset import (
+    AdvanceSettingsViewSet, LoanSettingsViewSet,
+)
+
+
+def _module_settings_routes(viewset, prefix):
+    return [
+        path('', viewset.as_view({'get': 'fetch_company_settings'}), name=f'{prefix}-settings'),
+        path('utils/', viewset.as_view({'get': 'utils'}), name=f'{prefix}-settings-utils'),
+        path('create/', viewset.as_view({'post': 'create_settings'}), name=f'{prefix}-settings-create'),
+        path('<int:pk>/update/', viewset.as_view({'patch': 'update_settings'}), name=f'{prefix}-settings-update'),
+        path('<int:pk>/delete/', viewset.as_view({'delete': 'delete_settings'}), name=f'{prefix}-settings-delete'),
+        path('<int:pk>/history/', viewset.as_view({'get': 'record_history'}), name=f'{prefix}-settings-history'),
+        path('model-history/', viewset.as_view({'get': 'model_history'}), name=f'{prefix}-settings-model-history'),
+    ]
+
+
+loan_settings_routes = _module_settings_routes(LoanSettingsViewSet, 'loan')
+advance_settings_routes = _module_settings_routes(AdvanceSettingsViewSet, 'advance')
+
+
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -582,5 +644,25 @@ urlpatterns = [
     #loans
     path('loan/',include(loan)),
     path('loan/employee/',include(employee_loan)),
-    
+
+    # Section-spec report hubs (report_engine). Mounted under each module's own
+    # prefix so the two carry separate permission features.
+    path('loan/reports/', include(loan_report_routes)),
+    path('salary-advances/reports/', include(advance_report_routes)),
+
+    # One-call company dashboards, replacing loan-analytics' seven.
+    path('loan/dashboard/', include(loan_dashboard_routes)),
+    path('salary-advances/dashboard/', include(advance_dashboard_routes)),
+
+    # Per-company module settings (signatory rules + template enforcement).
+    path('loan/settings/', include(loan_settings_routes)),
+    path('salary-advances/settings/', include(advance_settings_routes)),
+
+    # Company-authored application templates, shared by both modules.
+    path('application-templates/', include(application_template_routes)),
+    path('loan/', include(loan_application_routes)),
+    path('loan/employee/', include(employee_loan_application_routes)),
+    path('salary-advances/', include(advance_application_routes)),
+    path('salary-advances/employee/', include(employee_advance_application_routes)),
+
 ]+salary_structure_management_routes+salary_structure_advanced_routes

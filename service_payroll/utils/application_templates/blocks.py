@@ -1,0 +1,146 @@
+"""
+The closed set of block types an application template may contain.
+
+A template is authored by a company user and rendered on the server. If a block
+type or a key were open-ended, every renderer would have to defend against
+whatever arrived; instead the schema below is exhaustive, the serializer rejects
+anything outside it on save, and the renderer can assume its input is well
+formed.
+
+Each entry is ``{key: (type, default)}``. ``type`` is one of ``str``, ``bool``,
+``int``, or ``list`` — enough for what a document needs and small enough to
+validate without a schema library.
+"""
+
+TEXT = 'text'
+
+#: ``{block_type: {field: (python_type, default)}}``
+BLOCK_SCHEMA = {
+    # Company letterhead: logo, name, address.
+    'letterhead': {
+        'show_logo': (bool, True),
+        'show_address': (bool, True),
+        'align': (str, 'center'),
+    },
+    # Reference number and date line.
+    'ref_date': {
+        'ref_format': (str, '{{module_short}}/{{record_id}}/{{year}}'),
+        'show_date': (bool, True),
+    },
+    'recipient': {'text': (str, 'The Management')},
+    'subject': {'text': (str, 'Application for {{module_name}}')},
+    'salutation': {'text': (str, 'Dear Sir/Madam,')},
+    # Free prose with placeholders. The bulk of the letter.
+    'body': {'text': (str, '')},
+    # A key/value grid of the request's own figures.
+    'request_details': {'fields': (list, [])},
+    # The applicant's prior borrowing and how they repaid it.
+    'loan_history': {
+        'show_status': (bool, True),
+        'include_closed': (bool, True),
+        'limit': (int, 10),
+    },
+    'advance_history': {
+        'show_status': (bool, True),
+        'include_closed': (bool, True),
+        'limit': (int, 10),
+    },
+    # Salary context, so an approver can judge affordability on the page.
+    'salary_context': {'fields': (list, [])},
+    'declaration': {'text': (str, '')},
+    # One signature box per approval layer, including Pending and Rejected.
+    'signatories': {'show_pending': (bool, True), 'show_comments': (bool, True)},
+    'applicant_signature': {'label': (str, 'Signature of Applicant')},
+    'note': {'text': (str, '')},
+    'spacer': {'height': (int, 12)},
+}
+
+#: Block types that may appear at most once — two letterheads or two signature
+#: strips is always an authoring mistake rather than an intent.
+SINGLETON_BLOCKS = {'letterhead', 'ref_date', 'subject', 'salutation',
+                    'signatories', 'applicant_signature'}
+
+#: Which history block belongs to which module. A loan template asking for
+#: `advance_history` is not obviously wrong, but it is far more often a
+#: copy-paste from the other module's template than a deliberate choice, so the
+#: serializer rejects it and the author has to say what they meant.
+MODULE_HISTORY_BLOCK = {'LOAN': 'loan_history', 'SALARY_ADVANCE': 'advance_history'}
+
+#: Fields a `request_details` block may show, per module.
+REQUEST_DETAIL_FIELDS = {
+    'LOAN': [
+        ('loan_type', 'Loan Type'),
+        ('purpose', 'Purpose'),
+        ('loan_amount', 'Loan Amount'),
+        ('interest_rate', 'Interest Rate'),
+        ('total_installments', 'Number of Installments'),
+        ('installment_amount', 'Monthly Installment'),
+        ('loan_date', 'Loan Date'),
+        ('repayment_start_date', 'Repayment Starts'),
+        ('status', 'Status'),
+    ],
+    'SALARY_ADVANCE': [
+        ('purpose', 'Purpose'),
+        ('advance_amount', 'Advance Amount'),
+        ('recovery_installments', 'Number of Installments'),
+        ('installment_amount', 'Monthly Recovery'),
+        ('advance_date', 'Advance Date'),
+        ('recovery_start_period', 'Recovery Starts'),
+        ('status', 'Status'),
+    ],
+}
+
+#: Fields a `salary_context` block may show. Shared by both modules.
+SALARY_CONTEXT_FIELDS = [
+    ('monthly_gross', 'Monthly Salary'),
+    ('existing_deduction', 'Existing Loan/Advance Deduction'),
+    ('this_installment', 'This Request\'s Installment'),
+    ('total_deduction', 'Total Monthly Deduction'),
+    ('net_after_deduction', 'Net After Deduction'),
+    ('installment_pct', 'Deduction as % of Salary'),
+]
+
+
+def default_blocks(module):
+    """A sensible starting template, so a company is never handed a blank page."""
+    module_name = 'Loan' if module == 'LOAN' else 'Salary Advance'
+    history_type = MODULE_HISTORY_BLOCK[module]
+    return [
+        {'type': 'letterhead', 'show_logo': True, 'show_address': True, 'align': 'center'},
+        {'type': 'ref_date', 'ref_format': '{{module_short}}/{{record_id}}/{{year}}',
+         'show_date': True},
+        {'type': 'recipient', 'text': 'The Management\n{{company_name}}'},
+        {'type': 'subject', 'text': f'Application for {module_name}'},
+        {'type': 'salutation', 'text': 'Dear Sir/Madam,'},
+        {'type': 'body', 'text': (
+            'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
+            '{{department}} department, respectfully request a {{module_name_lower}} of '
+            '{{amount}}.\n\n'
+            'Reason: {{reason}}\n\n'
+            'I agree to the recovery of {{installment_amount}} per pay period over '
+            '{{installments}} installments, deducted from my salary.')},
+        {'type': 'request_details',
+         'fields': [key for key, _ in REQUEST_DETAIL_FIELDS[module]]},
+        {'type': 'salary_context',
+         'fields': [key for key, _ in SALARY_CONTEXT_FIELDS]},
+        {'type': history_type, 'show_status': True, 'include_closed': True, 'limit': 10},
+        {'type': 'declaration', 'text': (
+            'I declare that the information given above is true and complete, and I '
+            'authorise the company to recover the amount from my salary as scheduled.')},
+        {'type': 'applicant_signature', 'label': 'Signature of Applicant'},
+        {'type': 'signatories', 'show_pending': True, 'show_comments': True},
+    ]
+
+
+def normalise_block(block):
+    """Fill a block's missing keys from the schema defaults.
+
+    Called after validation, so ``block['type']`` is known good. The renderer
+    then never has to write ``block.get(key, fallback)`` and cannot silently
+    disagree with the editor about what a default is.
+    """
+    schema = BLOCK_SCHEMA[block['type']]
+    normalised = {'type': block['type']}
+    for key, (_, default) in schema.items():
+        normalised[key] = block.get(key, default)
+    return normalised

@@ -900,10 +900,27 @@ class BonusRecord(models.Model):
         return f"{self.employee.employee_id} - {self.bonus_type.bonus_name} - {self.get_bonus_amount()}"
     
 class LoanSettings(models.Model):
+    """
+    Per-company loan document settings.
+
+    Approval routing is *not* configured here. Who signs a loan, and in what
+    order, is decided entirely by ERP's signatory engine
+    (``system_manager.signatory_layer.SignatoryEngine``); HRM's only part is
+    resolving *which* employees are the applicant's line managers and
+    department heads and passing them as candidates — see
+    ``_utils_loan.utils_loan_creation_workflow._push_erp_signatory``.
+
+    This model used to carry ``allow_line_manager_first_signatory`` and
+    ``allow_department_head_first_signatory``, duplicating the engine's field
+    names. Nothing ever read them: the live flags of those names are the
+    engine's own. They were dropped in migration 0097 rather than left to imply
+    that loan approvals are configurable from here.
+    """
 
     company = models.ForeignKey(Company,on_delete=models.CASCADE)
-    allow_line_manager_first_signatory = models.BooleanField(default=False)
-    allow_department_head_first_signatory = models.BooleanField(default=False)
+    # When on, users cannot pick a non-default application template — this is
+    # the lever by which a company enforces how its loan application looks.
+    enforce_default_template = models.BooleanField(default=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -982,6 +999,20 @@ class LoanType(models.Model):
         
         return self.max_loan_amount or Decimal('0')
 
+#: Why the money is being asked for. Shared by EmployeeLoan and SalaryAdvance so
+#: "what are people borrowing for" is answerable across both modules with one
+#: vocabulary — free text alone is never reportable.
+BORROWING_PURPOSE_CHOICES = [
+    ('MEDICAL', 'Medical'),
+    ('EDUCATION', 'Education'),
+    ('HOUSING', 'Housing'),
+    ('FAMILY', 'Family'),
+    ('VEHICLE', 'Vehicle'),
+    ('EMERGENCY', 'Emergency'),
+    ('OTHER', 'Other'),
+]
+
+
 class EmployeeLoan(models.Model):
     """Loans given to employees"""
     STATUS_CHOICES = [
@@ -993,7 +1024,9 @@ class EmployeeLoan(models.Model):
         ('REJECTED', 'Rejected'),
         ('CANCELLED', 'Cancelled'),
     ]
-    
+
+    PURPOSE_CHOICES = BORROWING_PURPOSE_CHOICES
+
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='loans')
     loan_type = models.ForeignKey(LoanType, on_delete=models.CASCADE)
     
@@ -1014,7 +1047,13 @@ class EmployeeLoan(models.Model):
     approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
                                    related_name='approved_loans')
     approved_at = models.DateTimeField(null=True, blank=True)
-    
+
+    # The applicant's own words, and the reportable category for them. Both are
+    # surfaced on the loan application document an approver reads; `remarks`
+    # below stays what it always was — notes added *about* the loan by staff.
+    reason = models.TextField(blank=True, help_text="The applicant's stated reason for the loan")
+    purpose = models.CharField(max_length=30, blank=True, choices=PURPOSE_CHOICES)
+
     remarks = models.TextField(blank=True)
 
     created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='employee_loan_created_by')
@@ -1092,10 +1131,12 @@ class EmployeeLoan(models.Model):
         return None
 
 class SalaryAdvanceSettings(models.Model):
+    """Per-company advance document settings. See :class:`LoanSettings` — the
+    same applies here, including why the two signatory booleans were dropped."""
 
     company = models.ForeignKey(Company,on_delete=models.CASCADE)
-    allow_line_manager_first_signatory = models.BooleanField(default=False)
-    allow_department_head_first_signatory = models.BooleanField(default=False)
+    # See LoanSettings.enforce_default_template.
+    enforce_default_template = models.BooleanField(default=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1135,6 +1176,8 @@ class SalaryAdvance(models.Model):
     approved_at = models.DateTimeField(null=True, blank=True)
     
     reason = models.TextField(blank=True)
+    # Matches EmployeeLoan.purpose so both modules report purpose the same way.
+    purpose = models.CharField(max_length=30, blank=True, choices=BORROWING_PURPOSE_CHOICES)
     remarks = models.TextField(blank=True)
 
     created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_created_by')
@@ -2416,3 +2459,93 @@ class LoanSignatoryApprovalLayer(models.Model):
         ).distinct().order_by(
             'loan_actions__layer_order'
         )
+
+class ApplicationTemplate(models.Model):
+    """
+    A company's chosen layout for a loan or salary-advance *application*.
+
+    A loan or advance is raised as an application by an employee or by HR, and
+    the printed document is what an approver reads and what the employee keeps.
+    Companies want that document to look the way they have decided it should, so
+    the layout is data rather than code: an ordered list of toggleable blocks
+    (`blocks`), each with its own small payload, rendered by
+    ``service_payroll.utils.application_templates.renderer``.
+
+    Deliberately *not* reusing ``core_hr.DocumentTemplate``: that model is keyed
+    to ``EmployeeDocumentType``, stores raw HTML, and its actual download path
+    ignores the stored template entirely in favour of hardcoded python-docx
+    (``core_hr/views/document_generation_viewset.py``). Bending it to blocks
+    would break the appointment-letter flow it exists for.
+
+    Why blocks rather than free HTML: the template is authored by a company user
+    and rendered on the server. Free HTML would mean either trusting that input
+    or sanitising it forever; a closed set of block types with validated payloads
+    removes the question. Placeholders inside a block's text are substituted by a
+    strict closed-key regex pass, never by a template engine — see
+    ``placeholders.py`` for why that distinction matters.
+    """
+
+    MODULE_LOAN = 'LOAN'
+    MODULE_SALARY_ADVANCE = 'SALARY_ADVANCE'
+    MODULE_CHOICES = [
+        (MODULE_LOAN, 'Loan'),
+        (MODULE_SALARY_ADVANCE, 'Salary Advance'),
+    ]
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE,
+                                related_name='application_templates')
+    module = models.CharField(max_length=20, choices=MODULE_CHOICES)
+    name = models.CharField(max_length=150)
+    description = models.TextField(blank=True)
+
+    is_default = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+
+    # Presentation options that apply to the whole document rather than to one
+    # block, so a company can restyle without editing every block.
+    show_company_logo = models.BooleanField(default=True)
+    show_letterhead = models.BooleanField(default=True)
+    accent_color = models.CharField(max_length=7, default='#4f46e5')
+    body_font_size = models.DecimalField(max_digits=3, decimal_places=1, default=10.0)
+
+    #: Ordered list of ``{'type': ..., ...}``. Validated by
+    #: ``ApplicationTemplateSerializer`` against ``blocks.BLOCK_SCHEMA`` — unknown
+    #: types and unknown keys are rejected on save, so a malformed template can
+    #: never reach the renderer.
+    blocks = models.JSONField(default=list, blank=True)
+
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='application_templates_created')
+    updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='application_templates_updated')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Application Template'
+        verbose_name_plural = 'Application Templates'
+        unique_together = ('company', 'module', 'name')
+        ordering = ['module', '-is_default', 'name']
+
+    def __str__(self):
+        return f'{self.company.name} - {self.get_module_display()} - {self.name}'
+
+    def clean(self):
+        super().clean()
+        if self.is_default:
+            clash = ApplicationTemplate.objects.filter(
+                company=self.company, module=self.module, is_default=True
+            ).exclude(pk=self.pk)
+            if clash.exists():
+                raise ValidationError(
+                    f'{self.get_module_display()} already has a default application '
+                    f'template for this company. Unset the existing default first.')
+
+    def save(self, *args, **kwargs):
+        # An inactive template can never be the default: `enforce_default_template`
+        # would otherwise pin every user to a template nobody can select.
+        if not self.is_active:
+            self.is_default = False
+        super().save(*args, **kwargs)

@@ -360,27 +360,66 @@ class EmployeeLoanStatistics:
         current_loan['loan_deduction_skipped'] = breakdown['current_period']['skipped']
         current_loan['period_breakdown'] = self._combined_period_breakdown(breakdown)
 
+        # Every *other* loan this employee holds, not only the ones raised
+        # earlier. A loan taken after this one is just as much a part of their
+        # borrowing history — filtering by `loan_date__lt` hid it, so the page
+        # could show an employee as having no history while they held two other
+        # active loans.
         other_loans = EmployeeLoan.objects.filter(
-            employee=employee, loan_date__lt=loan.loan_date
+            employee=employee
         ).exclude(id=loan_id).select_related('loan_type').order_by('-loan_date')
 
-        other_loans_list = [
-            {
-                'id': other_loan.id,
-                'loan_date': other_loan.loan_date,
-                'loan_amount': other_loan.loan_amount,
-                'recovered_amount': other_loan.total_paid,
-                'remaining_balance': other_loan.remaining_balance,
-                'status': other_loan.status,
-                'status_display': other_loan.get_status_display(),
-            }
-            for other_loan in other_loans
-        ]
+        other_loans_list = [self._history_entry(other_loan) for other_loan in other_loans]
 
         return {
             'employee': self._employee_summary(employee),
             'current_loan': current_loan,
             'other_loans': other_loans_list,
+            'summary': self._lifetime_summary(employee),
+        }
+
+    def _history_entry(self, loan):
+        """One row of the employee's loan history.
+
+        Carries enough to be read without opening the loan — what it was for,
+        how far through it is, and whether it is settled — plus the id, so the
+        row can link to its own details page.
+        """
+        amount = loan.loan_amount or Decimal('0.00')
+        paid = loan.total_paid or Decimal('0.00')
+        return {
+            'id': loan.id,
+            'loan_type': loan.loan_type.loan_name if loan.loan_type_id else None,
+            'loan_date': loan.loan_date,
+            'loan_amount': amount,
+            'interest_rate': loan.interest_rate,
+            'total_installments': loan.total_installments,
+            'installment_amount': loan.installment_amount,
+            'recovered_amount': paid,
+            'remaining_balance': loan.remaining_balance,
+            'repaid_percentage': float(paid / amount * 100) if amount > 0 else 0.0,
+            'is_settled': loan.status in ('COMPLETED',) or (loan.remaining_balance or 0) <= 0,
+            'status': loan.status,
+            'status_display': loan.get_status_display(),
+        }
+
+    def _lifetime_summary(self, employee):
+        """Everything this employee has ever borrowed, across all their loans."""
+        disbursed = EmployeeLoan.objects.filter(
+            employee=employee, status__in=DISBURSED_STATUSES)
+        aggregates = disbursed.aggregate(
+            total_taken=Sum('loan_amount'),
+            total_recovered=Sum('total_paid'),
+        )
+        outstanding = EmployeeLoan.objects.filter(
+            employee=employee, status__in=ACTIVE_STATUSES
+        ).aggregate(total=Sum('remaining_balance'))['total'] or Decimal('0.00')
+
+        return {
+            'loan_count': disbursed.count(),
+            'total_taken': aggregates['total_taken'] or Decimal('0.00'),
+            'total_recovered': aggregates['total_recovered'] or Decimal('0.00'),
+            'total_outstanding': outstanding,
         }
 
     def _pay_period_stats(self, period):
@@ -411,6 +450,14 @@ class EmployeeLoanStatistics:
 
             total = sum(
                 (entry["amount_paid"] for entry in entries),
+                Decimal("0.00"),
+            )
+            # A processed period reports the balance still outstanding after the
+            # repayments it actually booked. This was previously left unset,
+            # which made the return statement raise UnboundLocalError for every
+            # processed period.
+            total_remaining = sum(
+                (entry["balance_after"] for entry in entries),
                 Decimal("0.00"),
             )
 

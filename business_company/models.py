@@ -218,7 +218,10 @@ class Company(models.Model):
             parts.append(state_postal)
 
         if self.country:
-            parts.append(self.country)
+            # django-countries returns a Country object, not a str — joining it
+            # raised TypeError. `.name` is the readable form ("Bangladesh");
+            # str() would give the two-letter code.
+            parts.append(self.country.name or str(self.country))
 
         return ", ".join(parts)
         
