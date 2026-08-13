@@ -90,8 +90,18 @@ class SalaryAdvanceStatistics:
 
         installments_remaining = max(advance.recovery_installments - installments_paid, 0)
 
+        # Mirrors the real payroll engine's eligibility check (recovery_start_period.start_date
+        # <= pay_period.end_date, see PayrollUtils._calculate_monthly_advance_deduction) so the
+        # breakdown doesn't show a period as "current" and due before recovery is actually allowed.
+        recovery_start_period = advance.recovery_start_period
+        is_recovery_eligible = (
+            not recovery_start_period or current_pay_period is None
+            or recovery_start_period.start_date <= current_pay_period.end_date
+        )
+
         if (advance.status in ACTIVE_STATUSES and advance.remaining_balance > 0
-                and paid_in_current_period <= 0 and installments_remaining > 0):
+                and paid_in_current_period <= 0 and installments_remaining > 0
+                and is_recovery_eligible):
             due_in_current_period = min(advance.installment_amount, advance.remaining_balance)
             installments_remaining -= 1
         else:
@@ -103,10 +113,16 @@ class SalaryAdvanceStatistics:
 
         future_periods_breakdown = []
         remaining = remaining_after_current
-        if remaining > 0 and installments_remaining > 0 and current_pay_period:
-            real_future_periods = list(PayPeriod.objects.filter(
+        if (remaining > 0 and installments_remaining > 0 and current_pay_period
+                and advance.status in ACTIVE_STATUSES):
+            future_period_qs = PayPeriod.objects.filter(
                 company=advance.employee.employee_company, start_date__gt=current_pay_period.start_date
-            ).order_by('start_date')[:installments_remaining])
+            )
+            if recovery_start_period:
+                future_period_qs = future_period_qs.filter(
+                    start_date__gte=recovery_start_period.start_date
+                )
+            real_future_periods = list(future_period_qs.order_by('start_date')[:installments_remaining])
 
             last_end_date = current_pay_period.end_date
             for index in range(1, installments_remaining + 1):
