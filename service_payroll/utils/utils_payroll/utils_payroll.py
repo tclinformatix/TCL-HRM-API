@@ -5578,14 +5578,14 @@ class PayrollRunExportUtils:
         # Company logo and header
         company = Company.objects.get(name=totals_data['company'])
         if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=150, height=150)
+            logo = Image(company.logo.path, width=60, height=60)
             logo.hAlign = 'LEFT'
         else:
-            logo = Spacer(1, 60)
+            logo = Spacer(1, 30)
 
         # Title and metadata
         title = Paragraph(f"{totals_data['company'].upper()}", title_style)
-        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=35,height=35)
         header_table = Table(
             [[logo, title, nexora_logo]],
             colWidths=[90, doc.width - 180, 90]
