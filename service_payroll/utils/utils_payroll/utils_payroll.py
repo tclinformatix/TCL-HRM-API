@@ -718,6 +718,8 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record_system_generated.save()
 
                 environment = os.environ.get('PROJECT_ENVIRONMENT')
+                if not environment:
+                    raise Exception("Error marking as paid")
                 if send_emails and environment == 'production':
                     try:
                         payload = PayrollUtils._build_payroll_email_payload(
