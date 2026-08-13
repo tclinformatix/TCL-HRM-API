@@ -59,6 +59,7 @@ from django.db.models.functions import Coalesce
 from service_payroll.serializers import PayrollRunListSerializer,PayrollRunSerializer
 from service_payroll.models import LoanRepayment
 from signatory_bridge.client import ERPSignatoryClient
+from system_manager.utils.numbered_canvas import NumberedCanvas
 
 
 CHUNK_SIZE = 50
@@ -3626,6 +3627,8 @@ class PayrollUtils(AuditLogMixin):
         context = {
             'company_name': company.name,
             'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
+            'logo': NumberedCanvas.get_nexora_logo(),
+            'footer':NumberedCanvas.draw_footer(),
             'month_year': payroll_record.payroll_run.pay_period.period_name,
             'employee_id': employee.employee_id,
             'employee_name': employee.employee_full_name(),
