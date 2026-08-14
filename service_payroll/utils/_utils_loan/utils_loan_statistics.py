@@ -47,13 +47,22 @@ class EmployeeLoanStatistics:
         return set(payroll_run.skip_loan_for_employees.values_list('pk', flat=True))
 
     @staticmethod
-    def _estimate_next_period(company, prev_end_date):
-        """Project the next pay period's (name, start_date, end_date) from the
-        company's payroll frequency when no real PayPeriod row exists yet for it."""
+    def _payroll_frequency(company):
         try:
-            frequency = PayrollSettings.objects.get(company=company).payroll_frequency
+            return PayrollSettings.objects.get(company=company).payroll_frequency
         except PayrollSettings.DoesNotExist:
-            frequency = 'MONTHLY'
+            return 'MONTHLY'
+
+    @staticmethod
+    def _estimate_next_period(company, prev_end_date, frequency=None):
+        """Project the next pay period's (name, start_date, end_date) from the
+        company's payroll frequency when no real PayPeriod row exists yet for it.
+
+        `frequency` is passed in by callers that project several periods in a
+        row: it is a per-company setting, so re-reading it once per projected
+        period was 10 of the 27 queries a single employee_stats call issued."""
+        if frequency is None:
+            frequency = EmployeeLoanStatistics._payroll_frequency(company)
 
         start = prev_end_date + datetime.timedelta(days=1)
 
@@ -156,6 +165,8 @@ class EmployeeLoanStatistics:
                 company=loan.employee.employee_company, start_date__gt=current_pay_period.start_date
             ).order_by('start_date')[:installments_remaining])
 
+            # Resolved once for the whole projection rather than inside the loop.
+            frequency = EmployeeLoanStatistics._payroll_frequency(loan.employee.employee_company)
             last_end_date = current_pay_period.end_date
             for index in range(1, installments_remaining + 1):
                 if index <= len(real_future_periods):
@@ -167,7 +178,7 @@ class EmployeeLoanStatistics:
                     # No PayPeriod row exists yet this far ahead; project one from the
                     # company's payroll frequency so the borrower still sees a schedule.
                     period_name, _, period_end = EmployeeLoanStatistics._estimate_next_period(
-                        loan.employee.employee_company, last_end_date
+                        loan.employee.employee_company, last_end_date, frequency=frequency
                     )
                     period_id = None
                     last_end_date = period_end
@@ -206,6 +217,10 @@ class EmployeeLoanStatistics:
         return {
             'employee_id': employee.employee_id,
             'employee_full_name': employee.employee_full_name(),
+            # The FK column, not employee_company.name: this helper also runs
+            # once per row in _pay_period_stats, where the company is not
+            # select_related, so touching the relation would be an N+1.
+            'company_id': employee.employee_company_id,
             'department': employee.employee_department.name if employee.employee_department else None,
             'designation': employee.employee_designation.title if employee.employee_designation else None,
         }
@@ -343,17 +358,30 @@ class EmployeeLoanStatistics:
 
         return combined
 
-    def employee_stats(self, employee_id, loan_id):
-        employee = EmployeeBasicInformation.objects.select_related(
-            'employee_company', 'employee_department', 'employee_designation'
-        ).get(employee_id=employee_id)
+    def employee_stats(self, loan_id, employee_id=None):
+        """
+        `employee_id` is optional: the loan already knows whose it is.
+
+        Requiring it forced the details page to fetch the loan first and only
+        then the statistics, turning two independent calls into a chain. Callers
+        that have it may still pass it, in which case it is enforced — a loan id
+        must not be readable through someone else's employee id.
+        """
+        loan_queryset = EmployeeLoan.objects.prefetch_related(
+            'repayments__pay_period'
+        ).select_related(
+            'loan_type', 'employee__employee_company',
+            'employee__employee_department', 'employee__employee_designation',
+        )
+        if employee_id:
+            loan = loan_queryset.get(employee__employee_id=employee_id, id=loan_id)
+        else:
+            loan = loan_queryset.get(id=loan_id)
+
+        employee = loan.employee
         PrivateUserData.can_action(self.request, employee.employee_company.pk)
         current_pay_period = self.get_current_pay_period(employee.employee_company)
         current_payroll_run = self._get_payroll_run(employee.employee_company, current_pay_period) if current_pay_period else None
-
-        loan = EmployeeLoan.objects.prefetch_related(
-            'repayments__pay_period'
-        ).select_related('loan_type').get(employee=employee, id=loan_id)
 
         current_loan = self._loan_summary(loan)
         breakdown = self.compute_loan_breakdown(loan, current_pay_period, payroll_run=current_payroll_run)
@@ -376,6 +404,76 @@ class EmployeeLoanStatistics:
             'current_loan': current_loan,
             'other_loans': other_loans_list,
             'summary': self._lifetime_summary(employee),
+        }
+
+    def employee_portfolio(self, employee):
+        """
+        Everything one borrower needs about their own loans, in one call.
+
+        The management pages answer "what is the state of this loan I picked";
+        this answers "what do I owe, and when does the next deduction land",
+        which is the question the borrower actually has. Built from the same
+        pieces employee_stats uses — _lifetime_summary, _history_entry,
+        compute_loan_breakdown — so the figures a borrower sees and the figures
+        payroll sees cannot drift apart.
+
+        Deliberately not serialized through EmployeeLoanSerializer: that one
+        carries the ERP signatory strip, which would be one cross-service round
+        trip per loan.
+        """
+        PrivateUserData.can_action(self.request, employee.employee_company.pk)
+
+        company = employee.employee_company
+        current_pay_period = self.get_current_pay_period(company)
+        current_payroll_run = self._get_payroll_run(company, current_pay_period) if current_pay_period else None
+
+        loans = EmployeeLoan.objects.filter(employee=employee).select_related(
+            'loan_type'
+        ).prefetch_related('repayments__pay_period').order_by('-loan_date', '-id')
+
+        active, pending, history = [], [], []
+        due_by_loan = []
+        total_due = Decimal('0.00')
+
+        for loan in loans:
+            entry = self._history_entry(loan)
+            if loan.status in ACTIVE_STATUSES:
+                breakdown = self.compute_loan_breakdown(
+                    loan, current_pay_period, payroll_run=current_payroll_run
+                )
+                entry['loan_deduction_skipped'] = breakdown['current_period']['skipped']
+                entry['period_breakdown'] = self._combined_period_breakdown(breakdown)
+                due = breakdown['current_period']['due_amount']
+                if due > 0:
+                    total_due += due
+                    due_by_loan.append({
+                        'loan_id': loan.id,
+                        'loan_type': entry['loan_type'],
+                        'amount': due,
+                    })
+                active.append(entry)
+            elif loan.status in ('DRAFT', 'PENDING'):
+                # Not yet money — kept apart from the settled history so the
+                # borrower can see what is still waiting on someone else.
+                entry['can_edit'] = loan.status == 'DRAFT'
+                entry['can_submit'] = loan.status == 'DRAFT'
+                entry['can_delete'] = loan.status == 'DRAFT'
+                pending.append(entry)
+            else:
+                history.append(entry)
+
+        return {
+            'employee': self._employee_summary(employee),
+            'summary': self._lifetime_summary(employee),
+            'active': active,
+            'pending': pending,
+            'history': history,
+            'next_deduction': {
+                'pay_period_id': current_pay_period.id if current_pay_period else None,
+                'pay_period_name': current_pay_period.period_name if current_pay_period else None,
+                'total_due': total_due,
+                'per_loan': due_by_loan,
+            },
         }
 
     def _history_entry(self, loan):

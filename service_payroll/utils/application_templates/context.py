@@ -27,6 +27,18 @@ MODULE_ADVANCE = ApplicationTemplate.MODULE_SALARY_ADVANCE
 SIGNATORY_TASK_TYPE = {MODULE_LOAN: 'employee_loan', MODULE_ADVANCE: 'salary_advance'}
 
 
+def _sequence_sort_key(key):
+    """Order approval layers 1, 2, ... 10 rather than "1", "10", "2".
+
+    JSON turns the bridge's integer sequence numbers into object keys, so sorting
+    them as strings reorders the signature strip once a chain reaches ten layers.
+    """
+    try:
+        return (0, int(key), '')
+    except (TypeError, ValueError):
+        return (1, 0, str(key))
+
+
 class ApplicationContextBuilder:
     """Resolves one application into everything the blocks can render."""
 
@@ -250,14 +262,47 @@ class ApplicationContextBuilder:
             data = data.get('data', data)
         if isinstance(data, dict):
             # {sequence: [approver, ...]} — lowest layer first on the page.
-            boxes = []
-            for sequence in sorted(data.keys(), key=lambda k: str(k)):
+            entries = []
+            for sequence in sorted(data.keys(), key=_sequence_sort_key):
                 entry = data[sequence]
-                boxes.extend(entry if isinstance(entry, list) else [entry])
-            return boxes
-        if isinstance(data, list):
-            return data
-        return []
+                entries.extend(entry if isinstance(entry, list) else [entry])
+        elif isinstance(data, list):
+            entries = data
+        else:
+            return []
+        return [ApplicationContextBuilder._signatory_box(entry)
+                for entry in entries if isinstance(entry, dict)]
+
+    @staticmethod
+    def _signatory_box(entry):
+        """One bridge entry -> the flat keys ``_build_signatory_box`` reads.
+
+        The bridge nests the person under ``sequence_approver_informtion`` (ERP's
+        spelling, not a typo to fix here — it is the wire format), so handing the
+        entry through unflattened printed a box with a status and a date over an
+        empty signature rule. The payroll export already digs the same nest out —
+        see the signatories block in ``utils_payroll.utils_payroll``.
+
+        A layer that has been acted on names *who acted*, which is not always the
+        approver it was assigned to — an override, or one member of a multi-person
+        layer. The assigned approver is the fallback, so a Pending layer still
+        prints the name it is waiting on.
+        """
+        assigned = entry.get('sequence_approver_informtion') or {}
+        acted = entry.get('action_by_information') or {}
+        person = acted if acted.get('full_name') else assigned
+
+        return {
+            'status': entry.get('status') or assigned.get('layer_status') or 'Pending',
+            'action_at': entry.get('action_at') or '',
+            'full_name': person.get('full_name') or '',
+            'employee_id': person.get('id') or '',
+            'designation_title': person.get('designation_title') or '',
+            'department_name': person.get('department_name') or '',
+            # Comments are recorded against the approval itself, so they stay on
+            # the assigned side regardless of who ended up acting.
+            'comments': assigned.get('comments') or entry.get('comments') or '',
+        }
 
 
 def resolve_template(company, module, template_id=None, enforce_default=None):

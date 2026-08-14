@@ -373,6 +373,8 @@ salary_advance_routes = [
 
     #employee
     path('employee/fetch-employee-utils/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
+    # The self-service portal at /salary/my-advances.
+    path('employee/my-portfolio/',EmployeeSalaryAdvanceViewSet.as_view({'get':'my_portfolio'}),name='my-advance-portfolio'),
     path('employee/<int:pk>/fetch_advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_advance'}),name='fetch-advance'),
     path('employee/fetch-employee-salary-advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_salary_advance'}),name='fetch-employee-salary-advance'),
     path('employee/create/',EmployeeSalaryAdvanceViewSet.as_view({'post':'create_advance'}),name='create-advance'),
@@ -402,7 +404,6 @@ salary_advance_routes = [
     path('reports/company/excel/',SalaryAdvanceViewSet.as_view({'get':'company_advance_report_excel'}),name='advance-report-company-excel'),
     path('reports/pay-period/excel/',SalaryAdvanceViewSet.as_view({'get':'pay_period_advance_report_excel'}),name='advance-report-pay-period-excel'),
     path('reports/employee/excel/',SalaryAdvanceViewSet.as_view({'get':'employee_advance_report_excel'}),name='advance-report-employee-excel'),
-    path('reports/<int:pk>/advance-detail/excel/',SalaryAdvanceViewSet.as_view({'get':'advance_detail_report_excel'}),name='advance-report-detail-excel'),
 
     # statistics
     path('company-statistics/',SalaryAdvanceViewSet.as_view({'get':'company_stats'}),name='company-stats'),
@@ -503,6 +504,9 @@ tax_routes=[
 from service_payroll.views.loan.loan_requests.loan_employee_viewset import EmployeeLoanViewSet
 employee_loan = [
     path('utils/',EmployeeLoanViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
+    # The self-service portal at /loan/my-loans — balances, schedule and next
+    # deduction for the caller's own loans, in one call.
+    path('my-portfolio/',EmployeeLoanViewSet.as_view({'get':'my_portfolio'}),name='my-loan-portfolio'),
     path('<int:pk>/details/',EmployeeLoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
     path('suggestive-recovery/',EmployeeLoanViewSet.as_view({'get':'suggestive_recovery_date'},name='suggestive-recovery-date')),
     path('fetch-employee-loan/',EmployeeLoanViewSet.as_view({'get':'fetch_employee_loan'}),name='fetch-employee-loan'),
@@ -535,7 +539,6 @@ loan = [
     path('reports/company/excel/',LoanViewSet.as_view({'get':'company_loan_report_excel'}),name='loan-report-company-excel'),
     path('reports/pay-period/excel/',LoanViewSet.as_view({'get':'pay_period_loan_report_excel'}),name='loan-report-pay-period-excel'),
     path('reports/employee/excel/',LoanViewSet.as_view({'get':'employee_loan_report_excel'}),name='loan-report-employee-excel'),
-    path('reports/<int:pk>/loan-detail/excel/',LoanViewSet.as_view({'get':'loan_detail_report_excel'}),name='loan-report-detail-excel'),
 
     # statistics
     path('company-statistics/',LoanViewSet.as_view({'get':'company_stats'}),name='company-stats'),

@@ -1066,11 +1066,50 @@ class EmployeeLoan(models.Model):
         verbose_name_plural = "Employee Loans"
         ordering = ['-loan_date']
     
+    def clean(self):
+        """The loan type's ceilings, enforced below the serializer.
+
+        `save()` does not call `full_clean()`, so this is a backstop for writes
+        that bypass the API — admin, shell, management commands, data fixes —
+        rather than a replacement for the serializer check. Both are needed:
+        without this, the only guard on tenure lived in a `validate_<field>` hook
+        that a partial update skipped entirely.
+        """
+        super().clean()
+
+        if not self.loan_type_id:
+            return
+
+        if (self.total_installments is not None
+                and self.total_installments > self.loan_type.max_repayment_period_months):
+            raise ValidationError({
+                'total_installments': (
+                    f"Total installments cannot exceed "
+                    f"{self.loan_type.max_repayment_period_months} months for "
+                    f"{self.loan_type.loan_name}."
+                )
+            })
+
+        if self.loan_amount is None or not self.employee_id:
+            return
+
+        max_amount = self.loan_type.get_max_loan_amount_for_employee(self.employee)
+        # Falsy means the ceiling is unknown (a PERCENTAGE type with no active
+        # salary structure), not that nothing is allowed — see the matching note
+        # in serializers.validate_loan_type_limits.
+        if max_amount and self.loan_amount > max_amount:
+            raise ValidationError({
+                'loan_amount': (
+                    f"Loan amount cannot exceed maximum limit of {max_amount} "
+                    f"for {self.loan_type.loan_name}."
+                )
+            })
+
     def save(self, *args, **kwargs):
         # Calculate remaining balance
         self.remaining_balance = self.loan_amount - self.total_paid
         super().save(*args, **kwargs)
-    
+
     def __str__(self):
         return f"{self.employee.employee_id} - {self.loan_type.loan_name} - {self.loan_amount}"
     

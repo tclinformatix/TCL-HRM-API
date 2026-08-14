@@ -10,13 +10,56 @@ from employee.models import EmployeeBasicInformation
 from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils.utils_salary_advance.utils_salary_advance_creation_workflow import SalaryAdvanceUtils
+from ....utils.utils_salary_advance.utils_salary_advance_statistics import SalaryAdvanceStatistics
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.error_handler import flatten_error
 
 class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
+    """
+    Guarded by ``employee-salary-advance-request`` OR ``my-advances`` — see
+    EmployeeLoanViewSet for the reasoning.
+    """
     permission_classes = [IsAuthenticated]
-    
-    @require_permission(['employee-salary-advance-request'],['create','update'])
+
+    def _current_employee(self, request):
+        """The caller's own employee record, within their company scope."""
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeBasicInformation.objects.select_related(
+            'employee_company', 'employee_department', 'employee_designation'
+        ).get(
+            employee_id=request.user.username,
+            employee_company__in=companies,
+            employee_working_location__in=locations,
+        )
+
+    @require_permission(['employee-salary-advance-request', 'my-advances'], ['view'])
+    @action(detail=False, methods=['get'])
+    def my_portfolio(self, request):
+        """Every advance the caller holds, with the recovery schedule and what
+        comes out of the next payslip. Mirrors EmployeeLoanViewSet.my_portfolio."""
+        try:
+            employee = self._current_employee(request)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response(
+                {'error': f'No employee found with the ID: {request.user.username}'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            data = SalaryAdvanceStatistics(request).employee_portfolio(employee)
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='SalaryAdvance',
+                record_id=f'my_portfolio_{employee.employee_id}',
+            )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['employee-salary-advance-request', 'my-advances'],['create','update'])
     @action(detail=False, methods=['get'])
     def fetch_employee_utils(self, request):
         try:
@@ -32,7 +75,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error':f'Error fetching employee utils in employee salary advance {str(e)}'},status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['employee-salary-advance-request'],['view'])
+    @require_permission(['employee-salary-advance-request', 'my-advances'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_advance(self, request, pk=None):
         """Fetch a single salary advance by ID"""
@@ -56,7 +99,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['employee-salary-advance-request'],['view'])
+    @require_permission(['employee-salary-advance-request', 'my-advances'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_employee_salary_advance(self, request):
         """Fetch salary advances of employee"""
@@ -102,7 +145,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['employee-salary-advance-request'],['create'])
+    @require_permission(['employee-salary-advance-request', 'my-advances'],['create'])
     @action(detail=False, methods=['post'])
     def create_advance(self, request):
         """Create a new salary advance"""
@@ -122,7 +165,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['employee-salary-advance-request'],['update'])
+    @require_permission(['employee-salary-advance-request', 'my-advances'],['update'])
     @action(detail=True, methods=['put'])
     def update_advance(self, request, pk=None):
         """Update a salary advance"""
@@ -141,7 +184,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['employee-salary-advance-request'],['delete'])
+    @require_permission(['employee-salary-advance-request', 'my-advances'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_advance(self, request, pk=None):
         """Delete a salary advance"""
@@ -159,7 +202,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['employee-salary-advance-request'],['submit'])
+    @require_permission(['employee-salary-advance-request', 'my-advances'],['submit'])
     @action(detail=True, methods=['post'])
     def submit_advance(self, request,pk=None):
         try:

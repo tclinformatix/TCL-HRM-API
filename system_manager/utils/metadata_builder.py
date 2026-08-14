@@ -179,7 +179,13 @@ class MetadataBuilder:
             values=["id","loan_code","loan_name","max_loan_amount","interest_rate","max_repayment_period_months","repayment_type"],
             search=self.request.query_params.get("loan_type_search"),
             search_fields=["loan_code","loan_name"],
-            limit=20
+            # Higher than the usual 20: the loan forms read max_loan_amount and
+            # max_repayment_period_months off the *selected* option to warn before
+            # submit. A type missing from this list leaves those undefined, which
+            # silently disables the client-side ceiling warnings. A company's loan
+            # types are a small, slow-moving set, so returning all of them is
+            # cheaper than the class of bug truncation causes.
+            limit=200
         )
 
     def add_payroll_settings(self,key="payroll_setting"):

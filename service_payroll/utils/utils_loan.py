@@ -21,8 +21,77 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from django.utils.timezone import localtime, now
 from ..models import PayrollRun
 
+#: Installments are monthly, so a tenure in installments is a tenure in months.
+MONTHS_PER_YEAR = Decimal('12')
+
+#: Upper bound on a projected schedule. The amortization loop runs once per
+#: installment, so an unbounded `total_installments` from a request body is a
+#: cheap way to tie up a worker. 600 is fifty years — past any real staff loan.
+MAX_INSTALLMENTS = 600
+
+CENTS = Decimal('0.01')
+
+
 class LoanCalculator:
-    """Utility class for loan calculations"""
+    """Utility class for loan calculations
+
+    ``interest_rate`` means the same thing in both calculation methods: an
+    **annual** percentage. It did not used to — `simple` charged the rate once
+    over the whole loan regardless of tenure, so a 6-month and a 60-month loan at
+    12% produced identical interest, while `compound` read the same field as an
+    annual rate and divided by 12. The two answers could not be reconciled, and
+    the amortization schedule agreed with neither.
+
+    What separates the methods now is only *how* that annual rate accrues:
+
+    * ``simple`` — flat: interest is charged on the original principal for the
+      full tenure (``principal x rate x years``) and split evenly. Repaying early
+      does not reduce it. This is the common convention for staff loans.
+    * ``compound`` — reducing balance: a standard EMI, where each installment's
+      interest is charged only on what is still outstanding.
+    """
+
+    @staticmethod
+    def _validate_inputs(loan_amount: Decimal, interest_rate: Decimal, total_installments: int):
+        if loan_amount is None or loan_amount <= 0:
+            raise ValueError("Loan amount must be greater than zero.")
+        if interest_rate is None or interest_rate < 0:
+            raise ValueError("Interest rate cannot be negative.")
+        if not total_installments or total_installments <= 0:
+            raise ValueError("Total installments must be greater than zero.")
+        if total_installments > MAX_INSTALLMENTS:
+            raise ValueError(f"Total installments cannot exceed {MAX_INSTALLMENTS}.")
+
+    @staticmethod
+    def total_interest_for(
+            loan_amount: Decimal,
+            interest_rate: Decimal,
+            total_installments: int,
+            calculation_method: str = 'simple'
+    ) -> Decimal:
+        """Interest over the whole loan, by the given method.
+
+        The single place the two methods' totals are defined, so the installment
+        figure and the amortization schedule cannot drift apart the way they did
+        when each computed its own.
+        """
+        LoanCalculator._validate_inputs(loan_amount, interest_rate, total_installments)
+
+        if calculation_method == 'simple':
+            years = Decimal(total_installments) / MONTHS_PER_YEAR
+            return (loan_amount * (interest_rate / 100) * years).quantize(
+                CENTS, rounding=ROUND_HALF_UP
+            )
+
+        if calculation_method == 'compound':
+            emi = LoanCalculator.calculate_installment_amount(
+                loan_amount, interest_rate, total_installments, 'compound'
+            )
+            return ((emi * total_installments) - loan_amount).quantize(
+                CENTS, rounding=ROUND_HALF_UP
+            )
+
+        raise ValueError("calculation_method must be 'simple' or 'compound'")
 
     @staticmethod
     def calculate_installment_amount(
@@ -41,14 +110,17 @@ class LoanCalculator:
             calculation_method: 'simple' or 'compound'
 
         Returns:
-            Monthly installment amount
+            Monthly installment amount, to the cent. (It used to round to whole
+            currency units, which put the calculator's figure a rupee or two away
+            from what the ledger actually deducts.)
         """
+        LoanCalculator._validate_inputs(loan_amount, interest_rate, total_installments)
+
         if calculation_method == 'simple':
-            # Simple interest calculation
-            total_interest = loan_amount * (interest_rate / 100)
-            total_amount = loan_amount + total_interest
+            years = Decimal(total_installments) / MONTHS_PER_YEAR
+            total_amount = loan_amount + (loan_amount * (interest_rate / 100) * years)
             return (total_amount / total_installments).quantize(
-                Decimal('1'), rounding=ROUND_HALF_UP
+                CENTS, rounding=ROUND_HALF_UP
             )
 
         elif calculation_method == 'compound':
@@ -56,14 +128,14 @@ class LoanCalculator:
             monthly_rate = interest_rate / 100 / 12
             if monthly_rate == 0:
                 return (loan_amount / total_installments).quantize(
-                    Decimal('1'), rounding=ROUND_HALF_UP
+                    CENTS, rounding=ROUND_HALF_UP
                 )
 
             numerator = loan_amount * monthly_rate * ((1 + monthly_rate) ** total_installments)
             denominator = ((1 + monthly_rate) ** total_installments) - 1
             emi = numerator / denominator
 
-            return emi.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+            return emi.quantize(CENTS, rounding=ROUND_HALF_UP)
 
         else:
             raise ValueError("calculation_method must be 'simple' or 'compound'")
@@ -81,42 +153,89 @@ class LoanCalculator:
 
         Returns:
             List of dictionaries containing installment details
+
+        The interest column is derived from the *same* method the installment was
+        priced with, so the schedule's total interest equals the figure
+        ``calculate_installment_amount`` implies. Previously this always used
+        reducing-balance interest even for a flat-rate loan, so the Installment
+        tab and the Schedule tab reported different totals for identical inputs.
         """
+        LoanCalculator._validate_inputs(loan_amount, interest_rate, total_installments)
+
         schedule = []
         remaining_balance = loan_amount
         monthly_installment = LoanCalculator.calculate_installment_amount(
             loan_amount, interest_rate, total_installments, calculation_method
         )
+        total_interest = LoanCalculator.total_interest_for(
+            loan_amount, interest_rate, total_installments, calculation_method
+        )
+        # Flat interest is a fixed slice of each installment; reducing-balance
+        # interest is recomputed per period below.
+        flat_interest_per_period = (
+            total_interest / total_installments
+        ) if calculation_method == 'simple' else None
+        interest_charged = Decimal('0.00')
 
+        # Every figure below is quantized *before* it feeds the running balance,
+        # not just on the way into the row. Carrying full precision internally
+        # while displaying rounded values leaves the principal column summing to
+        # a cent or two less than the loan, which reads as an arithmetic error on
+        # a document somebody signs.
         for i in range(total_installments):
             installment_date = start_date + relativedelta(months=i)
+            is_final = i == total_installments - 1
 
             if calculation_method == 'simple':
-                # Simple interest calculation
-                interest_amount = (remaining_balance * interest_rate / 100) / 12
-                principal_amount = monthly_installment - interest_amount
+                interest_amount = flat_interest_per_period
             else:
-                # Compound interest calculation
                 monthly_rate = interest_rate / 100 / 12
                 interest_amount = remaining_balance * monthly_rate
-                principal_amount = monthly_installment - interest_amount
+            interest_amount = interest_amount.quantize(CENTS, rounding=ROUND_HALF_UP)
 
-            # Adjust final payment
-            if i == total_installments - 1:
+            # The final row takes whatever interest is left to reach the total,
+            # so the schedule's interest column sums to exactly the figure the
+            # Installment tab quotes. Per-period rounding otherwise leaves the
+            # two screens disagreeing by a few paise on a long tenure.
+            if is_final:
+                interest_amount = total_interest - interest_charged
+                if interest_amount < 0:
+                    interest_amount = Decimal('0.00')
+            interest_charged += interest_amount
+
+            principal_amount = (monthly_installment - interest_amount).quantize(
+                CENTS, rounding=ROUND_HALF_UP
+            )
+
+            # A rate high enough that the interest slice exceeds the installment
+            # would make the principal negative and the balance grow forever.
+            # Clamp it: the row then shows an interest-only payment rather than
+            # silently producing a schedule that never terminates.
+            if principal_amount < 0:
+                principal_amount = Decimal('0.00')
+
+            # The last row absorbs the rounding residue rather than letting it
+            # drift, so the balance lands exactly on zero and the principal
+            # column sums to exactly the loan amount.
+            if is_final or principal_amount > remaining_balance:
                 principal_amount = remaining_balance
                 monthly_installment = principal_amount + interest_amount
+
+            balance_after = remaining_balance - principal_amount
+            if balance_after < 0:
+                balance_after = Decimal('0.00')
 
             schedule.append({
                 'installment_number': i + 1,
                 'due_date': installment_date,
-                'installment_amount': monthly_installment.quantize(Decimal('0.01')),
-                'principal_amount': principal_amount.quantize(Decimal('0.01')),
-                'interest_amount': interest_amount.quantize(Decimal('0.01')),
-                'balance_before': remaining_balance.quantize(Decimal('0.01')),
-                'balance_after': (remaining_balance - principal_amount).quantize(Decimal('0.01'))
+                'installment_amount': monthly_installment.quantize(CENTS, rounding=ROUND_HALF_UP),
+                'principal_amount': principal_amount,
+                'interest_amount': interest_amount,
+                'balance_before': remaining_balance,
+                'balance_after': balance_after,
             })
 
-            remaining_balance -= principal_amount
+            remaining_balance = balance_after
 
         return schedule
 
@@ -137,17 +256,26 @@ class LoanCalculator:
         Returns:
             Dictionary with settlement details
         """
+        if penalty_rate is None or penalty_rate < 0:
+            raise ValueError("Penalty rate cannot be negative.")
+
         remaining_balance = loan.remaining_balance
 
         # Calculate accrued interest up to settlement date
-        last_payment_date = loan.repayments.order_by('-repayment_date').first()
-        if last_payment_date:
-            days_since_payment = (settlement_date - last_payment_date.repayment_date).days
-        else:
-            days_since_payment = (settlement_date - loan.loan_date).days
+        last_payment = loan.repayments.order_by('-repayment_date').first()
+        accrual_start = last_payment.repayment_date if last_payment else loan.loan_date
 
-        daily_interest_rate = loan.interest_rate / 100 / 365
-        accrued_interest = remaining_balance * daily_interest_rate * days_since_payment
+        # A settlement date on or before the last repayment accrues nothing.
+        # Without this the day count went negative and *reduced* the payoff,
+        # quoting less than the outstanding principal.
+        days_since_payment = max((settlement_date - accrual_start).days, 0)
+
+        # Monthly, pro-rated by days, to match the /12 convention the rest of the
+        # module uses — a /365 daily rate priced the same loan differently here
+        # than in the schedule.
+        monthly_interest_rate = loan.interest_rate / 100 / 12
+        months_elapsed = Decimal(days_since_payment) / Decimal('30')
+        accrued_interest = remaining_balance * monthly_interest_rate * months_elapsed
 
         # Calculate penalty
         penalty_amount = remaining_balance * (penalty_rate / 100)
@@ -156,10 +284,10 @@ class LoanCalculator:
         total_settlement = remaining_balance + accrued_interest + penalty_amount
 
         return {
-            'remaining_principal': remaining_balance.quantize(Decimal('0.01')),
-            'accrued_interest': accrued_interest.quantize(Decimal('0.01')),
-            'penalty_amount': penalty_amount.quantize(Decimal('0.01')),
-            'total_settlement_amount': total_settlement.quantize(Decimal('0.01')),
+            'remaining_principal': remaining_balance.quantize(CENTS, rounding=ROUND_HALF_UP),
+            'accrued_interest': accrued_interest.quantize(CENTS, rounding=ROUND_HALF_UP),
+            'penalty_amount': penalty_amount.quantize(CENTS, rounding=ROUND_HALF_UP),
+            'total_settlement_amount': total_settlement.quantize(CENTS, rounding=ROUND_HALF_UP),
             'settlement_date': settlement_date,
             'days_since_last_payment': days_since_payment
         }
@@ -521,19 +649,35 @@ class LoanAnalytics:
 class LoanEligibilityChecker:
     """Check loan eligibility for employees"""
 
+    #: How many open loans an employee may hold at once.
+    MAX_CONCURRENT_LOANS = 3
+
+    #: Minimum service before a loan may be raised.
+    MIN_EMPLOYMENT_DAYS = 180
+
+    #: Ceiling on total monthly loan obligations as a share of monthly gross.
+    MAX_DEBT_RATIO = Decimal('40')
+
     @staticmethod
     def check_eligibility(
             employee_id: str,
             loan_type_id: int,
-            requested_amount: Decimal
+            requested_amount: Decimal,
+            total_installments: Optional[int] = None,
     ) -> Dict:
         """
         Check if employee is eligible for a loan
+
+        ``total_installments`` is the tenure the applicant actually asked for.
+        Without it the estimate falls back to the loan type's maximum, which
+        spreads the loan over the longest allowed term and so understates the
+        monthly installment — the exact figure the debt-to-income check turns on.
 
         Returns:
             Dictionary with eligibility status and details
         """
         from employee.models import EmployeeBasicInformation
+        from ..reports.base.recovery import monthly_gross_map
 
         try:
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
@@ -563,8 +707,18 @@ class LoanEligibilityChecker:
             })
 
         # 2. Loan amount check
+        # The ceiling is None for a FIXED type with no amount set, and 0 for a
+        # PERCENTAGE type whose employee has no active salary structure. Either
+        # way it is unknown, not zero — comparing against it raised TypeError.
         max_allowed_amount = loan_type.get_max_loan_amount_for_employee(employee)
-        if requested_amount > max_allowed_amount:
+        if not max_allowed_amount:
+            eligibility_checks.append({
+                'check': 'Loan Amount',
+                'passed': False,
+                'message': ('No maximum is configured for this loan type, or the '
+                            'employee has no active salary structure to derive it from')
+            })
+        elif requested_amount > max_allowed_amount:
             eligibility_checks.append({
                 'check': 'Loan Amount',
                 'passed': False,
@@ -583,7 +737,7 @@ class LoanEligibilityChecker:
             status__in=['PENDING', 'APPROVED', 'ACTIVE']
         ).count()
 
-        max_concurrent_loans = 3  # This could be configurable
+        max_concurrent_loans = LoanEligibilityChecker.MAX_CONCURRENT_LOANS
         if active_loans >= max_concurrent_loans:
             eligibility_checks.append({
                 'check': 'Concurrent Loans',
@@ -598,10 +752,20 @@ class LoanEligibilityChecker:
             })
 
         # 4. Employment duration check
-        employment_days = (date.today() - employee.employee_joining_date).days
-        min_employment_days = 180  # 6 months minimum
+        min_employment_days = LoanEligibilityChecker.MIN_EMPLOYMENT_DAYS
+        joining_date = employee.employee_joining_date
+        employment_days = (date.today() - joining_date).days if joining_date else None
 
-        if employment_days < min_employment_days:
+        if employment_days is None:
+            # No joining date on file. Not a pass — the check cannot be performed,
+            # and silently treating that as "long enough" is how an ineligible
+            # employee gets approved. Previously this raised TypeError instead.
+            eligibility_checks.append({
+                'check': 'Employment Duration',
+                'passed': False,
+                'message': 'No joining date on record, so length of service cannot be verified'
+            })
+        elif employment_days < min_employment_days:
             eligibility_checks.append({
                 'check': 'Employment Duration',
                 'passed': False,
@@ -620,29 +784,43 @@ class LoanEligibilityChecker:
             status='ACTIVE'
         ).aggregate(Sum('installment_amount'))['installment_amount__sum'] or Decimal('0')
 
-        # Assume installment for new loan
+        # Price the requested tenure, not the loan type's maximum — the longest
+        # allowed term produces the smallest installment and so the most
+        # flattering debt ratio, which is not what the applicant asked for.
+        tenure = total_installments or loan_type.max_repayment_period_months
         new_installment = LoanCalculator.calculate_installment_amount(
-            requested_amount, loan_type.interest_rate, loan_type.max_repayment_period_months
+            requested_amount, loan_type.interest_rate, tenure
         )
 
         total_obligations = total_existing_obligations + new_installment
 
-        # This would ideally use actual salary data
-        estimated_salary = Decimal('50000')  # Placeholder - should come from payroll system
-        debt_to_income_ratio = (total_obligations / estimated_salary) * 100
-        max_debt_ratio = 40  # 40% maximum
+        # The real figure, from the same helper the application document's
+        # affordability block uses. This was a hardcoded Decimal('50000')
+        # placeholder, which meant the check said nothing about the actual
+        # applicant — it passed or failed on a number nobody had entered.
+        monthly_gross = monthly_gross_map({employee.pk}).get(employee.pk)
+        max_debt_ratio = LoanEligibilityChecker.MAX_DEBT_RATIO
+        debt_to_income_ratio = None
 
-        if debt_to_income_ratio > max_debt_ratio:
+        if not monthly_gross or Decimal(str(monthly_gross)) <= 0:
             eligibility_checks.append({
                 'check': 'Debt-to-Income Ratio',
                 'passed': False,
-                'message': f'Debt ratio {debt_to_income_ratio:.1f}% exceeds maximum {max_debt_ratio}%'
+                'message': ('No active salary structure for this employee, so '
+                            'repayment capacity cannot be assessed')
             })
         else:
+            monthly_gross = Decimal(str(monthly_gross))
+            debt_to_income_ratio = (total_obligations / monthly_gross) * 100
+            passed = debt_to_income_ratio <= max_debt_ratio
             eligibility_checks.append({
                 'check': 'Debt-to-Income Ratio',
-                'passed': True,
-                'message': f'Debt ratio {debt_to_income_ratio:.1f}% is acceptable'
+                'passed': passed,
+                'message': (
+                    f'Debt ratio {debt_to_income_ratio:.1f}% exceeds maximum {max_debt_ratio}%'
+                    if not passed else
+                    f'Debt ratio {debt_to_income_ratio:.1f}% is acceptable'
+                )
             })
 
         # Overall eligibility
@@ -651,7 +829,8 @@ class LoanEligibilityChecker:
         return {
             'eligible': all_passed,
             'checks': eligibility_checks,
-            'recommended_amount': min(requested_amount, max_allowed_amount),
+            'recommended_amount': (min(requested_amount, max_allowed_amount)
+                                   if max_allowed_amount else requested_amount),
             'estimated_installment': new_installment,
             'total_monthly_obligations': total_obligations,
             'details': {
@@ -659,6 +838,11 @@ class LoanEligibilityChecker:
                 'loan_type': loan_type.loan_name,
                 'requested_amount': requested_amount,
                 'max_loan_amount': max_allowed_amount,
+                'max_installments': loan_type.max_repayment_period_months,
+                'total_installments': tenure,
+                'interest_rate': loan_type.interest_rate,
+                'monthly_gross': monthly_gross,
+                'debt_to_income_ratio': debt_to_income_ratio,
                 'active_loans_count': active_loans,
                 'employment_days': employment_days
             }

@@ -13,6 +13,7 @@ from system_manager.utils.audit_history_utils import get_instance_history, get_m
 from system_manager.utils.error_handler import flatten_error
 from ....utils._utils_loan.utils_loan_statistics import EmployeeLoanStatistics
 from ....utils._utils_loan.utils_loan_reports import LoanReportGenerator
+from ....reports.loan_statement.utils import LoanStatementReport
 from system_manager.utils.private_user_data import PrivateUserData
 
 
@@ -265,22 +266,24 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def employee_stats(self, request):
         try:
-            employee_id = request.query_params.get('employee_id')
-            if not employee_id:
-                return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
             loan_id = request.query_params.get('loan_id')
             if not loan_id:
                 return Response({'error': "Loan ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+            # Optional: the loan already identifies its employee. Requiring it
+            # meant the details page had to fetch the loan before it could ask
+            # for the statistics, so the two calls ran in series instead of
+            # together. Still honoured (and enforced) when a caller sends it.
+            employee_id = request.query_params.get('employee_id')
+
             stats_util = EmployeeLoanStatistics(request)
-            data = stats_util.employee_stats(employee_id=employee_id, loan_id=loan_id)
+            data = stats_util.employee_stats(loan_id=loan_id, employee_id=employee_id)
 
             self.log_action(
                 request=request,
                 action='READ',
                 model_name='EmployeeLoan',
-                record_id=f'employee_stats_{employee_id}'
+                record_id=f'employee_stats_{loan_id}'
             )
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
@@ -387,30 +390,24 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
     @require_permission(['loan-management'],['export'])
     @action(detail=True, methods=['get'])
     def loan_detail_report(self, request, pk=None):
-        """PDF: statement for a single loan — past repayments and future deduction schedule."""
+        """PDF: the Loan Statement for a single loan, served inline (opens in a tab).
+
+        Delegates to the report hub's LoanStatementReport rather than carrying a
+        second, thinner statement builder: terms, recovery position, the ledger to
+        date and the projected remaining schedule, all from the same maths the
+        Arrears and Recovery Schedule reports use. Mounted here, rather than
+        linking the hub route, so the button stays under `loan-management` export
+        permission — the page a user reaches it from — instead of `loan-reports`.
+        LoanStatementReport._resolve_loan does its own company scoping.
+        """
         try:
-            report = LoanReportGenerator(request)
-            response = report.generate_loan_detail_report_pdf(loan_id=pk)
+            # str(): the route is `<int:pk>`, so `pk` arrives as an int, while
+            # the report resolves its params as query strings and calls .strip().
+            response = LoanStatementReport(request).generate_pdf({'loan_id': str(pk)})
 
             self.log_action(
                 request=request, action='READ', model_name='EmployeeLoan',
                 record_id=f'loan_detail_report_{pk}'
-            )
-            return response
-        except Exception as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @require_permission(['loan-management'],['excel_export'])
-    @action(detail=True, methods=['get'])
-    def loan_detail_report_excel(self, request, pk=None):
-        """Excel: statement for a single loan — past repayments and future deduction schedule."""
-        try:
-            report = LoanReportGenerator(request)
-            response = report.generate_loan_detail_report_excel(loan_id=pk)
-
-            self.log_action(
-                request=request, action='READ', model_name='EmployeeLoan',
-                record_id=f'loan_detail_report_excel_{pk}'
             )
             return response
         except Exception as e:

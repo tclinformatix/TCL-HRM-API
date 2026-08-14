@@ -12,6 +12,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 from ....utils.utils_salary_advance.utils_salary_advance_creation_workflow import SalaryAdvanceUtils
 from ....utils.utils_salary_advance.utils_salary_advance_statistics import SalaryAdvanceStatistics
 from ....utils.utils_salary_advance.utils_salary_advance_reports import SalaryAdvanceReportGenerator
+from ....reports.advance_statement.utils import AdvanceStatementReport
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
@@ -278,29 +279,27 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     def employee_stats(self, request):
         """An employee's full advance history plus current advance's past/projected recoveries."""
         try:
-            employee_id = request.query_params.get('employee_id')
-            if not employee_id:
-                return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
             advance_id = request.query_params.get('advance_id')
             if not advance_id:
                 return Response({'error': "Advance ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-            PrivateUserData.can_action(self.request,employee.employee_company.pk)
+            # Optional — the advance identifies its own employee. See the same
+            # change on LoanViewSet.employee_stats: requiring it chained the
+            # details page's two requests together for no reason. The scoping
+            # check moved into employee_stats, which now resolves the employee.
+            employee_id = request.query_params.get('employee_id')
+
             stats_util = SalaryAdvanceStatistics(request)
-            data = stats_util.employee_stats(employee_id=employee_id, advance_id=advance_id)
+            data = stats_util.employee_stats(advance_id=advance_id, employee_id=employee_id)
 
             self.log_action(
                 request=request,
                 action='READ',
                 model_name='SalaryAdvance',
-                record_id=f'employee_stats_{employee_id}'
+                record_id=f'employee_stats_{advance_id}'
             )
 
             return Response(data, status=status.HTTP_200_OK)
-        except EmployeeBasicInformation.DoesNotExist:
-            return Response({'error': f'No employee found with the ID: {employee_id}'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -405,30 +404,18 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     @require_permission(['salary-advance-management'],['export'])
     @action(detail=True, methods=['get'])
     def advance_detail_report(self, request, pk=None):
-        """PDF: statement for a single advance — past recoveries and future deduction schedule."""
+        """PDF: the Advance Statement for a single advance, served inline (opens in a tab).
+
+        See LoanViewSet.loan_detail_report — same delegation, same reason for
+        keeping the route here rather than pointing the button at the report hub.
+        """
         try:
-            report = SalaryAdvanceReportGenerator(request)
-            response = report.generate_advance_detail_report_pdf(advance_id=pk)
+            # str(): see LoanViewSet.loan_detail_report — `<int:pk>` vs .strip().
+            response = AdvanceStatementReport(request).generate_pdf({'advance_id': str(pk)})
 
             self.log_action(
                 request=request, action='READ', model_name='SalaryAdvance',
                 record_id=f'advance_detail_report_{pk}'
-            )
-            return response
-        except Exception as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @require_permission(['salary-advance-management'],['excel_export'])
-    @action(detail=True, methods=['get'])
-    def advance_detail_report_excel(self, request, pk=None):
-        """Excel: statement for a single advance — past recoveries and future deduction schedule."""
-        try:
-            report = SalaryAdvanceReportGenerator(request)
-            response = report.generate_advance_detail_report_excel(advance_id=pk)
-
-            self.log_action(
-                request=request, action='READ', model_name='SalaryAdvance',
-                record_id=f'advance_detail_report_excel_{pk}'
             )
             return response
         except Exception as e:

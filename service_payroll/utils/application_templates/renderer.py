@@ -216,11 +216,25 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
     # ── per-block flowables ─────────────────────────────────────────────────
     def build_document_elements(self, _context=None):
         elements = []
-        for block in self.renderer.resolve():
+        blocks = self._with_signatories(self.renderer.resolve())
+        for block in blocks:
             handler = getattr(self, f"_draw_{block['type']}", None)
             if handler:
                 elements.extend(handler(block))
         return elements
+
+    def _with_signatories(self, blocks):
+        """Guarantee the approvals strip, whatever the template says.
+
+        ``default_blocks`` includes a ``signatories`` block, but a company may
+        author a template without one, and a printed application that carries no
+        record of who approved it cannot be filed. Appended rather than inserted,
+        so an author who *did* place the block keeps their placement.
+        """
+        if any(block['type'] == 'signatories' for block in blocks):
+            return blocks
+        appended = block_schema.normalise_block({'type': 'signatories'})
+        return blocks + [self.renderer._resolve_signatories(appended)]
 
     def _draw_letterhead(self, block):
         elements = []
