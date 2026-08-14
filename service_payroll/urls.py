@@ -628,7 +628,6 @@ urlpatterns = [
     path('bonus-types/', include(bonus_type_routes)),
     path('bonus-records/', include(bonus_record_routes)),
     path('loan-types/', include(loan_type_routes)),
-    # path('employee-loans/', include(employee_loan_routes)),
     # path('loan-approvals/',include(loan_approval_routes)),
     path('loan-repayments/', include(loan_repayment_routes)),
     path('analytics/', include(loan_analytics_routes)),

@@ -21,8 +21,7 @@ class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return LoanType.objects.filter(company__in=companies)
 
-    @require_permission(['loan-calculator','loan-reports','loan-types',
-                         'employee-loans'],['view'])
+    @require_permission(['loan-calculator','loan-reports','loan-types'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all loan types"""

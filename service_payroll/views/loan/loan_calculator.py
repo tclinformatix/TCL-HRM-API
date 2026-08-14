@@ -169,7 +169,7 @@ class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['loan-calculator','employee-loans'],['calculate','approve','reject'])
+    @require_permission(['loan-calculator'],['calculate','approve','reject'])
     @action(detail=False, methods=['post'])
     def check_eligibility(self, request):
         """Check loan eligibility for an employee"""

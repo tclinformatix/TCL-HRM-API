@@ -62,7 +62,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                          'employee-role-assign','loan-analytics','loan-calculator','hr-leave-requests',
                          'leave-balance','leave-reports','signatory-layers','investment-signatory',
                          'employee-list','company-termination','employee-allowances','employee-deductions',
-                         'employee-hierarchy','employee-investment','employee-loans','employee-salary-management',
+                         'employee-hierarchy','employee-investment','employee-salary-management',
                          'employee-salary-structures','termination-signatory','payment-method-management','payroll-record-management',
                          'payroll-run-management','payroll-signatory','generate-documents','encashment-signatory-layers'],['view'])
     @action(detail=False, methods=['get'])
