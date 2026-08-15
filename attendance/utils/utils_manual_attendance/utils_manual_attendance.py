@@ -434,8 +434,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             # Update other fields
             if 'status' in self.request.data:
                 if new_status == 'holiday':
-                    attendance_record.delete()
-                    return {'success': 'Attendance record updated successfully'}
+                    attendance_record.status = 'holiday'
+                    updated_fields.append('status')
                 
                 valid_statuses = [choice[0] for choice in AttendanceRecord.ATTENDANCE_STATUS]
                 if new_status in valid_statuses:
@@ -671,8 +671,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             status_ = self.request.data.get('status')
             check_in_str = self.request.data.get('check_in_time')
             check_out_str = self.request.data.get('check_out_time')
-            check_in_location = self.request.data.get('check_in_location', 'Manual Entry')
-            check_out_location = self.request.data.get('check_out_location', 'Manual Entry')
+            check_in_location = self.request.data.get('check_in_location') or 'Manual Entry'
+            check_out_location = self.request.data.get('check_out_location') or 'Manual Entry'
             remarks = self.request.data.get('remarks', '')
 
             if not employee_ids:
