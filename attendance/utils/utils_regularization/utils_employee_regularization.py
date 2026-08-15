@@ -13,6 +13,7 @@ from datetime import datetime
 from django.utils import timezone
 from service_leave_management.models import CompanyLeavePolicy, LeaveRequest
 from signatory_bridge.registry import get_task_handler
+from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
 
 class EmployeeRegularizationUtils(AuditLogMixin):
 
@@ -48,9 +49,20 @@ class EmployeeRegularizationUtils(AuditLogMixin):
             end_date = self.request.query_params.get('end_date')
             search = self.request.query_params.get('search')
 
+            current_employee_id = self.request.user.username if self.request.user.is_authenticated else None
+            if not current_employee_id:
+                raise ValidationError("Unable to determine current employee.")
+            try:
+                signatory_hrm_object_ids = ERPSignatoryClient().get_employee_task_ids(
+                    'attendance_regularization_request', current_employee_id, company_id
+                )
+            except ERPSignatoryError as e:
+                raise ValidationError(f"Unable to verify signatory records: {e}")
+
             queryset = AttendanceRegularizationRequest.objects.filter(
                 attendance_record__employee__employee_company__id=company_id,
-                status__in=['pending','approved','rejected']
+                status__in=['pending','approved','rejected'],
+                pk__in=[int(rid) for rid in signatory_hrm_object_ids]
             ).order_by('-created_at')
 
             if requested_status:
@@ -111,6 +123,20 @@ class EmployeeRegularizationUtils(AuditLogMixin):
 
             if regularization_request.attendance_record.is_locked:
                 raise ValidationError("This attendance record is locked and cannot be modified.")
+
+            employee_id = self.request.user.username if self.request.user.is_authenticated else None
+            if not employee_id:
+                raise ValidationError("Unable to determine current employee.")
+            try:
+                can_action_result = ERPSignatoryClient().can_employee_action(
+                    'attendance_regularization_request', regularization_request.pk, employee_id
+                )
+            except ERPSignatoryError as e:
+                raise ValidationError(f"Unable to verify signatory turn: {e}")
+            if not can_action_result.get('can_action'):
+                raise ValidationError(
+                    can_action_result.get('message') or "It is not your turn to act on this regularization request."
+                )
 
             original_state = {
                 'status': regularization_request.status,

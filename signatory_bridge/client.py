@@ -320,6 +320,24 @@ class ERPSignatoryClient:
             timeout=READ_TIMEOUT, read_only=True,
         )
 
+    def get_employee_task_ids(self, task_type, employee_id, company_id=None):
+        """
+        Bulk membership lookup: hrm_object_ids of every task_type record
+        where employee_id is a signatory at any layer (any sequence, current
+        round) — not just whose turn it is right now. Lets a list endpoint
+        filter a whole queryset with one ERP call instead of one per record.
+
+        Returns a list of hrm_object_id strings.
+        """
+        params = {'task_type': task_type, 'employee_id': employee_id}
+        if company_id:
+            params['company_id'] = company_id
+        result = self._call(
+            'get', 'sync_consumer/hrm-signatory/employee-tasks/', params=params,
+            timeout=READ_TIMEOUT, read_only=True,
+        )
+        return result.get('hrm_object_ids') or []
+
     def delete_approvals(self, task_type, hrm_object_id):
         """
         Deletes the approval chain + HRMTaskSnapshot on ERP's side. Raises
