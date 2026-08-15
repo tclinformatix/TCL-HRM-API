@@ -922,10 +922,35 @@ class LoanSettings(models.Model):
     # the lever by which a company enforces how its loan application looks.
     enforce_default_template = models.BooleanField(default=True)
 
+    # Interest is off until a company deliberately turns it on, and the default is what
+    # makes this safe to ship: with the flag off, no schedule drives any deduction, every
+    # LoanRepayment keeps interest_amount = 0, and payroll produces exactly the numbers it
+    # produced before interest existed. Turning it on changes payroll arithmetic, which is
+    # why it is a decision rather than a consequence of deploying.
+    enable_interest = models.BooleanField(
+        default=False,
+        help_text=(
+            'Charge interest on loans. When off, loans are repaid as pure principal and '
+            'every amount stays exactly as it is today.'
+        ),
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     class Meta:
         verbose_name = 'Loan Settings'
+
+    @classmethod
+    def interest_enabled_for(cls, company):
+        """
+        Whether this company charges loan interest. False when nothing is configured.
+
+        Every interest code path asks this first, so a company with no LoanSettings row
+        behaves exactly like one that has never turned interest on.
+        """
+        if company is None:
+            return False
+        return cls.objects.filter(company=company, enable_interest=True).exists()
 
 class LoanType(models.Model):
     """Types of loans that can be given to employees"""
@@ -940,7 +965,16 @@ class LoanType(models.Model):
         ('FIXED', 'Fixed Amount'),
         ('PERCENTAGE', 'Percentage of Salary')
     ]
-    
+
+    INTEREST_METHOD_CHOICES = [
+        # Interest on the original principal for the whole term, split evenly across
+        # installments. Simple to explain and the common choice for staff loans.
+        ('FLAT', 'Flat Rate'),
+        # Interest on what is still owed, so it falls as the loan is repaid. The
+        # installment is level; its split shifts from interest towards principal.
+        ('REDUCING_BALANCE', 'Reducing Balance'),
+    ]
+
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='loan_types')
     loan_name = models.CharField(max_length=100, help_text="e.g., 'Personal Loan', 'Emergency Loan'")
     loan_code = models.CharField(max_length=20)
@@ -949,9 +983,15 @@ class LoanType(models.Model):
 
     max_loan_calculation_type = models.CharField(max_length=20, choices=MAX_LOAN_CALCULATION_CHOICES, default='FIXED')
     max_loan_percentage = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True,validators=[MinValueValidator(0)],help_text="Percentage of employee salary (e.g., 200 for 200%)")
-    interest_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(0)], 
+    interest_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(0)],
                                       help_text="Annual interest rate as percentage")
-    
+    # FLAT with interest_rate = 0 reproduces the pre-interest behaviour exactly, which is
+    # why it is the default: an existing loan type keeps working without being touched.
+    interest_method = models.CharField(
+        max_length=20, choices=INTEREST_METHOD_CHOICES, default='FLAT',
+        help_text='How interest is computed. Only used when the company has interest enabled.',
+    )
+
     max_repayment_period_months = models.IntegerField(default=12, validators=[MinValueValidator(1)])
     repayment_type = models.CharField(max_length=20, choices=REPAYMENT_TYPE_CHOICES, default='MONTHLY')
     allow_multiple = models.BooleanField(default=False)
@@ -1019,11 +1059,41 @@ class EmployeeLoan(models.Model):
         ('DRAFT','Draft'),
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),
+        ('DISBURSED', 'Disbursed'),
         ('ACTIVE', 'Active'),
         ('COMPLETED', 'Completed'),
         ('REJECTED', 'Rejected'),
         ('CANCELLED', 'Cancelled'),
     ]
+
+    # Statuses payroll may recover an installment from.
+    #
+    # APPROVED is deliberately absent. Approving a loan authorises paying it; it does not pay
+    # it. Recovering from an approved-but-undisbursed loan takes money off someone who never
+    # received any, and in the ledger it credits a receivable that was never debited — the
+    # accrual voucher would not balance against anything. Recovery starts when the money
+    # actually leaves, which is what LoanDisbursement records.
+    #
+    # Defined once and read by every caller, because the same filter is written in four
+    # places across payroll and a fifth would otherwise be easy to add without noticing.
+    RECOVERABLE_STATUSES = ('DISBURSED', 'ACTIVE')
+
+    # A loan that exists and is not finished — approved but unpaid, paid out, or being
+    # recovered. This is the "does this employee already have a loan" question, and it is a
+    # different question from "is it being recovered": an approved loan awaiting
+    # disbursement still commits the company and still blocks a second loan of a type that
+    # does not allow multiples.
+    #
+    # Statistics and eligibility checks want this one. Deduction wants RECOVERABLE_STATUSES.
+    # Adding DISBURSED to the status vocabulary silently narrowed every filter written as
+    # ['APPROVED', 'ACTIVE'], which is why both are named constants now rather than literals.
+    LIVE_STATUSES = ('APPROVED', 'DISBURSED', 'ACTIVE')
+
+    # The "approved" bucket in a status breakdown, kept disjoint from the ACTIVE and
+    # COMPLETED buckets it sits beside. A loan that has been paid out is still an approved
+    # loan; before DISBURSED existed these rows counted as APPROVED, and a dashboard tile
+    # that dropped to zero the day the migration ran would be reporting a fiction.
+    APPROVED_STATUSES = ('APPROVED', 'DISBURSED')
 
     PURPOSE_CHOICES = BORROWING_PURPOSE_CHOICES
 
@@ -1039,9 +1109,21 @@ class EmployeeLoan(models.Model):
     total_installments = models.IntegerField(validators=[MinValueValidator(1)])
     installment_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
+    # Principal only, both of them. `remaining_balance` is read by loan_analytics,
+    # loan_reporting, the admin's _recalculate_loan_totals and every export; widening it to
+    # include interest would silently change what all of those report, so interest is
+    # carried separately below instead.
     total_paid = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
     remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    
+
+    # Principal + interest over the whole term. Equal to loan_amount when there is no
+    # interest, which is what makes it safe to populate for every loan.
+    total_payable = models.DecimalField(max_digits=15, decimal_places=2, default=0,
+                                        validators=[MinValueValidator(0)])
+    # Interest not yet charged through payroll. Falls as installments are recovered.
+    interest_outstanding = models.DecimalField(max_digits=15, decimal_places=2, default=0,
+                                               validators=[MinValueValidator(0)])
+
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
     
     approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
@@ -1105,9 +1187,23 @@ class EmployeeLoan(models.Model):
                 )
             })
 
+    @property
+    def principal_outstanding(self):
+        """
+        Principal still owed.
+
+        A name, not a second column. It is exactly ``remaining_balance``, and storing the
+        same number twice would only create the possibility of the two disagreeing — the
+        failure mode that is hardest to notice and worst to unpick in a money model.
+        """
+        return self.remaining_balance
+
     def save(self, *args, **kwargs):
         # Calculate remaining balance
         self.remaining_balance = self.loan_amount - self.total_paid
+        if not self.total_payable:
+            # No schedule has priced this loan, so there is no interest on it.
+            self.total_payable = self.loan_amount
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -1169,6 +1265,178 @@ class EmployeeLoan(models.Model):
         # TODO: implement lookup by employee.employee_working_location + Project Manager designation
         return None
 
+class LoanInstallmentSchedule(models.Model):
+    """
+    What each installment of a loan is made of, decided once at disbursement.
+
+    Before this, an installment was ``min(installment_amount, remaining_balance)`` computed
+    fresh every month, and interest was structurally impossible: there was nowhere to say
+    that this month's 5,000 is 4,200 of principal and 800 of interest. That split is the
+    whole reason the table exists — the ledger needs it, because principal repayment settles
+    a receivable while interest is income, and they credit different accounts.
+
+    Generated by ``_utils_loan/utils_loan_amortization.generate_schedule``. Rows are only
+    consulted when the company has interest enabled; with the flag off a loan may carry a
+    schedule and still be recovered the old way, so turning the flag on is what changes
+    behaviour, not the presence of these rows.
+    """
+
+    loan = models.ForeignKey(EmployeeLoan, on_delete=models.CASCADE, related_name='schedule')
+
+    installment_no = models.PositiveIntegerField()
+    due_date = models.DateField()
+
+    principal_component = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    interest_component = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    is_paid = models.BooleanField(default=False)
+    paid_in_pay_period = models.ForeignKey(
+        PayPeriod, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    paid_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Loan Installment Schedule'
+        verbose_name_plural = 'Loan Installment Schedules'
+        unique_together = ('loan', 'installment_no')
+        indexes = [models.Index(fields=['loan', 'is_paid'])]
+        ordering = ['loan', 'installment_no']
+
+    def __str__(self):
+        return (f"{self.loan.employee_id} #{self.installment_no} "
+                f"{self.total_amount} ({self.principal_component}+{self.interest_component})")
+
+
+class DisbursementBase(models.Model):
+    """
+    The act of actually handing over the money, for a loan or an advance.
+
+    Neither existed before: a loan went APPROVED → deducted from payroll, so it was repaid
+    without ever having been paid out, and there was no date, amount or account to post
+    against. This is that record, and it is what the ERP voucher is built from.
+
+    Multiple rows per parent are allowed so partial disbursement works; ``clean()`` keeps the
+    running total at or below what was approved.
+    """
+
+    PAYMENT_METHOD_CHOICES = [
+        ('BANK', 'Bank Transfer'),
+        ('CASH', 'Cash'),
+        ('CHEQUE', 'Cheque'),
+    ]
+
+    STATUS_POSTED = 'POSTED'
+    STATUS_VOIDED = 'VOIDED'
+    STATUS_CHOICES = [
+        (STATUS_POSTED, 'Posted'),
+        (STATUS_VOIDED, 'Voided'),
+    ]
+
+    disbursed_amount = models.DecimalField(
+        max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    disbursement_date = models.DateField()
+
+    # ERP BankAccount uuid. Blank means the company default on ERP's payroll config — which
+    # is the normal case, so this is not required.
+    erp_bank_account_id = models.CharField(max_length=64, blank=True, default='')
+    payment_method = models.CharField(
+        max_length=20, choices=PAYMENT_METHOD_CHOICES, default='BANK')
+    reference_no = models.CharField(max_length=100, blank=True, default='')
+    remarks = models.TextField(blank=True, default='')
+
+    disbursed_by = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+',
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_POSTED)
+
+    # Rows created by the migration for money that was already handed over before this
+    # module existed. No voucher was posted for these — they predate the integration, and
+    # posting them would fabricate bank movements that never happened. The flag is what lets
+    # a reconciliation tell the two apart.
+    is_legacy_backfill = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        abstract = True
+        ordering = ['-disbursement_date', '-created_at']
+
+
+class LoanDisbursement(DisbursementBase):
+    """Money paid out against an approved loan. See :class:`DisbursementBase`."""
+
+    loan = models.ForeignKey(
+        EmployeeLoan, on_delete=models.PROTECT, related_name='disbursements')
+
+    class Meta(DisbursementBase.Meta):
+        abstract = False
+        verbose_name = 'Loan Disbursement'
+        verbose_name_plural = 'Loan Disbursements'
+        indexes = [models.Index(fields=['loan', 'status'])]
+
+    def clean(self):
+        super().clean()
+        if not self.loan_id or self.disbursed_amount is None:
+            return
+        already = (
+            LoanDisbursement.objects
+            .filter(loan=self.loan, status=self.STATUS_POSTED)
+            .exclude(pk=self.pk)
+            .aggregate(total=models.Sum('disbursed_amount'))['total'] or Decimal('0.00')
+        )
+        if already + self.disbursed_amount > self.loan.loan_amount:
+            raise ValidationError({
+                'disbursed_amount': (
+                    f"Disbursing {self.disbursed_amount} would take the total paid out to "
+                    f"{already + self.disbursed_amount}, more than the approved loan amount "
+                    f"of {self.loan.loan_amount}."
+                )
+            })
+
+    def __str__(self):
+        return f"{self.loan.employee_id} - loan disbursement {self.disbursed_amount}"
+
+
+class AdvanceDisbursement(DisbursementBase):
+    """Money paid out against an approved salary advance. See :class:`DisbursementBase`."""
+
+    advance = models.ForeignKey(
+        'SalaryAdvance', on_delete=models.PROTECT, related_name='disbursements')
+
+    class Meta(DisbursementBase.Meta):
+        abstract = False
+        verbose_name = 'Advance Disbursement'
+        verbose_name_plural = 'Advance Disbursements'
+        indexes = [models.Index(fields=['advance', 'status'])]
+
+    def clean(self):
+        super().clean()
+        if not self.advance_id or self.disbursed_amount is None:
+            return
+        already = (
+            AdvanceDisbursement.objects
+            .filter(advance=self.advance, status=self.STATUS_POSTED)
+            .exclude(pk=self.pk)
+            .aggregate(total=models.Sum('disbursed_amount'))['total'] or Decimal('0.00')
+        )
+        if already + self.disbursed_amount > self.advance.advance_amount:
+            raise ValidationError({
+                'disbursed_amount': (
+                    f"Disbursing {self.disbursed_amount} would take the total paid out to "
+                    f"{already + self.disbursed_amount}, more than the approved advance "
+                    f"amount of {self.advance.advance_amount}."
+                )
+            })
+
+    def __str__(self):
+        return f"{self.advance.employee_id} - advance disbursement {self.disbursed_amount}"
+
+
 class SalaryAdvanceSettings(models.Model):
     """Per-company advance document settings. See :class:`LoanSettings` — the
     same applies here, including why the two signatory booleans were dropped."""
@@ -1188,11 +1456,28 @@ class SalaryAdvance(models.Model):
         ('DRAFT','Draft'),
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),
+        ('DISBURSED', 'Disbursed'),
+        # Legacy. Everything that held it was migrated to DISBURSED (migration 0099); it
+        # stays in the choices so historical audit rows still render a label, and is never
+        # written again. New code uses DISBURSED, which carries an AdvanceDisbursement row.
         ('PAID', 'Paid'),
         ('RECOVERED', 'Recovered'),
         ('REJECTED', 'Rejected'),
         ('CANCELLED', 'Cancelled'),
     ]
+
+    # See EmployeeLoan.RECOVERABLE_STATUSES — same reasoning, same reason it is a constant.
+    RECOVERABLE_STATUSES = ('DISBURSED',)
+
+    # Exists and is not finished. PAID is included because historical rows may still carry
+    # it: it is the retired value DISBURSED replaced, and a statistic that dropped it would
+    # under-report every advance paid out before this module existed.
+    LIVE_STATUSES = ('APPROVED', 'DISBURSED', 'PAID')
+
+    # The "paid out" bucket in a status breakdown. See EmployeeLoan.APPROVED_STATUSES —
+    # same reasoning: DISBURSED is what PAID became, and a count of one without the other
+    # reports zero for advances that plainly were paid.
+    PAID_STATUSES = ('DISBURSED', 'PAID')
     
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='salary_advances')
     advance_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
@@ -2588,3 +2873,81 @@ class ApplicationTemplate(models.Model):
         if not self.is_active:
             self.is_default = False
         super().save(*args, **kwargs)
+
+
+class ERPVoucherReference(models.Model):
+    """
+    What HRM knows about a voucher ERP posted for it.
+
+    One generic table rather than voucher columns bolted onto PayrollRun, EmployeeLoan and
+    SalaryAdvance: the four kinds of posting carry identical facts, and a fifth kind should
+    cost a row here rather than a migration on another model.
+
+    The FAILED state is the reason this exists at all. The salary accrual posts from a
+    Celery task, so nobody is watching when it fails — without a row recording the attempt
+    and ERP's own message, an approved payroll run would simply never reach the ledger and
+    the first anyone knew of it would be a month-end that did not reconcile.
+    """
+
+    SOURCE_PAYROLL_ACCRUAL = 'PAYROLL_ACCRUAL'
+    SOURCE_PAYROLL_DISB = 'PAYROLL_DISB'
+    SOURCE_EMP_LOAN_DISB = 'EMP_LOAN_DISB'
+    SOURCE_EMP_ADV_DISB = 'EMP_ADV_DISB'
+
+    SOURCE_TYPE_CHOICES = [
+        (SOURCE_PAYROLL_ACCRUAL, 'Payroll Accrual'),
+        (SOURCE_PAYROLL_DISB, 'Payroll Disbursement'),
+        (SOURCE_EMP_LOAN_DISB, 'Employee Loan Disbursement'),
+        (SOURCE_EMP_ADV_DISB, 'Employee Advance Disbursement'),
+    ]
+
+    STATUS_POSTED = 'POSTED'
+    STATUS_REVERSED = 'REVERSED'
+    STATUS_FAILED = 'FAILED'
+
+    STATUS_CHOICES = [
+        (STATUS_POSTED, 'Posted'),
+        (STATUS_REVERSED, 'Reversed'),
+        (STATUS_FAILED, 'Failed'),
+    ]
+
+    source_type = models.CharField(max_length=30, choices=SOURCE_TYPE_CHOICES)
+    # The HRM object this voucher was posted for. Composite for disbursements
+    # ("<run_id>:<batch_seq>"), since a run paid in several batches has a voucher per batch.
+    source_id = models.CharField(max_length=64)
+
+    company = models.ForeignKey(
+        Company, on_delete=models.CASCADE, null=True, blank=True,
+        related_name='erp_voucher_references',
+    )
+
+    voucher_no = models.CharField(max_length=50, blank=True, default='')
+    journal_entry_id = models.CharField(max_length=64, blank=True, default='')
+    amount = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_POSTED)
+    # ERP's own flattened message, kept verbatim: it names the account to set or the
+    # employees to assign, and rewording it would lose the only actionable part.
+    last_error = models.TextField(blank=True, default='')
+    attempts = models.PositiveIntegerField(default=0)
+
+    reversed_by_voucher_no = models.CharField(max_length=50, blank=True, default='')
+    reversal_reason = models.TextField(blank=True, default='')
+    reversed_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'ERP Voucher Reference'
+        verbose_name_plural = 'ERP Voucher References'
+        unique_together = ('source_type', 'source_id')
+        indexes = [
+            models.Index(fields=['source_type', 'status']),
+            models.Index(fields=['company', 'status']),
+        ]
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.source_type}:{self.source_id} -> {self.voucher_no or self.status}"

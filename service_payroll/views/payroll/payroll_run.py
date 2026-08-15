@@ -26,6 +26,17 @@ from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUt
 from django.db.models.functions import Coalesce
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from system_manager.utils.error_handler import flatten_error
+from django.core.exceptions import ValidationError as DjangoValidationError
+from rest_framework.exceptions import ValidationError as DRFValidationError
+from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
+    ERPAccountingClient, ERPAccountingError,
+)
+from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
+    vouchers_for_payroll_run,
+)
+from service_payroll.utils._utils_erp_accounting.utils_payroll_reversal import (
+    reverse_payroll_run_vouchers,
+)
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
 
@@ -283,6 +294,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    # Every sibling action on this viewset is permission-gated and this one was not, so
+    # anyone who could reach the endpoint could mark a payroll paid. 'mark-as-pay' already
+    # existed in manage_permissions/constants.py and is used by fetch_payroll_employees.
+    @require_permission(['payroll-run-management'], ['mark-as-pay'])
     @action(detail=True, methods=['post'])
     def mark_as_paid(self, request, pk=None):
         try:
@@ -296,21 +311,166 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             payment_date = request.data.get('payment_date', timezone.now().date())
             send_emails = request.data.get('send_emails', True)
             send_emails = False
-            with transaction.atomic():
-                
-                payroll_utils = PayrollUtils(request)
-                payroll_utils.mark_as_paid(request,payroll_run,employee_ids,payment_date,send_emails)
+            # Which bank account the money leaves. Omitted means the company default set on
+            # ERP's Payroll Accounting Config; the picker is fed by erp_bank_accounts below.
+            erp_bank_account_id = request.data.get('erp_bank_account_id')
 
-                return Response({
-                    'message': 'Payroll run marked as paid successfully',
-                    'payment_date': payment_date,
-                }, status=status.HTTP_200_OK)
+            payroll_utils = PayrollUtils(request)
+            payroll_utils.mark_as_paid(
+                request, payroll_run, employee_ids, payment_date, send_emails,
+                erp_bank_account_id=erp_bank_account_id,
+            )
 
+            return Response({
+                'message': 'Payroll run marked as paid successfully',
+                'payment_date': payment_date,
+            }, status=status.HTTP_200_OK)
+
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            # A refusal, not a server fault: the payroll was left unpaid and the message says
+            # what to fix. 400 so the frontend shows it rather than a generic failure toast.
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
         except Exception as e:
             return Response(
                 {"error": f"Failed to mark payroll as paid: {flatten_error(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+    @require_permission(['payroll-run-management'], ['mark-as-pay'])
+    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
+    def erp_bank_accounts(self, request):
+        """
+        Bank accounts salary may be paid from, for the payment screen's picker.
+
+        Proxies ERP rather than duplicating the list in HRM: the accounts and their GL
+        tagging are ERP's to own, and a stale local copy would offer an account that cannot
+        be posted to.
+        """
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': 'company_id is required'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            return Response(ERPAccountingClient().bank_accounts(company_id),
+                            status=status.HTTP_200_OK)
+        except ERPAccountingError as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['payroll-run-management'], ['view'])
+    @action(detail=True, methods=['get'], url_path='erp-vouchers')
+    def erp_vouchers(self, request, pk=None):
+        """
+        Every ledger voucher this payroll run produced.
+
+        The accrual (one, on approval) and a row per payment batch (one per mark_as_paid
+        call). Each carries the journal entry id so the run's detail page can link straight
+        through to the voucher in ERP, and its status, so a FAILED accrual is visible here
+        rather than only in a Celery log nobody reads.
+        """
+        try:
+            payroll_run = PayrollRun.objects.select_related('company').get(pk=pk)
+            PrivateUserData.can_action(self.request, payroll_run.company.pk)
+            return Response(vouchers_for_payroll_run(payroll_run.pk),
+                            status=status.HTTP_200_OK)
+        except PayrollRun.DoesNotExist:
+            return Response({'error': f'No payroll run found with id {pk}.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['payroll-run-management'], ['reverse'])
+    @action(detail=True, methods=['post'], url_path='reverse-vouchers')
+    def reverse_vouchers(self, request, pk=None):
+        """
+        Reverse every ledger voucher this run posted, without cancelling the run itself.
+
+        For correcting a posting that went to the wrong accounts or the wrong period. The
+        cancel path reverses automatically; this is the standalone lever for the case where
+        the payroll is right and the accounting is not.
+
+        Body: `reason` (recorded on the mirror voucher), `reversal_date`, and `release_key`
+        — set the last only if the run is to be re-posted afterwards, since it frees the
+        idempotency key that otherwise stops a stray retry double-posting.
+        """
+        try:
+            payroll_run = PayrollRun.objects.select_related('company').get(pk=pk)
+            PrivateUserData.can_action(self.request, payroll_run.company.pk)
+
+            reason = request.data.get('reason')
+            if not reason:
+                return Response(
+                    {'error': 'A reason is required — it is recorded on the reversing '
+                              'voucher and is what explains the entry to whoever reads the '
+                              'ledger later.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            with transaction.atomic():
+                outcomes = reverse_payroll_run_vouchers(
+                    payroll_run,
+                    reason=reason,
+                    reversal_date=request.data.get('reversal_date'),
+                    release_key=bool(request.data.get('release_key', False)),
+                )
+
+            if not outcomes:
+                return Response(
+                    {'message': 'This payroll run has no posted vouchers to reverse.',
+                     'reversals': []},
+                    status=status.HTTP_200_OK,
+                )
+
+            self.log_action(
+                request=request, action='UPDATE', model_name='PayrollRun',
+                record_id=str(pk),
+                changes={'action': 'REVERSE_VOUCHERS', 'reason': reason,
+                         'reversals': outcomes},
+            )
+            return Response(
+                {'message': f'{len(outcomes)} voucher(s) reversed.', 'reversals': outcomes},
+                status=status.HTTP_200_OK,
+            )
+        except PayrollRun.DoesNotExist:
+            return Response({'error': f'No payroll run found with id {pk}.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['payroll-run-management'], ['view'])
+    @action(detail=False, methods=['get'], url_path='erp-accounting-status')
+    def erp_accounting_status(self, request):
+        """
+        Whether payroll can reach the ledger for this company, and what is missing if not.
+
+        Read before offering the pay button, so a missing GL account or an employee with no
+        cost center surfaces during setup instead of at the moment of paying several hundred
+        people.
+        """
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': 'company_id is required'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            return Response(ERPAccountingClient().config_status(company_id),
+                            status=status.HTTP_200_OK)
+        except ERPAccountingError as e:
+            # A read, and it feeds a warning rather than a decision — answer with the
+            # problem instead of failing the page that asked.
+            return Response(
+                {'configured': None, 'error': flatten_error(e)}, status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response({'error': flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     ######################################################################################################################
 
     # TODO Remove
@@ -513,6 +673,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                             elif action == 'CANCEL':
                                 if payroll_run.status not in ['FINALIZED', 'PAID']:
+                                    # An APPROVED run already has an accrual voucher in the
+                                    # ledger. Cancelling without reversing it leaves the
+                                    # books saying the company owes a month of salary that
+                                    # no longer exists, and salary payable never clears.
+                                    # Inside the same transaction: if the reversal fails,
+                                    # the cancellation rolls back with it.
+                                    reverse_payroll_run_vouchers(
+                                        payroll_run,
+                                        reason=notes or f"Payroll run {payroll_run.id} cancelled",
+                                    )
                                     payroll_run.status = 'CANCELLED'
                                     payroll_run.save()
                                     updated_count += 1

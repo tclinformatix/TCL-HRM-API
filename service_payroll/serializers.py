@@ -2220,8 +2220,11 @@ class EmployeeLoanSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
             if EmployeeLoan.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Employee Loan already exists')
             if loan_type and not loan_type.allow_multiple:
+                # LIVE_STATUSES — a disbursed loan must still block a second one, which the
+                # literal ['APPROVED', 'ACTIVE'] stopped doing once DISBURSED existed.
                 if EmployeeLoan.objects.filter(
-                    employee=employee, loan_type=loan_type, status__in=['APPROVED', 'ACTIVE']
+                    employee=employee, loan_type=loan_type,
+                    status__in=EmployeeLoan.LIVE_STATUSES
                 ).exists():
                     raise serializers.ValidationError(
                         'Employee already has an active or approved loan of this type. '
@@ -2878,7 +2881,11 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             employee = data.get('employee')
             if SalaryAdvance.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Advance already exists')
-            if SalaryAdvance.objects.filter(employee=employee, status__in=['APPROVED', 'PAID']).exists():
+            # LIVE_STATUSES — a disbursed advance must still block a second one, which the
+            # literal ['APPROVED', 'PAID'] stopped doing once DISBURSED existed.
+            if SalaryAdvance.objects.filter(
+                employee=employee, status__in=SalaryAdvance.LIVE_STATUSES
+            ).exists():
                 raise serializers.ValidationError(
                     'Employee already has an approved or paid advance. Cannot create a new advance until it is fully recovered or cancelled.'
                 )

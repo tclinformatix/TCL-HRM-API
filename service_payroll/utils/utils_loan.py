@@ -329,7 +329,10 @@ class LoanAnalytics:
             'active_loans': active_loans,
             'completed_loans': queryset.filter(status='COMPLETED').count(),
             'pending_loans': queryset.filter(status='PENDING').count(),
-            'approved_loans': queryset.filter(status='APPROVED').count(),
+            # APPROVED_STATUSES, not 'APPROVED': a paid-out loan is still an approved one,
+            # and counting the literal alone dropped this tile to zero when DISBURSED
+            # was introduced.
+            'approved_loans': queryset.filter(status__in=EmployeeLoan.APPROVED_STATUSES).count(),
             'rejected_loans': queryset.filter(status='REJECTED').count(),
             'total_disbursed': total_disbursed,
             'total_outstanding': total_outstanding,
@@ -543,7 +546,9 @@ class LoanAnalytics:
 
         # --- Upcoming / Current Period Payments ---
         upcoming_payments = []
-        if loan.status in ['ACTIVE', 'APPROVED'] and loan.remaining_balance > 0:
+        # Only a loan actually in recovery has upcoming payments to project — an approved
+        # loan that has not been disbursed is not being deducted from anyone's salary yet.
+        if loan.status in EmployeeLoan.RECOVERABLE_STATUSES and loan.remaining_balance > 0:
             remaining_installments = loan.total_installments - repayments.count()
 
             if remaining_installments > 0:
@@ -634,7 +639,7 @@ class LoanAnalytics:
 
             loan_ids_with_payments = []
             for loan in queryset:
-                if loan.status in ['ACTIVE', 'APPROVED'] and loan.remaining_balance > 0:
+                if loan.status in EmployeeLoan.RECOVERABLE_STATUSES and loan.remaining_balance > 0:
                     repayments = loan.repayments.all()
                     last_repayment = repayments.last()
                     next_start_date = last_repayment.repayment_date if last_repayment else loan.repayment_start_date

@@ -15,6 +15,12 @@ from ....utils._utils_loan.utils_loan_statistics import EmployeeLoanStatistics
 from ....utils._utils_loan.utils_loan_reports import LoanReportGenerator
 from ....reports.loan_statement.utils import LoanStatementReport
 from system_manager.utils.private_user_data import PrivateUserData
+from django.core.exceptions import ValidationError as DjangoValidationError
+from rest_framework.exceptions import ValidationError as DRFValidationError
+from ....utils._utils_loan.utils_loan_disbursement import LoanDisbursementUtils
+from ....utils._utils_erp_accounting.utils_erp_accounting_client import (
+    ERPAccountingClient, ERPAccountingError,
+)
 
 
 
@@ -233,6 +239,87 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @require_permission(['loan-management'],['disburse'])
+    @action(detail=True, methods=['post'])
+    def disburse(self, request, pk=None):
+        """
+        Pay out an approved loan and post the ERP voucher.
+
+        Body: disbursed_amount (defaults to the whole outstanding amount), disbursement_date,
+        payment_method, erp_bank_account_id, reference_no, remarks.
+
+        Blocking: if ERP refuses, nothing is written and the loan stays APPROVED. Until this
+        runs, the loan is not recovered by payroll — see EmployeeLoan.RECOVERABLE_STATUSES.
+        """
+        try:
+            disbursement, response = LoanDisbursementUtils(request).disburse(pk, request.data)
+            return Response({
+                'message': 'Loan disbursed successfully',
+                'disbursement_id': disbursement.pk,
+                'disbursed_amount': str(disbursement.disbursed_amount),
+                'voucher_no': response.get('voucher_no'),
+            }, status=status.HTTP_201_CREATED)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['loan-management'],['disburse'])
+    @action(detail=True, methods=['post'], url_path='void-disbursement')
+    def void_disbursement(self, request, pk=None):
+        """
+        Undo a disbursement (pk is the disbursement's id, not the loan's).
+
+        Reverses the voucher rather than deleting it, and is refused once payroll has
+        recovered anything against the loan.
+        """
+        try:
+            disbursement, response = LoanDisbursementUtils(request).void_disbursement(
+                pk, request.data)
+            return Response({
+                'message': 'Disbursement voided',
+                'outcome': response.get('outcome'),
+                'reversed_by_voucher_no': response.get('voucher_no'),
+                'status': disbursement.status,
+            }, status=status.HTTP_200_OK)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['loan-management'],['view'])
+    @action(detail=True, methods=['get'], url_path='disbursements')
+    def disbursements(self, request, pk=None):
+        """Every disbursement against one loan, with how much is left to pay out."""
+        try:
+            return Response(LoanDisbursementUtils(request).fetch_disbursements(pk),
+                            status=status.HTTP_200_OK)
+        except (DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['loan-management'],['disburse'])
+    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
+    def erp_bank_accounts(self, request):
+        """Bank accounts a loan may be paid from — proxies ERP, which owns the list."""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': 'company_id is required'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request, company_id)
+            return Response(ERPAccountingClient().bank_accounts(company_id),
+                            status=status.HTTP_200_OK)
+        except ERPAccountingError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['loan-management'],['view'])
     @action(detail=False, methods=['get'])

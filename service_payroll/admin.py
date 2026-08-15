@@ -2021,8 +2021,13 @@ class EmployeeLoanAdmin(admin.ModelAdmin):
     approve_selected_loans.short_description = 'Approve selected pending loans'
 
     def activate_selected_loans(self, request, queryset):
-        """Bulk activate selected approved loans"""
-        approved_loans = queryset.filter(status='APPROVED')
+        """Bulk activate selected approved loans.
+
+        Includes DISBURSED: since disbursement gating, a loan that has been paid out sits at
+        DISBURSED rather than APPROVED, and this action would otherwise silently select
+        nothing.
+        """
+        approved_loans = queryset.filter(status__in=EmployeeLoan.APPROVED_STATUSES)
         count = 0
         for loan in approved_loans:
             loan.status = 'ACTIVE'
@@ -2221,9 +2226,13 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         """Custom save with validation"""
         try:
-            # Validate that the loan exists and is active
-            if obj.loan and obj.loan.status not in ['APPROVED', 'ACTIVE']:
-                raise ValidationError("Can only create repayments for approved or active loans.")
+            # Validate that the loan has actually been disbursed. A repayment against a loan
+            # that was never paid out is money taken from someone who received none.
+            if obj.loan and obj.loan.status not in EmployeeLoan.RECOVERABLE_STATUSES:
+                raise ValidationError(
+                    "Can only create repayments for a disbursed loan "
+                    f"(status is '{obj.loan.status}')."
+                )
             
             # Validate repayment amount doesn't exceed remaining balance
             if obj.loan and obj.amount_paid > obj.loan.remaining_balance:
@@ -2338,10 +2347,13 @@ class AdvanceRecoveryAdmin(admin.ModelAdmin):
         """Restrict the advance choices to advances that can still be recovered against"""
         try:
             if db_field.name == "advance":
+                # RECOVERABLE_STATUSES: a recovery can only be recorded against an advance
+                # that has actually been handed over. The old literal included APPROVED,
+                # which allowed recording recovery of money nobody had received.
                 kwargs["queryset"] = SalaryAdvance.objects.select_related(
                     'employee'
                 ).filter(
-                    status__in=['APPROVED', 'PAID']
+                    status__in=SalaryAdvance.RECOVERABLE_STATUSES
                 ).order_by('employee__employee_id')
             elif db_field.name == "pay_period":
                 kwargs["queryset"] = PayPeriod.objects.filter(

@@ -4,6 +4,9 @@ from django.db.models import Sum, Count
 from ...models import SalaryAdvance, AdvanceRecovery, PayPeriod, PayrollRun, PayrollSettings, EmployeeBasicInformation
 from business_company.models import Company
 from system_manager.utils.private_user_data import PrivateUserData
+from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
+    attach_period_vouchers,
+)
 
 DISBURSED_STATUSES = ['APPROVED', 'PAID', 'RECOVERED']
 ACTIVE_STATUSES = ['APPROVED', 'PAID']
@@ -221,6 +224,10 @@ class SalaryAdvanceStatistics:
                 'is_estimated': period.get('is_estimated', False),
             })
 
+        # Which voucher recognised each recovery. An advance recovery has no voucher of its
+        # own — it is a credit inside that month's payroll accrual — so the link is to the
+        # accrual, and only for periods where something was actually collected.
+        attach_period_vouchers(combined)
         return combined
 
     def company_stats(self, company_id, start_date=None, end_date=None, pay_period_id=None):

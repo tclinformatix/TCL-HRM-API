@@ -251,12 +251,15 @@ class EmployeeDashboard:
             try:
                 from service_payroll.models import SalaryAdvance
                 
-                # Advance disbursements
+                # Advance disbursements.
+                # LIVE_STATUSES rather than the literal ['APPROVED', 'PAID'] — DISBURSED is
+                # what PAID became, and the timeline would have quietly stopped showing
+                # advances the day that status was introduced.
                 advances = SalaryAdvance.objects.filter(
                     employee=employee,
                     advance_date__gte=start_date,
                     advance_date__lte=end_date,
-                    status__in=['APPROVED', 'PAID']
+                    status__in=SalaryAdvance.LIVE_STATUSES
                 )
                 
                 for advance in advances:

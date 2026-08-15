@@ -1,0 +1,154 @@
+"""
+Persisting and consuming a loan's installment schedule.
+
+``generate_schedule`` in ``utils_loan_amortization`` does the arithmetic; this module is
+where it meets the database and payroll. Kept apart so the arithmetic stays testable against
+a hand-computed fixture with no database in the way.
+
+Every function here is a no-op unless the company has ``LoanSettings.enable_interest`` on.
+That is what makes the flag meaningful: with it off, no schedule is written at disbursement,
+no deduction consults one, and payroll produces the numbers it always did.
+"""
+
+import logging
+from decimal import Decimal
+
+from service_payroll.models import LoanInstallmentSchedule, LoanSettings
+from service_payroll.utils._utils_loan.utils_loan_amortization import (
+    generate_schedule, schedule_totals,
+)
+
+logger = logging.getLogger(__name__)
+
+ZERO = Decimal('0.00')
+
+
+def interest_enabled(loan):
+    """Whether this loan's company charges interest."""
+    company = getattr(getattr(loan, 'employee', None), 'employee_company', None)
+    return LoanSettings.interest_enabled_for(company)
+
+
+def create_schedule_for_loan(loan, start_date=None, force=False):
+    """
+    Write the installment schedule for a loan, normally at disbursement.
+
+    Returns the rows created, or ``[]`` when interest is off or a schedule already exists.
+    Re-generating silently would be the wrong default: an existing schedule may already have
+    paid installments against it, and replacing those would rewrite history.
+    """
+    if not force and not interest_enabled(loan):
+        return []
+
+    existing = LoanInstallmentSchedule.objects.filter(loan=loan)
+    if existing.exists():
+        if existing.filter(is_paid=True).exists():
+            logger.info(
+                "Loan %s already has a partly-repaid schedule; not regenerating.", loan.pk)
+            return []
+        existing.delete()
+
+    rows = generate_schedule(loan, start_date=start_date)
+    created = LoanInstallmentSchedule.objects.bulk_create([
+        LoanInstallmentSchedule(loan=loan, **row) for row in rows
+    ])
+
+    _, total_interest, total_payable = schedule_totals(rows)
+    loan.total_payable = total_payable
+    loan.interest_outstanding = total_interest
+    loan.save()
+
+    logger.info(
+        "Loan %s scheduled: %s installments, %s principal + %s interest",
+        loan.pk, len(created), loan.loan_amount, total_interest,
+    )
+    return created
+
+
+def next_unpaid_installment(loan):
+    """The installment payroll should recover next, or None."""
+    return (
+        LoanInstallmentSchedule.objects
+        .filter(loan=loan, is_paid=False)
+        .order_by('installment_no')
+        .first()
+    )
+
+
+def scheduled_deduction(loan, fraction=Decimal('1')):
+    """
+    What payroll should deduct for this loan this period, from its schedule.
+
+    Returns ``None`` when there is nothing to go on — interest off, no schedule, or every
+    installment already paid — and the caller then falls back to the pre-interest
+    calculation. That fallback is what keeps the flag honest.
+
+    ``fraction`` carries the existing pay-frequency rule: a bi-weekly payroll takes half a
+    monthly installment and a weekly one a quarter. Applying it here rather than re-deriving
+    it keeps the two paths agreeing about how much a period is worth.
+    """
+    if not interest_enabled(loan):
+        return None
+
+    installment = next_unpaid_installment(loan)
+    if not installment:
+        return None
+
+    if fraction != Decimal('1'):
+        # A part-period takes a proportional slice of both components, so the split stays
+        # right even when the amount does not match a whole installment.
+        principal = (installment.principal_component * fraction).quantize(Decimal('0.01'))
+        interest = (installment.interest_component * fraction).quantize(Decimal('0.01'))
+    else:
+        principal = installment.principal_component
+        interest = installment.interest_component
+
+    # Never recover more principal than is still owed — a rounding residual on the final
+    # installment could otherwise push the balance negative.
+    if principal > loan.remaining_balance:
+        principal = loan.remaining_balance
+
+    return {
+        'installment': installment,
+        'principal': principal,
+        'interest': interest,
+        'total': principal + interest,
+    }
+
+
+def settle_installment(loan, amount, pay_period):
+    """
+    Apply a recovered amount to the schedule and report its principal/interest split.
+
+    Called from ``_process_financial_updates`` once payroll is approved. Returns
+    ``(principal, interest)``; with interest off or no schedule it returns
+    ``(amount, 0)`` — the whole deduction is principal, exactly as before.
+
+    Marks the installment paid so the next period moves on. A part-payment (bi-weekly
+    payroll) leaves it unpaid and accumulates ``paid_amount``, so two half-payments settle
+    one installment rather than skipping one.
+    """
+    amount = Decimal(str(amount or '0'))
+    if not interest_enabled(loan):
+        return amount, ZERO
+
+    installment = next_unpaid_installment(loan)
+    if not installment:
+        return amount, ZERO
+
+    installment.paid_amount = (installment.paid_amount or ZERO) + amount
+    if installment.paid_amount >= installment.total_amount:
+        installment.is_paid = True
+        installment.paid_in_pay_period = pay_period
+    installment.save(update_fields=['paid_amount', 'is_paid', 'paid_in_pay_period',
+                                    'updated_at'])
+
+    # Split this payment in the installment's own proportion, so a part-payment splits the
+    # same way the whole one would.
+    if installment.total_amount > ZERO:
+        interest = (amount * installment.interest_component
+                    / installment.total_amount).quantize(Decimal('0.01'))
+    else:
+        interest = ZERO
+    principal = amount - interest
+    return principal, interest

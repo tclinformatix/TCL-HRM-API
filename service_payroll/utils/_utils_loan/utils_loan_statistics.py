@@ -3,6 +3,9 @@ from decimal import Decimal
 from django.db.models import Sum, Count
 from ...models import EmployeeLoan, LoanRepayment, PayPeriod, PayrollRun, EmployeeBasicInformation, PayrollSettings
 from system_manager.utils.private_user_data import PrivateUserData
+from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
+    attach_period_vouchers,
+)
 
 DISBURSED_STATUSES = ['APPROVED', 'ACTIVE', 'COMPLETED']
 ACTIVE_STATUSES = ['APPROVED', 'ACTIVE']
@@ -356,6 +359,7 @@ class EmployeeLoanStatistics:
                 'is_estimated': period.get('is_estimated', False),
             })
 
+        attach_period_vouchers(combined)
         return combined
 
     def employee_stats(self, loan_id, employee_id=None):

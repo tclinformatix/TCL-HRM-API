@@ -1,0 +1,182 @@
+"""
+Client HRM calls to put payroll money into ERP's general ledger.
+
+Talks to the seven ``sync_consumer/hrm-payroll/`` endpoints. Signing is imported from
+``signatory_bridge.client`` rather than copied: the HMAC scheme must stay byte-identical to
+``sync_provider/delivery.py`` (that is what ERP's ServiceAuthentication verifies), and two
+copies of a signing function drift the moment one is edited.
+
+**No circuit breaker on the writes.** ``ERPSignatoryClient`` trips its breaker only on
+``read_only=True`` calls, for exactly the reason that applies here with more force: skipping
+a financial post because an unrelated read failed a minute ago would silently drop a
+voucher, and the money would already have left the business. Every write attempts the call
+and fails loudly. The two reads — bank accounts and config status — feed a picker and a
+warning banner, so they may use the breaker.
+
+Errors carry ERP's own flattened message. That message was written to be acted on ("Set
+PayrollAccountingConfig.salary_payable", the list of employees needing a cost center), so it
+is surfaced to the HRM user verbatim rather than replaced with a generic failure string.
+"""
+
+import json
+import logging
+
+import requests
+
+from signatory_bridge.client import (
+    _breaker_is_open,
+    _breaker_reset,
+    _breaker_trip,
+    _erp_api_base,
+    _sign,
+)
+
+logger = logging.getLogger(__name__)
+
+# Writes get the long timeout: abandoning one risks HRM and ERP disagreeing about whether
+# money moved, which is far worse than a slow request. Same value as ERPSignatoryClient's.
+WRITE_TIMEOUT = 45
+
+# Reads run inline in a request/response cycle, where what matters is how long a user waits.
+READ_TIMEOUT = 8
+
+_BASE = 'sync_consumer/hrm-payroll/'
+
+
+class ERPAccountingError(Exception):
+    """
+    A voucher could not be posted.
+
+    ``message`` is ERP's own text where ERP answered, and a transport description where it
+    did not. ``status_code`` is None for transport failures — the distinction matters to the
+    caller: a 400 is a decision ERP made about this payload, while no status at all means
+    nobody knows whether the posting happened.
+    """
+
+    def __init__(self, message, status_code=None, response=None):
+        self.message = message
+        self.status_code = status_code
+        self.response = response
+        super().__init__(message)
+
+    @property
+    def is_transport_failure(self):
+        return self.status_code is None
+
+
+class ERPAccountingClient:
+
+    def _call(self, method, endpoint, data=None, params=None, timeout=None, read_only=False):
+        if read_only and _breaker_is_open():
+            raise ERPAccountingError(
+                "ERP accounting is unavailable (recent failure); not retrying yet."
+            )
+
+        url = _erp_api_base() + _BASE + endpoint.lstrip('/')
+        body = json.dumps(data) if data else ''
+        headers = _sign(body)
+        timeout = timeout or (READ_TIMEOUT if read_only else WRITE_TIMEOUT)
+
+        try:
+            if method == 'get':
+                response = requests.get(url, headers=headers, params=params, timeout=timeout)
+            else:
+                response = requests.post(url, data=body, headers=headers, timeout=timeout)
+        except requests.exceptions.RequestException as e:
+            logger.warning("ERP accounting transport error: %s %s -> %s", method, url, e)
+            if read_only:
+                _breaker_trip()
+            raise ERPAccountingError(f"Could not reach ERP accounting: {e}")
+
+        if read_only:
+            # A 5xx means ERP is up but broken, which costs the caller the same wall clock
+            # as being down. A 4xx is an answer about this request, not an outage.
+            if response.status_code >= 500:
+                _breaker_trip()
+            else:
+                _breaker_reset()
+
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+
+        if not response.ok:
+            error = payload.get('error') if isinstance(payload, dict) else None
+            raise ERPAccountingError(
+                error or f"ERP responded {response.status_code}: {response.text[:500]}",
+                status_code=response.status_code, response=payload,
+            )
+        if isinstance(payload, dict) and payload.get('success') is False:
+            raise ERPAccountingError(
+                payload.get('error', 'ERP accounting request failed'),
+                status_code=response.status_code, response=payload,
+            )
+        return payload
+
+    # ------------------------------------------------------------------ writes
+
+    def post_accrual(self, payload):
+        """
+        Recognise a month's salary expense and the liability to each employee.
+
+        Idempotent on ``payroll_run_id``: a retry after a timeout returns the voucher
+        already posted rather than posting a second one.
+        """
+        return self._call('post', 'post-accrual/', data=payload)
+
+    def post_disbursement(self, payload):
+        """
+        Settle the accrued liability and take the money out of the bank.
+
+        Idempotent on ``(payroll_run_id, batch_seq)`` — see ``build_batch_seq`` for why that
+        second component is derived from the batch's contents rather than counted.
+        """
+        return self._call('post', 'post-disbursement/', data=payload)
+
+    def post_loan_disbursement(self, payload):
+        """Pay out an approved employee loan. Idempotent on ``loan_disbursement_id``."""
+        return self._call('post', 'post-loan-disbursement/', data=payload)
+
+    def post_advance_disbursement(self, payload):
+        """Pay out an approved salary advance. Idempotent on ``advance_disbursement_id``."""
+        return self._call('post', 'post-advance-disbursement/', data=payload)
+
+    def reverse_voucher(self, company_reference_id, source_type, hrm_object_id,
+                        batch_seq=None, reversal_date=None, reason=None, release_key=False):
+        """
+        Undo a posted voucher by posting its mirror.
+
+        Returns ``outcome`` as one of REVERSED / DELETED / ALREADY_REVERSED. The last is not
+        an error: HRM retries, and a second reversal request should confirm rather than fail.
+        """
+        return self._call('post', 'reverse-voucher/', data={
+            'company_reference_id': str(company_reference_id),
+            'source_type': source_type,
+            'hrm_object_id': str(hrm_object_id),
+            'batch_seq': batch_seq,
+            'reversal_date': reversal_date,
+            'reason': reason,
+            'release_key': release_key,
+        })
+
+    # ------------------------------------------------------------------- reads
+
+    def bank_accounts(self, company_reference_id):
+        """Bank accounts salary may be paid from, for HRM's picker."""
+        return self._call(
+            'get', 'bank-accounts/',
+            params={'company_reference_id': str(company_reference_id)}, read_only=True,
+        )
+
+    def config_status(self, company_reference_id):
+        """
+        Whether this company can post payroll at all, and what is missing if not.
+
+        Called before the disburse button is offered, so the answer arrives during setup
+        rather than at the moment of paying several hundred people.
+        """
+        return self._call(
+            'get', 'config-status/',
+            params={'company_reference_id': str(company_reference_id)}, read_only=True,
+        )

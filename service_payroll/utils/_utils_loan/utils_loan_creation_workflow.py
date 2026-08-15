@@ -54,13 +54,15 @@ class LoanUtils:
             reference_loan = EmployeeLoan.objects.filter(
                 employee=employee,
                 loan_type=loan_type,
-                status__in=['PENDING', 'APPROVED', 'ACTIVE']
+                status__in=('PENDING',) + EmployeeLoan.LIVE_STATUSES
             ).order_by('-loan_date').first()
         else:
+            # LIVE_STATUSES — the suggestion has to see a disbursed loan, or it would
+            # propose a recovery start date that overlaps one already being repaid.
             reference_loan = EmployeeLoan.objects.filter(
                 employee=employee,
                 loan_type=loan_type,
-                status__in=['APPROVED', 'ACTIVE']
+                status__in=EmployeeLoan.LIVE_STATUSES
             ).order_by('-loan_date').first()
 
         today = date.today()
