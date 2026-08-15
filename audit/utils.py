@@ -179,6 +179,46 @@ class AuditLogMixin:
         return changes if changes else None
 
 
+def log_system_action(action, model_name, record_id, changes=None, operation=None,
+                      user=None, actor_label=None):
+    """
+    Audit a write that has no HTTP request behind it.
+
+    ``AuditLogMixin.log_action`` needs a request for the user, IP and user agent, so
+    webhook callbacks, Celery tasks and signal handlers had no way to log at all -
+    they simply wrote nothing. Those are exactly the paths that mutate records
+    without anyone watching, so they are the ones most worth recording.
+
+    ``actor_label`` names the non-human actor (e.g. 'ERP Signatory Webhook') so the
+    history UI shows something meaningful instead of 'Anonymous'.
+    """
+    try:
+        if changes:
+            changes = _SERIALIZER.make_json_serializable(changes)
+
+        CRUDLog.objects.create(
+            user=user,
+            user_display_name=actor_label or get_actor_display_name(user) or 'System',
+            action=action,
+            model_name=model_name,
+            record_id=str(record_id) if record_id is not None else None,
+            timestamp=timezone.now(),
+            changes=changes,
+            operation=operation,
+        )
+    except Exception:
+        # Auditing must never break the operation it is recording.
+        logger.exception(
+            "Failed to create system audit log (action=%s model=%s record=%s)",
+            action, model_name, record_id,
+        )
+
+
+#: `make_json_serializable` is an instance method on the mixin; reuse it rather than
+#: duplicating the type-coercion rules.
+_SERIALIZER = AuditLogMixin()
+
+
 # ---------------------------------------------------------------------------
 # History builders
 #

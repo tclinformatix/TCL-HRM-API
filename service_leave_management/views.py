@@ -36,7 +36,7 @@ import os,io
 from datetime import datetime
 from business_company.models import Company,Holiday
 from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
-from attendance.models import AttendanceRecord
+from attendance.models import AttendanceRecord, AttendanceStatus
 from datetime import timedelta,time
 from manage_permissions.manage_permission_decorators import require_permission
 from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
@@ -1716,7 +1716,8 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
             # Create leave requests in transaction
             with transaction.atomic():
                 created_requests = []
-                
+                protected_attendance_skips = []
+
                 for leave_request in leave_requests_to_create:
                     # Save with skip_custom_logic to avoid duplicate approval workflow
                     leave_request.save(skip_custom_logic=True)
@@ -1771,23 +1772,41 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                             leave_request.leave_policy.include_holidays
                         )
                         if should_create_record:
-                            AttendanceRecord.objects.update_or_create(
+                            leave_defaults = {
+                                'status': AttendanceStatus.ON_LEAVE,
+                                'check_in_time': None,
+                                'check_out_time': None,
+                                'check_in_method': 'manual',
+                                'check_out_method': 'manual',
+                                'check_in_location': 'N/A',
+                                'check_out_location': 'N/A',
+                                'workhours': 0,
+                                'overtime_hours': 0,
+                                'late_minutes': 0,
+                                'notes': f'On approved leave: {leave_request.leave_policy.leave_type}',
+                            }
+                            existing_attendance = AttendanceRecord.objects.filter(
                                 employee=leave_request.employee,
-                                date=current_date,
-                                defaults={
-                                    'status': 'on leave',
-                                    'check_in_time': None,
-                                    'check_out_time': None,
-                                    'check_in_method': 'manual',
-                                    'check_out_method': 'manual',
-                                    'check_in_location': 'N/A',
-                                    'check_out_location': 'N/A',
-                                    'workhours': 0,
-                                    'overtime_hours': 0,
-                                    'late_minutes': 0,
-                                    'notes': f'On approved leave: {leave_request.leave_policy.leave_type}',
-                                }
-                            )
+                                date=current_date
+                            ).first()
+
+                            if existing_attendance is None:
+                                AttendanceRecord.objects.create(
+                                    employee=leave_request.employee,
+                                    date=current_date,
+                                    **leave_defaults
+                                )
+                            elif existing_attendance.is_protected:
+                                # A locked or manually regularized day is not ours to
+                                # overwrite. Report it instead of silently clobbering.
+                                protected_attendance_skips.append(
+                                    f"{leave_request.employee.employee_id} on {current_date}: "
+                                    f"attendance is locked/regularized, left unchanged"
+                                )
+                            else:
+                                for field, value in leave_defaults.items():
+                                    setattr(existing_attendance, field, value)
+                                existing_attendance.save()
                         current_date += timedelta(days=1)
                     
                     created_requests.append(leave_request)
@@ -1801,16 +1820,18 @@ class EmployeeLeaveBalanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 changes={
                     "created": len(created_requests),
                     "errors": len(errors),
+                    "protected_attendance_skipped": len(protected_attendance_skips),
                     "year": year
                 }
             )
-            
+
             return Response({
                 "message": f"Bulk leave request creation completed. Created: {len(created_requests)} approved leave requests",
                 "created_count": len(created_requests),
                 "success_count": success_count,
                 "error_count": len(errors),
-                "errors": errors
+                "errors": errors,
+                "protected_attendance_skipped": protected_attendance_skips
             }, status=status.HTTP_201_CREATED if not errors else status.HTTP_207_MULTI_STATUS)
             
         except Exception as e:

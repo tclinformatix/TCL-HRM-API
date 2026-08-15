@@ -762,10 +762,7 @@ class PayrollUtils(AuditLogMixin):
                     payroll_record_system_generated.is_paid = True
                     payroll_record_system_generated.payment_date = payment_date
                     payroll_record_system_generated.save()
-
-                environment = os.environ.get('PROJECT_ENVIRONMENT')
-                if not environment:
-                    raise Exception("Error marking as paid")
+                    
                 if send_emails and environment == 'production':
                     payload = PayrollUtils._build_payroll_email_payload(
                         self.request, payroll_record.employee, payroll_record
@@ -2642,7 +2639,7 @@ class PayrollUtils(AuditLogMixin):
         on_leave_records = AttendanceRecord.objects.filter(
             employee=employee,
             date__range=[attendance_start_date, end_date],
-            status__in=['on leave']
+            status__in=['on_leave']
         )
 
         absent_records = AttendanceRecord.objects.filter(
@@ -2655,7 +2652,7 @@ class PayrollUtils(AuditLogMixin):
         attendance_records = AttendanceRecord.objects.filter(
             employee=employee,
             date__range=[attendance_start_date, end_date],
-            status__in=['present', 'late', 'half day']
+            status__in=['present', 'late', 'half_day']
         )
 
         absent_days = len(absent_records) + number_of_days_to_be_marked_absent + days_before_joining + days_after_termination
@@ -2663,7 +2660,7 @@ class PayrollUtils(AuditLogMixin):
         worked_days = len(attendance_records)
 
         days_present = len(attendance_records.filter(status__in=['present']))
-        days_half_day = len(attendance_records.filter(status__in=['half day']))
+        days_half_day = len(attendance_records.filter(status__in=['half_day']))
         days_late = len(attendance_records.filter(status__in=['late']))
         
         # Calculate totals

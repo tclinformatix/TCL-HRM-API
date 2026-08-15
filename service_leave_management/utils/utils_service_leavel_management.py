@@ -240,49 +240,59 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
     @staticmethod
     def update_attendance_record_on_approval(status,leave_policy,employee,leave_start_date,leave_end_date):
 
-        from attendance.models import AttendanceRecord
+        from attendance.models import AttendanceRecord, AttendanceStatus
         from business_company.models import Holiday
+
+        def approved_status_for(current_date):
+            if leave_policy.include_holidays:
+                return AttendanceStatus.ON_LEAVE
+            if (Holiday.is_date_off(employee.employee_company, current_date, employee.employee_working_location)
+                    or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee, current_date)):
+                return AttendanceStatus.HOLIDAY
+            return AttendanceStatus.ON_LEAVE
+
+        skipped = []
         current_date = leave_start_date
         while current_date <= leave_end_date:
-            try:
-                attendance_record = AttendanceRecord.objects.get(employee=employee, date=current_date)
-                if hasattr(attendance_record, 'is_locked') and attendance_record.is_locked:
-                    return {'error': f'Attendance for {current_date} is locked, cannot update.'}
-                
-                if status == 'Approved':
-                    attendance_record.status = 'on leave'
-                    if leave_policy.include_holidays:
-                        attendance_record.status = 'on leave'
-                    else:
-                        if Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,current_date):
-                            attendance_record.status = 'holiday'
-                        else:
-                            attendance_record.status = 'on leave'
-                    attendance_record.save()
-                elif status in ['Cancelled','Rejected']:
-                    attendance_record.status = 'absent'
-                    attendance_record.save()
+            attendance_record = AttendanceRecord.objects.filter(employee=employee, date=current_date).first()
 
-            except AttendanceRecord.DoesNotExist:
-                attendance_record = AttendanceRecord.objects.create(
-                    employee=employee,
-                    date=current_date
+            if attendance_record is None:
+                attendance_record = AttendanceRecord(employee=employee, date=current_date)
+            elif attendance_record.is_protected:
+                # Locked period or a deliberate manual entry. Collect and carry on -
+                # returning here used to abort mid-span, leaving earlier dates already
+                # mutated and later ones untouched.
+                skipped.append(
+                    f'Attendance for {current_date} is locked/regularized, left unchanged.'
                 )
-                if status == 'Approved':
-                    attendance_record.status = 'on leave'
-                    if leave_policy.include_holidays:
-                        attendance_record.status = 'on leave'
-                    else:
-                        if Holiday.is_date_off(employee.employee_company,current_date,employee.employee_working_location) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,current_date):
-                            attendance_record.status = 'holiday'
-                        else:
-                            attendance_record.status = 'on leave'
-                    attendance_record.save()
-                elif status in ['Cancelled','Rejected']:
-                    attendance_record.status = 'absent'
+                current_date += timedelta(days=1)
+                continue
+
+            if status == 'Approved':
+                attendance_record.status = approved_status_for(current_date)
+                attendance_record.save()
+            elif status in ['Cancelled', 'Rejected']:
+                # Only fall back to absent when there is nothing else to go on. A day
+                # with a real punch keeps its punch-derived status - blanket-marking it
+                # absent destroyed genuine attendance data.
+                if not attendance_record.check_in_time:
+                    attendance_record.status = AttendanceStatus.ABSENT
                     attendance_record.save()
 
-            current_date += timedelta(days=1) 
+            current_date += timedelta(days=1)
+
+        if skipped:
+            # The caller (LeaveRequest.save) only inspects 'error', so this list would
+            # otherwise vanish. Log it so a protected day that quietly kept its old
+            # status is still traceable after the fact.
+            logger.warning(
+                'Leave %s for %s left %d attendance day(s) unchanged: %s',
+                status, employee.employee_id, len(skipped), '; '.join(skipped)
+            )
+            return {
+                'success': 'Attendance updated for leave period.',
+                'skipped': skipped
+            }
 
         return {'success': 'Attendance updated for leave period.'}
     

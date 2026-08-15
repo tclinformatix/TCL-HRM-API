@@ -7,8 +7,10 @@ from rest_framework.permissions import IsAuthenticated
 from django.utils import timezone
 from django.db.models import Q
 from datetime import datetime, date, timedelta
+import logging
 import uuid
 from ..models import AttendanceRecord,AttendanceSettings, AttendanceRegularizationRequest
+from attendance.audit_snapshot import attendance_snapshot
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
 from ..biotime_service import BiotimeService
@@ -43,6 +45,9 @@ from system_manager.utils.audit_history_utils import get_instance_history,get_mo
 from manage_permissions.manage_permission_decorators import require_permission
 
 WEEKLY_HOLIDAYS = 'Weekly Holidays'
+
+logger = logging.getLogger(__name__)
+
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
@@ -350,7 +355,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 return Response({'error': 'start_date cannot be greater than end_date'},
                                 status=status.HTTP_400_BAD_REQUEST)
 
-            updated_count = AttendanceLock.unlock_period(company, start_date, end_date)
+            updated_count = AttendanceLock.unlock_period(company, start_date, end_date, request.user)
             return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error':'Error unlocking attendance'},status=status.HTTP_400_BAD_REQUEST)
@@ -423,16 +428,29 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            # Store original status
+            if attendance_record.is_regularized:
+                return Response(
+                    {"detail": "This attendance record was set manually and cannot be changed here. "
+                               "Edit it through manual attendance instead."},
+                    status=status.HTTP_409_CONFLICT
+                )
+
+            # Store original state
             original_status = attendance_record.status
-            
+            original_values = attendance_snapshot(attendance_record)
+
             # Update status
             attendance_record.status = new_status
             if notes:
                 existing_notes = attendance_record.notes or ''
                 attendance_record.notes = f"{existing_notes}\nStatus updated: {notes}".strip()
+            attendance_record.updated_by = request.user
+            # This is a deliberate human decision, so it has to be protected from the
+            # sync like any other manual entry - without this the next BioTime run
+            # simply overwrites it.
+            attendance_record.is_regularized = True
             attendance_record.save()
-            
+
             # Log the update
             self.create_log(
                 request=request,
@@ -440,17 +458,36 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 model_name='AttendanceRecord',
                 record_id=attendance_record.id,
                 changes={
+                    'action': 'STATUS_UPDATE',
                     'field': 'status',
                     'before': original_status,
                     'after': new_status,
-                    'notes': notes
+                    'notes': notes,
+                    'original_values': original_values,
+                    'new_values': attendance_snapshot(attendance_record)
                 }
             )
-            link = notification_service.generate_link('dashboards/my-attendance-report')
             serializer = self.get_serializer(attendance_record)
-            notification = notification_service.create_notification(title=f"Attendance Status Updated",description=f"Your attendance status, for the date - {target_date}, has been updated from {original_status} to {new_status}",
-                                                                    link=link,company=employee.employee_company)
-            notification_service.send_to_user(notification,attendance_record.employee.employee_id)
+
+            # Notifying the employee must never fail the update that already committed.
+            try:
+                link = notification_service.generate_link('dashboards/my-attendance-report')
+                notification = notification_service.create_notification(
+                    title="Attendance Status Updated",
+                    description=(
+                        f"Your attendance status, for the date - {attendance_record.date}, "
+                        f"has been updated from {original_status} to {new_status}"
+                    ),
+                    link=link,
+                    company=attendance_record.employee.employee_company,
+                )
+                notification_service.send_to_user(notification, attendance_record.employee.employee_id)
+            except Exception:
+                logger.exception(
+                    "Attendance status updated for record %s but the employee notification failed",
+                    attendance_record.id,
+                )
+
             return Response(serializer.data)
             
         except Exception as e:
@@ -814,8 +851,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half day').count()
-            on_leave_days = attendance_records.filter(status='on leave').count()
+            half_days = attendance_records.filter(status='half_day').count()
+            on_leave_days = attendance_records.filter(status='on_leave').count()
             
             # Days with no attendance records (excluding holidays and weekends)
             no_record_days = working_days_count - attendance_records.count()
@@ -1261,8 +1298,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half day').count()
-            on_leave_days = attendance_records.filter(status='on leave').count()
+            half_days = attendance_records.filter(status='half_day').count()
+            on_leave_days = attendance_records.filter(status='on_leave').count()
             
             # Days with no attendance records (excluding holidays and weekends)
             no_record_days = working_days_count - attendance_records.count()
@@ -1659,8 +1696,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half day').count()
-            on_leave_days = attendance_records.filter(status='on leave').count()
+            half_days = attendance_records.filter(status='half_day').count()
+            on_leave_days = attendance_records.filter(status='on_leave').count()
             
             # Days with no attendance records (excluding holidays and weekends)
             no_record_days = working_days_count - attendance_records.count()
@@ -2056,8 +2093,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half day').count()
-            on_leave_days = attendance_records.filter(status='on leave').count()
+            half_days = attendance_records.filter(status='half_day').count()
+            on_leave_days = attendance_records.filter(status='on_leave').count()
             
             # Days with no attendance records (excluding holidays and weekends)
             no_record_days = working_days_count - attendance_records.count()
@@ -3069,11 +3106,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     current_date += timedelta(days=1)
                 
                 # Calculate employee statistics
-                present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
+                present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged_leave')).count()
                 absent_days = attendance_records.filter(status='absent').count()
                 late_days = attendance_records.filter(status='late').count()
-                half_days = attendance_records.filter(status='half day').count()
-                on_leave_days = attendance_records.filter(status='on leave').count()
+                half_days = attendance_records.filter(status='half_day').count()
+                on_leave_days = attendance_records.filter(status='on_leave').count()
                 
                 # Calculate attendance percentage
                 attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
@@ -3536,11 +3573,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             weekend_days_count = len(weekend_days_list)
             holiday_days_count = len(holiday_days_list)
             
-            present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged leave')).count()
+            present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged_leave')).count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half day').count()
-            on_leave_days = attendance_records.filter(status='on leave').count()
+            half_days = attendance_records.filter(status='half_day').count()
+            on_leave_days = attendance_records.filter(status='on_leave').count()
             
             # Days with no attendance records (excluding holidays and weekends)
             no_record_days = working_days_count - attendance_records.count()

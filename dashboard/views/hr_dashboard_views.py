@@ -651,11 +651,11 @@ class HRDashboardViewSet(AuditLogMixin, viewsets.ViewSet):
             # Map attendance status to our standard keys
             status_mapping = {
                 'present': 'present',
-                'exchanged leave':'present',
+                'exchanged_leave':'present',
                 'absent': 'absent',
                 'late': 'late',
-                'half day': 'half_day',
-                'on leave': 'on_leave'
+                'half_day': 'half_day',
+                'on_leave': 'on_leave'
             }
             
             # Update counts from queryset

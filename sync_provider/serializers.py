@@ -6,7 +6,24 @@ from service_leave_management.models import LeaveRequest
 from attendance.models import AttendanceRecord
 
 
-class CompanySerializer(serializers.ModelSerializer):
+class CountryToStringMixin:
+    """
+    Render django_countries' ``Country`` as a plain string.
+
+    Sync payloads are stored as JSON in ``SyncOutbox``, and a ``Country`` instance is
+    not JSON-serializable. Without this the outbox INSERT raises inside
+    ``queue_sync_event``, which both loses the sync event and leaves the caller's
+    transaction broken - every later query in that atomic block then fails.
+    """
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        if representation.get('country') is not None:
+            representation['country'] = str(representation['country'])
+        return representation
+
+
+class CompanySerializer(CountryToStringMixin, serializers.ModelSerializer):
     """
     Serialize Company data for sync
     Only include fields needed by ERP or that might be useful
@@ -33,15 +50,7 @@ class CompanySerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         ]
-    
-    def to_representation(self, instance):
-        """Convert instance to JSON-serializable representation"""
-        representation = super().to_representation(instance)
-        # Convert Country field to string if present
-        if 'country' in representation and representation['country'] is not None:
-            representation['country'] = str(representation['country'])
-            
-        return representation
+
 
 class CompanyImageSerializer(serializers.ModelSerializer):
     """
@@ -77,7 +86,7 @@ class CompanyImageSerializer(serializers.ModelSerializer):
             return None
 
 
-class CompanyLocationSerializer(serializers.ModelSerializer):
+class CompanyLocationSerializer(CountryToStringMixin, serializers.ModelSerializer):
     """
     Serialize CompanyLocation data for sync
     """

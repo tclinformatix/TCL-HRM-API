@@ -16,6 +16,7 @@ import pytz
 from django.db.models import Q, OuterRef, Subquery, Case, When
 from datetime import timedelta,datetime,date,time as dtime
 from audit.models import CRUDLog
+from attendance.audit_snapshot import attendance_snapshot
 import io
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Protection
@@ -315,7 +316,10 @@ class ManualAttendanceUtils(AuditLogMixin):
                     'action': 'CREATE',
                     'date': date_str,
                     'company_id': company_id,
-                    'employee_id': employee_id
+                    'employee_id': employee_id,
+                    # Full snapshot so this entry can restore the record if an
+                    # automated process ever overwrites it.
+                    'new_values': attendance_snapshot(attendance_record)
                 }
             )
 
@@ -613,19 +617,10 @@ class ManualAttendanceUtils(AuditLogMixin):
             
             # Prepare changes for logging
             changes = {
+                'action': 'UPDATE',
                 'updated_fields': updated_fields,
                 'original_values': {k: str(v) for k, v in original_values.items()},
-                'new_values': {
-                    'check_in_time': str(attendance_record.check_in_time),
-                    'check_out_time': str(attendance_record.check_out_time),
-                    'status': attendance_record.status,
-                    'workhours': str(attendance_record.workhours),
-                    'overtime_hours': str(attendance_record.overtime_hours),
-                    'notes': attendance_record.notes,
-                    'manually_attendance_notes':attendance_record.manually_attendance_notes,
-                    'check_in_location': attendance_record.check_in_location,
-                    'check_out_location': attendance_record.check_out_location
-                }
+                'new_values': attendance_snapshot(attendance_record)
             }
             serializer = AttendanceRecordSerializer(attendance_record)
             self.log_action(
@@ -821,6 +816,10 @@ class ManualAttendanceUtils(AuditLogMixin):
                         else:
                             attendance_record = existing_record
 
+                        # Captured before mutation so the audit entry records what this
+                        # bulk edit replaced, not just what it produced.
+                        previous_values = None if created else attendance_snapshot(existing_record)
+
                         attendance_record.check_in_time = check_in_time
                         attendance_record.check_out_time = check_out_time
                         attendance_record.status = record_status
@@ -849,7 +848,9 @@ class ManualAttendanceUtils(AuditLogMixin):
                             {
                                 'action': 'BULK_UPDATE',
                                 'employee_id': employee_id,
-                                'date': str(current_date)
+                                'date': str(current_date),
+                                'new_values': attendance_snapshot(attendance_record),
+                                'original_values': previous_values
                             }
                         ))
 
@@ -1278,6 +1279,9 @@ class ManualAttendanceUtils(AuditLogMixin):
 
                     created = existing_record is None
                     attendance_record = existing_record or AttendanceRecord(employee=employee, date=target_date)
+                    # Captured before mutation, so the audit entry records what this
+                    # upload replaced as well as what it wrote.
+                    previous_values = None if created else attendance_snapshot(existing_record)
                     attendance_record.check_in_time = check_in_time
                     attendance_record.check_out_time = check_out_time
                     attendance_record.status = status_code
@@ -1307,7 +1311,9 @@ class ManualAttendanceUtils(AuditLogMixin):
                         {
                             'action': 'BULK_EXCEL_UPLOAD',
                             'employee_id': employee_id,
-                            'date': str(target_date)
+                            'date': str(target_date),
+                            'new_values': attendance_snapshot(attendance_record),
+                            'original_values': previous_values
                         }
                     ))
 
