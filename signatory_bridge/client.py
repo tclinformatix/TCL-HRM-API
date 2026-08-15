@@ -16,7 +16,9 @@ import hashlib
 import hmac
 import json
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 import requests
@@ -25,6 +27,42 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 45
+
+# Ceiling for the read-only getters, which run inline in a request/response
+# cycle rather than in a background job — same reasoning as
+# get_erp_company_uuid's timeout=5 below. What matters here is how long a user
+# will sit on a details page, not how long ERP might want; a signatory strip
+# that fails to load degrades to "no signatories", while a 45s wait does not
+# degrade to anything. The mutating calls keep DEFAULT_TIMEOUT: abandoning one
+# of those risks a half-written approval chain.
+READ_TIMEOUT = 8
+
+# How long to stop calling ERP after a read fails. Without this every field on
+# every record re-pays the full timeout, so one unreachable ERP turned a loan
+# details page into a 42-second wait (two reads x 21s) on every single load.
+BREAKER_COOLDOWN = 60
+
+_breaker_lock = threading.Lock()
+# endpoint-independent: ERP is either reachable or it is not, and a per-endpoint
+# breaker would let each new endpoint pay the timeout again.
+_breaker_open_until = 0.0
+
+
+def _breaker_is_open():
+    with _breaker_lock:
+        return time.monotonic() < _breaker_open_until
+
+
+def _breaker_trip():
+    global _breaker_open_until
+    with _breaker_lock:
+        _breaker_open_until = time.monotonic() + BREAKER_COOLDOWN
+
+
+def _breaker_reset():
+    global _breaker_open_until
+    with _breaker_lock:
+        _breaker_open_until = 0.0
 
 
 class ERPSignatoryError(Exception):
@@ -98,19 +136,40 @@ def get_erp_company_uuid(reference_id, timeout=5):
 
 class ERPSignatoryClient:
 
-    def _call(self, method, endpoint, data=None, params=None):
+    def _call(self, method, endpoint, data=None, params=None, timeout=None, read_only=False):
+        """
+        read_only: this call only reads, so it may be short-circuited by the
+        breaker and may trip it. Writes always attempt the call — skipping one
+        because a read failed a moment ago would silently drop an approval.
+        """
+        if read_only and _breaker_is_open():
+            raise ERPSignatoryError(
+                "ERP signatory service is unavailable (recent failure); not retrying yet."
+            )
+
         url = _erp_api_base() + endpoint.lstrip('/')
         body = json.dumps(data) if data else ''
         headers = _sign(body)
+        timeout = timeout or DEFAULT_TIMEOUT
 
         try:
             if method == 'get':
-                response = requests.get(url, headers=headers, params=params, timeout=DEFAULT_TIMEOUT)
+                response = requests.get(url, headers=headers, params=params, timeout=timeout)
             else:
-                response = requests.post(url, data=body, headers=headers, timeout=DEFAULT_TIMEOUT)
+                response = requests.post(url, data=body, headers=headers, timeout=timeout)
         except requests.exceptions.RequestException as e:
             logger.warning("ERP signatory request transport error: %s %s -> %s", method, url, e)
+            if read_only:
+                _breaker_trip()
             raise ERPSignatoryError(f"Could not reach ERP: {e}")
+
+        # A 5xx means ERP is up but broken, which costs the caller just as much
+        # wall clock as being down. 4xx is a per-request answer, not an outage.
+        if read_only:
+            if response.status_code >= 500:
+                _breaker_trip()
+            else:
+                _breaker_reset()
 
         try:
             payload = response.json()
@@ -217,7 +276,10 @@ class ERPSignatoryClient:
                 client.create_approvals('payroll_run', payroll_run.pk, ...)
         """
         params = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
-        result = self._call('get', 'sync_consumer/hrm-signatory/check-existing-layers/', params=params)
+        result = self._call(
+            'get', 'sync_consumer/hrm-signatory/check-existing-layers/', params=params,
+            timeout=READ_TIMEOUT, read_only=True,
+        )
         return bool(result.get('exists'))
 
     def reset_approvals(self, task_type, hrm_object_id):
@@ -239,15 +301,24 @@ class ERPSignatoryClient:
             params['employee_id'] = employee_id
         if all_false is not None:
             params['all_false'] = 'true' if all_false else 'false'
-        return self._call('get', 'sync_consumer/hrm-signatory/signatory-details/', params=params)
+        return self._call(
+            'get', 'sync_consumer/hrm-signatory/signatory-details/', params=params,
+            timeout=READ_TIMEOUT, read_only=True,
+        )
 
     def get_signatory_history(self, task_type, hrm_object_id):
         params = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
-        return self._call('get', 'sync_consumer/hrm-signatory/signatory-history/', params=params)
+        return self._call(
+            'get', 'sync_consumer/hrm-signatory/signatory-history/', params=params,
+            timeout=READ_TIMEOUT, read_only=True,
+        )
 
     def can_employee_action(self, task_type, hrm_object_id, employee_id):
         params = {'task_type': task_type, 'hrm_object_id': hrm_object_id, 'employee_id': employee_id}
-        return self._call('get', 'sync_consumer/hrm-signatory/can-employee-action/', params=params)
+        return self._call(
+            'get', 'sync_consumer/hrm-signatory/can-employee-action/', params=params,
+            timeout=READ_TIMEOUT, read_only=True,
+        )
 
     def delete_approvals(self, task_type, hrm_object_id):
         """
@@ -258,3 +329,42 @@ class ERPSignatoryClient:
         """
         payload = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
         return self._call('post', 'sync_consumer/hrm-signatory/delete-approvals/', data=payload)
+
+
+def fetch_details_and_history(task_type, hrm_object_id, employee_id=None, all_false=None):
+    """
+    Both read calls at once, returned as ``(details, history)``.
+
+    Every serializer that exposes a signatory strip needs both, and neither
+    depends on the other — running them one after the other simply doubled the
+    wait the page inherits from ERP. Threads are safe here: these are pure
+    ``requests`` I/O and touch no ORM, so nothing opens a database connection
+    off the main thread.
+
+    Never raises. A signatory strip is supplementary to the record it decorates;
+    a caller that cannot reach ERP should render the record without it, which is
+    what the SerializerMethodFields already did individually.
+    """
+    client = ERPSignatoryClient()
+
+    def _safe(label, fn):
+        try:
+            return fn()
+        except ERPSignatoryError as e:
+            logger.warning("ERP signatory-%s failed for %s %s: %s", label, task_type, hrm_object_id, e)
+        except Exception:
+            logger.exception(
+                "Unexpected error fetching ERP signatory-%s for %s %s", label, task_type, hrm_object_id
+            )
+        return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        details_future = pool.submit(
+            _safe, 'details',
+            lambda: client.get_signatory_details(task_type, hrm_object_id, employee_id, all_false),
+        )
+        history_future = pool.submit(
+            _safe, 'history',
+            lambda: client.get_signatory_history(task_type, hrm_object_id),
+        )
+        return details_future.result(), history_future.result()

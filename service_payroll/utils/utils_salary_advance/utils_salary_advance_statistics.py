@@ -3,6 +3,10 @@ from decimal import Decimal
 from django.db.models import Sum, Count
 from ...models import SalaryAdvance, AdvanceRecovery, PayPeriod, PayrollRun, PayrollSettings, EmployeeBasicInformation
 from business_company.models import Company
+from system_manager.utils.private_user_data import PrivateUserData
+from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
+    attach_period_vouchers,
+)
 
 DISBURSED_STATUSES = ['APPROVED', 'PAID', 'RECOVERED']
 ACTIVE_STATUSES = ['APPROVED', 'PAID']
@@ -33,13 +37,22 @@ class SalaryAdvanceStatistics:
         return PayPeriod.objects.filter(company=company).order_by('start_date').first()
 
     @staticmethod
-    def _estimate_next_period(company, prev_end_date):
-        """Project the next pay period's (name, start_date, end_date) from the
-        company's payroll frequency when no real PayPeriod row exists yet for it."""
+    def _payroll_frequency(company):
         try:
-            frequency = PayrollSettings.objects.get(company=company).payroll_frequency
+            return PayrollSettings.objects.get(company=company).payroll_frequency
         except PayrollSettings.DoesNotExist:
-            frequency = 'MONTHLY'
+            return 'MONTHLY'
+
+    @staticmethod
+    def _estimate_next_period(company, prev_end_date, frequency=None):
+        """Project the next pay period's (name, start_date, end_date) from the
+        company's payroll frequency when no real PayPeriod row exists yet for it.
+
+        `frequency` is passed in by callers that project several periods in a
+        row — it is a per-company setting, so re-reading it per projected period
+        was pure repetition. See the same change on the loan side."""
+        if frequency is None:
+            frequency = SalaryAdvanceStatistics._payroll_frequency(company)
 
         start = prev_end_date + datetime.timedelta(days=1)
 
@@ -124,6 +137,8 @@ class SalaryAdvanceStatistics:
                 )
             real_future_periods = list(future_period_qs.order_by('start_date')[:installments_remaining])
 
+            # Resolved once for the whole projection rather than inside the loop.
+            frequency = SalaryAdvanceStatistics._payroll_frequency(advance.employee.employee_company)
             last_end_date = current_pay_period.end_date
             for index in range(1, installments_remaining + 1):
                 if index <= len(real_future_periods):
@@ -135,7 +150,7 @@ class SalaryAdvanceStatistics:
                     # No PayPeriod row exists yet this far ahead; project one from the
                     # company's payroll frequency so the borrower still sees a schedule.
                     period_name, _, period_end = SalaryAdvanceStatistics._estimate_next_period(
-                        advance.employee.employee_company, last_end_date
+                        advance.employee.employee_company, last_end_date, frequency=frequency
                     )
                     period_id = None
                     last_end_date = period_end
@@ -173,6 +188,8 @@ class SalaryAdvanceStatistics:
         return {
             'employee_id': employee.employee_id,
             'employee_full_name': employee.employee_full_name(),
+            # The FK column, not the relation — see the loan-side twin.
+            'company_id': employee.employee_company_id,
             'department': employee.employee_department.name if employee.employee_department else None,
             'designation': employee.employee_designation.title if employee.employee_designation else None,
             'location': employee.employee_working_location.name if employee.employee_working_location else None
@@ -224,6 +241,10 @@ class SalaryAdvanceStatistics:
                 'is_estimated': period.get('is_estimated', False),
             })
 
+        # Which voucher recognised each recovery. An advance recovery has no voucher of its
+        # own — it is a credit inside that month's payroll accrual — so the link is to the
+        # accrual, and only for periods where something was actually collected.
+        attach_period_vouchers(combined)
         return combined
 
     def company_stats(self, company_id, start_date=None, end_date=None, pay_period_id=None):
@@ -309,42 +330,135 @@ class SalaryAdvanceStatistics:
             "pay_period": pay_period_stats,   # Only populated when pay_period_id is provided
         }
 
-    def employee_stats(self, employee_id, advance_id):
-        employee = EmployeeBasicInformation.objects.select_related(
-            'employee_company', 'employee_department', 'employee_designation'
-        ).get(employee_id=employee_id)
+    def employee_stats(self, advance_id, employee_id=None):
+        """`employee_id` is optional — see EmployeeLoanStatistics.employee_stats
+        for why. Enforced when supplied, derived from the advance otherwise."""
+        advance_queryset = SalaryAdvance.objects.prefetch_related(
+            'recoveries__pay_period'
+        ).select_related(
+            'employee__employee_company', 'employee__employee_department',
+            'employee__employee_designation',
+        )
+        if employee_id:
+            advance = advance_queryset.get(employee__employee_id=employee_id, id=advance_id)
+        else:
+            advance = advance_queryset.get(id=advance_id)
+
+        employee = advance.employee
+        PrivateUserData.can_action(self.request, employee.employee_company.pk)
 
         current_pay_period = self.get_current_pay_period(employee.employee_company)
-
-        advance = SalaryAdvance.objects.prefetch_related(
-            'recoveries__pay_period'
-        ).get(employee=employee, id=advance_id)
 
         current_advance = self._advance_summary(advance)
         breakdown = self.compute_advance_breakdown(advance, current_pay_period)
         current_advance['period_breakdown'] = self._combined_period_breakdown(breakdown)
 
+        # Every *other* advance this employee holds, not only the ones raised
+        # earlier. See the same fix on the loan side: filtering by
+        # `advance_date__lt` hid concurrent records, so the page could show an
+        # employee as having no history while they held two other open advances.
         other_advances = SalaryAdvance.objects.filter(
-            employee=employee, advance_date__lt=advance.advance_date
+            employee=employee
         ).exclude(id=advance_id).order_by('-advance_date')
 
-        other_advances_list = [
-            {
-                'id': other_advance.id,
-                'advance_date': other_advance.advance_date,
-                'advance_amount': other_advance.advance_amount,
-                'recovered_amount': other_advance.total_recovered,
-                'remaining_balance': other_advance.remaining_balance,
-                'status': other_advance.status,
-                'status_display': other_advance.get_status_display(),
-            }
-            for other_advance in other_advances
-        ]
+        other_advances_list = [self._history_entry(other) for other in other_advances]
 
         return {
             'employee': self._employee_summary(employee),
             'current_advance': current_advance,
             'other_advances': other_advances_list,
+            'summary': self._lifetime_summary(employee),
+        }
+
+    def employee_portfolio(self, employee):
+        """Everything one employee needs about their own advances, in one call.
+
+        Mirrors EmployeeLoanStatistics.employee_portfolio — see there for why
+        this exists and why it does not go through SalaryAdvanceSerializer."""
+        PrivateUserData.can_action(self.request, employee.employee_company.pk)
+
+        current_pay_period = self.get_current_pay_period(employee.employee_company)
+
+        advances = SalaryAdvance.objects.filter(employee=employee).prefetch_related(
+            'recoveries__pay_period'
+        ).order_by('-advance_date', '-id')
+
+        active, pending, history = [], [], []
+        due_by_advance = []
+        total_due = Decimal('0.00')
+
+        for advance in advances:
+            entry = self._history_entry(advance)
+            if advance.status in ACTIVE_STATUSES:
+                breakdown = self.compute_advance_breakdown(advance, current_pay_period)
+                entry['period_breakdown'] = self._combined_period_breakdown(breakdown)
+                due = breakdown['current_period']['due_amount']
+                if due > 0:
+                    total_due += due
+                    due_by_advance.append({'advance_id': advance.id, 'amount': due})
+                active.append(entry)
+            elif advance.status in ('DRAFT', 'PENDING'):
+                entry['can_edit'] = advance.status == 'DRAFT'
+                entry['can_submit'] = advance.status == 'DRAFT'
+                entry['can_delete'] = advance.status == 'DRAFT'
+                pending.append(entry)
+            else:
+                history.append(entry)
+
+        return {
+            'employee': self._employee_summary(employee),
+            'summary': self._lifetime_summary(employee),
+            'active': active,
+            'pending': pending,
+            'history': history,
+            'next_deduction': {
+                'pay_period_id': current_pay_period.id if current_pay_period else None,
+                'pay_period_name': current_pay_period.period_name if current_pay_period else None,
+                'total_due': total_due,
+                'per_advance': due_by_advance,
+            },
+        }
+
+    def _history_entry(self, advance):
+        """One row of the employee's advance history.
+
+        Mirrors EmployeeLoanStatistics._history_entry: enough to read the row
+        without opening the advance — how far through it is and whether it is
+        settled — plus the id, so the row can link to its own details page.
+        """
+        principal = advance.advance_amount or Decimal('0.00')
+        recovered = advance.total_recovered or Decimal('0.00')
+        return {
+            'id': advance.id,
+            'advance_date': advance.advance_date,
+            'advance_amount': principal,
+            'recovery_installments': advance.recovery_installments,
+            'installment_amount': advance.installment_amount,
+            'recovered_amount': recovered,
+            'remaining_balance': advance.remaining_balance,
+            'recovered_percentage': float(recovered / principal * 100) if principal > 0 else 0.0,
+            'is_settled': advance.status == 'RECOVERED' or (advance.remaining_balance or 0) <= 0,
+            'status': advance.status,
+            'status_display': advance.get_status_display(),
+        }
+
+    def _lifetime_summary(self, employee):
+        """Everything this employee has ever drawn, across all their advances."""
+        disbursed = SalaryAdvance.objects.filter(
+            employee=employee, status__in=DISBURSED_STATUSES)
+        aggregates = disbursed.aggregate(
+            total_taken=Sum('advance_amount'),
+            total_recovered=Sum('total_recovered'),
+        )
+        outstanding = SalaryAdvance.objects.filter(
+            employee=employee, status__in=ACTIVE_STATUSES
+        ).aggregate(total=Sum('remaining_balance'))['total'] or Decimal('0.00')
+
+        return {
+            'advance_count': disbursed.count(),
+            'total_taken': aggregates['total_taken'] or Decimal('0.00'),
+            'total_recovered': aggregates['total_recovered'] or Decimal('0.00'),
+            'total_outstanding': outstanding,
         }
 
     def _pay_period_stats(self,period):
@@ -371,6 +485,13 @@ class SalaryAdvanceStatistics:
 
             total = sum(
                 (entry["amount_recovered"] for entry in entries),
+                Decimal("0.00"),
+            )
+            # See the loan version: returned unconditionally but only assigned
+            # in the unprocessed branch, so every processed period raised
+            # UnboundLocalError.
+            total_remaining = sum(
+                (entry["balance_after"] for entry in entries),
                 Decimal("0.00"),
             )
 

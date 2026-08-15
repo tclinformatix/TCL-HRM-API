@@ -83,11 +83,14 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             # Calculate maximum loan amount for this employee
             max_loan_amount = loan_type.get_max_loan_amount_for_employee(employee)
             
-            # Check if employee has active loans of the same type
+            # Check if employee has active loans of the same type.
+            # LIVE_STATUSES so a disbursed loan still counts: the literal ['APPROVED',
+            # 'ACTIVE'] stopped matching once DISBURSED existed, which would have let an
+            # employee take a second loan of a type that allows only one.
             has_active_loan = EmployeeLoan.objects.filter(
                 employee=employee,
                 loan_type=loan_type,
-                status__in=['APPROVED', 'ACTIVE']
+                status__in=EmployeeLoan.LIVE_STATUSES
             ).exists()
             
             response_data = {
@@ -261,10 +264,12 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
             if not loan_type.allow_multiple:
+                # LIVE_STATUSES — a disbursed loan still blocks a second one of a type that
+                # allows only one.
                 existing_active = EmployeeLoan.objects.filter(
                     employee=employee,
                     loan_type_id=loan_type_id,
-                    status__in=['APPROVED', 'ACTIVE']
+                    status__in=EmployeeLoan.LIVE_STATUSES
                 ).exists()
 
                 if existing_active:
@@ -511,14 +516,17 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             summary_data = {
                 'total_loans': queryset.count(),
                 'pending_loans': queryset.filter(status='PENDING').count(),
-                'approved_loans': queryset.filter(status='APPROVED').count(),
+                # See EmployeeLoan.APPROVED_STATUSES — a disbursed loan is still approved,
+                # and the bare literal reported zero once DISBURSED was introduced.
+                'approved_loans': queryset.filter(
+                    status__in=EmployeeLoan.APPROVED_STATUSES).count(),
                 'active_loans': queryset.filter(status='ACTIVE').count(),
                 'completed_loans': queryset.filter(status='COMPLETED').count(),
                 'rejected_loans': queryset.filter(status='REJECTED').count(),
                 'total_loan_amount': queryset.aggregate(
                     total=Sum('loan_amount'))['total'] or Decimal('0'),
                 'total_outstanding': queryset.filter(
-                    status__in=['APPROVED', 'ACTIVE']
+                    status__in=EmployeeLoan.LIVE_STATUSES
                 ).aggregate(
                     total=Sum('remaining_balance'))['total'] or Decimal('0'),
                 'total_paid': queryset.aggregate(

@@ -1945,8 +1945,52 @@ class LoanTypeSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Repayment period must be at least 1 month.")
         return value
 
+class SignatoryBridgeMixin:
+    """Resolves a record's ERP signatory strip in a single round-trip window.
+
+    ``signatory_details`` and ``signatory_history`` each used to make their own
+    blocking call to ERP from inside ``to_representation``, so every detail page
+    paid the cross-service latency twice, in series. Measured on a loan detail
+    with ERP unhealthy: 42.1s of a 42.3s response, against 0.12s of database
+    work. Resolving both together halves that, and the short read timeout plus
+    the breaker in ``signatory_bridge.client`` bound what remains.
+
+    Memoised per pk so the two fields share one fetch. Note the *List*
+    serializers deliberately omit both fields — a list would be one ERP round
+    trip per row, which no timeout can make acceptable.
+
+    Subclasses set ``signatory_task_type`` to the ERP task key.
+    """
+
+    signatory_task_type = None
+
+    def _signatory_payload(self, obj):
+        from signatory_bridge.client import fetch_details_and_history
+
+        cache = getattr(self, '_signatory_cache', None)
+        if cache is None:
+            cache = self._signatory_cache = {}
+        if obj.pk not in cache:
+            request = self.context.get('request')
+            employee_id = request.user.username if request and request.user.is_authenticated else None
+            cache[obj.pk] = fetch_details_and_history(
+                self.signatory_task_type, obj.pk, employee_id,
+                self.context.get('all_false', False),
+            )
+        return cache[obj.pk]
+
+    def get_signatory_details(self, obj):
+        return self._signatory_payload(obj)[0]
+
+    def get_signatory_history(self, obj):
+        return self._signatory_payload(obj)[1]
+
+
 class EmployeeLoanListSerializer(serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
+    # Human-readable label for the reportable purpose category; the raw
+    # code stays writable so clients post the choice value.
+    purpose_display = serializers.CharField(source='get_purpose_display', read_only=True)
     
     employee_details = serializers.SerializerMethodField()
     approved_by_name = serializers.CharField(source='approved_by.employee_first_name', read_only=True)
@@ -1962,6 +2006,7 @@ class EmployeeLoanListSerializer(serializers.ModelSerializer):
             'can_delete',
             'total_installments', 'installment_amount', 'total_paid',
             'remaining_balance', 'status','approved_by_name','approved_at',
+            'reason', 'purpose', 'purpose_display',
             'remarks', 'created_at', 'updated_at',
         ]
         read_only_fields = [
@@ -1997,9 +2042,70 @@ class EmployeeLoanListSerializer(serializers.ModelSerializer):
 
         return data
 
-class EmployeeLoanSerializer(serializers.ModelSerializer):
+def validate_loan_type_limits(serializer, data):
+    """Enforce the loan type's amount and tenure ceilings.
+
+    Called from ``validate()`` rather than from ``validate_<field>`` hooks
+    deliberately. The field-level versions read ``self.initial_data['loan_type']``,
+    which is absent from any partial update that changes the installments without
+    resending the type — and absent by construction from
+    :class:`EmployeeLoanUpdateSerializer`, where ``loan_type`` is read-only. Both
+    checks therefore never fired on update, and a loan could be edited to any
+    number of installments. Resolving the type from validated data *or the
+    instance* closes both paths at once.
+
+    The amount ceiling goes through ``get_max_loan_amount_for_employee`` rather
+    than reading ``max_loan_amount`` directly: that column is null for
+    PERCENTAGE-type loan types (where the ceiling is a multiple of the employee's
+    salary), so comparing against it raised TypeError instead of validating.
+    """
+    loan_type = data.get('loan_type') or getattr(serializer.instance, 'loan_type', None)
+    if loan_type is None:
+        return
+
+    total_installments = data.get('total_installments')
+    if total_installments is None and serializer.instance is not None:
+        total_installments = serializer.instance.total_installments
+    if total_installments is not None and total_installments > loan_type.max_repayment_period_months:
+        raise serializers.ValidationError({
+            'total_installments': (
+                f"Total installments cannot exceed "
+                f"{loan_type.max_repayment_period_months} months for "
+                f"{loan_type.loan_name}."
+            )
+        })
+
+    loan_amount = data.get('loan_amount')
+    if loan_amount is None and serializer.instance is not None:
+        loan_amount = serializer.instance.loan_amount
+    if loan_amount is None:
+        return
+
+    employee = data.get('employee') or getattr(serializer.instance, 'employee', None)
+    if employee is None:
+        return
+
+    max_amount = loan_type.get_max_loan_amount_for_employee(employee)
+    # A PERCENTAGE-type ceiling resolves to 0 when the employee has no active
+    # salary structure. That is "unknown", not "nothing allowed" — blocking here
+    # would make the loan un-raisable for a reason the form cannot explain.
+    if max_amount and loan_amount > max_amount:
+        raise serializers.ValidationError({
+            'loan_amount': (
+                f"Loan amount cannot exceed maximum limit of {max_amount} "
+                f"for {loan_type.loan_name}."
+            )
+        })
+
+
+class EmployeeLoanSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
-    
+    signatory_task_type = 'employee_loan'
+
+    # Human-readable label for the reportable purpose category; the raw
+    # code stays writable so clients post the choice value.
+    purpose_display = serializers.CharField(source='get_purpose_display', read_only=True)
+
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     employee_details = serializers.SerializerMethodField()
     approved_by_name = serializers.CharField(source='approved_by.employee_first_name', read_only=True)
@@ -2022,6 +2128,7 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
             'can_edit','can_delete','signatory_details','signatory_history',
             'total_installments', 'installment_amount', 'total_paid',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name','approved_at',
+            'reason', 'purpose', 'purpose_display',
             'remarks', 'created_at', 'updated_at','created_by_info','updated_by_info'
         ]
         read_only_fields = [
@@ -2076,58 +2183,30 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
             }
         return {}
     
-    def validate_loan_amount(self, value):
-        """Validate loan amount against loan type maximum"""
-        loan_type_id = self.initial_data.get('loan_type')
-        if loan_type_id:
-            try:
-                loan_type = LoanType.objects.get(id=loan_type_id)
-                if value > loan_type.max_loan_amount:
-                    raise serializers.ValidationError(
-                        f"Loan amount cannot exceed maximum limit of {loan_type.max_loan_amount} "
-                        f"for {loan_type.loan_name}."
-                    )
-            except LoanType.DoesNotExist:
-                raise serializers.ValidationError("Invalid loan type.")
-        return value
-    
     def validate_interest_rate(self, value):
         """Validate interest rate"""
         if value < 0 or value > 100:
             raise serializers.ValidationError("Interest rate must be between 0 and 100.")
         return value
-    
-    def validate_total_installments(self, value):
-        """Validate total installments against loan type maximum"""
-        loan_type_id = self.initial_data.get('loan_type')
-        if loan_type_id:
-            try:
-                loan_type = LoanType.objects.get(id=loan_type_id)
-                if value > loan_type.max_repayment_period_months:
-                    raise serializers.ValidationError(
-                        f"Total installments cannot exceed {loan_type.max_repayment_period_months} "
-                        f"months for {loan_type.loan_name}."
-                    )
-            except LoanType.DoesNotExist:
-                raise serializers.ValidationError("Invalid loan type.")
-        return value
-    
+
     def validate(self, data):
         """Cross-field validation"""
         loan_date = data.get('loan_date')
         repayment_start_date = data.get('repayment_start_date')
-        
+
         if loan_date and repayment_start_date:
             if repayment_start_date < loan_date:
                 raise serializers.ValidationError(
                     "Repayment start date cannot be before loan date."
                 )
-        
+
+        validate_loan_type_limits(self, data)
+
         # Calculate installment amount if loan_amount and total_installments are provided
         loan_amount = data.get('loan_amount')
         total_installments = data.get('total_installments')
         interest_rate = Decimal(str(data.get('interest_rate', 0)))
-        
+
         if loan_amount and total_installments:
             # Simple calculation: (loan_amount + interest) / installments
             total_with_interest = loan_amount * (1 + (interest_rate / 100))
@@ -2141,8 +2220,11 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
             if EmployeeLoan.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Employee Loan already exists')
             if loan_type and not loan_type.allow_multiple:
+                # LIVE_STATUSES — a disbursed loan must still block a second one, which the
+                # literal ['APPROVED', 'ACTIVE'] stopped doing once DISBURSED existed.
                 if EmployeeLoan.objects.filter(
-                    employee=employee, loan_type=loan_type, status__in=['APPROVED', 'ACTIVE']
+                    employee=employee, loan_type=loan_type,
+                    status__in=EmployeeLoan.LIVE_STATUSES
                 ).exists():
                     raise serializers.ValidationError(
                         'Employee already has an active or approved loan of this type. '
@@ -2162,33 +2244,15 @@ class EmployeeLoanSerializer(serializers.ModelSerializer):
 
         return data
 
-    def get_signatory_details(self, obj):
-        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
-        request = self.context.get('request')
-        all_false = self.context.get('all_false',False)
-        employee_id = request.user.username if request and request.user.is_authenticated else None
-        try:
-            return ERPSignatoryClient().get_signatory_details('employee_loan', obj.pk, employee_id, all_false)
-        except ERPSignatoryError as e:
-            logger.warning("ERP signatory-details failed for employee_loan %s: %s", obj.pk, e)
-            return None
-        except Exception:
-            logger.exception("Unexpected error fetching ERP signatory-details for employee_loan %s", obj.pk)
-            return None
+    # signatory_details / signatory_history come from SignatoryBridgeMixin,
+    # which fetches both in one window instead of two serial ERP calls.
 
-    def get_signatory_history(self, obj):
-        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
-        try:
-            return ERPSignatoryClient().get_signatory_history('employee_loan', obj.pk)
-        except ERPSignatoryError as e:
-            logger.warning("ERP signatory-history failed for employee_loan %s: %s", obj.pk, e)
-            return None
-        except Exception:
-            logger.exception("Unexpected error fetching ERP signatory-history for employee_loan %s", obj.pk)
-            return None
 
 class EmployeeLoanUpdateSerializer(serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
+    # Human-readable label for the reportable purpose category; the raw
+    # code stays writable so clients post the choice value.
+    purpose_display = serializers.CharField(source='get_purpose_display', read_only=True)
     
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     loan_type_name = serializers.CharField(source='loan_type.loan_name', read_only=True)
@@ -2200,6 +2264,7 @@ class EmployeeLoanUpdateSerializer(serializers.ModelSerializer):
             'loan_amount', 'interest_rate', 'loan_date', 'repayment_start_date',
             'total_installments', 'installment_amount', 'total_paid',
             'remaining_balance', 'status', 'approved_by', 'approved_at',
+            'reason', 'purpose', 'purpose_display',
             'remarks', 'created_at', 'updated_at'
         ]
         read_only_fields = [
@@ -2207,58 +2272,32 @@ class EmployeeLoanUpdateSerializer(serializers.ModelSerializer):
             'employee_name', 'loan_type','loan_type_name','total_paid','status'
         ]
     
-    def validate_loan_amount(self, value):
-        """Validate loan amount against loan type maximum"""
-        loan_type_id = self.initial_data.get('loan_type')
-        if loan_type_id:
-            try:
-                loan_type = LoanType.objects.get(id=loan_type_id)
-                if value > loan_type.max_loan_amount:
-                    raise serializers.ValidationError(
-                        f"Loan amount cannot exceed maximum limit of {loan_type.max_loan_amount} "
-                        f"for {loan_type.loan_name}."
-                    )
-            except LoanType.DoesNotExist:
-                raise serializers.ValidationError("Invalid loan type.")
-        return value
-    
     def validate_interest_rate(self, value):
         """Validate interest rate"""
         if value < 0 or value > 100:
             raise serializers.ValidationError("Interest rate must be between 0 and 100.")
         return value
-    
-    def validate_total_installments(self, value):
-        """Validate total installments against loan type maximum"""
-        loan_type_id = self.initial_data.get('loan_type')
-        if loan_type_id:
-            try:
-                loan_type = LoanType.objects.get(id=loan_type_id)
-                if value > loan_type.max_repayment_period_months:
-                    raise serializers.ValidationError(
-                        f"Total installments cannot exceed {loan_type.max_repayment_period_months} "
-                        f"months for {loan_type.loan_name}."
-                    )
-            except LoanType.DoesNotExist:
-                raise serializers.ValidationError("Invalid loan type.")
-        return value
-    
+
     def validate(self, data):
         """Cross-field validation"""
         loan_date = data.get('loan_date')
         repayment_start_date = data.get('repayment_start_date')
-        
+
         if loan_date and repayment_start_date:
             if repayment_start_date < loan_date:
                 raise serializers.ValidationError(
                     "Repayment start date cannot be before loan date."
                 )
-        
+
+        # `loan_type` is read-only on this serializer, so the ceilings can only be
+        # resolved from the instance — which is exactly what the helper does.
+        validate_loan_type_limits(self, data)
+
         # Calculate installment amount if loan_amount and total_installments are provided
         loan_amount = data.get('loan_amount')
         total_installments = data.get('total_installments')
         interest_rate = Decimal(str(data.get('interest_rate', 0)))
-        
+
         if loan_amount and total_installments:
             # Simple calculation: (loan_amount + interest) / installments
             total_with_interest = loan_amount * (1 + (interest_rate / 100))
@@ -2289,17 +2328,30 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
     """Serializer for LoanRepayment model"""
     
     employee_id = serializers.CharField(source='loan.employee.employee_id', read_only=True)
+    # The repayments list is read by people who know staff by name, not by
+    # payroll id — without this the page could only ever be searched by id, and
+    # its name filter matched an undefined field.
+    employee_full_name = serializers.CharField(
+        source='loan.employee.employee_full_name', read_only=True)
+    employee_department = serializers.CharField(
+        source='loan.employee.employee_department.name', read_only=True, default=None)
+    employee_designation = serializers.CharField(
+        source='loan.employee.employee_designation.title', read_only=True, default=None)
     loan_type_name = serializers.CharField(source='loan.loan_type.loan_name', read_only=True)
     pay_period_name = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = LoanRepayment
         fields = [
-            'id', 'loan', 'employee_id', 'loan_type_name', 'pay_period','pay_period_name',
+            'id', 'loan', 'employee_id', 'employee_full_name', 'employee_department',
+            'employee_designation', 'loan_type_name', 'pay_period','pay_period_name',
             'repayment_date', 'amount_paid', 'principal_amount', 'interest_amount',
             'remarks', 'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at', 'employee_id', 'loan_type_name']
+        read_only_fields = [
+            'id', 'created_at', 'updated_at', 'employee_id', 'employee_full_name',
+            'employee_department', 'employee_designation', 'loan_type_name',
+        ]
     
     def validate_amount_paid(self, value):
         """Validate amount paid"""
@@ -2715,8 +2767,13 @@ class BulkLoanActionSerializer(serializers.Serializer):
         
         return value
     
-class SalaryAdvanceSerializer(serializers.ModelSerializer):
+class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
     """Serializer for SalaryAdvance model with validation"""
+    signatory_task_type = 'salary_advance'
+
+    # Human-readable label for the reportable purpose category; the raw
+    # code stays writable so clients post the choice value.
+    purpose_display = serializers.CharField(source='get_purpose_display', read_only=True)
 
     employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
     employee_full_name = serializers.SerializerMethodField(read_only=True)
@@ -2739,7 +2796,7 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             'advance_amount', 'advance_date', 'recovery_start_period', 'recovery_period_name',
             'recovery_installments', 'installment_amount', 'total_recovered',
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
-            'approved_at', 'reason', 'remarks', 'created_at', 'updated_at',
+            'approved_at', 'reason', 'purpose', 'purpose_display', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info'
         ]
@@ -2824,7 +2881,11 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
             employee = data.get('employee')
             if SalaryAdvance.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Advance already exists')
-            if SalaryAdvance.objects.filter(employee=employee, status__in=['APPROVED', 'PAID']).exists():
+            # LIVE_STATUSES — a disbursed advance must still block a second one, which the
+            # literal ['APPROVED', 'PAID'] stopped doing once DISBURSED existed.
+            if SalaryAdvance.objects.filter(
+                employee=employee, status__in=SalaryAdvance.LIVE_STATUSES
+            ).exists():
                 raise serializers.ValidationError(
                     'Employee already has an approved or paid advance. Cannot create a new advance until it is fully recovered or cancelled.'
                 )
@@ -2861,37 +2922,13 @@ class SalaryAdvanceSerializer(serializers.ModelSerializer):
                     raise serializers.Validation
         return super().to_internal_value(data)
 
-    def get_signatory_details(self, obj):
-        """
-        Live per-employee can_approve/can_reject/can_override_* flags and
-        current layer state, straight from the ERP signatory engine (source
-        of truth -- see signatory_bridge). Unlike get_approvals() above (the
-        local mirror, kept for the existing UI), this reflects ERP's actual
-        decision-making state.
-        """
-        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
-        request = self.context.get('request')
-        all_false = self.context.get('all_false',False)
-        employee_id = request.user.username if request and request.user.is_authenticated else None
-        try:
-            return ERPSignatoryClient().get_signatory_details('salary_advance', obj.pk, employee_id, all_false)
-        except ERPSignatoryError as e:
-            logger.warning("ERP signatory-details failed for salary_advance %s: %s", obj.pk, e)
-            return None
-        except Exception:
-            logger.exception("Unexpected error fetching ERP signatory-details for salary_advance %s", obj.pk)
-            return None
+    # signatory_details / signatory_history come from SignatoryBridgeMixin. They
+    # carry the live per-employee can_approve/can_reject/can_override_* flags and
+    # current layer state straight from the ERP signatory engine (the source of
+    # truth — see signatory_bridge). Unlike get_approvals() above (the local
+    # mirror, kept for the existing UI), they reflect ERP's actual
+    # decision-making state.
 
-    def get_signatory_history(self, obj):
-        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
-        try:
-            return ERPSignatoryClient().get_signatory_history('salary_advance', obj.pk)
-        except ERPSignatoryError as e:
-            logger.warning("ERP signatory-history failed for salary_advance %s: %s", obj.pk, e)
-            return None
-        except Exception:
-            logger.exception("Unexpected error fetching ERP signatory-history for salary_advance %s", obj.pk)
-            return None
 
 class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     """Simplified serializer for list views"""
@@ -3740,3 +3777,37 @@ class EmployeeTaxCreateUpdateSerializer(serializers.ModelSerializer):
             )
         
         return data
+
+class BaseModuleSettingsSerializer(serializers.ModelSerializer):
+    """
+    Shared shape for the two one-row-per-company module settings models.
+
+    ``configured`` lets the page distinguish "the company chose these values"
+    from "nothing is saved and these are the model defaults" — the read
+    endpoint returns the defaults either way, because every other reader of
+    these settings already falls back to exactly them when the row is absent.
+    """
+
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    configured = serializers.SerializerMethodField()
+
+    class Meta:
+        fields = [
+            'id', 'company', 'company_name', 'configured',
+            'enforce_default_template',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_configured(self, obj):
+        return obj.pk is not None
+
+
+class LoanSettingsSerializer(BaseModuleSettingsSerializer):
+    class Meta(BaseModuleSettingsSerializer.Meta):
+        model = LoanSettings
+
+
+class SalaryAdvanceSettingsSerializer(BaseModuleSettingsSerializer):
+    class Meta(BaseModuleSettingsSerializer.Meta):
+        model = SalaryAdvanceSettings

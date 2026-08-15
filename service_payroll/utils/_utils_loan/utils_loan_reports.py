@@ -863,58 +863,11 @@ class LoanReportDataBuilder:
         totals_row = ['', 'Total', '', format_value(total_paid + total_due, 'number'), ''] if rows else None
         return rows, totals_row
 
-    @staticmethod
-    def build_loan_detail_report(loan_id):
-        loan = EmployeeLoan.objects.select_related(
-            'employee', 'employee__employee_department', 'employee__employee_designation',
-            'loan_type', 'approved_by', 'created_by'
-        ).get(pk=loan_id)
-        company = loan.employee.employee_company
-
-        repayments = list(loan.repayments.select_related('pay_period').order_by('repayment_date'))
-        breakdown_rows, breakdown_totals = LoanReportDataBuilder._build_repayment_breakdown_rows(
-            loan, repayments, company
-        )
-
-        summary = [
-            ('Employee', employee_label(loan.employee), 'text'),
-            ('Department', loan.employee.employee_department.name if loan.employee.employee_department else 'N/A', 'text'),
-            ('Designation', loan.employee.employee_designation.title if loan.employee.employee_designation else 'N/A', 'text'),
-            ('Loan Type', loan.loan_type.loan_name, 'text'),
-            ('Loan Amount', loan.loan_amount, 'number'),
-            ('Interest Rate', loan.interest_rate, 'percent'),
-            ('Loan Date', loan.loan_date, 'date'),
-            ('Status', loan.get_status_display(), 'text'),
-            ('Total Installments', loan.total_installments, 'int'),
-            ('Installment Amount', loan.installment_amount, 'number'),
-            ('Total Paid', loan.total_paid, 'number'),
-            ('Remaining Balance', loan.remaining_balance, 'number'),
-            ('Approved By', safe_full_name(loan.approved_by) if loan.approved_by else 'N/A', 'text'),
-            ('Created By', safe_full_name(loan.created_by) if loan.created_by else 'N/A', 'text'),
-        ]
-        if loan.remarks:
-            summary.append(('Remarks', loan.remarks, 'text'))
-
-        sections = []
-        if breakdown_rows:
-            sections.append({
-                'type': 'table', 'header': 'Repayment Breakdown',
-                'columns': LoanReportDataBuilder.REPAYMENT_BREAKDOWN_COLUMNS,
-                'rows': breakdown_rows, 'totals_row': breakdown_totals,
-            })
-        else:
-            sections.append({
-                'type': 'keyvalue', 'header': 'Repayment Breakdown',
-                'items': [('Status', 'No repayment records and no future obligations for this loan.', 'text')],
-            })
-
-        return {
-            'title': f'Loan Statement',
-            'company': company,
-            'summary': summary,
-            'sections': sections,
-            'filename': f'{loan.employee.employee_full_name()}_Loan_Statement.pdf',
-        }
+    # `build_loan_detail_report` lived here. The single-loan statement is now
+    # `service_payroll.reports.loan_statement.LoanStatementReport`, which the
+    # details page's export delegates to — see LoanViewSet.loan_detail_report.
+    # `_build_repayment_breakdown_rows` above stays: the employee-wide report
+    # below still uses it.
 
     @staticmethod
     def build_employee_loan_report(company_id, employee_id):
@@ -1034,22 +987,6 @@ class LoanReportGenerator:
             print(traceback.format_exc())
             raise ValidationError(f"Failed to generate pay period loan report: {str(e)}")
 
-    def generate_loan_detail_report_pdf(self, loan_id):
-        try:
-            loan = EmployeeLoan.objects.select_related(
-                'employee', 'employee__employee_department', 'employee__employee_designation',
-                'loan_type', 'approved_by', 'created_by'
-            ).get(pk=loan_id)
-            PrivateUserData.can_action(self.request,loan.employee.employee_company.pk)
-            report_data = LoanReportDataBuilder.build_loan_detail_report(loan_id=loan_id)
-            return self._render(report_data)
-        except ValidationError:
-            raise
-        except Exception as e:
-            print(f"Error generating loan detail report: {e}")
-            print(traceback.format_exc())
-            raise ValidationError(f"Failed to generate loan detail report: {str(e)}")
-
     def generate_employee_loan_report_pdf(self, company_id, employee_id):
         try:
             report_data = LoanReportDataBuilder.build_employee_loan_report(
@@ -1086,22 +1023,6 @@ class LoanReportGenerator:
             print(f"Error generating pay period loan report: {e}")
             print(traceback.format_exc())
             raise ValidationError(f"Failed to generate pay period loan report: {str(e)}")
-
-    def generate_loan_detail_report_excel(self, loan_id):
-        try:
-            loan = EmployeeLoan.objects.select_related(
-                'employee', 'employee__employee_department', 'employee__employee_designation',
-                'loan_type', 'approved_by', 'created_by'
-            ).get(pk=loan_id)
-            PrivateUserData.can_action(self.request,loan.employee.employee_company.pk)
-            report_data = LoanReportDataBuilder.build_loan_detail_report(loan_id=loan_id)
-            return self._render_excel(report_data)
-        except ValidationError:
-            raise
-        except Exception as e:
-            print(f"Error generating loan detail report: {e}")
-            print(traceback.format_exc())
-            raise ValidationError(f"Failed to generate loan detail report: {str(e)}")
 
     def generate_employee_loan_report_excel(self, company_id, employee_id):
         try:

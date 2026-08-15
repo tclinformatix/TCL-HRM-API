@@ -1,8 +1,10 @@
 import logging
+from django.db import transaction
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
+from service_payroll.tasks import post_payroll_accrual
 from service_payroll.utils.utils_payroll.utils_payroll_approval import PayrollApprovalUtil
 
 logger = logging.getLogger(__name__)
@@ -43,11 +45,24 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
         if not payroll or payroll.status == 'APPROVED':
             return
 
-        payroll.status = 'APPROVED'
-        payroll.save(update_fields=['status'])
+        # The status flip and the financial updates are one decision and must commit or fail
+        # together. Without this they did not: a failure partway through
+        # _process_financial_updates left the run APPROVED with only some loans decremented,
+        # and re-approving would decrement them again.
+        with transaction.atomic():
+            payroll.status = 'APPROVED'
+            payroll.save(update_fields=['status'])
 
-        payroll_util = PayrollApprovalUtil()
-        payroll_util._process_financial_updates(payroll)
+            payroll_util = PayrollApprovalUtil()
+            payroll_util._process_financial_updates(payroll)
+
+            # Queued rather than called: this handler runs inside a blocking HTTP call ERP
+            # made to HRM, so posting from here would re-enter ERP and need a second free
+            # ERP worker to answer. See post_payroll_accrual for the full reasoning.
+            # on_commit, so nothing is posted for an approval that then rolls back.
+            transaction.on_commit(
+                lambda: post_payroll_accrual.delay(str(payroll.pk))
+            )
 
         link = notification_service.generate_link(
             f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'

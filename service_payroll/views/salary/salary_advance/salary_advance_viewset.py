@@ -12,10 +12,19 @@ from manage_permissions.manage_permission_decorators import require_permission
 from ....utils.utils_salary_advance.utils_salary_advance_creation_workflow import SalaryAdvanceUtils
 from ....utils.utils_salary_advance.utils_salary_advance_statistics import SalaryAdvanceStatistics
 from ....utils.utils_salary_advance.utils_salary_advance_reports import SalaryAdvanceReportGenerator
+from ....reports.advance_statement.utils import AdvanceStatementReport
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
 from system_manager.utils.error_handler import flatten_error
+from django.core.exceptions import ValidationError as DjangoValidationError
+from rest_framework.exceptions import ValidationError as DRFValidationError
+from ....utils.utils_salary_advance.utils_salary_advance_disbursement import (
+    AdvanceDisbursementUtils,
+)
+from ....utils._utils_erp_accounting.utils_erp_accounting_client import (
+    ERPAccountingClient, ERPAccountingError,
+)
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import inch
 from reportlab.lib import colors
@@ -27,7 +36,6 @@ from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from django.utils.timezone import localtime, now
 from django.http import HttpResponse
-from ....utils.utils_salary_advance.utils_salary_advance import AdvanceAnalytics
 
 class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     """
@@ -208,42 +216,88 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         
 
-    @require_permission(['salary-advance-management'],['update'])
+    # Replaces the old `mark_paid`, which flipped the status to PAID and nothing else — no
+    # amount, no date, no account, so there was nothing an accounting entry could be built
+    # from and no way to tell an advance that had been handed over from one that had not.
+    @require_permission(['salary-advance-management'],['disburse'])
     @action(detail=True, methods=['post'])
-    def mark_paid(self, request, pk=None):
-        """Mark a salary advance as paid"""
+    def disburse(self, request, pk=None):
+        """
+        Pay out an approved salary advance and post the ERP voucher.
+
+        Body: disbursed_amount (defaults to the whole outstanding amount), disbursement_date,
+        payment_method, erp_bank_account_id, reference_no, remarks.
+
+        Blocking: if ERP refuses, nothing is written and the advance stays APPROVED.
+        """
         try:
-            advance = get_object_or_404(SalaryAdvance, pk=pk)
-            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
-            # Check if advance can be marked as paid
-            if advance.status != 'APPROVED':
-                return Response(
-                    {
-                        "error": f"Cannot mark advance as paid with status '{advance.status}'. Only approved advances can be marked as paid."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            old_data = SalaryAdvanceSerializer(advance,context={'request': self.request}).data
-
-            with transaction.atomic():
-                advance.status = 'PAID'
-                advance.save()
-
-                new_data = SalaryAdvanceSerializer(advance,context={'request': self.request}).data
-                changes = self._get_changes(old_data, new_data)
-
-                # Log the status change
-                self.log_action(
-                    request=request,
-                    action='UPDATE',
-                    model_name='SalaryAdvance',
-                    record_id=str(pk),
-                    changes=changes
-                )
-
-                return Response(SalaryAdvanceSerializer(advance,context={'request': self.request}).data)
+            disbursement, response = AdvanceDisbursementUtils(request).disburse(pk, request.data)
+            return Response({
+                'message': 'Salary advance disbursed successfully',
+                'disbursement_id': disbursement.pk,
+                'disbursed_amount': str(disbursement.disbursed_amount),
+                'voucher_no': response.get('voucher_no'),
+            }, status=status.HTTP_201_CREATED)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['salary-advance-management'],['disburse'])
+    @action(detail=True, methods=['post'], url_path='void-disbursement')
+    def void_disbursement(self, request, pk=None):
+        """
+        Undo a disbursement (pk is the disbursement's id, not the advance's).
+
+        Reverses the voucher rather than deleting it, and is refused once payroll has
+        recovered anything against the advance.
+        """
+        try:
+            disbursement, response = AdvanceDisbursementUtils(request).void_disbursement(
+                pk, request.data)
+            return Response({
+                'message': 'Disbursement voided',
+                'outcome': response.get('outcome'),
+                'reversed_by_voucher_no': response.get('voucher_no'),
+                'status': disbursement.status,
+            }, status=status.HTTP_200_OK)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['salary-advance-management'],['view'])
+    @action(detail=True, methods=['get'], url_path='disbursements')
+    def disbursements(self, request, pk=None):
+        """Every disbursement against one advance, with how much is left to pay out."""
+        try:
+            return Response(AdvanceDisbursementUtils(request).fetch_disbursements(pk),
+                            status=status.HTTP_200_OK)
+        except (DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['salary-advance-management'],['disburse'])
+    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
+    def erp_bank_accounts(self, request):
+        """Bank accounts an advance may be paid from — proxies ERP, which owns the list."""
+        try:
+            company_id = request.query_params.get('company_id')
+            if not company_id:
+                return Response({'error': 'company_id is required'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(self.request, company_id)
+            return Response(ERPAccountingClient().bank_accounts(company_id),
+                            status=status.HTTP_200_OK)
+        except ERPAccountingError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
@@ -279,29 +333,27 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     def employee_stats(self, request):
         """An employee's full advance history plus current advance's past/projected recoveries."""
         try:
-            employee_id = request.query_params.get('employee_id')
-            if not employee_id:
-                return Response({'error': "Employee ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
             advance_id = request.query_params.get('advance_id')
             if not advance_id:
                 return Response({'error': "Advance ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-            PrivateUserData.can_action(self.request,employee.employee_company.pk)
+            # Optional — the advance identifies its own employee. See the same
+            # change on LoanViewSet.employee_stats: requiring it chained the
+            # details page's two requests together for no reason. The scoping
+            # check moved into employee_stats, which now resolves the employee.
+            employee_id = request.query_params.get('employee_id')
+
             stats_util = SalaryAdvanceStatistics(request)
-            data = stats_util.employee_stats(employee_id=employee_id, advance_id=advance_id)
+            data = stats_util.employee_stats(advance_id=advance_id, employee_id=employee_id)
 
             self.log_action(
                 request=request,
                 action='READ',
                 model_name='SalaryAdvance',
-                record_id=f'employee_stats_{employee_id}'
+                record_id=f'employee_stats_{advance_id}'
             )
 
             return Response(data, status=status.HTTP_200_OK)
-        except EmployeeBasicInformation.DoesNotExist:
-            return Response({'error': f'No employee found with the ID: {employee_id}'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -406,30 +458,18 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
     @require_permission(['salary-advance-management'],['export'])
     @action(detail=True, methods=['get'])
     def advance_detail_report(self, request, pk=None):
-        """PDF: statement for a single advance — past recoveries and future deduction schedule."""
+        """PDF: the Advance Statement for a single advance, served inline (opens in a tab).
+
+        See LoanViewSet.loan_detail_report — same delegation, same reason for
+        keeping the route here rather than pointing the button at the report hub.
+        """
         try:
-            report = SalaryAdvanceReportGenerator(request)
-            response = report.generate_advance_detail_report_pdf(advance_id=pk)
+            # str(): see LoanViewSet.loan_detail_report — `<int:pk>` vs .strip().
+            response = AdvanceStatementReport(request).generate_pdf({'advance_id': str(pk)})
 
             self.log_action(
                 request=request, action='READ', model_name='SalaryAdvance',
                 record_id=f'advance_detail_report_{pk}'
-            )
-            return response
-        except Exception as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @require_permission(['salary-advance-management'],['excel_export'])
-    @action(detail=True, methods=['get'])
-    def advance_detail_report_excel(self, request, pk=None):
-        """Excel: statement for a single advance — past recoveries and future deduction schedule."""
-        try:
-            report = SalaryAdvanceReportGenerator(request)
-            response = report.generate_advance_detail_report_excel(advance_id=pk)
-
-            self.log_action(
-                request=request, action='READ', model_name='SalaryAdvance',
-                record_id=f'advance_detail_report_excel_{pk}'
             )
             return response
         except Exception as e:

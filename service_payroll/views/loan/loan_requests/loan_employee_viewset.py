@@ -8,6 +8,7 @@ from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils._utils_loan.utils_loan_creation_workflow import LoanUtils
+from ....utils._utils_loan.utils_loan_statistics import EmployeeLoanStatistics
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
@@ -16,10 +17,58 @@ from system_manager.utils.private_user_data import PrivateUserData
 class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for employee loan.
+
+    Guarded by ``employee-loan-request`` OR ``my-loans``: the self-service
+    portal at /loan/my-loans drives these same endpoints, so holding either
+    feature is enough. One create path means one set of validations — including
+    the loan type's installment and amount ceilings — regardless of which page
+    the applicant came from.
     """
     permission_classes = [IsAuthenticated]
-    
-    @require_permission(['employee-loan-request'],['create','update'])
+
+    def _current_employee(self, request):
+        """The caller's own employee record, within their company scope."""
+        companies, locations = PrivateUserData._get_user_company_and_location(request)
+        return EmployeeBasicInformation.objects.select_related(
+            'employee_company', 'employee_department', 'employee_designation'
+        ).get(
+            employee_id=request.user.username,
+            employee_company__in=companies,
+            employee_working_location__in=locations,
+        )
+
+    @require_permission(['employee-loan-request', 'my-loans'], ['view'])
+    @action(detail=False, methods=['get'])
+    def my_portfolio(self, request):
+        """Every loan the caller holds, with the schedule and the next deduction.
+
+        The one call the self-service page needs: balances, what is still
+        awaiting approval, the repayment schedule of each active loan, and how
+        much comes out of the next payslip.
+        """
+        try:
+            employee = self._current_employee(request)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response(
+                {'error': f'No employee found with the ID: {request.user.username}'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            data = EmployeeLoanStatistics(request).employee_portfolio(employee)
+
+            self.log_action(
+                request=request,
+                action='READ',
+                model_name='EmployeeLoan',
+                record_id=f'my_portfolio_{employee.employee_id}',
+            )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['employee-loan-request', 'my-loans'], ['create','update'])
     @action(detail=False, methods=['get'])
     def fetch_employee_utils(self, request):
         try:
@@ -35,7 +84,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error':'Error fetching utils'},status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['employee-loan-request'],['view'])
+    @require_permission(['employee-loan-request', 'my-loans'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_loan(self, request, pk=None):
         """Fetch a single loan by ID"""
@@ -58,7 +107,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['employee-loan-request'],['view'])
+    @require_permission(['employee-loan-request', 'my-loans'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_employee_loan(self, request):
         """Fetch loans of employee"""
@@ -89,7 +138,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['employee-loan-request'],['create','update'])
+    @require_permission(['employee-loan-request', 'my-loans'],['create','update'])
     @action(detail=False, methods=['get'])
     def suggestive_recovery_date(self, request):
         """Suggest a recovery start date for a new loan of the given loan type"""
@@ -117,7 +166,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['employee-loan-request'],['create'])
+    @require_permission(['employee-loan-request', 'my-loans'],['create'])
     @action(detail=False, methods=['post'])
     def create_loan(self, request):
         """Create a new loan"""
@@ -137,7 +186,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['employee-loan-request'],['update'])
+    @require_permission(['employee-loan-request', 'my-loans'],['update'])
     @action(detail=True, methods=['patch'])
     def update_loan(self, request, pk=None):
         """Update a loan"""
@@ -159,7 +208,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['employee-loan-request'],['submit'])
+    @require_permission(['employee-loan-request', 'my-loans'],['submit'])
     @action(detail=True, methods=['post'])
     def submit(self, request,pk=None):
         try:
@@ -178,7 +227,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['employee-loan-request'],['delete'])
+    @require_permission(['employee-loan-request', 'my-loans'],['delete'])
     @action(detail=True, methods=['delete'])
     def delete_loan(self, request, pk=None):
         """Delete a loan"""

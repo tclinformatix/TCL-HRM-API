@@ -21,6 +21,7 @@ ACTION_LABELS = {
     'approve': 'Approve',
     'finalize': 'Finalize',
     'mark-as-pay': 'Mark As Pay',
+    'disburse': 'Disburse',
     'reject': 'Reject',
     'analysis': 'Analysis',
     'generate': 'Generate',

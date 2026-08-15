@@ -155,7 +155,7 @@ class CompanyViewSet(AuditLogMixin, viewsets.ViewSet):
                          'salary-allowance-type','salary-deduction-type','salary-grades','employee-permissions','employee-role-assign',
                          'role-permissions','loan-analytics','loan-reports','loan-types','hr-dashboard','hr-leave-requests',
                          'leave-balance','leave-policy','leave-reports','signatory-layers','investment-signatory','employee-list',
-                         'add-employee','employee-allowances','employee-deductions','employee-hierarchy','employee-loans',
+                         'add-employee','employee-allowances','employee-deductions','employee-hierarchy',
                          'employee-salary-management','employee-salary-structures','pay-period','payment-method-management',
                          'payroll-record-management','payroll-run-management','payroll-settings','tax-brackets','payroll-signatory',
                          'tax-management','generate-documents','encashment-signatory-layers'],['view'])

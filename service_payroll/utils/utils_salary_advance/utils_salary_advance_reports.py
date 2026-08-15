@@ -816,59 +816,11 @@ class SalaryAdvanceReportDataBuilder:
         totals_row = ['', 'Total', '', format_value(total_recovered + total_due, 'number'), ''] if rows else None
         return rows, totals_row
 
-    @staticmethod
-    def build_advance_detail_report(advance_id):
-        advance = SalaryAdvance.objects.select_related(
-            'employee', 'employee__employee_department', 'employee__employee_designation',
-            'approved_by', 'created_by', 'recovery_start_period'
-        ).get(pk=advance_id)
-        company = advance.employee.employee_company
-
-        recoveries = list(advance.recoveries.select_related('pay_period').order_by('recovery_date'))
-        breakdown_rows, breakdown_totals = SalaryAdvanceReportDataBuilder._build_recovery_breakdown_rows(
-            advance, recoveries, company
-        )
-
-        summary = [
-            ('Employee', employee_label(advance.employee), 'text'),
-            ('Department', advance.employee.employee_department.name if advance.employee.employee_department else 'N/A', 'text'),
-            ('Designation', advance.employee.employee_designation.title if advance.employee.employee_designation else 'N/A', 'text'),
-            ('Advance Amount', advance.advance_amount, 'number'),
-            ('Advance Date', advance.advance_date, 'date'),
-            ('Status', advance.get_status_display(), 'text'),
-            ('Recovery Start Period', advance.recovery_start_period.period_name, 'text'),
-            ('Total Installments', advance.recovery_installments, 'int'),
-            ('Installment Amount', advance.installment_amount, 'number'),
-            ('Total Recovered', advance.total_recovered, 'number'),
-            ('Remaining Balance', advance.remaining_balance, 'number'),
-            ('Approved By', safe_full_name(advance.approved_by) if advance.approved_by else 'N/A', 'text'),
-            ('Created By', safe_full_name(advance.created_by) if advance.created_by else 'N/A', 'text'),
-        ]
-        if advance.reason:
-            summary.append(('Reason', advance.reason, 'text'))
-        if advance.remarks:
-            summary.append(('Remarks', advance.remarks, 'text'))
-
-        sections = []
-        if breakdown_rows:
-            sections.append({
-                'type': 'table', 'header': 'Recovery Breakdown',
-                'columns': SalaryAdvanceReportDataBuilder.RECOVERY_BREAKDOWN_COLUMNS,
-                'rows': breakdown_rows, 'totals_row': breakdown_totals,
-            })
-        else:
-            sections.append({
-                'type': 'keyvalue', 'header': 'Recovery Breakdown',
-                'items': [('Status', 'No recovery records and no future obligations for this advance.', 'text')],
-            })
-
-        return {
-            'title': f'Advance Statement',
-            'company': company,
-            'summary': summary,
-            'sections': sections,
-            'filename': f'{advance.employee.employee_company.name}_{advance.employee.employee_full_name()}_Advance_Statement_{advance.id}.pdf',
-        }
+    # `build_advance_detail_report` lived here. The single-advance statement
+    # is now `service_payroll.reports.advance_statement.AdvanceStatementReport`,
+    # which the details page's export delegates to — see
+    # SalaryAdvanceViewSet.advance_detail_report. `_build_recovery_breakdown_rows`
+    # above stays: the employee-wide report below still uses it.
 
     @staticmethod
     def build_employee_advance_report(company_id, employee_id):
@@ -989,22 +941,6 @@ class SalaryAdvanceReportGenerator:
             print(traceback.format_exc())
             raise ValidationError(f"Failed to generate pay period advance report: {str(e)}")
 
-    def generate_advance_detail_report_pdf(self, advance_id):
-        try:
-            advance = SalaryAdvance.objects.select_related(
-                'employee', 'employee__employee_department', 'employee__employee_designation',
-                'approved_by', 'created_by', 'recovery_start_period'
-            ).get(pk=advance_id)
-            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
-            report_data = SalaryAdvanceReportDataBuilder.build_advance_detail_report(advance_id=advance_id)
-            return self._render(report_data)
-        except ValidationError:
-            raise
-        except Exception as e:
-            print(f"Error generating advance detail report: {e}")
-            print(traceback.format_exc())
-            raise ValidationError(f"Failed to generate advance detail report: {str(e)}")
-
     def generate_employee_advance_report_pdf(self, company_id, employee_id):
         try:
             report_data = SalaryAdvanceReportDataBuilder.build_employee_advance_report(
@@ -1043,22 +979,6 @@ class SalaryAdvanceReportGenerator:
             print(f"Error generating pay period advance report: {e}")
             print(traceback.format_exc())
             raise ValidationError(f"Failed to generate pay period advance report: {str(e)}")
-
-    def generate_advance_detail_report_excel(self, advance_id):
-        try:
-            advance = SalaryAdvance.objects.select_related(
-                'employee', 'employee__employee_department', 'employee__employee_designation',
-                'approved_by', 'created_by', 'recovery_start_period'
-            ).get(pk=advance_id)
-            PrivateUserData.can_action(self.request,advance.employee.employee_company.pk)
-            report_data = SalaryAdvanceReportDataBuilder.build_advance_detail_report(advance_id=advance_id)
-            return self._render_excel(report_data)
-        except ValidationError:
-            raise
-        except Exception as e:
-            print(f"Error generating advance detail report: {e}")
-            print(traceback.format_exc())
-            raise ValidationError(f"Failed to generate advance detail report: {str(e)}")
 
     def generate_employee_advance_report_excel(self, company_id, employee_id):
         try:
