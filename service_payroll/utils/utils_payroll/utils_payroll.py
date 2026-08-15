@@ -54,12 +54,18 @@ from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
 from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import ValidationError as DRFValidationError
+from django.core.exceptions import ValidationError as DjangoValidationError
+from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
+    ERPAccountingError,
+)
 from system_manager.utils.pagination import Pagination
 from django.db.models.functions import Coalesce
 from service_payroll.serializers import PayrollRunListSerializer,PayrollRunSerializer
 from service_payroll.models import LoanRepayment
 from signatory_bridge.client import ERPSignatoryClient
-
+from django.utils.timezone import localtime, now
+from django.conf import settings
 
 CHUNK_SIZE = 50
 CHUNK_STAGGER_SECONDS = 30
@@ -378,8 +384,12 @@ class PayrollUtils(AuditLogMixin):
             if not company_id:
                 raise ValidationError("Company ID is required")
             PrivateUserData.can_action(self.request,company_id) 
+            # Employees payroll will actually deduct from — the same gate the deduction
+            # itself uses. It listed APPROVED loans too, which since disbursement gating
+            # means loans that are not being recovered: the skip-loan picker would offer a
+            # deduction that was never going to happen.
             employees_with_loans_remaining = EmployeeLoan.objects.filter(employee__employee_company__id=company_id,
-                                                                         remaining_balance__gt=0,status__in=['APPROVED','ACTIVE']).select_related('employee','employee__employee_company','employee__employee_designation').distinct()
+                                                                         remaining_balance__gt=0,status__in=EmployeeLoan.RECOVERABLE_STATUSES).select_related('employee','employee__employee_company','employee__employee_designation').distinct()
             employee_with_loans = {}
             for i,v in enumerate(employees_with_loans_remaining):
                 employee_with_loans[i] = {
@@ -664,24 +674,57 @@ class PayrollUtils(AuditLogMixin):
         )
     
     
-    def mark_as_paid(self,request,payroll_run,employee_ids,payment_date,send_emails):
+    @transaction.atomic
+    def mark_as_paid(self,request,payroll_run,employee_ids,payment_date,send_emails,
+                     erp_bank_account_id=None):
+        """
+        Pay some or all of an approved payroll run, and record the money movement in ERP.
+
+        Atomic, and the ERP voucher is posted *before* anything is marked paid. That order is
+        the entire guarantee: if ERP refuses or cannot be reached, the exception leaves the
+        atomic block, every is_paid write rolls back, and the run stays unpaid. A payroll
+        marked paid with no voucher would be money out of the business with no accounting
+        record, and nothing downstream would ever notice.
+
+        Blocking on purpose. The accrual posts from a Celery task because it runs inside a
+        call ERP itself made; this one runs in an ordinary user request, where waiting for
+        the answer is exactly what should happen.
+        """
         try:
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
             payroll_employees = EmployeeBasicInformation.objects.filter(
                 employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee_id', flat=True)
             )
-            
+
             if employee_ids:
                 requested_employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
             else:
                 requested_employees = payroll_employees
 
+            # Settle who is actually being paid before doing anything, so the voucher covers
+            # exactly the records this call will mark paid — and so an all-already-paid call
+            # returns instead of falling through the loop.
+            records_to_pay = list(
+                PayrollRecord.objects
+                .filter(payroll_run=payroll_run, employee__in=requested_employees, is_paid=False)
+                .select_related('employee')
+                .order_by('employee__employee_id')
+            )
+            if not records_to_pay:
+                return
+
+            self._post_disbursement_to_erp(
+                payroll_run, records_to_pay, payment_date, erp_bank_account_id,
+            )
+
+            # Read once, outside the loop. It used to be bound inside it, so a call where
+            # every record was already paid raised NameError at the send-emails check below.
+            environment = os.environ.get('PROJECT_ENVIRONMENT')
+
             email_payloads = []
-            for email_index, employee in enumerate(requested_employees):
-                payroll_record = PayrollRecord.objects.filter(payroll_run=payroll_run,employee=employee).first()
+            for email_index, payroll_record in enumerate(records_to_pay):
+                employee = payroll_record.employee
                 payroll_record_system_generated = PayrollRecordSystemGenerated.objects.filter(payroll_run=payroll_run,employee=employee).first()
-                if payroll_record.is_paid:
-                    continue
                 overtime_line_items = PayrollLineItem.objects.filter(
                     payroll_record=payroll_record,
                     line_item_type=f'MONTHLY-OVERTIME-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
@@ -710,22 +753,25 @@ class PayrollUtils(AuditLogMixin):
                 if bonus_records:
                     BonusRecord.objects.bulk_update(bonus_records, ['status'])
                 payroll_record.is_paid = True
-                payroll_record_system_generated.is_paid = True
                 payroll_record.payment_date = payment_date
-                payroll_record_system_generated.payment_date = payment_date
                 payroll_record.save()
-                payroll_record_system_generated.save()
+                # Guarded: this record is a parallel copy that may not exist for every
+                # employee, and an AttributeError here would now roll back a voucher ERP has
+                # already posted.
+                if payroll_record_system_generated:
+                    payroll_record_system_generated.is_paid = True
+                    payroll_record_system_generated.payment_date = payment_date
+                    payroll_record_system_generated.save()
 
                 environment = os.environ.get('PROJECT_ENVIRONMENT')
+                if not environment:
+                    raise Exception("Error marking as paid")
                 if send_emails and environment == 'production':
-                    try:
-                        payload = PayrollUtils._build_payroll_email_payload(
-                            self.request, payroll_record.employee, payroll_record
-                        )
-                        if payload:
-                            email_payloads.append(payload)
-                    except Exception:
-                        pass
+                    payload = PayrollUtils._build_payroll_email_payload(
+                        self.request, payroll_record.employee, payroll_record
+                    )
+                    if payload:
+                        email_payloads.append(payload)
 
                 payment_method_results = {'created': 0, 'failed':0,'errors': []}
                 try:
@@ -794,9 +840,56 @@ class PayrollUtils(AuditLogMixin):
                 payroll_run.status = 'PAID'
                 payroll_run.save()
 
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError):
+            # Let these through with their message intact. ERP's text names the account to
+            # set or the employees to assign; wrapping it in "Error marking payroll as paid:"
+            # buries the only part anyone can act on.
+            raise
         except Exception as e:
             raise Exception(f"Error marking payroll as paid: {str(e)}")
-    
+
+    def _post_disbursement_to_erp(self, payroll_run, records_to_pay, payment_date,
+                                  erp_bank_account_id=None):
+        """
+        Post the disbursement voucher for this batch, and record what came back.
+
+        Called before any is_paid write, inside mark_as_paid's transaction, so a refusal
+        here leaves the payroll untouched.
+
+        The reference row is written in the same transaction as the payment. If a later
+        failure rolls both back while ERP has already committed the voucher, the retry sends
+        an identical payload — same employees, same date, therefore the same batch_seq — and
+        ERP returns the voucher it already has rather than posting a second one.
+
+        No FAILED reference row is written on the way out, unlike the accrual task. Nothing
+        would survive to read it — the write would be inside the transaction that is about to
+        roll back — and nothing needs to: this call is synchronous, so the error reaches the
+        person who pressed pay, in their own response, immediately. The FAILED row exists for
+        the accrual precisely because no one is watching that one.
+        """
+        from service_payroll.models import ERPVoucherReference
+        from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
+            ERPAccountingClient,
+        )
+        from service_payroll.utils._utils_erp_accounting.utils_payroll_accounting import (
+            build_disbursement_payload,
+        )
+        from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
+            disbursement_source_id, record_posted,
+        )
+
+        payload = build_disbursement_payload(
+            payroll_run, records_to_pay, payment_date, erp_bank_account_id,
+        )
+        response = ERPAccountingClient().post_disbursement(payload)
+
+        record_posted(
+            source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
+            source_id=disbursement_source_id(payroll_run.pk, payload['batch_seq']),
+            response=response, company=payroll_run.company,
+        )
+        return response
+
     def _recalculate_payroll_run_totals(self, payroll_run):
 
         records = payroll_run.payroll_records.all()
@@ -3216,10 +3309,12 @@ class PayrollUtils(AuditLogMixin):
             start_date = pay_period.start_date
             end_date = pay_period.end_date
         
-        # Get active loans for the employee, oldest loan recovered first
+        # Get disbursed loans for the employee, oldest loan recovered first.
+        # RECOVERABLE_STATUSES excludes APPROVED: a loan that was authorised but never paid
+        # out must not be recovered. See the constant for the full reasoning.
         active_loans = EmployeeLoan.objects.filter(
             employee=employee,
-            status__in=['APPROVED','ACTIVE'],
+            status__in=EmployeeLoan.RECOVERABLE_STATUSES,
             remaining_balance__gt=0,
             repayment_start_date__lte=end_date
         ).select_related('loan_type').order_by('loan_date')
@@ -3310,20 +3405,59 @@ class PayrollUtils(AuditLogMixin):
             return None
 
     @staticmethod
+    def _scheduled_loan_installment(loan, payroll_frequency):
+        """
+        This period's installment from the loan's amortization schedule, or None.
+
+        None means "there is no schedule to use" — interest is off, the loan predates it, or
+        every installment is already settled — and the caller falls back to the original
+        calculation. Keeping the fallback here rather than at the call site means the two
+        paths cannot drift apart on the frequency rule below.
+
+        The same halving and quartering the original path applies is applied to the
+        scheduled installment, so a bi-weekly payroll still takes half an installment per
+        period whichever path produced it.
+        """
+        from service_payroll.utils._utils_loan.utils_loan_schedule import scheduled_deduction
+
+        fraction = Decimal('1')
+        if payroll_frequency == 'BI_WEEKLY':
+            fraction = Decimal('0.5')
+        elif payroll_frequency == 'WEEKLY':
+            fraction = Decimal('0.25')
+
+        result = scheduled_deduction(loan, fraction=fraction)
+        if result is None:
+            return None
+        return Decimal(result['total']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    @staticmethod
     def _calculate_monthly_loan_deduction(loan, pay_period):
-        """Calculate loan deduction for a single month/pay period"""
-        
+        """
+        Calculate loan deduction for a single month/pay period.
+
+        Two paths. When the company has loan interest enabled and the loan carries a
+        schedule, the installment comes from that schedule, so principal and interest are
+        decided by the amortization rather than re-derived every month. Otherwise the
+        original calculation runs untouched — which is what the feature flag buys: with it
+        off, this function returns exactly what it returned before interest existed.
+        """
+
         # Check if repayment should happen during this pay period
         # if loan.repayment_start_date > pay_period.end_date:
         #     return Decimal('0.00')
-        
+
         # Check if loan is already fully paid
         if loan.remaining_balance <= 0:
             return Decimal('0.00')
-        
+
         # Determine repayment frequency based on loan type and company payroll settings
         payroll_frequency = loan.employee.employee_company.payroll_settings.payroll_frequency
-        
+
+        scheduled = PayrollUtils._scheduled_loan_installment(loan, payroll_frequency)
+        if scheduled is not None:
+            return scheduled
+
         # Calculate installment based on repayment type and frequency
         if loan.loan_type.repayment_type == 'MONTHLY':
             # Monthly repayment - check if this pay period aligns with monthly schedule
@@ -3408,10 +3542,11 @@ class PayrollUtils(AuditLogMixin):
             start_date = pay_period.start_date
             end_date = pay_period.end_date
         
-        # Get active salary advances for the employee
+        # Get disbursed salary advances for the employee. As with loans, an advance that was
+        # approved but never handed over must not be recovered — see RECOVERABLE_STATUSES.
         active_advances = SalaryAdvance.objects.filter(
             employee=employee,
-            status__in=['APPROVED','PAID'],
+            status__in=SalaryAdvance.RECOVERABLE_STATUSES,
             remaining_balance__gt=0,
             recovery_start_period__start_date__lte=end_date
         ).select_related('recovery_start_period')
@@ -3499,8 +3634,11 @@ class PayrollUtils(AuditLogMixin):
         if advance.remaining_balance <= 0:
             return Decimal('0.00')
         
-        # Check if advance status allows recovery
-        if advance.status not in ['PAID', 'APPROVED']:
+        # Check if advance status allows recovery.
+        # A second gate, after the queryset filter in _calculate_advance_deductions. It has
+        # to read the same constant: while it said ['PAID', 'APPROVED'] and the queryset said
+        # DISBURSED, the two disagreed and every advance silently recovered nothing.
+        if advance.status not in SalaryAdvance.RECOVERABLE_STATUSES:
             return Decimal('0.00')
         
         # Get company payroll frequency
@@ -3626,6 +3764,20 @@ class PayrollUtils(AuditLogMixin):
         context = {
             'company_name': company.name,
             'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
+            'logo': request.build_absolute_uri(
+                settings.STATIC_URL + 'images/nexora.png'
+            ) if os.path.exists(
+                os.path.join(
+                    settings.STATIC_ROOT or settings.STATICFILES_DIRS[0],
+                    'images',
+                    'nexora.png'
+                )
+            ) else '',
+            'footer_text': (
+                f"© This report was auto generated by NEXORA at "
+                f"{localtime(now()).strftime('%Y-%m-%d %H:%M:%S')}"
+            ),
+            'footer_text2': 'Developed by TCL Informatix.',
             'month_year': payroll_record.payroll_run.pay_period.period_name,
             'employee_id': employee.employee_id,
             'employee_name': employee.employee_full_name(),
@@ -3870,10 +4022,12 @@ class AdvancedPayrollCalculationUtils:
             Tuple of (total_loan_deductions, loan_details_list)
         """
         try:
-            # Get active loans for the employee, oldest loan recovered first
+            # Get disbursed loans for the employee, oldest loan recovered first.
+            # This used to read status='ACTIVE' alone, which excluded DISBURSED — a loan
+            # would be paid out and then never recovered through this path.
             active_loans = EmployeeLoan.objects.filter(
                 employee=employee,
-                status='ACTIVE',
+                status__in=EmployeeLoan.RECOVERABLE_STATUSES,
                 remaining_balance__gt=0
             ).select_related('loan_type').order_by('loan_date')
 
@@ -3927,10 +4081,11 @@ class AdvancedPayrollCalculationUtils:
             Tuple of (total_advance_recovery, advance_details_list)
         """
         try:
-            # Get approved advances with remaining balance
+            # Get disbursed advances with remaining balance. This used to read
+            # status='APPROVED', which recovered money that had not been handed over.
             active_advances = SalaryAdvance.objects.filter(
                 employee=employee,
-                status='APPROVED',
+                status__in=SalaryAdvance.RECOVERABLE_STATUSES,
                 remaining_balance__gt=0
             )
 
@@ -5564,14 +5719,14 @@ class PayrollRunExportUtils:
         # Company logo and header
         company = Company.objects.get(name=totals_data['company'])
         if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=150, height=150)
+            logo = Image(company.logo.path, width=60, height=60)
             logo.hAlign = 'LEFT'
         else:
-            logo = Spacer(1, 60)
+            logo = Spacer(1, 30)
 
         # Title and metadata
         title = Paragraph(f"{totals_data['company'].upper()}", title_style)
-        nexora_logo = NumberedCanvas.get_nexora_logo(width=80,height=80)
+        nexora_logo = NumberedCanvas.get_nexora_logo(width=35,height=35)
         header_table = Table(
             [[logo, title, nexora_logo]],
             colWidths=[90, doc.width - 180, 90]

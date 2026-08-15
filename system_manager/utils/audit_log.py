@@ -1,51 +1,75 @@
+import logging
+
 from audit.models import CRUDLog
+from django.db import transaction
 from django.utils import timezone
 from system_manager.utils.private_user_data import PrivateUserData
+
+logger = logging.getLogger(__name__)
+
 
 class AuditLogMixin:
     """
     Mixin to add audit logging functionality to ViewSets.
     Tracks all CRUD operations with user, timestamp, and change details.
     """
-    
+
     def log_action(self, request, action, model_name, record_id, changes=None):
         """
         Log CRUD action to audit trail
-        
+
         Args:
             request: HTTP request object
             action: Action type ('CREATE', 'READ', 'UPDATE', 'DELETE')
             model_name: Name of the model being operated on
             record_id: ID or identifier of the record
             changes: Dictionary of changes made (for CREATE/UPDATE/DELETE)
+
+        Never raises: audit logging must not fail the operation it is recording.
+
+        The ``atomic`` block below is what makes that promise true. Almost every caller runs
+        inside a transaction, and on PostgreSQL a failed statement aborts the whole
+        transaction — so catching the exception here was not enough. The INSERT had already
+        poisoned the transaction, and the *next* query, somewhere in the caller, died with a
+        confusing ``TransactionManagementError`` that pointed nowhere near the audit log.
+        Wrapping the INSERT in its own savepoint means a failure rolls back only the INSERT
+        and the caller's transaction survives intact.
         """
         try:
-            # Get user from request
-            user = request.user if request.user.is_authenticated else None
-            
+            # Get user from request. Tolerates an unauthenticated or absent user — service
+            # calls and management commands have neither, and CRUDLog allows a null user.
+            user = getattr(request, 'user', None)
+            if user is not None and not getattr(user, 'is_authenticated', False):
+                user = None
+
             # Get IP address
             ip_address = PrivateUserData._get_client_ip(request)
-            
+
             # Get user agent
-            user_agent = request.META.get('HTTP_USER_AGENT', '')
-            
+            user_agent = getattr(request, 'META', {}).get('HTTP_USER_AGENT', '')
+
             if changes:
                 changes = self._convert_decimals_to_strings(changes)
-            
-            # Create audit log entry
-            CRUDLog.objects.create(
-                user=user,
-                action=action,
-                model_name=model_name,
-                record_id=str(record_id),
-                timestamp=timezone.now(),
-                ip_address=ip_address,
-                user_agent=user_agent,
-                changes=changes
-            )
+
+            # Savepoint: see the docstring. Without it a failed INSERT takes the caller's
+            # transaction down with it.
+            with transaction.atomic():
+                CRUDLog.objects.create(
+                    user=user,
+                    action=action,
+                    model_name=model_name,
+                    record_id=str(record_id),
+                    timestamp=timezone.now(),
+                    ip_address=ip_address,
+                    user_agent=user_agent,
+                    changes=changes
+                )
         except Exception as e:
             # Log the error but don't fail the main operation
-            print(f"Failed to create audit log: {str(e)}")
+            logger.warning(
+                "Failed to create audit log for %s %s on %s: %s",
+                action, record_id, model_name, e,
+            )
 
     def _convert_decimals_to_strings(self, data):
         """Convert Decimal values to strings for JSON serialization"""

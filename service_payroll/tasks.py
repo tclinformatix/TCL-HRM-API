@@ -31,6 +31,99 @@ def send_payroll_email_chunk(self, email_chunk):
     except Exception as exc:
         raise self.retry(exc=exc)
 
+# Exponential backoff (seconds) indexed by attempt, capped at the last value — the same
+# shape sync_provider.tasks.deliver_sync_event uses for the outbox.
+_ACCRUAL_BACKOFF = [30, 120, 300, 900, 3600]
+
+
+@shared_task(bind=True, max_retries=5)
+def post_payroll_accrual(self, payroll_run_id):
+    """
+    Post the salary accrual voucher for an approved payroll run.
+
+    **Why this is a task and not an inline call.** ``on_approved`` runs inside an HTTP
+    request that ERP itself made (``notify_hrm`` is a blocking ERP -> HRM call made while
+    ERP processes the approval). Posting from there would call back into ERP and need a
+    second free ERP worker to answer; a single-worker ERP would deadlock outright, and a
+    multi-worker one would nest a 45s HRM timeout inside ERP's 30s one, so ERP would give up
+    and log a warning while HRM was still posting. Queueing breaks that cycle.
+
+    The cost of being asynchronous is that nobody is watching when it fails, which is what
+    the ERPVoucherReference row is for: every attempt leaves either a POSTED row or a FAILED
+    row carrying ERP's own message, and the payroll run detail response surfaces it.
+
+    Retries cover both transport failures and ERP refusals. A refusal looks permanent but
+    frequently is not — "these twelve employees need a cost center" is fixed by an admin
+    doing exactly that, and the next retry then succeeds without anyone re-approving the run.
+    """
+    from django.core.exceptions import ValidationError
+
+    from .models import ERPVoucherReference, PayrollRun
+    from .utils._utils_erp_accounting.utils_erp_accounting_client import (
+        ERPAccountingClient, ERPAccountingError,
+    )
+    from .utils._utils_erp_accounting.utils_payroll_accounting import build_accrual_payload
+    from .utils._utils_erp_accounting.utils_voucher_reference import (
+        is_already_posted, record_failed, record_posted,
+    )
+
+    source_type = ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL
+
+    payroll_run = (
+        PayrollRun.objects
+        .select_related('company', 'pay_period')
+        .filter(pk=payroll_run_id)
+        .first()
+    )
+    if not payroll_run:
+        logger.warning("post_payroll_accrual: payroll run %s no longer exists", payroll_run_id)
+        return
+
+    if payroll_run.status not in ('APPROVED', 'PAID'):
+        # Approval was undone between queueing and running. Accruing salary for a run that
+        # is no longer approved would put a liability in the ledger nobody authorised.
+        logger.info(
+            "post_payroll_accrual: payroll run %s is %s, not posting",
+            payroll_run_id, payroll_run.status,
+        )
+        return
+
+    if is_already_posted(source_type, payroll_run.pk):
+        return
+
+    try:
+        payload = build_accrual_payload(payroll_run)
+        response = ERPAccountingClient().post_accrual(payload)
+    except (ERPAccountingError, ValidationError) as e:
+        message = getattr(e, 'message', None) or getattr(e, 'messages', [None])[0] or str(e)
+        attempts = self.request.retries + 1
+        record_failed(
+            source_type=source_type, source_id=payroll_run.pk, error=message,
+            company=payroll_run.company, attempts=attempts,
+        )
+        logger.error(
+            "Payroll accrual for run %s failed (attempt %s): %s",
+            payroll_run_id, attempts, message,
+        )
+        if self.request.retries >= self.max_retries:
+            # Give up retrying, but leave the FAILED row: it is the only thing that will
+            # tell anyone this run never reached the ledger.
+            return
+        raise self.retry(
+            exc=e, countdown=_ACCRUAL_BACKOFF[min(self.request.retries, len(_ACCRUAL_BACKOFF) - 1)],
+        )
+
+    record_posted(
+        source_type=source_type, source_id=payroll_run.pk, response=response,
+        company=payroll_run.company,
+    )
+    logger.info(
+        "Payroll accrual posted for run %s: voucher %s for %s",
+        payroll_run_id, response.get('voucher_no'), response.get('amount'),
+    )
+    return response.get('voucher_no')
+
+
 @shared_task
 def auto_update_fiscal_years(company_id=None):
     """

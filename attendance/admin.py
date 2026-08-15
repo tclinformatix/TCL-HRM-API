@@ -61,6 +61,12 @@ class AttendanceRegularizationRequestAdmin(admin.ModelAdmin):
    search_fields=(
          'employee__employee_id',
     )
+   autocomplete_fields = [
+        'attendance_record',
+        'employee',
+        'reviewed_by',
+        'requested_leave_type',
+    ]
 
 @admin.register(BioTime)
 class BioTimeAdmin(admin.ModelAdmin):

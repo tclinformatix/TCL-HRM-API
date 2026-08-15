@@ -25,17 +25,16 @@ class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
             total_installments = int(request.data.get('total_installments', 1))
             calculation_method = request.data.get('calculation_method', 'simple')
 
-            if loan_amount <= 0 or total_installments <= 0:
-                return Response(
-                    {"error": "Invalid loan amount or installments"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
             installment_amount = LoanCalculator.calculate_installment_amount(
                 loan_amount, interest_rate, total_installments, calculation_method
             )
 
-            total_interest = (installment_amount * total_installments) - loan_amount
+            # From the shared definition rather than back-derived from the
+            # rounded installment, so this agrees with the amortization schedule
+            # to the cent instead of drifting by the rounding residue.
+            total_interest = LoanCalculator.total_interest_for(
+                loan_amount, interest_rate, total_installments, calculation_method
+            )
             total_payable = loan_amount + total_interest
 
             # Log the action
@@ -83,18 +82,14 @@ class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
             else:
                 start_date = date.fromisoformat(start_date_str)
 
-            if loan_amount <= 0 or total_installments <= 0:
-                return Response(
-                    {"error": "Invalid loan amount or installments"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
             schedule = LoanCalculator.generate_amortization_schedule(
                 loan_amount, interest_rate, total_installments, start_date, calculation_method
             )
 
             # Calculate summary
-            total_interest = sum(item['interest_amount'] for item in schedule)
+            total_interest = sum(
+                (item['interest_amount'] for item in schedule), Decimal('0.00')
+            )
             total_payable = loan_amount + total_interest
 
             # Log the action
@@ -174,23 +169,28 @@ class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['loan-calculator','employee-loans'],['calculate','approve','reject'])
+    @require_permission(['loan-calculator'],['calculate','approve','reject'])
     @action(detail=False, methods=['post'])
     def check_eligibility(self, request):
         """Check loan eligibility for an employee"""
         try:
             employee_id = request.data.get('employee_id')
-            loan_type_id = int(request.data.get('loan_type_id'))
+            raw_loan_type_id = request.data.get('loan_type_id')
             requested_amount = Decimal(str(request.data.get('requested_amount', 0)))
+            # Optional: the tenure the applicant actually asked for. Without it
+            # the estimate falls back to the loan type's maximum.
+            raw_installments = request.data.get('total_installments')
+            total_installments = int(raw_installments) if raw_installments else None
 
-            if not employee_id or not loan_type_id or requested_amount <= 0:
+            if not employee_id or not raw_loan_type_id or requested_amount <= 0:
                 return Response(
                     {"error": "Employee ID, loan type ID, and requested amount are required"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
             eligibility_result = LoanEligibilityChecker.check_eligibility(
-                employee_id, loan_type_id, requested_amount
+                employee_id, int(raw_loan_type_id), requested_amount,
+                total_installments=total_installments,
             )
 
             # Log the action
@@ -198,7 +198,7 @@ class LoanCalculatorViewSet(AuditLogMixin, viewsets.ViewSet):
                 request=request,
                 action='READ',
                 model_name='LoanEligibilityChecker',
-                record_id=f'eligibility_{employee_id}_{loan_type_id}'
+                record_id=f'eligibility_{employee_id}_{raw_loan_type_id}'
             )
 
             return Response(eligibility_result)

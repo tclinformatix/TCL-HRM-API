@@ -86,9 +86,27 @@ class AttendanceRegularizationRequestDetailSerializer(serializers.ModelSerialize
         return False
 
     def get_can_hr_edit(self,obj):
-        if obj.status in ['draft','pending']:
+        if obj.status == 'draft':
             return True
+        if obj.status == 'pending':
+            return self._is_current_employee_signatory_turn(obj)
         return False
+
+    def _is_current_employee_signatory_turn(self, obj):
+        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+        request = self.context.get('request')
+        employee_id = request.user.username if request and request.user.is_authenticated else None
+        if not employee_id:
+            return False
+        try:
+            result = ERPSignatoryClient().can_employee_action('attendance_regularization_request', obj.pk, employee_id)
+        except ERPSignatoryError as e:
+            logger.warning("ERP can-employee-action failed for attendance_regularization_request %s: %s", obj.pk, e)
+            return False
+        except Exception:
+            logger.exception("Unexpected error checking signatory turn for attendance_regularization_request %s", obj.pk)
+            return False
+        return bool(result.get('can_action'))
 
     def get_can_delete(self,obj):
         if obj.status == 'draft':

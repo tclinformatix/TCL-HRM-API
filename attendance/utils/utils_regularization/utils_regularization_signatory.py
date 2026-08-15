@@ -51,7 +51,7 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
             self.update_attendance_record(regularization_req)
 
         link = notification_service.generate_link(
-            f'attendance/employee-regularization/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
+            f'attendance/my-regularization-request/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
         )
         notification = notification_service.create_notification(
             title="Regularization Request Approved",
@@ -75,7 +75,7 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
             regularization_req.save(update_fields=['status'])
 
         link = notification_service.generate_link(
-            f'attendance/employee-regularization/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
+            f'attendance/my-regularization-request/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
         )
         notification = notification_service.create_notification(
             title="Regularization Request Rejected",

@@ -1,0 +1,355 @@
+"""
+Turn a template's blocks plus one application into a document — as JSON for the
+editor's live preview, or as a PDF.
+
+Both go through :meth:`ApplicationRenderer.resolve`, so the preview an author
+sees while editing is built from exactly the bytes the PDF is built from. The
+only difference downstream is whether the resolved blocks are handed to
+ReportLab or serialised.
+"""
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
+
+from report_engine.branding import company_logo_path
+from report_engine.document_pdf_utils import DocumentPDFExportUtil
+from report_engine.formatting import build_report_filename
+from report_engine.text_safety import UNICODE_FONT
+
+from . import blocks as block_schema
+from . import placeholders as placeholder_lib
+
+HISTORY_COLUMNS = ['S/L', 'Type', 'Date', 'Amount', 'Installments', 'Paid',
+                   'Outstanding', 'Status', 'Conduct']
+#: Sized off the widest figure each column must hold at DENSE_FONT_SIZE — see
+#: DocumentPDFExportUtil for why an even split breaks money columns.
+HISTORY_WEIGHTS = [24, 82, 62, 66, 56, 66, 70, 60, 56]
+
+HISTORY_COLUMNS_NO_STATUS = ['S/L', 'Type', 'Date', 'Amount', 'Installments',
+                             'Paid', 'Outstanding']
+HISTORY_WEIGHTS_NO_STATUS = [26, 104, 72, 78, 66, 78, 82]
+
+
+class ApplicationRenderer:
+    """Resolves blocks against one application's context."""
+
+    def __init__(self, template, context, module):
+        self.template = template
+        self.context = context
+        self.module = module
+        self.warnings = set()
+
+    @property
+    def blocks(self):
+        """The template's blocks, or the built-in starting set for no template."""
+        raw = (self.template.blocks if self.template and self.template.blocks
+               else block_schema.default_blocks(self.module))
+        return [block_schema.normalise_block(block) for block in raw
+                if block.get('type') in block_schema.BLOCK_SCHEMA]
+
+    def _text(self, value):
+        rendered, unknown = placeholder_lib.resolve(value, self.context['placeholders'])
+        self.warnings |= unknown
+        return rendered
+
+    # ── resolution ──────────────────────────────────────────────────────────
+    def resolve(self):
+        """``[{type, ...resolved payload}]`` — the single source both outputs use."""
+        resolved = []
+        for block in self.blocks:
+            handler = getattr(self, f"_resolve_{block['type']}", None)
+            resolved.append(handler(block) if handler else dict(block))
+        return resolved
+
+    def _resolve_letterhead(self, block):
+        company = self.context['company']
+        return {
+            **block,
+            'company_name': getattr(company, 'name', '') or '',
+            'company_address': (company.get_company_address()
+                                if company and hasattr(company, 'get_company_address')
+                                else ''),
+            'logo_available': bool(company_logo_path(company)) and block['show_logo'],
+        }
+
+    def _resolve_ref_date(self, block):
+        return {**block,
+                'reference': self._text(block['ref_format']),
+                'date': self.context['placeholders']['today']}
+
+    def _resolve_recipient(self, block):
+        return {**block, 'rendered': self._text(block['text'])}
+
+    _resolve_subject = _resolve_recipient
+    _resolve_salutation = _resolve_recipient
+    _resolve_body = _resolve_recipient
+    _resolve_declaration = _resolve_recipient
+    _resolve_note = _resolve_recipient
+
+    def _resolve_request_details(self, block):
+        available = self.context['request_details']
+        chosen = block['fields'] or list(available.keys())
+        return {**block,
+                'rows': [{'key': key, 'label': available[key][0],
+                          'value': available[key][1]}
+                         for key in chosen if key in available]}
+
+    def _resolve_salary_context(self, block):
+        available = self.context['salary_rows']
+        chosen = block['fields'] or list(available.keys())
+        return {**block,
+                'rows': [{'key': key, 'label': available[key][0],
+                          'value': available[key][1]}
+                         for key in chosen if key in available]}
+
+    def _resolve_history(self, block):
+        rows = self.context['history'][:max(block['limit'], 0) or None]
+        if not block['include_closed']:
+            rows = [row for row in rows if row['conduct'] == 'Running']
+        return {**block, 'rows': rows,
+                'title': ('Previous Loans & Repayment Conduct'
+                          if self.module == 'LOAN'
+                          else 'Previous Advances & Recovery Conduct')}
+
+    _resolve_loan_history = _resolve_history
+    _resolve_advance_history = _resolve_history
+
+    def _resolve_signatories(self, block):
+        boxes = self.context['signatories']
+        if not block['show_pending']:
+            boxes = [box for box in boxes
+                     if (box.get('status') or 'Pending') != 'Pending']
+        if not block['show_comments']:
+            boxes = [{**box, 'comments': ''} for box in boxes]
+        return {**block, 'boxes': boxes}
+
+    def _resolve_applicant_signature(self, block):
+        return {**block,
+                'name': self.context['placeholders']['employee_name'],
+                'employee_id': self.context['placeholders']['employee_id']}
+
+    # ── JSON preview ────────────────────────────────────────────────────────
+    def preview(self):
+        resolved = self.resolve()
+        return {
+            'module': self.module,
+            'template': ({'id': self.template.pk, 'name': self.template.name,
+                          'is_default': self.template.is_default}
+                         if self.template else None),
+            'style': self.style(),
+            'blocks': resolved,
+            # Sorted so the editor's warning list is stable between keystrokes
+            # and does not reorder itself while somebody is reading it.
+            'unknown_placeholders': sorted(self.warnings),
+        }
+
+    def style(self):
+        template = self.template
+        return {
+            'accent_color': getattr(template, 'accent_color', '#4f46e5'),
+            'body_font_size': float(getattr(template, 'body_font_size', 10) or 10),
+            'show_company_logo': getattr(template, 'show_company_logo', True),
+            'show_letterhead': getattr(template, 'show_letterhead', True),
+        }
+
+
+class ApplicationPDFRenderer(DocumentPDFExportUtil):
+    """Walks the resolved blocks and emits flowables. A4 portrait."""
+
+    DOCUMENT_LABEL = 'Application'
+    INFO_LABEL_OVERRIDES = {
+        'nid_no': 'NID No', 'loan_id': 'Loan ID', 'advance_id': 'Advance ID',
+    }
+
+    def __init__(self, request, renderer, **kwargs):
+        self.renderer = renderer
+        context = renderer.context
+        company = context['company']
+        module_name = 'Loan' if renderer.module == 'LOAN' else 'Salary Advance'
+        self.DOCUMENT_LABEL = f'{module_name} Application'
+        super().__init__(
+            request=request, company=company,
+            title=getattr(company, 'name', '') or 'NEXORA',
+            sub_header=None,   # the blocks carry their own heading
+            **kwargs)
+        self._setup_application_styles(renderer.style())
+
+    def _setup_application_styles(self, style):
+        size = style['body_font_size']
+        accent = self._accent(style['accent_color'])
+        self.letter_body = ParagraphStyle(
+            'LetterBody', parent=self.styles['Normal'], fontName=UNICODE_FONT,
+            fontSize=size, leading=size * 1.55, alignment=TA_LEFT,
+            wordWrap='CJK', spaceAfter=size * 0.5)
+        self.letter_subject = ParagraphStyle(
+            'LetterSubject', parent=self.letter_body, fontName='Helvetica-Bold',
+            fontSize=size + 1, alignment=TA_CENTER, spaceAfter=size)
+        self.letter_ref = ParagraphStyle(
+            'LetterRef', parent=self.styles['Normal'], fontSize=size - 1,
+            alignment=TA_LEFT, leading=size * 1.3)
+        self.letter_date = ParagraphStyle(
+            'LetterDate', parent=self.letter_ref, alignment=TA_RIGHT)
+        self.company_name_style = ParagraphStyle(
+            'LetterCompany', parent=self.styles['Normal'], fontName='Helvetica-Bold',
+            fontSize=size + 4, alignment=TA_CENTER, leading=(size + 4) * 1.3,
+            textColor=accent)
+        self.company_address_style = ParagraphStyle(
+            'LetterAddress', parent=self.styles['Normal'], fontName=UNICODE_FONT,
+            fontSize=size - 1.5, alignment=TA_CENTER, leading=size * 1.25,
+            wordWrap='CJK')
+        self.block_heading = ParagraphStyle(
+            'BlockHeading', parent=self.styles['Normal'], fontName='Helvetica-Bold',
+            fontSize=size - 0.5, alignment=TA_LEFT, leading=size * 1.3,
+            textColor=accent, spaceAfter=3)
+        self.accent = accent
+
+    @staticmethod
+    def _accent(value):
+        try:
+            return colors.HexColor(value if str(value).startswith('#') else f'#{value}')
+        except (ValueError, TypeError):
+            return colors.HexColor('#4f46e5')
+
+    # ── per-block flowables ─────────────────────────────────────────────────
+    def build_document_elements(self, _context=None):
+        elements = []
+        blocks = self._with_signatories(self.renderer.resolve())
+        for block in blocks:
+            handler = getattr(self, f"_draw_{block['type']}", None)
+            if handler:
+                elements.extend(handler(block))
+        return elements
+
+    def _with_signatories(self, blocks):
+        """Guarantee the approvals strip, whatever the template says.
+
+        ``default_blocks`` includes a ``signatories`` block, but a company may
+        author a template without one, and a printed application that carries no
+        record of who approved it cannot be filed. Appended rather than inserted,
+        so an author who *did* place the block keeps their placement.
+        """
+        if any(block['type'] == 'signatories' for block in blocks):
+            return blocks
+        appended = block_schema.normalise_block({'type': 'signatories'})
+        return blocks + [self.renderer._resolve_signatories(appended)]
+
+    def _draw_letterhead(self, block):
+        elements = []
+        logo = self._get_company_logo() if block['show_logo'] else ''
+        name = Paragraph(self._escape(block['company_name']), self.company_name_style)
+        if logo:
+            width = self._get_available_width()
+            header = Table([[logo, name, '']],
+                           colWidths=[width * 0.18, width * 0.64, width * 0.18])
+            header.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ]))
+            elements.append(header)
+        else:
+            elements.append(name)
+        if block['show_address'] and block['company_address']:
+            elements.append(Paragraph(self._escape(block['company_address']),
+                                      self.company_address_style))
+        elements.append(Spacer(1, 0.05 * inch))
+        # A rule under the letterhead is what makes the page read as company
+        # stationery rather than as a form.
+        rule = Table([['']], colWidths=[self._get_available_width()], rowHeights=[1])
+        rule.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), self.accent)]))
+        elements += [rule, Spacer(1, 0.16 * inch)]
+        return elements
+
+    def _draw_ref_date(self, block):
+        width = self._get_available_width()
+        cells = [Paragraph(self._escape(f"Ref: {block['reference']}"), self.letter_ref),
+                 Paragraph(self._escape(f"Date: {block['date']}") if block['show_date']
+                           else '', self.letter_date)]
+        table = Table([cells], colWidths=[width * 0.6, width * 0.4])
+        table.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                                   ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                                   ('RIGHTPADDING', (0, 0), (-1, -1), 0)]))
+        return [table, Spacer(1, 0.12 * inch)]
+
+    def _draw_recipient(self, block):
+        return self._build_paragraphs(block['rendered'], self.letter_body)
+
+    def _draw_subject(self, block):
+        return [Paragraph(self._escape(f"Subject: {block['rendered']}"),
+                          self.letter_subject)]
+
+    _draw_salutation = _draw_recipient
+    _draw_body = _draw_recipient
+    _draw_declaration = _draw_recipient
+
+    def _draw_note(self, block):
+        return self._build_paragraphs(block['rendered'], self.note_style)
+
+    def _draw_spacer(self, block):
+        return [Spacer(1, max(int(block['height']), 0))]
+
+    def _draw_request_details(self, block):
+        if not block['rows']:
+            return []
+        data = {row['label']: row['value'] for row in block['rows']}
+        return self._build_info_table_element(data, 'Request Details')
+
+    def _draw_salary_context(self, block):
+        if not block['rows']:
+            return []
+        data = {row['label']: row['value'] for row in block['rows']}
+        return self._build_info_table_element(data, 'Salary & Affordability')
+
+    def _draw_history(self, block):
+        rows = block['rows']
+        if block['show_status']:
+            columns, weights = HISTORY_COLUMNS, HISTORY_WEIGHTS
+            body = [[str(i + 1), r['type'], r['date'], r['amount'], r['installments'],
+                     r['paid'], r['outstanding'], r['status'], r['conduct']]
+                    for i, r in enumerate(rows)]
+        else:
+            columns, weights = HISTORY_COLUMNS_NO_STATUS, HISTORY_WEIGHTS_NO_STATUS
+            body = [[str(i + 1), r['type'], r['date'], r['amount'], r['installments'],
+                     r['paid'], r['outstanding']]
+                    for i, r in enumerate(rows)]
+        return self._build_table_element(
+            columns, body, block['title'], weights=weights,
+            empty_text=('This is the applicant\'s first request — there is no prior '
+                        'borrowing on record.'))
+
+    _draw_loan_history = _draw_history
+    _draw_advance_history = _draw_history
+
+    def _draw_applicant_signature(self, block):
+        width = self._get_available_width()
+        label = Paragraph(self._escape(block['label']), self.signatory_meta_style)
+        name = Paragraph(self._escape(f"{block['name']} ({block['employee_id']})"),
+                         self.signatory_name_style)
+        box = Table([[''], [name], [label]], colWidths=[width * 0.34],
+                    rowHeights=[0.42 * inch, None, None])
+        box.setStyle(TableStyle([
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
+            ('LINEBELOW', (0, 0), (-1, 0), 0.75, colors.black, 0, [2, 2]),
+            ('TOPPADDING', (0, 0), (-1, -1), 1),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+        ]))
+        wrapper = Table([[box, '']], colWidths=[width * 0.34, width * 0.66],
+                        hAlign='LEFT')
+        wrapper.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP')]))
+        return [Spacer(1, 0.2 * inch), wrapper, Spacer(1, 0.12 * inch)]
+
+    def _draw_signatories(self, block):
+        return self._build_signature_boxes(block['boxes'], 'Approvals')
+
+    # ── output ──────────────────────────────────────────────────────────────
+    def render_response(self, file_name=None):
+        record = self.renderer.context['record']
+        company = self.renderer.context['company']
+        name = file_name or build_report_filename(
+            company, f'{self.DOCUMENT_LABEL}-{record.pk}')
+        return self.render({'document_title': f'{self.DOCUMENT_LABEL} #{record.pk}'},
+                           name)

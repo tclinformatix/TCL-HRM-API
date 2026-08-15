@@ -1,0 +1,173 @@
+"""
+Representative sample data for the template editor's preview.
+
+A company designs its application template *before* anybody has raised an
+application, so the editor cannot depend on a real record existing. The sample
+is built to exercise the parts of a template that are easy to get wrong: a long
+multi-line reason, a name that needs the Bangla font, prior borrowing with mixed
+conduct, and an approval chain that is part approved, part rejected, part
+pending — so an author sees what a half-finished chain looks like rather than
+discovering it on a real document.
+
+Nothing here touches the database, and it is never used for a real record's
+download — that path always goes through
+:class:`~.context.ApplicationContextBuilder`.
+"""
+
+from decimal import Decimal
+
+from report_engine.formatting import fmt_number, fmt_percent
+
+from . import blocks as block_schema
+
+SAMPLE_EMPLOYEE = {
+    'employee_name': 'মোঃ রফিকুল ইসলাম',
+    'employee_id': 'TCL10042',
+    'designation': 'Senior Operator',
+    'department': 'Production',
+    'joining_date': '12 Mar 2019',
+    'employee_email': 'rafiqul.islam@example.com',
+    'employee_phone': '+8801712345678',
+}
+
+SAMPLE_REASON = (
+    'My mother requires urgent cardiac surgery at Square Hospital. The hospital '
+    'has issued an estimate of BDT 145,000 covering the operation, five days of '
+    'post-operative care and medication.\n\n'
+    'I have exhausted my savings on the initial diagnostics and respectfully '
+    'request the company\'s assistance.')
+
+SAMPLE_HISTORY = [
+    {'type': 'Festival Loan', 'date': '12 Mar 2023', 'amount': '40,000.00',
+     'installments': '10', 'paid': '40,000.00', 'outstanding': '0.00',
+     'status': 'Completed', 'conduct': 'Cleared'},
+    {'type': 'Emergency Loan', 'date': '05 Jan 2025', 'amount': '80,000.00',
+     'installments': '12', 'paid': '55,000.00', 'outstanding': '25,000.00',
+     'status': 'Active', 'conduct': 'Running'},
+    {'type': 'Personal Loan', 'date': '18 Jun 2024', 'amount': '60,000.00',
+     'installments': '12', 'paid': '20,000.00', 'outstanding': '40,000.00',
+     'status': 'Active', 'conduct': 'In Arrears'},
+]
+
+# Deliberately mixed: an author must see that a rejected or still-pending layer
+# prints as such, and does not quietly read as an approval.
+SAMPLE_SIGNATORIES = [
+    {'status': 'Approved', 'action_at': '11 Aug 2026 10:12 AM',
+     'full_name': 'সালমা খাতুন', 'employee_id': 'TCL10007',
+     'designation_title': 'HR Manager', 'department_name': 'Human Resources',
+     'comments': 'Verified against the applicant\'s payslip.'},
+    {'status': 'Rejected', 'action_at': '12 Aug 2026 09:40 AM',
+     'full_name': 'Kamrul Hasan', 'employee_id': 'TCL10002',
+     'designation_title': 'Head of Finance', 'department_name': 'Finance',
+     'comments': 'Total exposure would exceed three times monthly salary.'},
+    {'status': 'Pending', 'action_at': '', 'full_name': 'Tanvir Ahmed',
+     'employee_id': 'TCL10001', 'designation_title': 'Managing Director',
+     'department_name': '', 'comments': ''},
+]
+
+
+class _SampleRecord:
+    """Just enough of a record for the renderer; never saved, never queried."""
+
+    pk = 41
+
+
+def sample_context(module, company):
+    """The same shape :meth:`ApplicationContextBuilder.build` returns."""
+    is_loan = module == 'LOAN'
+    module_name = 'Loan' if is_loan else 'Salary Advance'
+
+    amount = Decimal('150000.00')
+    installment = Decimal('12500.00')
+    installments = 12
+    gross = Decimal('45000.00')
+    existing = Decimal('6666.67')
+    total_deduction = existing + installment
+
+    placeholders = {
+        **SAMPLE_EMPLOYEE,
+        'company_name': getattr(company, 'name', '') or 'Your Company Limited',
+        'company_address': (company.get_company_address()
+                            if company and hasattr(company, 'get_company_address')
+                            else 'House 12, Road 5, Dhanmondi, Dhaka 1205'),
+        'module_name': module_name,
+        'module_name_lower': module_name.lower(),
+        'module_short': 'LN' if is_loan else 'SA',
+        'record_id': _SampleRecord.pk,
+        'amount': fmt_number(amount),
+        'reason': SAMPLE_REASON,
+        'purpose': 'Medical',
+        'installments': installments,
+        'installment_amount': fmt_number(installment),
+        'request_date': '10 Aug 2026',
+        'recovery_start': 'September 2026' if not is_loan else '01 Sep 2026',
+        'status': 'Pending Approval',
+        'loan_type': 'Emergency Loan' if is_loan else '',
+        'interest_rate': '5.00%' if is_loan else '',
+        'monthly_gross': fmt_number(gross),
+        'existing_deduction': fmt_number(existing),
+        'total_deduction': fmt_number(total_deduction),
+        'net_after_deduction': fmt_number(gross - total_deduction),
+        'today': '13 Aug 2026',
+        'year': 2026,
+    }
+
+    if is_loan:
+        request_values = {
+            'loan_type': ('Loan Type', 'Emergency Loan'),
+            'purpose': ('Purpose', 'Medical'),
+            'loan_amount': ('Loan Amount', fmt_number(amount)),
+            'interest_rate': ('Interest Rate', '5.00%'),
+            'total_installments': ('Number of Installments', str(installments)),
+            'installment_amount': ('Monthly Installment', fmt_number(installment)),
+            'loan_date': ('Loan Date', '10 Aug 2026'),
+            'repayment_start_date': ('Repayment Starts', '01 Sep 2026'),
+            'status': ('Status', 'Pending Approval'),
+        }
+    else:
+        request_values = {
+            'purpose': ('Purpose', 'Medical'),
+            'advance_amount': ('Advance Amount', fmt_number(amount)),
+            'recovery_installments': ('Number of Installments', str(installments)),
+            'installment_amount': ('Monthly Recovery', fmt_number(installment)),
+            'advance_date': ('Advance Date', '10 Aug 2026'),
+            'recovery_start_period': ('Recovery Starts', 'September 2026'),
+            'status': ('Status', 'Pending Approval'),
+        }
+
+    salary = {
+        'monthly_gross': gross,
+        'existing_deduction': existing,
+        'this_installment': installment,
+        'total_deduction': total_deduction,
+        'net_after_deduction': gross - total_deduction,
+        'installment_pct': float(total_deduction / gross * 100),
+    }
+    labels = dict(block_schema.SALARY_CONTEXT_FIELDS)
+    salary_rows = {
+        'monthly_gross': (labels['monthly_gross'], fmt_number(gross)),
+        'existing_deduction': (labels['existing_deduction'], fmt_number(existing)),
+        'this_installment': (labels['this_installment'], fmt_number(installment)),
+        'total_deduction': (labels['total_deduction'], fmt_number(total_deduction)),
+        'net_after_deduction': (labels['net_after_deduction'],
+                                fmt_number(gross - total_deduction)),
+        'installment_pct': (labels['installment_pct'],
+                            fmt_percent(salary['installment_pct'])),
+    }
+
+    history = SAMPLE_HISTORY if is_loan else [
+        {**row, 'type': 'Salary Advance'} for row in SAMPLE_HISTORY[:2]]
+
+    return {
+        'module': module,
+        'record': _SampleRecord(),
+        'employee': None,
+        'company': company,
+        'placeholders': placeholders,
+        'request_details': request_values,
+        'salary': salary,
+        'salary_rows': salary_rows,
+        'history': history,
+        'signatories': SAMPLE_SIGNATORIES,
+        'is_sample': True,
+    }

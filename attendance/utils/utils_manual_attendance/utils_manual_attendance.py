@@ -1177,6 +1177,10 @@ class ManualAttendanceUtils(AuditLogMixin):
                         errors.append(self._row_error(index, str(e), employee_id))
                         continue
 
+                    if target_date > timezone.localdate():
+                        errors.append(self._row_error(index, "Date cannot be in the future", employee_id))
+                        continue
+
                     try:
                         check_in_time_only = self._parse_excel_time(check_in_value)
                         check_out_time_only = self._parse_excel_time(check_out_value)

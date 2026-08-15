@@ -4,6 +4,20 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
+    """
+    `date` changes from a DateField to a day-of-month IntegerField.
+
+    The generated `AlterField` emitted a bare ``ALTER COLUMN ... TYPE integer``,
+    which PostgreSQL refuses for a date column regardless of the data in it
+    ("cannot cast type date to integer"). That made every *fresh* database build
+    fail at this migration — including the one `manage.py test` creates, so the
+    whole test suite has been unrunnable since this landed. Existing databases
+    are unaffected: they already have it recorded as applied, and the end state
+    below is unchanged.
+
+    The fix is only in *how* the column is converted: an explicit USING clause
+    that takes the day of month, which is what the integer column means.
+    """
 
     dependencies = [
         ('salary_appraisal', '0009_remove_salaryappraisal_change_amount_and_more'),
@@ -15,9 +29,30 @@ class Migration(migrations.Migration):
             name='month',
             field=models.IntegerField(default=1),
         ),
-        migrations.AlterField(
-            model_name='companysalaryappraisalsettings',
-            name='date',
-            field=models.IntegerField(default=1),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql=(
+                        'ALTER TABLE "salary_appraisal_companysalaryappraisalsettings" '
+                        'ALTER COLUMN "date" TYPE integer '
+                        'USING EXTRACT(DAY FROM "date")::integer, '
+                        'ALTER COLUMN "date" SET DEFAULT 1, '
+                        'ALTER COLUMN "date" SET NOT NULL'
+                    ),
+                    reverse_sql=(
+                        'ALTER TABLE "salary_appraisal_companysalaryappraisalsettings" '
+                        'ALTER COLUMN "date" DROP DEFAULT, '
+                        'ALTER COLUMN "date" TYPE date '
+                        'USING make_date(2000, 1, GREATEST(LEAST("date", 28), 1))'
+                    ),
+                ),
+            ],
+            state_operations=[
+                migrations.AlterField(
+                    model_name='companysalaryappraisalsettings',
+                    name='date',
+                    field=models.IntegerField(default=1),
+                ),
+            ],
         ),
     ]

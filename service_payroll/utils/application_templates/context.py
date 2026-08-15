@@ -1,0 +1,339 @@
+"""
+Everything an application document needs, gathered once.
+
+Both the on-screen preview and the PDF go through this builder, which is what
+makes the preview trustworthy: the two cannot disagree about a number because
+there is only one place either can get it from — the same property
+``BaseSectionReport.preview()`` gives the reports.
+"""
+
+from decimal import Decimal
+
+from report_engine.formatting import ZERO, fmt_date, fmt_number, fmt_percent, to_decimal
+from signatory_bridge.client import ERPSignatoryClient
+
+from ...models import ApplicationTemplate, EmployeeLoan, SalaryAdvance
+from ...reports.base.recovery import (
+    ADVANCE_OPEN_STATUSES, LOAN_OPEN_STATUSES, loan_arrears, loan_conduct,
+    monthly_gross_map, periods_for_company, skipped_employee_ids_by_period,
+)
+from . import blocks as block_schema
+from . import placeholders as placeholder_lib
+
+MODULE_LOAN = ApplicationTemplate.MODULE_LOAN
+MODULE_ADVANCE = ApplicationTemplate.MODULE_SALARY_ADVANCE
+
+#: The task type the signatory bridge knows each module by.
+SIGNATORY_TASK_TYPE = {MODULE_LOAN: 'employee_loan', MODULE_ADVANCE: 'salary_advance'}
+
+
+def _sequence_sort_key(key):
+    """Order approval layers 1, 2, ... 10 rather than "1", "10", "2".
+
+    JSON turns the bridge's integer sequence numbers into object keys, so sorting
+    them as strings reorders the signature strip once a chain reaches ten layers.
+    """
+    try:
+        return (0, int(key), '')
+    except (TypeError, ValueError):
+        return (1, 0, str(key))
+
+
+class ApplicationContextBuilder:
+    """Resolves one application into everything the blocks can render."""
+
+    def __init__(self, record, module, request=None):
+        self.record = record
+        self.module = module
+        self.request = request
+        self.is_loan = module == MODULE_LOAN
+        self.employee = record.employee
+        self.company = self.employee.employee_company
+
+    # ── public ──────────────────────────────────────────────────────────────
+    def build(self):
+        salary = self.salary_context()
+        return {
+            'module': self.module,
+            'record': self.record,
+            'employee': self.employee,
+            'company': self.company,
+            'placeholders': placeholder_lib.build_context(
+                self.record, self.module, employee=self.employee,
+                company=self.company, salary=salary),
+            'request_details': self.request_details(),
+            'salary': salary,
+            'salary_rows': self.salary_rows(salary),
+            'history': self.history(),
+            'signatories': self.signatories(),
+        }
+
+    # ── request details ─────────────────────────────────────────────────────
+    def request_details(self):
+        """``{field_key: (label, display_value)}`` for the whole allowed set.
+
+        The whole set is resolved regardless of which fields the template
+        selected — the block picks from this, and the preview can show an author
+        what a field they have not enabled would look like.
+        """
+        record = self.record
+        if self.is_loan:
+            values = {
+                'loan_type': record.loan_type.loan_name,
+                'purpose': record.get_purpose_display() if record.purpose else '—',
+                'loan_amount': fmt_number(record.loan_amount),
+                'interest_rate': f'{record.interest_rate}%',
+                'total_installments': str(record.total_installments),
+                'installment_amount': fmt_number(record.installment_amount),
+                'loan_date': fmt_date(record.loan_date),
+                'repayment_start_date': fmt_date(
+                    record.repayment_start_date or record.loan_date),
+                'status': record.get_status_display(),
+            }
+        else:
+            period = getattr(record, 'recovery_start_period', None)
+            values = {
+                'purpose': record.get_purpose_display() if record.purpose else '—',
+                'advance_amount': fmt_number(record.advance_amount),
+                'recovery_installments': str(record.recovery_installments),
+                'installment_amount': fmt_number(record.installment_amount),
+                'advance_date': fmt_date(record.advance_date),
+                'recovery_start_period': period.period_name if period else '—',
+                'status': record.get_status_display(),
+            }
+        labels = dict(block_schema.REQUEST_DETAIL_FIELDS[self.module])
+        return {key: (labels.get(key, key.replace('_', ' ').title()), value)
+                for key, value in values.items()}
+
+    # ── salary context ──────────────────────────────────────────────────────
+    def salary_context(self):
+        """Monthly salary and what this request does to take-home pay.
+
+        ``existing_deduction`` deliberately excludes this record: an approver is
+        asking "what does approving this cost them", so the existing burden and
+        the new installment have to be separable.
+        """
+        gross = monthly_gross_map({self.employee.pk}).get(self.employee.pk)
+        this_installment = to_decimal(self.record.installment_amount)
+
+        existing = ZERO
+        loan_qs = (EmployeeLoan.objects
+                   .filter(employee=self.employee, status__in=LOAN_OPEN_STATUSES,
+                           remaining_balance__gt=0))
+        advance_qs = (SalaryAdvance.objects
+                      .filter(employee=self.employee, status__in=ADVANCE_OPEN_STATUSES,
+                              remaining_balance__gt=0))
+        if self.is_loan:
+            loan_qs = loan_qs.exclude(pk=self.record.pk)
+        else:
+            advance_qs = advance_qs.exclude(pk=self.record.pk)
+        for queryset in (loan_qs, advance_qs):
+            for other in queryset:
+                existing += to_decimal(other.installment_amount)
+
+        total = existing + this_installment
+        net = (to_decimal(gross) - total) if gross else None
+        pct = (float(total / to_decimal(gross) * 100)
+               if gross and to_decimal(gross) > ZERO else None)
+
+        return {
+            'monthly_gross': to_decimal(gross) if gross else None,
+            'existing_deduction': existing,
+            'this_installment': this_installment,
+            'total_deduction': total,
+            'net_after_deduction': net,
+            'installment_pct': pct,
+        }
+
+    def salary_rows(self, salary):
+        """``{field_key: (label, display_value)}`` for the salary_context block."""
+        labels = dict(block_schema.SALARY_CONTEXT_FIELDS)
+        unknown = 'Not assigned'
+        return {
+            'monthly_gross': (labels['monthly_gross'],
+                              fmt_number(salary['monthly_gross'])
+                              if salary['monthly_gross'] is not None else unknown),
+            'existing_deduction': (labels['existing_deduction'],
+                                   fmt_number(salary['existing_deduction'])),
+            'this_installment': (labels['this_installment'],
+                                 fmt_number(salary['this_installment'])),
+            'total_deduction': (labels['total_deduction'],
+                                fmt_number(salary['total_deduction'])),
+            'net_after_deduction': (labels['net_after_deduction'],
+                                    fmt_number(salary['net_after_deduction'])
+                                    if salary['net_after_deduction'] is not None
+                                    else unknown),
+            'installment_pct': (labels['installment_pct'],
+                                fmt_percent(salary['installment_pct'])
+                                if salary['installment_pct'] is not None else unknown),
+        }
+
+    # ── prior borrowing ─────────────────────────────────────────────────────
+    def history(self, limit=10, include_closed=True):
+        """
+        The applicant's earlier agreements with a repayment-conduct verdict.
+
+        This is what lets an approver judge the application in front of them
+        against how the same person repaid last time, on the same sheet of
+        paper. Conduct comes from the same arrears maths the Arrears report
+        uses, so the document and the report can never disagree.
+        """
+        if self.is_loan:
+            queryset = (EmployeeLoan.objects
+                        .filter(employee=self.employee)
+                        .exclude(pk=self.record.pk)
+                        .select_related('loan_type').order_by('-loan_date'))
+            if not include_closed:
+                queryset = queryset.filter(status__in=LOAN_OPEN_STATUSES)
+            records = list(queryset[:limit])
+            periods = periods_for_company(self.company) if self.company else []
+            skips = skipped_employee_ids_by_period(self.company) if self.company else {}
+            as_of = periods[-1].start_date if periods else None
+            rows = []
+            for loan in records:
+                position = loan_arrears(loan, periods, as_of, skips)
+                rows.append({
+                    'type': loan.loan_type.loan_name,
+                    'date': fmt_date(loan.loan_date),
+                    'amount': fmt_number(loan.loan_amount),
+                    'installments': f'{loan.total_installments}',
+                    'paid': fmt_number(loan.total_paid),
+                    'outstanding': fmt_number(loan.remaining_balance),
+                    'status': loan.get_status_display(),
+                    'conduct': loan_conduct(loan, position),
+                })
+            return rows
+
+        queryset = (SalaryAdvance.objects
+                    .filter(employee=self.employee)
+                    .exclude(pk=self.record.pk)
+                    .order_by('-advance_date'))
+        if not include_closed:
+            queryset = queryset.filter(status__in=ADVANCE_OPEN_STATUSES)
+        rows = []
+        for advance in queryset[:limit]:
+            recovered = to_decimal(advance.total_recovered)
+            principal = to_decimal(advance.advance_amount)
+            rows.append({
+                'type': 'Salary Advance',
+                'date': fmt_date(advance.advance_date),
+                'amount': fmt_number(principal),
+                'installments': f'{advance.recovery_installments}',
+                'paid': fmt_number(recovered),
+                'outstanding': fmt_number(advance.remaining_balance),
+                'status': advance.get_status_display(),
+                'conduct': ('Cleared' if advance.status == 'RECOVERED'
+                            else 'Running' if advance.status in ADVANCE_OPEN_STATUSES
+                            else advance.get_status_display()),
+            })
+        return rows
+
+    # ── approval chain ──────────────────────────────────────────────────────
+    def signatories(self):
+        """
+        One box per approval layer, **including Pending and Rejected**.
+
+        ``all_false=True`` is what asks the bridge for every layer rather than
+        only the completed ones. That matters on a printed document: an
+        application whose chain is half-finished must not read as approved just
+        because the unfinished layers were omitted.
+
+        A bridge failure degrades to no boxes rather than failing the download —
+        the applicant still needs their document, and a missing signature strip
+        is obvious on sight in a way a 500 is not.
+        """
+        try:
+            response = ERPSignatoryClient().get_signatory_details(
+                task_type=SIGNATORY_TASK_TYPE[self.module],
+                hrm_object_id=self.record.pk,
+                all_false=True,
+            )
+        except Exception:
+            return []
+        return self._flatten_signatories(response)
+
+    @staticmethod
+    def _flatten_signatories(response):
+        """The bridge returns layers keyed by sequence; the document wants a list."""
+        if not response:
+            return []
+        data = response.json() if hasattr(response, 'json') else response
+        if isinstance(data, dict):
+            data = data.get('data', data)
+        if isinstance(data, dict):
+            # {sequence: [approver, ...]} — lowest layer first on the page.
+            entries = []
+            for sequence in sorted(data.keys(), key=_sequence_sort_key):
+                entry = data[sequence]
+                entries.extend(entry if isinstance(entry, list) else [entry])
+        elif isinstance(data, list):
+            entries = data
+        else:
+            return []
+        return [ApplicationContextBuilder._signatory_box(entry)
+                for entry in entries if isinstance(entry, dict)]
+
+    @staticmethod
+    def _signatory_box(entry):
+        """One bridge entry -> the flat keys ``_build_signatory_box`` reads.
+
+        The bridge nests the person under ``sequence_approver_informtion`` (ERP's
+        spelling, not a typo to fix here — it is the wire format), so handing the
+        entry through unflattened printed a box with a status and a date over an
+        empty signature rule. The payroll export already digs the same nest out —
+        see the signatories block in ``utils_payroll.utils_payroll``.
+
+        A layer that has been acted on names *who acted*, which is not always the
+        approver it was assigned to — an override, or one member of a multi-person
+        layer. The assigned approver is the fallback, so a Pending layer still
+        prints the name it is waiting on.
+        """
+        assigned = entry.get('sequence_approver_informtion') or {}
+        acted = entry.get('action_by_information') or {}
+        person = acted if acted.get('full_name') else assigned
+
+        return {
+            'status': entry.get('status') or assigned.get('layer_status') or 'Pending',
+            'action_at': entry.get('action_at') or '',
+            'full_name': person.get('full_name') or '',
+            'employee_id': person.get('id') or '',
+            'designation_title': person.get('designation_title') or '',
+            'department_name': person.get('department_name') or '',
+            # Comments are recorded against the approval itself, so they stay on
+            # the assigned side regardless of who ended up acting.
+            'comments': assigned.get('comments') or entry.get('comments') or '',
+        }
+
+
+def resolve_template(company, module, template_id=None, enforce_default=None):
+    """
+    Which template to render with.
+
+    An explicit ``template_id`` wins unless the company has switched
+    ``enforce_default_template`` on — that flag is precisely the company saying
+    "everyone uses our layout", so honouring an override would defeat it.
+    Falling back: the company default, then any active template, then None
+    (which the renderer treats as "use the built-in default blocks").
+    """
+    queryset = ApplicationTemplate.objects.filter(
+        company=company, module=module, is_active=True)
+
+    if enforce_default is None:
+        enforce_default = _enforce_default_for(company, module)
+
+    if template_id and not enforce_default:
+        chosen = queryset.filter(pk=template_id).first()
+        if chosen:
+            return chosen
+
+    return (queryset.filter(is_default=True).first()
+            or queryset.order_by('name').first())
+
+
+def _enforce_default_for(company, module):
+    from ...models import LoanSettings, SalaryAdvanceSettings
+    model = LoanSettings if module == MODULE_LOAN else SalaryAdvanceSettings
+    settings = model.objects.filter(company=company).first()
+    # No settings row yet means the company has not opted out, and the safe
+    # reading of "no decision recorded" for a document layout is the default one.
+    return True if settings is None else settings.enforce_default_template
