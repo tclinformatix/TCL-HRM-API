@@ -1467,7 +1467,8 @@ class SalaryAdvance(models.Model):
     ]
 
     # See EmployeeLoan.RECOVERABLE_STATUSES — same reasoning, same reason it is a constant.
-    RECOVERABLE_STATUSES = ('DISBURSED',)
+    # TODO: REMOVE APPROVED STATUS ******************************
+    RECOVERABLE_STATUSES = ('DISBURSED','APPROVED')
 
     # Exists and is not finished. PAID is included because historical rows may still carry
     # it: it is the retired value DISBURSED replaced, and a statistic that dropped it would
