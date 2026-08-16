@@ -85,7 +85,7 @@ def get_instance_history(model_name, record_id, label=None):
 
     formatted_history = []
     for log_entry in history_queryset:
-        changes_made = _format_changes(log_entry.changes)
+        changes_made = _normalise_changes(log_entry.changes)
         entry = {
             "id": str(log_entry.id),
             "timestamp": localtime(log_entry.timestamp).isoformat(),
