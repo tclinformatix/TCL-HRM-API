@@ -10,12 +10,13 @@ from attendance.serializers.attendance_record_serializer import AttendanceRecord
 from ...serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
 from business_company.models import Company,Holiday
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance,LeaveRequest
-from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
+from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule,EmployeeSpecificHoliday
 from django.utils import timezone
 import pytz
 from django.db.models import Q, OuterRef, Subquery, Case, When
 from datetime import timedelta,datetime,date,time as dtime
 from audit.models import CRUDLog
+from attendance.audit_snapshot import attendance_snapshot
 import io
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Protection
@@ -25,6 +26,29 @@ class ManualAttendanceUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        # Caches for the holiday lookups done per employee/date inside the bulk
+        # flows, so a long date range doesn't re-query the same holidays.
+        self._date_off_cache = {}
+        self._employee_holiday_days_cache = {}
+
+    def _is_holiday_for_employee(self,employee,target_date):
+        """True when the date is a company/location holiday or one of the
+        employee's own weekly off days."""
+        cache_key = (employee.employee_company_id, employee.employee_working_location_id, target_date)
+        if cache_key not in self._date_off_cache:
+            self._date_off_cache[cache_key] = Holiday.is_date_off(
+                employee.employee_company, target_date, employee.employee_working_location
+            )
+        if self._date_off_cache[cache_key]:
+            return True
+
+        if employee.pk not in self._employee_holiday_days_cache:
+            holiday_days = set()
+            for specific_holiday in EmployeeSpecificHoliday.objects.filter(employee=employee):
+                holiday_days.update(str(day).strip().lower() for day in specific_holiday.holiday_days)
+            self._employee_holiday_days_cache[employee.pk] = holiday_days
+
+        return target_date.strftime('%A').lower() in self._employee_holiday_days_cache[employee.pk]
 
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -315,7 +339,10 @@ class ManualAttendanceUtils(AuditLogMixin):
                     'action': 'CREATE',
                     'date': date_str,
                     'company_id': company_id,
-                    'employee_id': employee_id
+                    'employee_id': employee_id,
+                    # Full snapshot so this entry can restore the record if an
+                    # automated process ever overwrites it.
+                    'new_values': attendance_snapshot(attendance_record)
                 }
             )
 
@@ -407,8 +434,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             # Update other fields
             if 'status' in self.request.data:
                 if new_status == 'holiday':
-                    attendance_record.delete()
-                    return {'success': 'Attendance record updated successfully'}
+                    attendance_record.status = 'holiday'
+                    updated_fields.append('status')
                 
                 valid_statuses = [choice[0] for choice in AttendanceRecord.ATTENDANCE_STATUS]
                 if new_status in valid_statuses:
@@ -613,19 +640,10 @@ class ManualAttendanceUtils(AuditLogMixin):
             
             # Prepare changes for logging
             changes = {
+                'action': 'UPDATE',
                 'updated_fields': updated_fields,
                 'original_values': {k: str(v) for k, v in original_values.items()},
-                'new_values': {
-                    'check_in_time': str(attendance_record.check_in_time),
-                    'check_out_time': str(attendance_record.check_out_time),
-                    'status': attendance_record.status,
-                    'workhours': str(attendance_record.workhours),
-                    'overtime_hours': str(attendance_record.overtime_hours),
-                    'notes': attendance_record.notes,
-                    'manually_attendance_notes':attendance_record.manually_attendance_notes,
-                    'check_in_location': attendance_record.check_in_location,
-                    'check_out_location': attendance_record.check_out_location
-                }
+                'new_values': attendance_snapshot(attendance_record)
             }
             serializer = AttendanceRecordSerializer(attendance_record)
             self.log_action(
@@ -653,8 +671,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             status_ = self.request.data.get('status')
             check_in_str = self.request.data.get('check_in_time')
             check_out_str = self.request.data.get('check_out_time')
-            check_in_location = self.request.data.get('check_in_location', 'Manual Entry')
-            check_out_location = self.request.data.get('check_out_location', 'Manual Entry')
+            check_in_location = self.request.data.get('check_in_location') or 'Manual Entry'
+            check_out_location = self.request.data.get('check_out_location') or 'Manual Entry'
             remarks = self.request.data.get('remarks', '')
 
             if not employee_ids:
@@ -683,6 +701,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             updated_records = []
             errors = []
             pending_logs = []
+            holiday_overrides = []
 
             # Cache attendance settings per company so it is fetched once instead of
             # once per employee.
@@ -815,11 +834,27 @@ class ManualAttendanceUtils(AuditLogMixin):
 
                         record_status = status_ or (existing_record.status if existing_record else 'present')
 
+                        # A holiday for this employee always wins over the status
+                        # sent in the payload.
+                        if self._is_holiday_for_employee(employee, current_date):
+                            if record_status != 'holiday':
+                                holiday_overrides.append({
+                                    "employee_id": employee_id,
+                                    "date": str(current_date),
+                                    "requested_status": record_status,
+                                    "applied_status": 'holiday'
+                                })
+                            record_status = 'holiday'
+
                         created = existing_record is None
                         if created:
                             attendance_record = AttendanceRecord(employee=employee, date=current_date)
                         else:
                             attendance_record = existing_record
+
+                        # Captured before mutation so the audit entry records what this
+                        # bulk edit replaced, not just what it produced.
+                        previous_values = None if created else attendance_snapshot(existing_record)
 
                         attendance_record.check_in_time = check_in_time
                         attendance_record.check_out_time = check_out_time
@@ -849,7 +884,9 @@ class ManualAttendanceUtils(AuditLogMixin):
                             {
                                 'action': 'BULK_UPDATE',
                                 'employee_id': employee_id,
-                                'date': str(current_date)
+                                'date': str(current_date),
+                                'new_values': attendance_snapshot(attendance_record),
+                                'original_values': previous_values
                             }
                         ))
 
@@ -891,10 +928,12 @@ class ManualAttendanceUtils(AuditLogMixin):
                     'total_employees': len(employee_ids),
                     'total_created': len(created_records),
                     'total_updated': len(updated_records),
-                    'errors_count': len(errors)
+                    'errors_count': len(errors),
+                    'holiday_overrides_count': len(holiday_overrides)
                 },
                 'created_records': created_records,
                 'updated_records': updated_records,
+                'holiday_overrides': holiday_overrides,
                 'errors': errors
             }
         except Exception:
@@ -1087,6 +1126,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             ws_info.append(['Leave Type: required only when Status is "On Leave". Select from the dropdown'])
             ws_info.append(['If a row date already has an attendance record, it will be updated. Locked records are skipped and reported as errors'])
             ws_info.append(['Uploaded records are marked as regularized, same as the manual bulk update'])
+            ws_info.append(['Dates that are holidays for the employee (company/location holidays or the employee weekly off days) are always saved as "Holiday", whatever status the row carries'])
 
             column_widths = {'A': 6, 'B': 16, 'C': 20, 'D': 20, 'E': 20, 'F': 16, 'G': 22}
             for col, width in column_widths.items():
@@ -1137,6 +1177,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             updated_records = []
             errors = []
             pending_logs = []
+            holiday_overrides = []
             current_year = timezone.now().year
 
             for index, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
@@ -1196,6 +1237,19 @@ class ManualAttendanceUtils(AuditLogMixin):
                             employee_id
                         ))
                         continue
+
+                    # A holiday for this employee always wins over the status in
+                    # the sheet, so no leave is consumed and no working status is
+                    # written on an off day.
+                    if self._is_holiday_for_employee(employee, target_date):
+                        if status_code != 'holiday':
+                            holiday_overrides.append({
+                                "employee_id": employee_id,
+                                "date": str(target_date),
+                                "requested_status": status_value,
+                                "applied_status": 'holiday'
+                            })
+                        status_code = 'holiday'
 
                     leave_policy = None
                     if status_code == 'on_leave':
@@ -1278,6 +1332,9 @@ class ManualAttendanceUtils(AuditLogMixin):
 
                     created = existing_record is None
                     attendance_record = existing_record or AttendanceRecord(employee=employee, date=target_date)
+                    # Captured before mutation, so the audit entry records what this
+                    # upload replaced as well as what it wrote.
+                    previous_values = None if created else attendance_snapshot(existing_record)
                     attendance_record.check_in_time = check_in_time
                     attendance_record.check_out_time = check_out_time
                     attendance_record.status = status_code
@@ -1307,7 +1364,9 @@ class ManualAttendanceUtils(AuditLogMixin):
                         {
                             'action': 'BULK_EXCEL_UPLOAD',
                             'employee_id': employee_id,
-                            'date': str(target_date)
+                            'date': str(target_date),
+                            'new_values': attendance_snapshot(attendance_record),
+                            'original_values': previous_values
                         }
                     ))
 
@@ -1345,10 +1404,12 @@ class ManualAttendanceUtils(AuditLogMixin):
             return {
                 'summary': {
                     'total_created': len(created_records),
-                    'total_updated': len(updated_records)
+                    'total_updated': len(updated_records),
+                    'holiday_overrides_count': len(holiday_overrides)
                 },
                 'created_records': created_records,
-                'updated_records': updated_records
+                'updated_records': updated_records,
+                'holiday_overrides': holiday_overrides
             }
         except Exception:
             raise

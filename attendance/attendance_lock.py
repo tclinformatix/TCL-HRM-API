@@ -1,6 +1,7 @@
 from django.utils import timezone
 from .models import AttendanceRecord,AttendanceSettings
 from business_company.models import Company
+from audit.utils import log_system_action
 
 class AttendanceLock:
     """Simple service to handle attendance locking using existing fields"""
@@ -65,6 +66,21 @@ class AttendanceLock:
                 month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
                 period_name = f"{month_names[lock_month-1]} {lock_year}"
                 print(f"Locked {period_name} attendance for {company.name} ({updated_count} records)")
+
+                log_system_action(
+                    action='UPDATE',
+                    model_name='AttendanceRecord',
+                    record_id=f'company-{company.id}-{lock_year}-{lock_month:02d}',
+                    operation=f'Auto-locked {period_name} attendance',
+                    actor_label='Scheduled Auto-Lock',
+                    changes={
+                        'action': 'PERIOD_AUTO_LOCKED',
+                        'company_id': str(company.id),
+                        'company_name': company.name,
+                        'period': period_name,
+                        'records_locked': updated_count,
+                    },
+                )
         
         return locked_count
     
@@ -80,10 +96,26 @@ class AttendanceLock:
             locked_at=timezone.now(),
             locked_by=locked_by
         )
+
+        log_system_action(
+            action='UPDATE',
+            model_name='AttendanceRecord',
+            record_id=f'company-{company.id}-{start_date}-{end_date}',
+            operation=f'Locked attendance {start_date} to {end_date}',
+            actor_label=None if locked_by else 'System',
+            user=locked_by,
+            changes={
+                'action': 'PERIOD_LOCKED',
+                'company_id': str(company.id),
+                'start_date': str(start_date),
+                'end_date': str(end_date),
+                'records_locked': updated_count,
+            },
+        )
         return updated_count
     
     @staticmethod
-    def unlock_period(company, start_date, end_date):
+    def unlock_period(company, start_date, end_date, unlocked_by=None):
         """Unlock attendance for any custom date range"""
         updated_count = AttendanceRecord.objects.filter(
             employee__employee_company=company,
@@ -93,6 +125,25 @@ class AttendanceLock:
             is_locked=False,
             locked_at=None,
             locked_by=None
+        )
+
+        # Unlocking strips a closed period's protection and clears locked_by, erasing
+        # who had locked it. Without this entry there would be no record that the
+        # period was ever reopened, or by whom.
+        log_system_action(
+            action='UPDATE',
+            model_name='AttendanceRecord',
+            record_id=f'company-{company.id}-{start_date}-{end_date}',
+            operation=f'Unlocked attendance {start_date} to {end_date}',
+            actor_label=None if unlocked_by else 'System',
+            user=unlocked_by,
+            changes={
+                'action': 'PERIOD_UNLOCKED',
+                'company_id': str(company.id),
+                'start_date': str(start_date),
+                'end_date': str(end_date),
+                'records_unlocked': updated_count,
+            },
         )
         return updated_count
     

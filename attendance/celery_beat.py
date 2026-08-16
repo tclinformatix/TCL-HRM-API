@@ -10,26 +10,6 @@ from datetime import timedelta, date
 logger = logging.getLogger(__name__)
 
 
-def setup_attendance_schedules():
-    """
-    Set up Celery Beat schedules for all companies based on their attendance settings.
-    This should be called when attendance settings are created or updated.
-    """
-    try:
-        # Get all companies with attendance settings
-        companies_with_settings = AttendanceSettings.objects.select_related('company').all()
-        
-        for settings in companies_with_settings:
-            if 'biometric' in settings.tracking_methods:
-                setup_company_attendance_schedule(settings)
-                logger.info(f"Set up attendance schedule for {settings.company.name}")
-        
-        return True
-    except Exception as e:
-        logger.error(f"Error setting up attendance schedules: {str(e)}")
-        return False
-
-
 def setup_company_attendance_schedule(attendance_settings,workshift):
     """
     Set up Celery Beat schedule for a specific company.
@@ -105,8 +85,6 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
             )
 
             if WorkShift.objects.filter(company=company,is_night_shift=True).exists():
-                
-                yesterday = (date.today() - timedelta(days=1)).strftime('%Y-%m-%d')
 
                 end_of_the_day_attendance_schedule_night_shift, created = CrontabSchedule.objects.get_or_create(
                     minute=59,#earliest_shift.end_time.minute
@@ -124,7 +102,10 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
                         'task': 'attendance.tasks.process_company_attendance',
                         'crontab': end_of_the_day_attendance_schedule_night_shift,
                         'args': json.dumps([str(company.id)]),
-                        'kwargs': json.dumps({'date': yesterday,'periodic_task_name': end_of_the_day_task_attendance_night_shift}),
+                        # Resolve "yesterday" at run time. This used to embed a literal
+                        # date computed when the schedule was created, so the task
+                        # reprocessed that one frozen date on every future run.
+                        'kwargs': json.dumps({'process_previous_day': True,'periodic_task_name': end_of_the_day_task_attendance_night_shift}),
                         'enabled': True,
                         'description': f'Process attendance for {company.name} on {day_name} (Based on earliest shift: {earliest_shift.name})'
                     }
@@ -139,7 +120,11 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
 
 def setup_late_check_for_shift(company, workshift, working_days):
     """
-    Set up late arrival check for a specific workshift.
+    Set up the intra-day re-sync for a specific workshift.
+
+    Named "late check" for historical reasons, but it schedules a full
+    process_company_attendance run: re-ingesting BioTime through the day is how
+    mid-day punches actually land on the record, and late/present is decided there.
     """
     # Calculate late check time (30 minutes after shift start + grace period)
     late_check_minute = workshift.start_time.minute + workshift.grace_period_minutes + 30
@@ -181,7 +166,7 @@ def setup_late_check_for_shift(company, workshift, working_days):
                         'args': json.dumps([str(company.id)]),
                         'kwargs': json.dumps({'periodic_task_name': late_task_name}),
                         'enabled': True,
-                        'description': f'Check late arrivals for {company.name} - {workshift.name} on {day_name}'
+                        'description': f'Intra-day attendance re-sync for {company.name} - {workshift.name} on {day_name}'
                     }
                 )
                 
@@ -277,30 +262,6 @@ def get_weekday_number(day_name):
         'saturday': 6
     }
     return day_map.get(day_name.lower())
-
-
-def create_daily_report_schedule():
-    """
-    Create a daily report generation schedule that runs at end of day.
-    """
-    # Run at 6 PM every day
-    schedule, created = CrontabSchedule.objects.get_or_create(
-        minute=0,
-        hour=18,
-        day_of_week='*',
-        day_of_month='*',
-        month_of_year='*'
-    )
-    
-    PeriodicTask.objects.update_or_create(
-        name='daily_attendance_report_all_companies',
-        defaults={
-            'task': 'attendance.tasks.generate_all_companies_daily_report',
-            'crontab': schedule,
-            'enabled': True,
-            'description': 'Generate daily attendance reports for all companies'
-        }
-    )
 
 
 def cleanup_orphaned_schedules():

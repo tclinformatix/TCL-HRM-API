@@ -79,10 +79,10 @@ class AttendanceRecordUtil:
             attendance_stats = {
                 'present_count':queryset.filter(status='present').count(),
                 'late_count':queryset.filter(status='late').count(),
-                'half_day_count':queryset.filter(status='half day').count(),
-                'on_leave_count':queryset.filter(status='on leave').count(),
+                'half_day_count':queryset.filter(status='half_day').count(),
+                'on_leave_count':queryset.filter(status='on_leave').count(),
                 'holiday_count':queryset.filter(status='holiday').count(),
-                'exchanged_leave_count':queryset.filter(status='exchanged leave').count(),
+                'exchanged_leave_count':queryset.filter(status='exchanged_leave').count(),
                 'absent_count':queryset.filter(status='absent').count()
             }
 

@@ -94,9 +94,12 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         side effects the approval made.
         """
         from django.utils import timezone
+        from attendance.audit_snapshot import attendance_snapshot
+        from audit.utils import log_system_action
         from service_leave_management.models import EmployeeLeaveBalance, LeaveRequest
 
         attendance_record = regularization_request.attendance_record
+        original_attendance_data = attendance_snapshot(attendance_record)
 
         if attendance_record.is_locked:
             logger.warning(
@@ -117,6 +120,25 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         reversal_note = f"Regularization approval reversed on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
         attendance_record.notes = f"{existing_notes}\n{reversal_note}".strip()
         attendance_record.save()
+
+        # This is the one legitimate path that clears is_regularized, so it needs a
+        # trail: the repair tooling treats an unregularized manual record as damage
+        # unless it can see a deliberate reversal like this one.
+        log_system_action(
+            action='UPDATE',
+            model_name='AttendanceRecord',
+            record_id=attendance_record.id,
+            operation='Attendance regularization approval reversed',
+            actor_label='ERP Signatory Rejection',
+            changes={
+                'action': 'REGULARIZATION_REVERTED',
+                'regularization_request_id': str(regularization_request.id),
+                'employee_id': regularization_request.employee.employee_id,
+                'date': str(regularization_request.date),
+                'original_values': original_attendance_data,
+                'new_values': attendance_snapshot(attendance_record),
+            },
+        )
 
         final_approved_status = regularization_request.approved_requested_status or regularization_request.requested_status
 
@@ -177,6 +199,8 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         """
         from datetime import datetime
         from django.utils import timezone
+        from attendance.audit_snapshot import attendance_snapshot
+        from audit.utils import log_system_action
         from employee.models import EmployeeWorkSchedule
         from service_leave_management.models import EmployeeLeaveBalance, LeaveRequest
 
@@ -190,12 +214,7 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         status_overridden = final_approved_status != regularization_request.requested_status
 
         attendance_record = regularization_request.attendance_record
-        original_attendance_data = {
-            'check_in_time': attendance_record.check_in_time.isoformat() if attendance_record.check_in_time else None,
-            'check_out_time': attendance_record.check_out_time.isoformat() if attendance_record.check_out_time else None,
-            'status': attendance_record.status,
-            'is_regularized': attendance_record.is_regularized
-        }
+        original_attendance_data = attendance_snapshot(attendance_record)
         attendance_record.check_in_time = final_approved_check_in
         attendance_record.check_out_time = final_approved_check_out
         attendance_record.status = final_approved_status
@@ -314,6 +333,23 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
 
         attendance_record.notes = f"{existing_notes}\n{regularization_note}".strip()
         attendance_record.save()
+
+        log_system_action(
+            action='UPDATE',
+            model_name='AttendanceRecord',
+            record_id=attendance_record.id,
+            operation='Attendance regularization approved',
+            actor_label='ERP Signatory Approval',
+            changes={
+                'action': 'REGULARIZATION_APPROVED',
+                'regularization_request_id': str(regularization_request.id),
+                'employee_id': regularization_request.employee.employee_id,
+                'date': str(regularization_request.date),
+                'hr_overrides': hr_overrides,
+                'original_values': original_attendance_data,
+                'new_values': attendance_snapshot(attendance_record),
+            },
+        )
 
 
 def register():

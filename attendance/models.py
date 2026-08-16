@@ -9,6 +9,49 @@ from django.contrib.auth import get_user_model
 
 User = get_user_model()
 
+
+class AttendanceStatus(models.TextChoices):
+    """
+    Single source of truth for attendance status values.
+
+    Migrations 0050/0051 normalised the stored values to the underscore form, but
+    several writers kept emitting the legacy space-separated variants ('on leave',
+    'half day', 'exchanged leave') and kept re-polluting the table. Everything that
+    reads or writes a status must go through these constants.
+    """
+    PRESENT = 'present', 'Present'
+    ABSENT = 'absent', 'Absent'
+    LATE = 'late', 'Late'
+    HALF_DAY = 'half_day', 'Half Day'
+    ON_LEAVE = 'on_leave', 'On Leave'
+    EXCHANGED_LEAVE = 'exchanged_leave', 'Exchanged Leave'
+    HOLIDAY = 'holiday', 'Holiday'
+
+
+#: Legacy space-separated spellings mapped to their canonical value. Used by the
+#: normalisation data migration and by any lingering external input.
+LEGACY_ATTENDANCE_STATUS_MAP = {
+    'half day': AttendanceStatus.HALF_DAY,
+    'on leave': AttendanceStatus.ON_LEAVE,
+    'exchanged leave': AttendanceStatus.EXCHANGED_LEAVE,
+}
+
+
+class AttendanceRecordQuerySet(models.QuerySet):
+
+    def mutable(self):
+        """
+        Rows an automated process (device sync, leave rollout, scheduled task) is
+        permitted to overwrite.
+
+        A record is off-limits once it is locked (closed payroll period) or
+        regularized (a human has set its values deliberately). Automated writes must
+        go through this, not through hand-rolled boolean checks - an inverted one of
+        those is what let the sync wipe manual attendance in the first place.
+        """
+        return self.filter(is_locked=False, is_regularized=False)
+
+
 class AttendanceSettings(models.Model):
 
     """
@@ -116,15 +159,7 @@ class AttendanceRecord(models.Model):
     This model is for storing an employees attendance record
     """
 
-    ATTENDANCE_STATUS=[ 
-        ('present','Present'),
-        ('absent','Absent'),
-        ('late','Late'),
-        ('half_day','Half Day'),
-        ('on_leave','On Leave'),
-        ('exchanged_leave','Exchanged Leave'),
-        ('holiday','Holiday')
-    ]
+    ATTENDANCE_STATUS = AttendanceStatus.choices
 
     ATTENDANCE_METHOD_CHOICES = [
         ('biometric', 'Biometric'),
@@ -182,10 +217,17 @@ class AttendanceRecord(models.Model):
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)
 
+    objects = AttendanceRecordQuerySet.as_manager()
+
     def __str__(self):
         status_display = dict(self.ATTENDANCE_STATUS).get(self.status, self.status)
         return f"{self.employee} - {self.date.strftime('%Y-%m-%d')} - {status_display}"
-    
+
+    @property
+    def is_protected(self):
+        """True when no automated process may overwrite this record."""
+        return bool(self.is_locked or self.is_regularized)
+
     def save(self, *args, **kwargs):
         # Only calculate if we have check_in_time and it's not already calculated
         if self.check_in_time and not hasattr(self, '_late_minutes_calculated'):
@@ -276,15 +318,7 @@ class AttendanceRegularizationRequest(models.Model):
     This model is for storing attendance regularization requests
     """
 
-    ATTENDANCE_STATUS=[
-        ('present','Present'),
-        ('absent','Absent'),
-        ('late','Late'),
-        ('half_day','Half Day'),
-        ('on_leave','On Leave'),
-        ('exchanged_leave','Exchanged Leave'),
-        ('holiday','Holiday')
-    ]
+    ATTENDANCE_STATUS = AttendanceStatus.choices
 
     STATUS_CHOICES=[
         ('draft','Draft'),

@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.db import transaction
 from django.db.models import Q
 from datetime import datetime, timedelta, time
-from .models import AttendanceSettings, AttendanceRecord, WorkShift
+from .models import AttendanceSettings, AttendanceRecord, WorkShift, AttendanceStatus
 from .biotime_service import BiotimeService
 from business_company.models import Company,CompanyLocation
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
@@ -16,6 +16,7 @@ import os, uuid
 from django.conf import settings
 from authentication.models import HRMUser
 from attendance.utils.utils_attendance_record_export.utils_export_attendance_record import ExportAttendanceRecordUtils
+from audit.utils import log_system_action
 
 logger = get_task_logger(__name__)
 
@@ -163,14 +164,21 @@ def sync_biotime(company_id, start_date, end_date, location_id, sync_by):
 
     
 @shared_task(bind=True) #binds allows us to use self in the shared task methods
-def process_company_attendance(self,company_id: str, date: str = None, periodic_task_name: str = None):
+def process_company_attendance(self,company_id: str, date: str = None, periodic_task_name: str = None, process_previous_day: bool = False):
 
     try:
         print(f"RUNNING TASK PROCESS COMPANY ATTENDANCE - COMPANY ID:{company_id}\n\n")
         logger.info(f"Starting attendance processing for company {company_id}")
-        workshift_id = periodic_task_name.split('_')[0]
-        workshift = WorkShift.objects.get(id=workshift_id)
-        locations = workshift.location.all()
+        # The periodic tasks encode their workshift id as the name prefix. Callers that
+        # invoke this task directly (process_all_companies_attendance, ad-hoc runs) pass
+        # no name at all - that used to raise AttributeError here.
+        workshift = None
+        if periodic_task_name:
+            workshift_id = periodic_task_name.split('_')[0]
+            workshift = WorkShift.objects.filter(id=workshift_id).first()
+            if workshift is None:
+                logger.warning(f"No workshift {workshift_id} for periodic task {periodic_task_name}")
+        locations = workshift.location.all() if workshift else None
         # Get company
         try:
             company = Company.objects.get(id=company_id)
@@ -193,9 +201,13 @@ def process_company_attendance(self,company_id: str, date: str = None, periodic_
         if locations:
             all_locations = locations
         
-        # Use provided date or today
+        # Use provided date, else today - or yesterday for the night-shift end-of-day
+        # run, which closes out the previous day's shift.
         if not date:
-            date = timezone.now().date().strftime('%Y-%m-%d')
+            target_date = timezone.now().date()
+            if process_previous_day:
+                target_date = target_date - timedelta(days=1)
+            date = target_date.strftime('%Y-%m-%d')
         
         # Check biometric tracking once (applies to all locations)
         if 'biometric' not in attendance_settings.tracking_methods:
@@ -329,7 +341,7 @@ def mark_absent_employees(company_id: str, date: str):
                         date=attendance_date,
                         check_in_time=None,
                         check_out_time=None,
-                        status='absent',
+                        status=AttendanceStatus.ABSENT,
                         check_in_method=None,
                         check_out_method=None,
                         check_in_location='N/A',
@@ -409,11 +421,13 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
         else:
             date = datetime.strptime(date, '%Y-%m-%d').date()
         
-        # Base query for attendance records
-        attendance_query = AttendanceRecord.objects.filter(
+        # Base query for attendance records. .mutable() keeps this off locked periods
+        # and off records a human has regularized - a manually entered 'present' day
+        # must not be flipped to 'late' by an automated sweep.
+        attendance_query = AttendanceRecord.objects.mutable().filter(
             employee__employee_company_id=company_id,
             date=date,
-            status='present'  # Only check present employees
+            status=AttendanceStatus.PRESENT  # Only check present employees
         ).select_related('employee')
         
         # If specific workshift is provided, filter by employees with that workshift
@@ -477,7 +491,7 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
                 
                 # Update status if late
                 if is_late:
-                    record.status = 'late'
+                    record.status = AttendanceStatus.LATE
                     record.notes = f"{record.notes or ''}\nMarked late - arrived after grace period ({workshift.name})".strip()
                     record.save()
                     late_count += 1
@@ -485,6 +499,24 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
         
         logger.info(f"Found {late_count} late arrivals for {date}")
         print("FINISHED RUNNING CHECK LATE ARRIVALS\n\n")
+
+        if late_count:
+            # This task silently rewrites status on records nobody is watching, so the
+            # sweep needs to leave a trace even though it is not per-record.
+            log_system_action(
+                action='UPDATE',
+                model_name='AttendanceRecord',
+                record_id=f'late-check-{company_id}-{date}',
+                operation=f'Marked {late_count} record(s) late for {date}',
+                actor_label='Late Arrival Check',
+                changes={
+                    'action': 'LATE_CHECK_SWEEP',
+                    'company_id': str(company_id),
+                    'workshift_id': str(workshift_id) if workshift_id else None,
+                    'date': str(date),
+                    'records_marked_late': late_count,
+                },
+            )
         
         return {
             'success': True,
@@ -562,11 +594,11 @@ def generate_daily_attendance_report(company_id: str, date: str = None):
             employee_status='Active'
         ).count()
         
-        present_count = attendance_records.filter(status='present').count()
-        absent_count = attendance_records.filter(status='absent').count()
-        late_count = attendance_records.filter(status='late').count()
-        half_day_count = attendance_records.filter(status='half day').count()
-        on_leave_count = attendance_records.filter(status='on leave').count()
+        present_count = attendance_records.filter(status=AttendanceStatus.PRESENT).count()
+        absent_count = attendance_records.filter(status=AttendanceStatus.ABSENT).count()
+        late_count = attendance_records.filter(status=AttendanceStatus.LATE).count()
+        half_day_count = attendance_records.filter(status='half_day').count()
+        on_leave_count = attendance_records.filter(status='on_leave').count()
         
         # Department-wise breakdown
         department_stats = {}
@@ -576,11 +608,11 @@ def generate_daily_attendance_report(company_id: str, date: str = None):
             if dept:
                 dept_records = attendance_records.filter(employee__employee_department__name=dept)
                 department_stats[dept] = {
-                    'present': dept_records.filter(status='present').count(),
-                    'absent': dept_records.filter(status='absent').count(),
-                    'late': dept_records.filter(status='late').count(),
-                    'half_day': dept_records.filter(status='half day').count(),
-                    'on_leave': dept_records.filter(status='on leave').count(),
+                    'present': dept_records.filter(status=AttendanceStatus.PRESENT).count(),
+                    'absent': dept_records.filter(status=AttendanceStatus.ABSENT).count(),
+                    'late': dept_records.filter(status=AttendanceStatus.LATE).count(),
+                    'half_day': dept_records.filter(status='half_day').count(),
+                    'on_leave': dept_records.filter(status='on_leave').count(),
                     'total': dept_records.count()
                 }
         

@@ -332,7 +332,7 @@ class EmployeeDashboard:
                         summary['attendance_summary']['absent_days'] += 1
                     elif status == 'late':
                         summary['attendance_summary']['late_days'] += 1
-                    elif status == 'half day':
+                    elif status == 'half_day':
                         summary['attendance_summary']['half_days'] += 1
                 elif event_type == 'leave':
                     summary['attendance_summary']['leave_days'] += 1
