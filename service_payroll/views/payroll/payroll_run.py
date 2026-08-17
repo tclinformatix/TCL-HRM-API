@@ -1137,13 +1137,27 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             deduction_totals = {}
             location_wise_deductions = {}
-            
+            # Same numbers as `location_wise_deductions`, but grouped by the kind of
+            # deduction so the PDF summary can order the rows (absent, late, advance,
+            # loan, other, tax) instead of listing every description alphabetically.
+            location_wise_deduction_categories = {}
+
             for record in payroll_records:
                 record_location = record.employee.employee_salary_location or record.employee.employee_working_location
                 location_name = record_location.name if record_location else 'Unknown'
 
                 if location_name not in location_wise_deductions:
                     location_wise_deductions[location_name] = {}
+
+                if location_name not in location_wise_deduction_categories:
+                    location_wise_deduction_categories[location_name] = {
+                        'absent': Decimal('0'),
+                        'late': Decimal('0'),
+                        'advance': Decimal('0'),
+                        'loan': Decimal('0'),
+                        'tax': Decimal('0'),
+                        'other': {},
+                    }
 
                 month = record.payroll_run.pay_period.start_date.strftime("%B")
                 year = record.payroll_run.pay_period.end_date.year
@@ -1183,6 +1197,29 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         location_wise_deductions[location_name][deduction_type] = Decimal('0')
                     location_wise_deductions[location_name][deduction_type] += Decimal(item.amount)
 
+                    # Category-wise totals. User-override attendance items reuse the
+                    # system descriptions, so they are routed by description.
+                    line_item_type = item.line_item_type or ''
+                    category_bucket = location_wise_deduction_categories[location_name]
+                    if line_item_type.startswith('MONTHLY-ATTENDANCE-ABSENT-DEDUCTION') or (
+                        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'absent' in deduction_type.lower()
+                    ):
+                        category_bucket['absent'] += Decimal(item.amount)
+                    elif line_item_type.startswith('MONTHLY-ATTENDANCE-LATE-DEDUCTION') or (
+                        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'late' in deduction_type.lower()
+                    ):
+                        category_bucket['late'] += Decimal(item.amount)
+                    elif line_item_type.startswith('MONTHLY-ADVANCE'):
+                        category_bucket['advance'] += Decimal(item.amount)
+                    elif line_item_type.startswith('MONTHLY-LOAN'):
+                        category_bucket['loan'] += Decimal(item.amount)
+                    elif line_item_type.startswith('MONTHLY-TAX'):
+                        category_bucket['tax'] += Decimal(item.amount)
+                    else:
+                        category_bucket['other'][deduction_type] = (
+                            category_bucket['other'].get(deduction_type, Decimal('0')) + Decimal(item.amount)
+                        )
+
             totals_data = {
                 'total_employees': total_employees,
                 'total_allowances': total_allowances,
@@ -1194,6 +1231,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_net_salary': total_net_salary,
                 'deduction_totals': deduction_totals,
                 'location_wise_deductions': location_wise_deductions,
+                'location_wise_deduction_categories': location_wise_deduction_categories,
                 'export_settings': export_settings,
                 'company': company.name,
                 'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}',

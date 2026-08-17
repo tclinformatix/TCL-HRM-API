@@ -5893,19 +5893,23 @@ class PayrollRunExportUtils:
                 rows.append((total_label, total_values, True, False))
                 return rows
 
-            location_deductions_map = totals_data.get('location_wise_deductions', {}) or {}
-            all_deduction_descs = set()
-            for loc_map in location_deductions_map.values():
-                all_deduction_descs.update(loc_map.keys())
+            category_map = totals_data.get('location_wise_deduction_categories', {}) or {}
 
-            tax_descs = sorted(d for d in all_deduction_descs if 'tax' in d.lower())
-            other_descs = sorted(d for d in all_deduction_descs if d not in tax_descs)
+            # Deductions that get their own named row (mess fooding, etc.) - everything
+            # that is not absent/late/advance/loan/tax.
+            other_descs = set()
+            for loc_categories in category_map.values():
+                other_descs.update((loc_categories.get('other') or {}).keys())
+            other_descs = sorted(other_descs)
 
-            def deduction_value(desc_list, loc):
-                total = Decimal('0.00')
-                for desc in desc_list:
-                    total += Decimal(str(location_deductions_map.get(loc, {}).get(desc, 0) or 0))
-                return total
+            def category_value(category, loc):
+                return Decimal(str((category_map.get(loc) or {}).get(category, 0) or 0))
+
+            def other_deduction_value(desc, loc):
+                return Decimal(str(((category_map.get(loc) or {}).get('other') or {}).get(desc, 0) or 0))
+
+            def category_row(category, loc_names):
+                return {loc: category_value(category, loc) for loc in loc_names}
 
             def build_matrix_table(rows, particulars_label='Particulars'):
                 """rows: list of (label, values_by_location, is_total_row, is_text_row)"""
@@ -5985,12 +5989,23 @@ class PayrollRunExportUtils:
             month_values = {loc: month_label for loc in location_names}
             month_values['__total__'] = month_label
 
+            absent_values = category_row('absent', location_names)
+            late_values = category_row('late', location_names)
+            total_income_values = {
+                loc: loc_gross.get(loc, Decimal('0.00')) - absent_values.get(loc, Decimal('0.00')) - late_values.get(loc, Decimal('0.00'))
+                for loc in location_names
+            }
+
             summary_rows = [('Month', month_values, False, True)]
             summary_rows.append(('Gross Salary', dict(loc_gross), False, False))
+            summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
+            summary_rows.append(('Less: Late Deduction', late_values, False, False))
+            summary_rows.append(('Total Income', total_income_values, True, False))
+            summary_rows.append(('Less: Advance', category_row('advance', location_names), False, False))
+            summary_rows.append(('Less: Loan', category_row('loan', location_names), False, False))
             for desc in other_descs:
-                summary_rows.append((f'Less: {desc}', {loc: deduction_value([desc], loc) for loc in location_names}, False, False))
-            if tax_descs:
-                summary_rows.append(('Tax Deduction', {loc: deduction_value(tax_descs, loc) for loc in location_names}, False, False))
+                summary_rows.append((f'Less: {desc}', {loc: other_deduction_value(desc, loc) for loc in location_names}, False, False))
+            summary_rows.append(('Less: Tax', category_row('tax', location_names), False, False))
             summary_rows.append(('Total Salary Payable', dict(loc_net_payable), True, False))
 
             elements.append(build_matrix_table(summary_rows))
