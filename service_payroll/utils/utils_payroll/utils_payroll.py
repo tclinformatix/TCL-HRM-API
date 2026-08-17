@@ -6220,7 +6220,11 @@ class PayrollRunExportUtils:
             gross_pay_cols = ['Gross Pay']
             absent_deduction_cols = ['Absent', 'Late']  # These are attendance deductions
             total_income_cols = ['Total Income']
-            fixed_other_deduction_cols = ['Adv', 'Loan','AIT']  # Keep these as fixed
+            # Other Deductions run in this order: Adv, Loan, every dynamic deduction
+            # type, then AIT as the final column before Adjustments/Total.
+            leading_other_deduction_cols = ['Adv', 'Loan']
+            trailing_other_deduction_cols = ['AIT']
+            fixed_other_deduction_cols = leading_other_deduction_cols + trailing_other_deduction_cols
             # dynamic_deduction_cols is now dynamic
             adjust_total_cols = ['Adjustments', 'Total']
             final_cols = ['Net Wages', 'Remarks']
@@ -6280,8 +6284,9 @@ class PayrollRunExportUtils:
                 gross_pay_cols_wrapped +
                 absent_deduction_cols +
                 total_income_cols_wrapped +
-                fixed_other_deduction_cols +
+                leading_other_deduction_cols +
                 dynamic_deduction_cols_abbreviated +  # Dynamic deduction columns
+                trailing_other_deduction_cols +       # AIT sits last
                 adjust_total_cols_wrapped +
                 final_cols
             )
@@ -6480,11 +6485,14 @@ class PayrollRunExportUtils:
                         benefits, gross_pay,
                         absent_deduction, late_deduction,
                         total_income,
-                        adv, loan, ait
+                        adv, loan
                     ])
 
                     # Add dynamic deduction columns
                     row_data.extend(dynamic_deduction_values)
+
+                    # AIT closes out the Other Deductions block
+                    row_data.append(ait)
 
                     # Add final columns
                     row_data.extend([
@@ -6537,12 +6545,14 @@ class PayrollRunExportUtils:
                     wrap_total(totals['total_income']),
                     wrap_total(totals['adv']),
                     wrap_total(totals['loan']),
-                    wrap_total(totals['ait']),
                 ])
 
                 # Add dynamic deduction totals
                 for deduction_type in dynamic_deduction_cols:
                     total_row.append(wrap_total(totals[f'dynamic_{deduction_type}']))
+
+                # AIT closes out the Other Deductions block
+                total_row.append(wrap_total(totals['ait']))
 
                 # Add final totals
                 total_row.extend([
