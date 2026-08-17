@@ -23,9 +23,23 @@ def get_working_hours_per_month(company):
 
 def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,payroll_run):
 
-    from service_payroll.models import EmployeeSalaryStructure,PayrollSettings
+    from service_payroll.models import PayrollSettings
+    from service_payroll.utils.utils_payroll.employment_period import (
+        get_salary_structure_for_period,
+    )
     payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
-    employee_salary_structure = EmployeeSalaryStructure.objects.filter(employee=employee).first()
+    # Must use the same picker as the base salary, otherwise the daily rate
+    # driving absent/late deductions can come from a different assignment.
+    employee_salary_structure = get_salary_structure_for_period(
+        employee, payroll_run.pay_period
+    )
+    if not employee_salary_structure:
+        return {
+            'line_items': {
+                'line_items': [],
+                'total_salary_deduction_due_to_late_and_absent': Decimal('0.00'),
+            }
+        }
     employee_salary = employee_salary_structure.salary_amount
     line_items = []
 
@@ -85,6 +99,24 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
         
     }
 
+def _clamp_to_paid_window(employee, start_date, end_date):
+    """Narrow a date range to the employee's paid window (both bounds inclusive).
+
+    The exit date is the earliest non-null of termination/resigned/retired and
+    is the employee's last paid day.
+    """
+    from service_payroll.utils.utils_payroll.employment_period import get_exit_date
+
+    if employee.employee_joining_date and employee.employee_joining_date > start_date:
+        start_date = employee.employee_joining_date
+
+    exit_date = get_exit_date(employee)
+    if exit_date and exit_date < end_date:
+        end_date = exit_date
+
+    return start_date, end_date
+
+
 def get_pay_period_holidays_count(employee, attendance_settings, start_date, end_date):
 
     if isinstance(start_date, datetime):
@@ -92,12 +124,10 @@ def get_pay_period_holidays_count(employee, attendance_settings, start_date, end
     if isinstance(end_date, datetime):
         end_date = end_date.date()
 
-    # Adjust for employee joining and termination dates
-    if employee.employee_joining_date and employee.employee_joining_date > start_date:
-        start_date = employee.employee_joining_date
-
-    if employee.employee_termination_date and employee.employee_termination_date < end_date:
-        end_date = employee.employee_termination_date
+    # Adjust for employee joining and exit dates (termination/resigned/retired)
+    start_date, end_date = _clamp_to_paid_window(employee, start_date, end_date)
+    if start_date > end_date:
+        return 0
 
     # Get all attendance records with status='holiday' for this employee in the period
     holiday_records = AttendanceRecord.objects.filter(
@@ -152,12 +182,10 @@ def get_other_holidays_count(employee, company, start_date, end_date):
     if isinstance(end_date, datetime):
         end_date = end_date.date()
 
-    if employee.employee_joining_date and employee.employee_joining_date > start_date:
-        start_date = employee.employee_joining_date
-    
-    if employee.employee_termination_date and employee.employee_termination_date < end_date:
-        end_date = employee.employee_termination_date
-    
+    start_date, end_date = _clamp_to_paid_window(employee, start_date, end_date)
+    if start_date > end_date:
+        return 0
+
     holiday_records = AttendanceRecord.objects.filter(
         employee=employee,
         date__gte=start_date,

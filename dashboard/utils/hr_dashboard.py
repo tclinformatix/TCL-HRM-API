@@ -104,8 +104,8 @@ class HrDashboard:
             'present': 'present',
             'absent': 'absent',
             'late': 'late',
-            'half day': 'half_day',
-            'on leave': 'on_leave'
+            'half_day': 'half_day',
+            'on_leave': 'on_leave'
         }
         
         # Process employees with attendance records
@@ -252,8 +252,8 @@ class HrDashboard:
                 'present': 'present',
                 'absent': 'absent',
                 'late': 'late',
-                'half day': 'half_day',
-                'on leave': 'on_leave'
+                'half_day': 'half_day',
+                'on_leave': 'on_leave'
             }
             
             for record in period_counts:

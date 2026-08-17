@@ -61,6 +61,13 @@ from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client imp
 )
 from system_manager.utils.pagination import Pagination
 from django.db.models.functions import Coalesce
+from service_payroll.utils.utils_payroll.employment_period import (
+    annotate_exit_date,
+    employment_overlap_filter,
+    get_paid_window,
+    get_salary_structure_for_period,
+    validate_employees_for_pay_period,
+)
 from service_payroll.serializers import PayrollRunListSerializer,PayrollRunSerializer
 from service_payroll.models import LoanRepayment
 from signatory_bridge.client import ERPSignatoryClient
@@ -176,27 +183,8 @@ class PayrollUtils(AuditLogMixin):
             .values_list('employee_id', flat=True)
         )
 
-        eligible_employee_filter = (
-            Q(employee_joining_date__lte=pay_period.end_date)
-            &
-            (
-                Q(employee_termination_date__isnull=True)
-                | Q(employee_termination_date__gt=pay_period.end_date)
-            )
-            &
-            (
-                Q(employee_resigned_date__isnull=True)
-                | Q(employee_resigned_date__gt=pay_period.end_date)
-            )
-            &
-            (
-                Q(employee_retired_date__isnull=True)
-                | Q(employee_retired_date__gt=pay_period.end_date)
-            )
-        )
-
         base_queryset = (
-            EmployeeBasicInformation.objects
+            annotate_exit_date(EmployeeBasicInformation.objects)
             .annotate(
                 effective_location=Coalesce(
                     'employee_salary_location',
@@ -214,7 +202,7 @@ class PayrollUtils(AuditLogMixin):
                     'Terminated'
                 ]
             )
-            .filter(eligible_employee_filter)
+            .filter(employment_overlap_filter(pay_period))
             .exclude(pk__in=employee_ids_already_in_pay_period)
             .select_related(
                 'employee_department',
@@ -232,11 +220,13 @@ class PayrollUtils(AuditLogMixin):
                 Q(employee_last_name__icontains=search)
             )
 
+        # `is_active` is deliberately not a hard filter here - it must match
+        # get_salary_structure_for_period(), which the calculation path uses.
+        # Filtering on it would drop leavers whose assignment HR deactivated.
         company_employees_with_salary_structure = (
             base_queryset
             .filter(
                 salary_assignments__isnull=False,
-                salary_assignments__is_active=True,
                 salary_assignments__effective_from__lte=pay_period.end_date,
             )
             .filter(
@@ -247,7 +237,7 @@ class PayrollUtils(AuditLogMixin):
             .distinct()
         )
 
-        return company, company_employees_with_salary_structure
+        return company, pay_period, base_queryset, company_employees_with_salary_structure
 
     @staticmethod
     def _serialize_verification_employee(emp):
@@ -270,7 +260,7 @@ class PayrollUtils(AuditLogMixin):
 
     def verify_payroll(self):
         try:
-            _, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
+            *_, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
 
             employees_with_salary_structure = [
                 self._serialize_verification_employee(emp)
@@ -282,41 +272,27 @@ class PayrollUtils(AuditLogMixin):
 
     def verify_payroll_excluded(self):
         try:
-            pay_period_id = self.request.query_params.get('pay_period_id')
-            company, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
+            (
+                company,
+                pay_period,
+                base_queryset,
+                company_employees_with_salary_structure,
+            ) = self._resolve_payroll_verification_context()
 
             employee_ids_with_salary_structure = set(
-                company_employees_with_salary_structure.values_list('employee_id', flat=True)
+                company_employees_with_salary_structure.values_list('pk', flat=True)
             )
 
-            employee_ids_already_in_pay_period = (
-                PayrollRecord.objects
-                .filter(payroll_run__pay_period_id=pay_period_id)
-                .exclude(payroll_run__status='CANCELLED')
-                .values_list('employee_id', flat=True)
-            )
-
+            # The complement of the included set: same company, locations,
+            # status and employment-period eligibility as base_queryset, minus
+            # everyone who has a salary structure covering the pay period.
+            # Search and the already-in-pay-period exclusion are already applied
+            # by _resolve_payroll_verification_context.
             company_employees_excluded = (
-                EmployeeBasicInformation.objects
-                .filter(employee_company=company)
-                .exclude(employee_id__in=employee_ids_with_salary_structure)
-                .exclude(pk__in=employee_ids_already_in_pay_period)
-                .select_related(
-                    'employee_department',
-                    'employee_designation',
-                    'employee_working_location'
-                )
+                base_queryset
+                .exclude(pk__in=employee_ids_with_salary_structure)
                 .order_by('employee_id')
             )
-            search = self.request.query_params.get('employee_search')
-
-            if search:
-                company_employees_excluded = company_employees_excluded.filter(
-                    Q(employee_id__icontains=search) |
-                    Q(employee_first_name__icontains=search) |
-                    Q(employee_middle_name__icontains=search) |
-                    Q(employee_last_name__icontains=search)
-                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(company_employees_excluded, self.request)
@@ -334,6 +310,10 @@ class PayrollUtils(AuditLogMixin):
             PrivateUserData.can_action(self.request,self.request.data.get('company'))
             serializer = PayrollRunSerializer(data=self.request.data,context={'request':self.request})
             if serializer.is_valid():
+                self._assert_employees_eligible(
+                    serializer.validated_data.get('pay_period'),
+                    serializer.validated_data.get('employees') or [],
+                )
                 locations = serializer.validated_data.pop('location', [])
                 payroll_run = serializer.save(created_by_id=self.request.user.username)
                 if locations:
@@ -341,6 +321,25 @@ class PayrollUtils(AuditLogMixin):
                 return payroll_run
         except Exception:
             raise
+
+    @staticmethod
+    def _assert_employees_eligible(pay_period, employees):
+        """Reject employees who cannot be paid for this pay period.
+
+        The verify endpoints are only a preview - the client POSTs an arbitrary
+        employee list, so eligibility has to be enforced here too.
+        """
+        if not pay_period or not employees:
+            return
+
+        ineligible = validate_employees_for_pay_period(pay_period, employees)
+        if ineligible:
+            raise ValidationError({
+                'employees': [
+                    f"{employee.employee_id} ({employee.employee_full_name()}) {reason}."
+                    for employee, reason in ineligible
+                ]
+            })
 
     @transaction.atomic
     def update_payroll_run(self,pk):
@@ -470,6 +469,16 @@ class PayrollUtils(AuditLogMixin):
                 skip_loan_for_employee = False
 
             employees = payroll_run.employees.all()
+
+            # Employment can change between create and calculate, so re-check
+            # here rather than trusting the create-time validation.
+            ineligible_employees = validate_employees_for_pay_period(
+                payroll_run.pay_period, employees
+            )
+            ineligible_employee_ids = {
+                employee.pk for employee, _ in ineligible_employees
+            }
+
             # Reset loans
             loan_repayments = LoanRepayment.objects.filter(
                 pay_period = payroll_run.pay_period
@@ -512,10 +521,17 @@ class PayrollUtils(AuditLogMixin):
                 'calculation_errors': []
             }
 
+            for employee, reason in ineligible_employees:
+                message = f"Skipped employee {employee.employee_id}: {reason}"
+                calculation_summary['calculation_errors'].append(message)
+                errors.append(message)
+
             fiscal_start_year = ""
             fiscal_end_year = ""
             # Calculate payroll for each employee
             for employee in employees:
+                if employee.pk in ineligible_employee_ids:
+                    continue
                 override_rebate=False
                 skip_loan = False
                 payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
@@ -762,10 +778,7 @@ class PayrollUtils(AuditLogMixin):
                     payroll_record_system_generated.is_paid = True
                     payroll_record_system_generated.payment_date = payment_date
                     payroll_record_system_generated.save()
-
-                environment = os.environ.get('PROJECT_ENVIRONMENT')
-                if not environment:
-                    raise Exception("Error marking as paid")
+                    
                 if send_emails and environment == 'production':
                     payload = PayrollUtils._build_payroll_email_payload(
                         self.request, payroll_record.employee, payroll_record
@@ -1361,17 +1374,121 @@ class PayrollUtils(AuditLogMixin):
                 print(f"Monthly Gross Salary: {monthly_gross_salary}")
 
                 # ============================================================================
+                # STEP 3.5: CALCULATE TAX (computed here, before the deduction waterfall,
+                # so it can be applied last - after attendance/advance/loan/regular deductions)
+                # ============================================================================
+
+                if payroll_settings.tax_calculation_enabled:
+                    # Delete existing tax details for this employee/payroll_run
+                    TaxDetails.objects.filter(
+                        payroll_run=payroll_run,
+                        employee=employee
+                    ).delete()
+
+                    if payroll_settings.auto_calculate_tax:
+                        override_rebate=False
+                        if payroll_run.apply_rebate_for_employees.filter(employee_id=employee).exists():
+                            override_rebate=True
+
+                        # Recalculate full tax breakdown
+                        tax_data = PayrollUtils._calculate_tax(
+                            annual_salary=annual_salary,
+                            company=payroll_run.company,
+                            employee=employee,
+                            monthly_salary=monthly_salary,
+                            payroll_run=payroll_run,
+                            taxable=True,
+                            fiscal_start_year=fiscal_start_year,
+                            fiscal_end_year=fiscal_end_year,
+                            months_in_fiscal_year=months_in_fiscal_year,
+                            annual=True,
+                            override_rebate=override_rebate
+                        )
+
+                        original_tax_dict = {}
+                        original_tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
+
+                        # Override with user-specified amounts if provided
+                        if tax_deductions_dict:
+                            monthly_tax = Decimal(str(tax_deductions_dict.get('Monthly Tax')))
+                            remaining_tax = Decimal(str(remaining_tax_dict.get('Remaining Tax After Company Policy', tax_data['monthly_remaining_tax'])))
+
+                            # Update the final tax line items with user amounts
+                            for item in tax_data['line_items']:
+                                if item['line_item_type'].startswith('MONTHLY-TAX-'):
+                                    item['amount'] = monthly_tax
+                                    item['explanation'] += ' (User Modified)'
+                                elif item['line_item_type'].startswith('MONTHLY-REMAINING-TAX-'):
+                                    item['amount'] = remaining_tax
+                                    item['explanation'] += ' (User Modified)'
+                        else:
+                            monthly_tax = tax_data['monthly_tax']
+                            remaining_tax = tax_data['monthly_remaining_tax']
+                    else:
+                        # Auto tax calculation disabled: use the fixed amount configured for this employee
+                        fixed_tax_record = EmployeeTax.objects.filter(company=payroll_run.company, employee=employee).first()
+                        fixed_tax_amount = fixed_tax_record.amount if fixed_tax_record else Decimal('0.00')
+
+                        monthly_tax = fixed_tax_amount
+                        remaining_tax = Decimal('0.00')
+
+                        tax_data = {
+                            'total_tax': fixed_tax_amount,
+                            'monthly_tax': fixed_tax_amount,
+                            'monthly_remaining_tax': Decimal('0.00'),
+                            'line_items': [{
+                                'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                                'description': 'Monthly Tax Deduction From Salary',
+                                'amount': fixed_tax_amount,
+                                'explanation': 'Fixed monthly tax amount configured for this employee (auto tax calculation disabled).',
+                                'formula': f'Fixed amount = {fixed_tax_amount:,.2f}',
+                                'created_at': timezone.now()
+                            }]
+                        }
+
+                        original_tax_dict = {'Monthly Tax': float(fixed_tax_amount)}
+
+                    # Create new tax details record
+                    temp_line_items = copy.deepcopy(tax_data['line_items'])
+                    for item in temp_line_items:
+                        item['amount'] = str(item['amount'])
+                        item['created_at'] = str(item['created_at'])
+                        if 'allowance_type' in item:
+                            item['allowance_type'] = str(item['allowance_type'].allowance_name)
+                        if 'deduction_type' in item:
+                            item['deduction_type'] = str(item['deduction_type'].deduction_name)
+                        if 'overtime_record' in item:
+                            item['overtime_record'] = str(item['overtime_record'].overtime_type.overtime_name)
+                        if 'bonus_record' in item and item['bonus_record']:
+                            item['bonus_record'] = str(item['bonus_record'].bonus_type.bonus_name)
+                        if 'loan' in item:
+                            item['loan'] = str(item['loan'].loan_type.loan_name)
+                        if 'advance' in item:
+                            item['advance'] = str(f"Recovered advance for Advance Amount Taken: {item['advance'].advance_amount}")
+                    TaxDetails.objects.create(
+                        payroll_run=payroll_run,
+                        employee=employee,
+                        tax_details=temp_line_items
+                    )
+                else:
+                    tax_data = {'monthly_tax': Decimal('0.00'), 'monthly_remaining_tax': Decimal('0.00'), 'line_items': []}
+                    monthly_tax = Decimal('0.00')
+                    remaining_tax = Decimal('0.00')
+                    original_tax_dict = {}
+
+                # ============================================================================
                 # STEP 4: APPLY DEDUCTION LOGIC WITH NET SALARY LIMITATIONS
                 # ============================================================================
 
-                # Start with gross minus tax
-                net_salary = max(0, monthly_gross_salary - monthly_tax)
-                total_deductions = monthly_tax
+                # Tax is deducted last (after attendance, advance, loan and regular
+                # deductions), so net salary starts at the full gross salary.
+                net_salary = monthly_gross_salary
+                total_deductions = Decimal('0.00')
                 carry_forward = False
                 total_outstanding = Decimal('0.00')
                 outstanding_dict = {}
 
-                print(f"Net salary after tax: {net_salary}")
+                print(f"Net salary before deductions: {net_salary}")
 
                 # Convert user deduction amounts to line items format for processing
                 def convert_dict_to_line_items(deduction_dict, line_item_type_prefix, 
@@ -1543,12 +1660,43 @@ class PayrollUtils(AuditLogMixin):
                 
                 deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
+                # Process tax deduction (applied last, after attendance/advance/loan/regular deductions)
+                tax_line_items = tax_data['line_items'] if payroll_settings.tax_calculation_enabled else []
+                items_to_remove = []
+                for item in tax_line_items:
+                    if not carry_forward and net_salary > Decimal('0.00'):
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            amount_paid = net_salary
+                            item['amount'] = amount_paid
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
+                            carry_forward = True
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
+                        else:
+                            net_salary -= item['amount']
+                            total_deductions += item['amount']
+                    else:
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
+
+                tax_line_items = [i for i in tax_line_items if i not in items_to_remove]
+
 
                 # ============================================================================
                 # STEP 5: BUILD PAID DEDUCTION DICTIONARIES
                 # ============================================================================
 
                 # Build actually paid deduction dictionaries
+                paid_tax_dict = {}
+                if payroll_settings.tax_calculation_enabled:
+                    paid_tax_dict['Monthly Tax'] = float(sum((item['amount'] for item in tax_line_items), Decimal('0.00')))
+
                 paid_regular_deduction_dict = {}
                 for item in deduction_line_items:
                     if item['description'] not in paid_regular_deduction_dict:
@@ -1693,101 +1841,6 @@ class PayrollUtils(AuditLogMixin):
                         bonus_data['line_items'].append(item_data)
 
 
-                if payroll_settings.tax_calculation_enabled:
-                    # Delete existing tax details for this employee/payroll_run
-                    TaxDetails.objects.filter(
-                        payroll_run=payroll_run,
-                        employee=employee
-                    ).delete()
-
-                    if payroll_settings.auto_calculate_tax:
-                        override_rebate=False
-                        if payroll_run.apply_rebate_for_employees.filter(employee_id=employee).exists():
-                            override_rebate=True
-
-                        # Recalculate full tax breakdown
-                        tax_data = PayrollUtils._calculate_tax(
-                            annual_salary=annual_salary,
-                            company=payroll_run.company,
-                            employee=employee,
-                            monthly_salary=monthly_salary,
-                            payroll_run=payroll_run,
-                            taxable=True,
-                            fiscal_start_year=fiscal_start_year,
-                            fiscal_end_year=fiscal_end_year,
-                            months_in_fiscal_year=months_in_fiscal_year,
-                            annual=True,
-                            override_rebate=override_rebate
-                        )
-
-                        original_tax_dict = {}
-                        original_tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
-
-                        # Override with user-specified amounts if provided
-                        if tax_deductions_dict:
-                            monthly_tax = Decimal(str(tax_deductions_dict.get('Monthly Tax')))
-                            remaining_tax = Decimal(str(remaining_tax_dict.get('Remaining Tax After Company Policy', tax_data['monthly_remaining_tax'])))
-
-                            # Update the final tax line items with user amounts
-                            for item in tax_data['line_items']:
-                                if item['line_item_type'].startswith('MONTHLY-TAX-'):
-                                    item['amount'] = monthly_tax
-                                    item['explanation'] += ' (User Modified)'
-                                elif item['line_item_type'].startswith('MONTHLY-REMAINING-TAX-'):
-                                    item['amount'] = remaining_tax
-                                    item['explanation'] += ' (User Modified)'
-                        else:
-                            monthly_tax = tax_data['monthly_tax']
-                            remaining_tax = tax_data['monthly_remaining_tax']
-                    else:
-                        # Auto tax calculation disabled: use the fixed amount configured for this employee
-                        fixed_tax_record = EmployeeTax.objects.filter(company=payroll_run.company, employee=employee).first()
-                        fixed_tax_amount = fixed_tax_record.amount if fixed_tax_record else Decimal('0.00')
-
-                        monthly_tax = fixed_tax_amount
-                        remaining_tax = Decimal('0.00')
-
-                        tax_data = {
-                            'total_tax': fixed_tax_amount,
-                            'monthly_tax': fixed_tax_amount,
-                            'monthly_remaining_tax': Decimal('0.00'),
-                            'line_items': [{
-                                'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                                'description': 'Monthly Tax Deduction From Salary',
-                                'amount': fixed_tax_amount,
-                                'explanation': 'Fixed monthly tax amount configured for this employee (auto tax calculation disabled).',
-                                'formula': f'Fixed amount = {fixed_tax_amount:,.2f}',
-                                'created_at': timezone.now()
-                            }]
-                        }
-
-                        original_tax_dict = {'Monthly Tax': float(fixed_tax_amount)}
-
-                    # Create new tax details record
-                    temp_line_items = copy.deepcopy(tax_data['line_items'])
-                    for item in temp_line_items:
-                        item['amount'] = str(item['amount'])
-                        item['created_at'] = str(item['created_at'])
-                        if 'allowance_type' in item:
-                            item['allowance_type'] = str(item['allowance_type'].allowance_name)
-                        if 'deduction_type' in item:
-                            item['deduction_type'] = str(item['deduction_type'].deduction_name)
-                        if 'overtime_record' in item:
-                            item['overtime_record'] = str(item['overtime_record'].overtime_type.overtime_name)
-                        if 'bonus_record' in item and item['bonus_record']:
-                            item['bonus_record'] = str(item['bonus_record'].bonus_type.bonus_name)
-                        if 'loan' in item:
-                            item['loan'] = str(item['loan'].loan_type.loan_name)
-                        if 'advance' in item:
-                            item['advance'] = str(f"Recovered advance for Advance Amount Taken: {item['advance'].advance_amount}")
-                    TaxDetails.objects.create(
-                        payroll_run=payroll_run,
-                        employee=employee,
-                        tax_details=temp_line_items
-                    )
-                else:
-                    tax_data = {'monthly_tax': Decimal('0.00'), 'monthly_remaining_tax': Decimal('0.00'), 'line_items': []}
-
                 # Update payroll record with both original and paid amounts
                 payroll_record.allowances = allowances_dict
                 if payroll_run.include_overtime:
@@ -1796,7 +1849,7 @@ class PayrollUtils(AuditLogMixin):
                     payroll_record.bonuses = bonuses_dict
                 if payroll_settings.tax_calculation_enabled:
                     payroll_record.remaining_amount_after_company_tax_policy = remaining_tax_dict
-                    payroll_record.tax_deductions = tax_deductions_dict
+                    payroll_record.tax_deductions = paid_tax_dict
                 
                 payroll_record.base_salary = base_salary
                 payroll_record.total_allowances = Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
@@ -1822,13 +1875,23 @@ class PayrollUtils(AuditLogMixin):
                 
                 #overriding with user_outstanding deductions for current month
                 if outstanding_dict and user_outstanding_deduction_for_current_month:
-                    total_outstanding = Decimal('0.00')
-                    for _,v in user_outstanding_deduction_for_current_month.items():
-                        total_outstanding += Decimal(v)
-                        user_outstanding_deduction_for_current_month[_] = float(v)
-                    outstanding_dict = user_outstanding_deduction_for_current_month
+                    # Only honour overrides for deductions that actually fell short this run.
+                    # The client echoes back the previously persisted outstanding values, so
+                    # stale keys (settled, or no longer carried forward after a user edit)
+                    # must be ignored instead of being re-added on top of the fresh amounts.
+                    filtered_user_outstanding = {
+                        key: float(value)
+                        for key, value in user_outstanding_deduction_for_current_month.items()
+                        if key in outstanding_dict
+                    }
 
-                    payroll_record.outstanding_deductions_for_current_month = outstanding_dict
+                    if filtered_user_outstanding:
+                        total_outstanding = Decimal('0.00')
+                        for value in filtered_user_outstanding.values():
+                            total_outstanding += Decimal(str(value))
+                        outstanding_dict = filtered_user_outstanding
+
+                        payroll_record.outstanding_deductions_for_current_month = outstanding_dict
 
                 payroll_record.total_deductions = Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
                 payroll_record.net_salary = max(0, Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
@@ -1860,9 +1923,9 @@ class PayrollUtils(AuditLogMixin):
                     )
                 
                 # Create all line items
-                all_line_items = (attendance_line_items + allowance_data['line_items'] + overtime_data['line_items'] + 
-                                bonus_data['line_items'] + deduction_line_items + 
-                                tax_data['line_items'] + loan_line_items + 
+                all_line_items = (attendance_line_items + allowance_data['line_items'] + overtime_data['line_items'] +
+                                bonus_data['line_items'] + deduction_line_items +
+                                tax_line_items + loan_line_items +
                                 advance_line_items + line_items)
 
                 PayrollLineItem.objects.bulk_create([
@@ -1887,11 +1950,12 @@ class PayrollUtils(AuditLogMixin):
         try:
             # Get employee's active salary structure
             with transaction.atomic():
-                salary_structure = EmployeeSalaryStructure.objects.filter(
-                    employee=employee,
-                    is_active=True,
-                    effective_from__gt=date(1991, 1, 1)).filter(
-                    Q(effective_to__isnull=True) | Q(effective_to__gt=date.today())).order_by('-effective_from').first()
+                # Period-relative, not wall-clock relative: a leaver whose
+                # assignment was closed on their exit date must still calculate,
+                # and historical pay periods must be re-runnable.
+                salary_structure = get_salary_structure_for_period(
+                    employee, payroll_run.pay_period
+                )
 
                 if not salary_structure:
                     return None
@@ -2143,22 +2207,15 @@ class PayrollUtils(AuditLogMixin):
                 monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
 
                 tax_dict = {}
+                original_tax_dict = {}
                 remaining_tax_amount_dict = {}
                 if payroll_settings.tax_calculation_enabled:
-                    tax_dict = {}
-                    tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
+                    original_tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
 
-                    # Calculate total deductions and net salary
-                    monthly_gross_salary = monthly_gross_salary
-                    total_deductions += tax_data['monthly_tax']
-
-                    # remaining_tax_amount_dict = {}
-                    # remaining_tax_amount_dict['Remaining Tax After Company Policy'] = float(tax_data['monthly_remaining_tax'])
-                    # total_allowances += tax_data['monthly_remaining_tax']
-                    # remaining_tax += tax_data['monthly_remaining_tax']
-
-                    # Subtract tax first
-                    net_salary = max(0, monthly_gross_salary - tax_data['monthly_tax'])
+                # Tax is deducted last (after attendance, advance, loan and regular
+                # deductions), so it goes through the same net-salary waterfall below
+                # instead of being subtracted from gross salary up front.
+                net_salary = monthly_gross_salary
 
                 total_outstanding = Decimal('0.00')
                 outstanding_dict = {}
@@ -2281,8 +2338,39 @@ class PayrollUtils(AuditLogMixin):
                 
                 deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
+                # Process tax deduction (applied last, after attendance/advance/loan/regular deductions)
+                tax_line_items = tax_data['line_items'] if payroll_settings.tax_calculation_enabled else []
+                items_to_remove = []
+                for item in tax_line_items:
+                    if not carry_forward and net_salary > Decimal('0.00'):
+                        if net_salary - item['amount'] < Decimal('0.00'):
+                            actual_amount = item['amount']
+                            item['amount'] = net_salary
+                            amount_paid = net_salary
+                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
+                            item['formula'] = None
+                            carry_forward = True
+                            total_deductions += amount_paid
+                            net_salary -= amount_paid
+
+                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
+                            total_outstanding += Decimal(actual_amount - amount_paid)
+                        else:
+                            net_salary = net_salary - item['amount']
+                            total_deductions = total_deductions + item['amount']
+                    else:
+                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
+                        total_outstanding += item['amount']
+                        items_to_remove.append(item)
+
+                tax_line_items = [i for i in tax_line_items if i not in items_to_remove]
+
 
                 # Build PAID deduction dictionaries (what was actually deducted)
+                tax_dict = {}
+                if payroll_settings.tax_calculation_enabled:
+                    tax_dict['Monthly Tax'] = float(sum((item['amount'] for item in tax_line_items), Decimal('0.00')))
+
                 regular_deduction_dict = {}
                 for item in deduction_line_items:
                     if item['description'] not in regular_deduction_dict:
@@ -2480,7 +2568,7 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.original_loan_deductions = original_loan_dict
                 payroll_record.original_advance_deductions = original_advance_dict
                 payroll_record.original_attendance_deductions = original_attendance_dict
-                payroll_record.original_tax_deductions = tax_dict
+                payroll_record.original_tax_deductions = original_tax_dict
                 payroll_record.original_outstanding_deductions_for_current_month = outstanding_dict
 
                 payroll_record.save(skip_recalculate=True)
@@ -2527,7 +2615,7 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record_system_generated.original_loan_deductions = original_loan_dict
                 payroll_record_system_generated.original_advance_deductions = original_advance_dict
                 payroll_record_system_generated.original_attendance_deductions = original_attendance_dict
-                payroll_record_system_generated.original_tax_deductions = tax_dict
+                payroll_record_system_generated.original_tax_deductions = original_tax_dict
                 payroll_record_system_generated.original_outstanding_deductions_for_current_month = outstanding_dict
 
                 payroll_record_system_generated.save(skip_recalculate=True)
@@ -2553,7 +2641,7 @@ class PayrollUtils(AuditLogMixin):
                 all_line_items = (attendance_line_items + allowance_data['line_items']  + deduction_line_items +  line_items)
                 
                 if payroll_settings.tax_calculation_enabled:
-                    all_line_items = all_line_items + tax_data['line_items']
+                    all_line_items = all_line_items + tax_line_items
                 if include_advances:
                     all_line_items = all_line_items + advance_line_items
                 if include_bonuses:
@@ -2565,7 +2653,7 @@ class PayrollUtils(AuditLogMixin):
 
                 copy_line_items = (attendance_line_items + allowance_data['line_items']  + deduction_line_items +  line_items_system_generated)
                 if payroll_settings.tax_calculation_enabled:
-                    copy_line_items = copy_line_items + tax_data['line_items']
+                    copy_line_items = copy_line_items + tax_line_items
                 if include_advances:
                     copy_line_items = copy_line_items + advance_line_items
                 if include_bonuses:
@@ -2607,42 +2695,47 @@ class PayrollUtils(AuditLogMixin):
         total_days_in_the_month = (pay_period.end_date - pay_period.start_date).days + 1
 
         todays_date = timezone.now().date()
-        end_date = None
-        if todays_date > pay_period.end_date:
-            end_date = pay_period.end_date
-            number_of_days_to_be_marked_absent = 0 
-        else:
-            end_date = todays_date
-            next_day = todays_date + timedelta(days=1)
-            pay_roll_end_date = pay_period.end_date
+
+        # The paid window is the employment period clamped to the pay period.
+        # Both bounds inclusive; the exit date is the employee's last paid day.
+        attendance_start_date, paid_end_date = get_paid_window(employee, pay_period)
+
+        if attendance_start_date > paid_end_date:
+            # Not employed during this period at all. Eligibility should have
+            # caught this upstream; do not emit a nonsensical absent count.
+            return PayrollUtils._empty_working_data(total_days_in_the_month)
+
+        # Unpaid days are always measured against the pay period bounds, never
+        # against today, so the result does not drift with when it is run.
+        days_before_joining = (attendance_start_date - pay_period.start_date).days
+        days_after_termination = (pay_period.end_date - paid_end_date).days
+
+        # Days not yet reached (open pay period) are marked absent, but only up
+        # to the paid window's end, otherwise they double-count the post-exit
+        # tail already covered by days_after_termination.
+        number_of_days_to_be_marked_absent = 0
+        if todays_date < paid_end_date:
             working_days = settings.working_days
             working_days_lower = [day.lower() for day in working_days] if working_days else []
-            number_of_days_to_be_marked_absent = 0 
-            while next_day <= pay_roll_end_date:
+            next_day = todays_date + timedelta(days=1)
+            while next_day <= paid_end_date:
                 day_name = next_day.strftime('%A').lower()
-                
+
                 if day_name in working_days_lower:
                     number_of_days_to_be_marked_absent += 1
-                
+
                 next_day += timedelta(days=1)
 
-        attendance_start_date = pay_period.start_date
+        # Attendance is only read up to today; there are no records beyond it.
+        end_date = min(paid_end_date, todays_date)
+        if end_date < attendance_start_date:
+            end_date = attendance_start_date
 
-        days_before_joining = 0
-        if employee.employee_joining_date and employee.employee_joining_date > attendance_start_date:
-            days_before_joining = (employee.employee_joining_date - attendance_start_date).days
-            attendance_start_date = employee.employee_joining_date
-        
-        days_after_termination = 0
-        if employee.employee_termination_date and employee.employee_termination_date < end_date:
-            days_after_termination = (end_date - employee.employee_termination_date).days
-            end_date = employee.employee_termination_date
-        
 
         on_leave_records = AttendanceRecord.objects.filter(
             employee=employee,
             date__range=[attendance_start_date, end_date],
-            status__in=['on leave']
+            status__in=['on_leave']
         )
 
         absent_records = AttendanceRecord.objects.filter(
@@ -2655,7 +2748,7 @@ class PayrollUtils(AuditLogMixin):
         attendance_records = AttendanceRecord.objects.filter(
             employee=employee,
             date__range=[attendance_start_date, end_date],
-            status__in=['present', 'late', 'half day']
+            status__in=['present', 'late', 'half_day']
         )
 
         absent_days = len(absent_records) + number_of_days_to_be_marked_absent + days_before_joining + days_after_termination
@@ -2663,7 +2756,7 @@ class PayrollUtils(AuditLogMixin):
         worked_days = len(attendance_records)
 
         days_present = len(attendance_records.filter(status__in=['present']))
-        days_half_day = len(attendance_records.filter(status__in=['half day']))
+        days_half_day = len(attendance_records.filter(status__in=['half_day']))
         days_late = len(attendance_records.filter(status__in=['late']))
         
         # Calculate totals
@@ -2690,6 +2783,24 @@ class PayrollUtils(AuditLogMixin):
             'total_workhours': totals['total_workhours'] or Decimal('0.00'),
             'total_overtime_hours': totals['total_overtime'] or Decimal('0.00'),
             'note':'Total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
+        }
+
+    @staticmethod
+    def _empty_working_data(total_days_in_the_month):
+        """Zeroed working data for an employee not employed during the period."""
+        return {
+            'total_working_days': 0,
+            'total_days_in_the_month': total_days_in_the_month,
+            'weekly_holidays': 0,
+            'special_holidays': 0,
+            'days_worked': 0,
+            'days_absent': 0,
+            'days_on_leave': 0,
+            'days_present': 0,
+            'days_half_day': 0,
+            'days_late': 0,
+            'total_workhours': Decimal('0.00'),
+            'total_overtime_hours': Decimal('0.00'),
         }
 
     @staticmethod
@@ -2837,13 +2948,16 @@ class PayrollUtils(AuditLogMixin):
             deduction_type__company=company,
             is_active=True,
         )
-        try:
-            salary_structure_deduction = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.deductions.all())
-        except:
-            return {
-                'total_deductions': Decimal('0.00'),
-                'line_items': line_items
-            }
+        # Deductions defined on the assigned salary structure. A missing or
+        # unresolvable structure only means there are no structure-level
+        # deductions - the employee's own deductions and mess fooding below
+        # must still be applied, so this must not short-circuit the function.
+        salary_structure_assignment = get_salary_structure_for_period(employee, pay_period)
+        salary_structure_deduction = []
+        if salary_structure_assignment and salary_structure_assignment.salary_structure:
+            salary_structure_deduction = list(
+                salary_structure_assignment.salary_structure.deductions.all()
+            )
         if annual:
             mess_fooding_amount = Decimal(
                 MessFoodingDebited.objects.filter(
@@ -5822,19 +5936,23 @@ class PayrollRunExportUtils:
                 rows.append((total_label, total_values, True, False))
                 return rows
 
-            location_deductions_map = totals_data.get('location_wise_deductions', {}) or {}
-            all_deduction_descs = set()
-            for loc_map in location_deductions_map.values():
-                all_deduction_descs.update(loc_map.keys())
+            category_map = totals_data.get('location_wise_deduction_categories', {}) or {}
 
-            tax_descs = sorted(d for d in all_deduction_descs if 'tax' in d.lower())
-            other_descs = sorted(d for d in all_deduction_descs if d not in tax_descs)
+            # Deductions that get their own named row (mess fooding, etc.) - everything
+            # that is not absent/late/advance/loan/tax.
+            other_descs = set()
+            for loc_categories in category_map.values():
+                other_descs.update((loc_categories.get('other') or {}).keys())
+            other_descs = sorted(other_descs)
 
-            def deduction_value(desc_list, loc):
-                total = Decimal('0.00')
-                for desc in desc_list:
-                    total += Decimal(str(location_deductions_map.get(loc, {}).get(desc, 0) or 0))
-                return total
+            def category_value(category, loc):
+                return Decimal(str((category_map.get(loc) or {}).get(category, 0) or 0))
+
+            def other_deduction_value(desc, loc):
+                return Decimal(str(((category_map.get(loc) or {}).get('other') or {}).get(desc, 0) or 0))
+
+            def category_row(category, loc_names):
+                return {loc: category_value(category, loc) for loc in loc_names}
 
             def build_matrix_table(rows, particulars_label='Particulars'):
                 """rows: list of (label, values_by_location, is_total_row, is_text_row)"""
@@ -5903,18 +6021,34 @@ class PayrollRunExportUtils:
                 table.setStyle(TableStyle(table_style))
                 return table
 
+            # Name the locations stored on the payroll run rather than claiming
+            # "All Locations"; fall back to whatever the summary actually covers.
+            run_locations = totals_data.get('payroll_locations') or location_names or []
+            locations_label = ', '.join(run_locations) if run_locations else 'All Locations'
+
             elements.append(Paragraph("Summary of Salary", section_header_style))
-            elements.append(Paragraph(f"All Locations for {totals_data.get('payroll_name', '')}", section_subheader_style))
+            elements.append(Paragraph(f"{locations_label} for {totals_data.get('payroll_name', '')}", section_subheader_style))
 
             month_values = {loc: month_label for loc in location_names}
             month_values['__total__'] = month_label
 
+            absent_values = category_row('absent', location_names)
+            late_values = category_row('late', location_names)
+            total_income_values = {
+                loc: loc_gross.get(loc, Decimal('0.00')) - absent_values.get(loc, Decimal('0.00')) - late_values.get(loc, Decimal('0.00'))
+                for loc in location_names
+            }
+
             summary_rows = [('Month', month_values, False, True)]
             summary_rows.append(('Gross Salary', dict(loc_gross), False, False))
+            summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
+            summary_rows.append(('Less: Late Deduction', late_values, False, False))
+            summary_rows.append(('Total Income', total_income_values, True, False))
+            summary_rows.append(('Less: Advance', category_row('advance', location_names), False, False))
+            summary_rows.append(('Less: Loan', category_row('loan', location_names), False, False))
             for desc in other_descs:
-                summary_rows.append((f'Less: {desc}', {loc: deduction_value([desc], loc) for loc in location_names}, False, False))
-            if tax_descs:
-                summary_rows.append(('Tax Deduction', {loc: deduction_value(tax_descs, loc) for loc in location_names}, False, False))
+                summary_rows.append((f'Less: {desc}', {loc: other_deduction_value(desc, loc) for loc in location_names}, False, False))
+            summary_rows.append(('Less: Tax', category_row('tax', location_names), False, False))
             summary_rows.append(('Total Salary Payable', dict(loc_net_payable), True, False))
 
             elements.append(build_matrix_table(summary_rows))
@@ -6149,7 +6283,11 @@ class PayrollRunExportUtils:
             gross_pay_cols = ['Gross Pay']
             absent_deduction_cols = ['Absent', 'Late']  # These are attendance deductions
             total_income_cols = ['Total Income']
-            fixed_other_deduction_cols = ['Adv', 'Loan','AIT']  # Keep these as fixed
+            # Other Deductions run in this order: Adv, Loan, every dynamic deduction
+            # type, then AIT as the final column before Adjustments/Total.
+            leading_other_deduction_cols = ['Adv', 'Loan']
+            trailing_other_deduction_cols = ['AIT']
+            fixed_other_deduction_cols = leading_other_deduction_cols + trailing_other_deduction_cols
             # dynamic_deduction_cols is now dynamic
             adjust_total_cols = ['Adjustments', 'Total']
             final_cols = ['Net Wages', 'Remarks']
@@ -6209,8 +6347,9 @@ class PayrollRunExportUtils:
                 gross_pay_cols_wrapped +
                 absent_deduction_cols +
                 total_income_cols_wrapped +
-                fixed_other_deduction_cols +
+                leading_other_deduction_cols +
                 dynamic_deduction_cols_abbreviated +  # Dynamic deduction columns
+                trailing_other_deduction_cols +       # AIT sits last
                 adjust_total_cols_wrapped +
                 final_cols
             )
@@ -6409,11 +6548,14 @@ class PayrollRunExportUtils:
                         benefits, gross_pay,
                         absent_deduction, late_deduction,
                         total_income,
-                        adv, loan, ait
+                        adv, loan
                     ])
 
                     # Add dynamic deduction columns
                     row_data.extend(dynamic_deduction_values)
+
+                    # AIT closes out the Other Deductions block
+                    row_data.append(ait)
 
                     # Add final columns
                     row_data.extend([
@@ -6466,12 +6608,14 @@ class PayrollRunExportUtils:
                     wrap_total(totals['total_income']),
                     wrap_total(totals['adv']),
                     wrap_total(totals['loan']),
-                    wrap_total(totals['ait']),
                 ])
 
                 # Add dynamic deduction totals
                 for deduction_type in dynamic_deduction_cols:
                     total_row.append(wrap_total(totals[f'dynamic_{deduction_type}']))
+
+                # AIT closes out the Other Deductions block
+                total_row.append(wrap_total(totals['ait']))
 
                 # Add final totals
                 total_row.extend([

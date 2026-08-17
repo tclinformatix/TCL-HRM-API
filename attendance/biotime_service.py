@@ -7,7 +7,7 @@ from django.conf import settings
 from django.db import transaction, IntegrityError
 from django.utils import timezone
 import time
-from .models import AttendanceRecord, AttendanceSettings, WorkShift,BioTime
+from .models import AttendanceRecord, AttendanceSettings, WorkShift,BioTime,AttendanceStatus
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from business_company.models import Company,Holiday
 import os,pytz
@@ -23,6 +23,7 @@ from django.db.models.functions import Least
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
+from audit.utils import log_system_action
 
 class BiotimeService:
     """Service class to integrate with BioTime API and process attendance data."""
@@ -352,7 +353,7 @@ class BiotimeService:
                 date=attendance_date,
                 check_in_time=None,
                 check_out_time=None,
-                status='absent',
+                status=AttendanceStatus.ABSENT,
                 check_in_method='',
                 check_out_method='',
                 check_in_location='N/A',
@@ -404,25 +405,29 @@ class BiotimeService:
                 ).values_list('employee_id', flat=True))
 
                 to_create = []
-                update_ids_by_status = {'on leave': [], 'absent': [], 'holiday': []}
+                update_ids_by_status = {
+                    AttendanceStatus.ON_LEAVE: [],
+                    AttendanceStatus.ABSENT: [],
+                    AttendanceStatus.HOLIDAY: [],
+                }
                 notes_by_status = {
-                    'on leave': 'Employee on approved leave',
-                    'absent': 'Auto-marked absent - No punch records found',
-                    'holiday': ''
+                    AttendanceStatus.ON_LEAVE: 'Employee on approved leave',
+                    AttendanceStatus.ABSENT: 'Auto-marked absent - No punch records found',
+                    AttendanceStatus.HOLIDAY: ''
                 }
 
                 for employee in remaining_employees:
                     existing = existing_map.get(employee.pk)
 
-                    if existing and existing.status == 'on leave':
+                    if existing and existing.status == AttendanceStatus.ON_LEAVE:
                         continue
 
                     if employee.pk in on_leave_ids:
-                        status = 'on leave'
+                        status = AttendanceStatus.ON_LEAVE
                     else:
-                        status = 'absent'
+                        status = AttendanceStatus.ABSENT
                         if EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee, attendance_date):
-                            status = 'holiday'
+                            status = AttendanceStatus.HOLIDAY
 
                     if not existing:
                         to_create.append(AttendanceRecord(
@@ -441,14 +446,14 @@ class BiotimeService:
                             is_regularized=False,
                             notes=notes_by_status[status]
                         ))
-                    elif not existing.is_locked or not existing.is_regularized:
-                        update_ids_by_status[status].append(employee.pk)
-                    else:
+                    elif existing.is_protected:
                         errors.append({
                             'employee_id': employee.employee_id,
                             'error': f'Cannot mark absent/on leave as Attendance Date: {attendance_date} is locked/regularized. Cannot change now'
                         })
                         error_count += 1
+                    else:
+                        update_ids_by_status[status].append(employee.pk)
 
                 if to_create:
                     AttendanceRecord.objects.bulk_create(to_create)
@@ -456,10 +461,13 @@ class BiotimeService:
                 for status, ids in update_ids_by_status.items():
                     if not ids:
                         continue
-                    AttendanceRecord.objects.filter(
+                    # .mutable() is the last line of defence: even if the branch above
+                    # regresses, the SQL itself cannot touch a locked/regularized row.
+                    # Note this deliberately does NOT write is_regularized - an
+                    # automated sync must never clear a human's regularization.
+                    AttendanceRecord.objects.mutable().filter(
                         employee_id__in=ids,
-                        date=attendance_date,
-                        is_locked=False
+                        date=attendance_date
                     ).update(
                         status=status,
                         check_in_method='',
@@ -469,7 +477,6 @@ class BiotimeService:
                         workhours=0,
                         overtime_hours=0,
                         late_minutes=0,
-                        is_regularized=False,
                         notes=notes_by_status[status]
                     )
             else:
@@ -492,9 +499,9 @@ class BiotimeService:
                             late_minutes=0,
                             is_locked=False,
                             notes='',
-                            status='holiday'
+                            status=AttendanceStatus.HOLIDAY
                         ))
-                    elif existing.is_locked or existing.is_regularized:
+                    elif existing.is_protected:
                         errors.append({
                             'employee_id': employee.employee_id,
                             'error': f'Cannot mark Attendance Date as holiday: {attendance_date} is locked/regularized. Cannot change now'
@@ -507,7 +514,10 @@ class BiotimeService:
                     AttendanceRecord.objects.bulk_create(to_create)
 
                 if update_ids:
-                    AttendanceRecord.objects.filter(
+                    # Same guard as the non-holiday branch. Previously this filtered on
+                    # nothing at all and wrote is_locked=False, so a holiday sync could
+                    # silently unlock a closed payroll period.
+                    AttendanceRecord.objects.mutable().filter(
                         employee_id__in=update_ids,
                         date=attendance_date
                     ).update(
@@ -518,9 +528,8 @@ class BiotimeService:
                         workhours=0,
                         overtime_hours=0,
                         late_minutes=0,
-                        is_locked=False,
                         notes='',
-                        status='holiday'
+                        status=AttendanceStatus.HOLIDAY
                     )
 
         # Process each employee's punches - records already exist (bulk-created above as
@@ -699,7 +708,7 @@ class BiotimeService:
 
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=attendance_date, leave_end_date__gte=attendance_date, status='Approved').exists()
                         if on_leave:
-                            status = 'on leave'
+                            status = AttendanceStatus.ON_LEAVE
 
                         check_out_time = None
                         make_workhour_zero = False
@@ -839,7 +848,7 @@ class BiotimeService:
 
                         on_leave = LeaveRequest.objects.filter(employee=employee,leave_start_date__lte=attendance_date, leave_end_date__gte=attendance_date, status='Approved').exists()
                         if on_leave:
-                            status = 'on leave'
+                            status = AttendanceStatus.ON_LEAVE
 
                         check_out_time = None
                         make_workhour_zero = False
@@ -904,12 +913,17 @@ class BiotimeService:
                                     employee=employee,
                                     date=attendance_date
                                 )
-                                if attendance_record.status == 'on leave':
+                                # Re-check under the row lock: the pre-flight guards above
+                                # run outside this transaction, so a manual edit landing in
+                                # between would otherwise be overwritten here.
+                                if attendance_record.is_protected:
                                     continue
-                                if attendance_record.status != 'exchanged leave':
+                                if attendance_record.status == AttendanceStatus.ON_LEAVE:
+                                    continue
+                                if attendance_record.status != AttendanceStatus.EXCHANGED_LEAVE:
                                     attendance_record.status = status
                                 else:
-                                    attendance_record.status ='exchanged leave'
+                                    attendance_record.status = AttendanceStatus.EXCHANGED_LEAVE
                                 
                                 # Update fields
                                 attendance_record.check_in_time = check_in_time
@@ -963,6 +977,30 @@ class BiotimeService:
                     if lock_acquired:
                         cache.delete(lock_key)
 
+        # One summary row per sync run, not one per record - the per-record volume
+        # would swamp the audit table. This is deliberately compact but it is what
+        # makes a bad run diagnosable after the fact: which date and location ran,
+        # how many rows it touched, and every record it declined to touch because it
+        # was locked or regularized.
+        log_system_action(
+            action='SYNC',
+            model_name='AttendanceRecord',
+            record_id=f'sync-{company_id}-{attendance_date}',
+            operation=f'BioTime sync for {attendance_date}',
+            actor_label='BioTime Sync',
+            changes={
+                'action': 'BIOTIME_SYNC',
+                'company_id': str(company_id),
+                'location': str(location) if location else None,
+                'date': str(attendance_date),
+                'is_holiday': is_holiday,
+                'punched_employees': len(employee_punches),
+                'processed_count': processed_count,
+                'error_count': error_count,
+                'errors': errors[:100],
+            },
+        )
+
         return {
             'processed_count': processed_count,
             'error_count': error_count,
@@ -974,35 +1012,24 @@ class BiotimeService:
         """Determine attendance status based on work shift and check-in time."""
         try:
             if is_holiday or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,date):
-                if check_in_time:
-                    check_in_normalized = check_in_time.replace(second=0, microsecond=0)
-                    grace_time_normalized = grace_time.replace(second=0, microsecond=0)
-                    if check_in_normalized <= grace_time_normalized:
-                        return 'present'
-                    else:
-                        if workshift and workshift.flexible_hours:
-                            return 'present'
-                        else:
-                            return 'late'
-                else:
-                    return 'holiday'
+                return AttendanceStatus.HOLIDAY
             
             if not check_in_time:
-                return 'absent'
+                return AttendanceStatus.ABSENT
             
             check_in_normalized = check_in_time.replace(second=0, microsecond=0)
             grace_time_normalized = grace_time.replace(second=0, microsecond=0)
             if check_in_normalized <= grace_time_normalized:
-                return 'present'
+                return AttendanceStatus.PRESENT
             else:
-                if workshift and workshift.flexible_hours:
-                    return 'present'
+                if workshift and getattr(workshift, 'flexible_hours', False):
+                    return AttendanceStatus.PRESENT
                 else:
-                    return 'late'
+                    return AttendanceStatus.LATE
                     
         except Exception as e:
             self.logger.error(f"Error determining attendance status: {str(e)}")
-            return 'present'  # Default to present on error
+            return AttendanceStatus.PRESENT  # Default to present on error
 
     def determine_missing_checkout_time(self, attendance_date, current_date, current_time, shift_end_datetime, check_in_time):
         """Determine checkout time when no checkout punch is found."""

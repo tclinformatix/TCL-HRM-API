@@ -27,9 +27,9 @@ STATUS_COLORS_PDF = {
     'absent':         colors.Color(240/255, 129/255, 129/255),   # Light red
     'no record':      colors.Color(240/255, 129/255, 129/255),   # Same as absent
     'late':           colors.Color(245/255, 241/255, 78/255),    # Yellow
-    'half day':       colors.Color(255/255, 229/255, 153/255),   # Soft orange
-    'on leave':       colors.Color(149/255, 179/255, 215/255),   # Blue tone
-    'exchanged leave':colors.Color(180/255, 167/255, 214/255),   # Purple tone
+    'half_day':       colors.Color(255/255, 229/255, 153/255),   # Soft orange
+    'on_leave':       colors.Color(149/255, 179/255, 215/255),   # Blue tone
+    'exchanged_leave':colors.Color(180/255, 167/255, 214/255),   # Purple tone
     'holiday':        colors.Color(191/255, 191/255, 191/255),   # Grey
 }
 
@@ -38,9 +38,9 @@ STATUS_COLORS_EXCEL = {
     'absent':          "F08181",  # Light red
     'no record':       "F08181",  # Same as absent
     'late':            "F5F14E",  # Yellow
-    'half day':        "FFE599",  # Soft orange
-    'on leave':        "95B3D7",  # Blue
-    'exchanged leave': "B4A7D6",  # Purple
+    'half_day':        "FFE599",  # Soft orange
+    'on_leave':        "95B3D7",  # Blue
+    'exchanged_leave': "B4A7D6",  # Purple
     'holiday':         "C9C9C9",  # Grey
 }
 
@@ -527,11 +527,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             # Calculate summary statistics
             present_days = attendance_records.filter(status='present').count()
-            half_days = attendance_records.filter(status='half day').count()
+            half_days = attendance_records.filter(status='half_day').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
             holiday_count = attendance_records.filter(status='holiday').count()
-            leave_days = attendance_records.filter(status__in=['on leave', 'exchanged leave']).count()
+            leave_days = attendance_records.filter(status__in=['on_leave', 'exchanged_leave']).count()
             total_present = present_days + late_days + half_days + leave_days
 
             return {
@@ -1127,10 +1127,10 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             print("herer1")
             total_days = (end_date - start_date).days + 1
             present_days = attendance_records.filter(status='present').count()
-            half_days = attendance_records.filter(status='half day').count()
+            half_days = attendance_records.filter(status='half_day').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
-            leave_days = attendance_records.filter(status__in=['on leave','exchanged leave']).count()
+            leave_days = attendance_records.filter(status__in=['on_leave','exchanged_leave']).count()
             holiday_count = attendance_records.filter(status='holiday').count()
 
             total_present = present_days + late_days + half_days + leave_days
@@ -1619,7 +1619,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 return {'error':"date and company_id are required."}, status.HTTP_400_BAD_REQUEST
 
             # Validate status filter if provided
-            valid_statuses = ['present', 'absent', 'late', 'half day', 'on leave', 'exchanged leave']
+            valid_statuses = ['present', 'absent', 'late', 'half_day', 'on_leave', 'exchanged_leave']
             if status_filter and status_filter not in valid_statuses:
                 return {'error':f"Invalid status. Valid options: {', '.join(valid_statuses)}"}, status.HTTP_400_BAD_REQUEST
             
@@ -1840,15 +1840,15 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     # Count attendance status
                     if record.status == 'present':
                         present_count += 1
-                    elif record.status == 'exchanged leave':
+                    elif record.status == 'exchanged_leave':
                         exchanged_leave_count += 1
                     elif record.status == 'absent':
                         absent_count += 1
                     elif record.status == 'late':
                         late_count += 1
-                    elif record.status == 'half day':
+                    elif record.status == 'half_day':
                         half_day_count += 1
-                    elif record.status == 'on leave':
+                    elif record.status == 'on_leave':
                         on_leave_count += 1
                     else:
                         holiday_count +=1
@@ -2119,7 +2119,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             # Process employees
             total_employees = 0
-            status_counters = {s: 0 for s in ['present', 'absent', 'late', 'half day', 'on leave', 'exchanged leave', 'no record']}
+            status_counters = {s: 0 for s in ['present', 'absent', 'late', 'half_day', 'on_leave', 'exchanged_leave', 'no record']}
             table_data = []
 
             for idx, record in enumerate(attendance_records, start=1):
@@ -2244,9 +2244,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             present_count = status_counters.get('present', 0)
             late_count = status_counters.get('late', 0)
             absent_count = status_counters.get('absent', 0)
-            half_day_count = status_counters.get('half day', 0)
-            on_leave_count = status_counters.get('on leave', 0)
-            exchanged_leave_count = status_counters.get('exchanged leave', 0)
+            half_day_count = status_counters.get('half_day', 0)
+            on_leave_count = status_counters.get('on_leave', 0)
+            exchanged_leave_count = status_counters.get('exchanged_leave', 0)
             present_with_late = present_count + late_count
 
             summary_data = [
@@ -2426,8 +2426,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 present_days = attendance_records.filter(status='present').count()
                 absent_days = attendance_records.filter(status='absent').count()
                 late_days = attendance_records.filter(status='late').count()
-                half_days = attendance_records.filter(status='half day').count()
-                on_leave_days = attendance_records.filter(status__in=['on leave','exchanged leave']).count()
+                half_days = attendance_records.filter(status='half_day').count()
+                on_leave_days = attendance_records.filter(status__in=['on_leave','exchanged_leave']).count()
                 
                 # Calculate total hours
                 for record in attendance_records:
@@ -4246,8 +4246,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             present_days = attendance_records.filter(status='present').count()
             absent_days = attendance_records.filter(status='absent').count()
             late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half day').count()
-            on_leave_days = attendance_records.filter(status__in=['on leave','exchanged leave']).count()
+            half_days = attendance_records.filter(status='half_day').count()
+            on_leave_days = attendance_records.filter(status__in=['on_leave','exchanged_leave']).count()
             holiday_days_count = attendance_records.filter(status='holiday').count()
             total_present_days = present_days + late_days + half_days + on_leave_days
             attendance_percentage = (total_present_days/ working_days_count * 100) if working_days_count > 0 else 0
@@ -4871,11 +4871,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 total_late_minutes = attendance_records.aggregate(total_late=Sum('late_minutes'))['total_late'] or 0
                 total_late_hours = total_late_minutes / 60
 
-                present_days = attendance_records.filter(Q(status='present') | Q(status='exchanged leave')).count()
+                present_days = attendance_records.filter(Q(status='present') | Q(status='exchanged_leave')).count()
                 absent_days = attendance_records.filter(status='absent').count()
                 late_days = attendance_records.filter(status='late').count()
-                half_days = attendance_records.filter(status='half day').count()
-                on_leave_days = attendance_records.filter(status='on leave').count()
+                half_days = attendance_records.filter(status='half_day').count()
+                on_leave_days = attendance_records.filter(status='on_leave').count()
 
                 total_worked_hours = sum(r.workhours or 0 for r in attendance_records)
                 total_overtime_hours = sum(r.overtime_hours or 0 for r in attendance_records)
@@ -5256,11 +5256,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 total_late_minutes = attendance_records.aggregate(total_late=Sum('late_minutes'))['total_late'] or 0
                 total_late_hours = total_late_minutes / 60
 
-                present_days = attendance_records.filter(Q(status='present') | Q(status='exchanged leave')).count()
+                present_days = attendance_records.filter(Q(status='present') | Q(status='exchanged_leave')).count()
                 absent_days = attendance_records.filter(status='absent').count()
                 late_days = attendance_records.filter(status='late').count()
-                half_days = attendance_records.filter(status='half day').count()
-                on_leave_days = attendance_records.filter(status='on leave').count()
+                half_days = attendance_records.filter(status='half_day').count()
+                on_leave_days = attendance_records.filter(status='on_leave').count()
 
                 total_worked_hours = sum(r.workhours or 0 for r in attendance_records)
                 total_overtime_hours = sum(r.overtime_hours or 0 for r in attendance_records)
