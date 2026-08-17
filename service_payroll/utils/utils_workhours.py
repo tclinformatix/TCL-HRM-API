@@ -7,6 +7,41 @@ from attendance.models import AttendanceRecord
 from datetime import datetime
 from employee.models import EmployeeSpecificHoliday
 
+def get_employment_date_range(employee, start_date, end_date):
+    """Clamp a date range to the days the employee was actually employed.
+
+    Anything before the joining date, or after the earliest of the termination /
+    resignation / retirement dates, is outside employment. Callers must treat
+    those days as having no attendance record at all - not as holidays, not as
+    leave - so that they fall through to absent.
+
+    Returns (start_date, end_date). If the employee was not employed for any
+    part of the range, end_date comes back earlier than start_date, which makes
+    every date filter built from it match nothing.
+    """
+    if isinstance(start_date, datetime):
+        start_date = start_date.date()
+    if isinstance(end_date, datetime):
+        end_date = end_date.date()
+
+    if employee.employee_joining_date and employee.employee_joining_date > start_date:
+        start_date = employee.employee_joining_date
+
+    leaving_dates = [
+        leaving_date for leaving_date in (
+            employee.employee_termination_date,
+            employee.employee_resigned_date,
+            employee.employee_retired_date,
+        ) if leaving_date
+    ]
+    if leaving_dates:
+        employment_end_date = min(leaving_dates)
+        if employment_end_date < end_date:
+            end_date = employment_end_date
+
+    return start_date, end_date
+
+
 def get_working_hours_per_month(company):
     try:
         settings = company.attendance_settings
@@ -87,17 +122,9 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
 
 def get_pay_period_holidays_count(employee, attendance_settings, start_date, end_date):
 
-    if isinstance(start_date, datetime):
-        start_date = start_date.date()
-    if isinstance(end_date, datetime):
-        end_date = end_date.date()
-
-    # Adjust for employee joining and termination dates
-    if employee.employee_joining_date and employee.employee_joining_date > start_date:
-        start_date = employee.employee_joining_date
-
-    if employee.employee_termination_date and employee.employee_termination_date < end_date:
-        end_date = employee.employee_termination_date
+    # Only the days the employee was actually employed - a holiday falling before
+    # joining or after leaving is not his holiday.
+    start_date, end_date = get_employment_date_range(employee, start_date, end_date)
 
     # Get all attendance records with status='holiday' for this employee in the period
     holiday_records = AttendanceRecord.objects.filter(
@@ -147,17 +174,8 @@ def get_pay_period_holidays_count(employee, attendance_settings, start_date, end
 
 def get_other_holidays_count(employee, company, start_date, end_date):
     
-    if isinstance(start_date, datetime):
-        start_date = start_date.date()
-    if isinstance(end_date, datetime):
-        end_date = end_date.date()
+    start_date, end_date = get_employment_date_range(employee, start_date, end_date)
 
-    if employee.employee_joining_date and employee.employee_joining_date > start_date:
-        start_date = employee.employee_joining_date
-    
-    if employee.employee_termination_date and employee.employee_termination_date < end_date:
-        end_date = employee.employee_termination_date
-    
     holiday_records = AttendanceRecord.objects.filter(
         employee=employee,
         date__gte=start_date,
