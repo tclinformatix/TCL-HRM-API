@@ -9,6 +9,7 @@ from service_payroll.serializers import *
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils._utils_loan.utils_loan_creation_workflow import LoanUtils
 from ....utils._utils_loan.utils_loan_statistics import EmployeeLoanStatistics
+from ....utils._utils_loan.utils_loan_schedule import schedule_payload
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
@@ -106,6 +107,25 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.data)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+
+    @require_permission(['employee-loan-request', 'my-loans'], ['view'])
+    @action(detail=True, methods=['get'], url_path='installment-schedule')
+    def installment_schedule(self, request, pk=None):
+        """The borrower's own amortization table for one of their loans.
+
+        Same payload the management endpoint returns, behind the same ownership
+        check ``fetch_loan`` applies — a borrower may read their own schedule and
+        nobody else's.
+        """
+        try:
+            loan = get_object_or_404(EmployeeLoan, pk=pk)
+            PrivateUserData.can_action(self.request, loan.employee.employee_company.pk)
+            if loan.employee.employee_id != request.user.username:
+                return Response({'error': 'Permission Denied'},
+                                status=status.HTTP_401_UNAUTHORIZED)
+            return Response(schedule_payload(loan), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['employee-loan-request', 'my-loans'],['view'])
     @action(detail=False, methods=['get'])
