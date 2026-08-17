@@ -944,6 +944,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             export_data = []
             pdf_export_data = []
             excel_export_data = []
+            # Short names of the locations the rows are actually grouped under. The run's
+            # own locations are not enough, since a salary location need not be attached
+            # to the run - without this the export falls back to a generated abbreviation.
+            export_location_short_names = {}
             s_n = 1
             for record in payroll_records:
                 # Calculate additional fields
@@ -991,6 +995,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Location breakdowns follow the salary location, falling back to the
                 # working location - the same rule the location filter above applies.
                 effective_location = record.employee.employee_salary_location or record.employee.employee_working_location
+
+                if effective_location and effective_location.short_name:
+                    export_location_short_names[effective_location.name] = effective_location.short_name
 
                 row_data = OrderedDict()
                 row_data_pdf = {}
@@ -1195,9 +1202,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'payroll_run_id': payroll_run.id,
                 'payroll_locations': list(payroll_run.location.all().order_by('name').values_list('name', flat=True)),
                 'payroll_location_short_names': {
-                    loc.name: loc.short_name
-                    for loc in payroll_run.location.all()
-                    if loc.short_name
+                    **{
+                        loc.name: loc.short_name
+                        for loc in payroll_run.location.all()
+                        if loc.short_name
+                    },
+                    **export_location_short_names,
                 },
                 'pay_period_month_year': payroll_run.pay_period.start_date.strftime("%b'%y"),
             }
