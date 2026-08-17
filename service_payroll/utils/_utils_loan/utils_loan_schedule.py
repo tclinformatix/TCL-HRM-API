@@ -13,6 +13,8 @@ no deduction consults one, and payroll produces the numbers it always did.
 import logging
 from decimal import Decimal
 
+from django.db.models import Sum
+
 from service_payroll.models import LoanInstallmentSchedule, LoanSettings
 from service_payroll.utils._utils_loan.utils_loan_amortization import (
     generate_schedule, schedule_totals,
@@ -63,6 +65,48 @@ def create_schedule_for_loan(loan, start_date=None, force=False):
         loan.pk, len(created), loan.loan_amount, total_interest,
     )
     return created
+
+
+def schedule_payload(loan):
+    """
+    A loan's amortization table plus the flag that says whether it is in force.
+
+    Shared by the management and self-service schedule endpoints so the two
+    cannot describe the same loan differently. Rows are returned even when
+    interest is off — a loan disbursed while the flag was on keeps its schedule —
+    but ``interest_enabled`` says whether payroll is actually driven by them, and
+    the caller is expected to render accordingly rather than imply an interest
+    split that is not being applied.
+    """
+    from service_payroll.serializers import LoanInstallmentScheduleSerializer
+
+    rows = (
+        LoanInstallmentSchedule.objects
+        .filter(loan=loan)
+        .select_related('paid_in_pay_period')
+        .order_by('installment_no')
+    )
+    serialized = LoanInstallmentScheduleSerializer(rows, many=True).data
+
+    totals = rows.aggregate(
+        principal=Sum('principal_component'),
+        interest=Sum('interest_component'),
+        total=Sum('total_amount'),
+    )
+
+    return {
+        'loan_id': loan.pk,
+        'interest_enabled': interest_enabled(loan),
+        'interest_method': getattr(loan.loan_type, 'interest_method', None),
+        'interest_rate': loan.interest_rate,
+        'installment_count': len(serialized),
+        'totals': {
+            'principal': totals['principal'] or ZERO,
+            'interest': totals['interest'] or ZERO,
+            'total_payable': totals['total'] or ZERO,
+        },
+        'schedule': serialized,
+    }
 
 
 def next_unpaid_installment(loan):

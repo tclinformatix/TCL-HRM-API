@@ -1871,14 +1871,18 @@ class BonusRecordApprovalSerializer(serializers.ModelSerializer):
 
 class LoanTypeSerializer(serializers.ModelSerializer):
     """Serializer for LoanType model"""
-    
+
+    interest_method_display = serializers.CharField(
+        source='get_interest_method_display', read_only=True)
+
     class Meta:
         model = LoanType
         fields = [
             'id', 'company', 'loan_name', 'loan_code', 'max_loan_amount',
             'allow_multiple',
             'max_loan_calculation_type', 'max_loan_percentage',
-            'interest_rate', 'max_repayment_period_months', 'repayment_type',
+            'interest_rate', 'interest_method', 'interest_method_display',
+            'max_repayment_period_months', 'repayment_type',
             'is_active', 'description', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
@@ -2096,6 +2100,28 @@ def validate_loan_type_limits(serializer, data):
                 f"for {loan_type.loan_name}."
             )
         })
+
+
+class LoanInstallmentScheduleSerializer(serializers.ModelSerializer):
+    """One row of a loan's amortization table.
+
+    The principal/interest split is the whole point of the model — the ledger
+    settles a receivable with the first and books income with the second — so
+    both components are exposed alongside the total rather than only the amount
+    due.
+    """
+
+    pay_period_name = serializers.CharField(
+        source='paid_in_pay_period.period_name', read_only=True, default=None)
+
+    class Meta:
+        model = LoanInstallmentSchedule
+        fields = [
+            'id', 'installment_no', 'due_date',
+            'principal_component', 'interest_component', 'total_amount',
+            'is_paid', 'paid_amount', 'paid_in_pay_period', 'pay_period_name',
+        ]
+        read_only_fields = fields
 
 
 class EmployeeLoanSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
@@ -3804,8 +3830,11 @@ class BaseModuleSettingsSerializer(serializers.ModelSerializer):
 
 
 class LoanSettingsSerializer(BaseModuleSettingsSerializer):
+    # `enable_interest` is loan-only — the advance module has no interest — so it
+    # is added here rather than to the shared base.
     class Meta(BaseModuleSettingsSerializer.Meta):
         model = LoanSettings
+        fields = BaseModuleSettingsSerializer.Meta.fields + ['enable_interest']
 
 
 class SalaryAdvanceSettingsSerializer(BaseModuleSettingsSerializer):

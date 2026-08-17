@@ -508,6 +508,9 @@ employee_loan = [
     # deduction for the caller's own loans, in one call.
     path('my-portfolio/',EmployeeLoanViewSet.as_view({'get':'my_portfolio'}),name='my-loan-portfolio'),
     path('<int:pk>/details/',EmployeeLoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    # The borrower's own amortization table. Only meaningful once the company has
+    # interest enabled, which the payload reports alongside the rows.
+    path('<int:pk>/installment-schedule/',EmployeeLoanViewSet.as_view({'get':'installment_schedule'}),name='employee-loan-installment-schedule'),
     path('suggestive-recovery/',EmployeeLoanViewSet.as_view({'get':'suggestive_recovery_date'},name='suggestive-recovery-date')),
     path('fetch-employee-loan/',EmployeeLoanViewSet.as_view({'get':'fetch_employee_loan'}),name='fetch-employee-loan'),
     path('create/',EmployeeLoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
@@ -521,6 +524,7 @@ loan = [
     path('utils/',LoanViewSet.as_view({'get':'fetch_loan_utils'}),name='fetch-loan-utils'),
     path('fetch/',LoanViewSet.as_view({'get':'fetch_all'}),name='fetch-all'),
     path('<int:pk>/detail/',LoanViewSet.as_view({'get':'fetch_loan'}),name='fetch-loan'),
+    path('<int:pk>/installment-schedule/',LoanViewSet.as_view({'get':'installment_schedule'}),name='loan-installment-schedule'),
     path('suggestive-recovery/',LoanViewSet.as_view({'get':'suggestive_recovery_date'},name='suggestive-recovery-date')),
     path('create/',LoanViewSet.as_view({'post':'create_loan'}),name='create-loan'),
     path('<int:pk>/update/',LoanViewSet.as_view({'patch':'update_loan'}),name='update-loan'),

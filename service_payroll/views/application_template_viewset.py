@@ -366,15 +366,25 @@ class LoanApplicationDocumentViewSet(ApplicationDocumentViewSet):
 
 
 class EmployeeLoanApplicationDocumentViewSet(ApplicationDocumentViewSet):
-    """Employee self-service: an applicant downloading their own application."""
+    """Employee self-service: an applicant downloading their own application.
+
+    Guarded by ``employee-loan-request`` OR ``my-loans`` for the same reason
+    ``EmployeeLoanViewSet`` is: the /loan/my-loans portal drives these endpoints
+    too, and a borrower who can open their own loan but gets a 403 on its
+    application document holds the wrong half of one feature.
+    """
 
     module = MODULE_LOAN
 
-    @require_permission(['employee-loan-request'], ['export', 'view'])
+    # `view`, not `export`: the actions are OR-ed, and `my-loans:export` is not a
+    # grantable pair — the reconciler reports it as enforced-but-ungrantable — so
+    # naming it here would add a requirement no admin can satisfy while `view`
+    # already lets every holder of the page through.
+    @require_permission(['employee-loan-request', 'my-loans'], ['view'])
     def download(self, request, pk=None):
         return self._download(request, pk)
 
-    @require_permission(['employee-loan-request'], ['view'])
+    @require_permission(['employee-loan-request', 'my-loans'], ['view'])
     def options(self, request, pk=None):
         return self._options(request, pk)
 
@@ -392,12 +402,16 @@ class AdvanceApplicationDocumentViewSet(ApplicationDocumentViewSet):
 
 
 class EmployeeAdvanceApplicationDocumentViewSet(ApplicationDocumentViewSet):
+    """Employee self-service — see EmployeeLoanApplicationDocumentViewSet for why
+    ``my-advances`` is accepted alongside the request feature."""
+
     module = MODULE_ADVANCE
 
-    @require_permission(['employee-salary-advance-request'], ['export', 'view'])
+    # `view` for the same reason as the loan viewset above.
+    @require_permission(['employee-salary-advance-request', 'my-advances'], ['view'])
     def download(self, request, pk=None):
         return self._download(request, pk)
 
-    @require_permission(['employee-salary-advance-request'], ['view'])
+    @require_permission(['employee-salary-advance-request', 'my-advances'], ['view'])
     def options(self, request, pk=None):
         return self._options(request, pk)
