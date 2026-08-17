@@ -145,6 +145,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
             return Response(PayrollRunSerializer(payroll_run,context={'request':self.request}).data, status=status.HTTP_201_CREATED)
+        except DRFValidationError as e:
+            # Ineligible employees and other validation failures are the
+            # caller's fault, not a server error.
+            return Response(
+                {"error": f"Failed to create payroll run: {flatten_error(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         except Exception as e:
             return Response(
                 {"error": f"Failed to create payroll run: {flatten_error(e)}"},

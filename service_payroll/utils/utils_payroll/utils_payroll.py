@@ -61,6 +61,13 @@ from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client imp
 )
 from system_manager.utils.pagination import Pagination
 from django.db.models.functions import Coalesce
+from service_payroll.utils.utils_payroll.employment_period import (
+    annotate_exit_date,
+    employment_overlap_filter,
+    get_paid_window,
+    get_salary_structure_for_period,
+    validate_employees_for_pay_period,
+)
 from service_payroll.serializers import PayrollRunListSerializer,PayrollRunSerializer
 from service_payroll.models import LoanRepayment
 from signatory_bridge.client import ERPSignatoryClient
@@ -176,27 +183,8 @@ class PayrollUtils(AuditLogMixin):
             .values_list('employee_id', flat=True)
         )
 
-        eligible_employee_filter = (
-            Q(employee_joining_date__lte=pay_period.end_date)
-            &
-            (
-                Q(employee_termination_date__isnull=True)
-                | Q(employee_termination_date__gt=pay_period.end_date)
-            )
-            &
-            (
-                Q(employee_resigned_date__isnull=True)
-                | Q(employee_resigned_date__gt=pay_period.end_date)
-            )
-            &
-            (
-                Q(employee_retired_date__isnull=True)
-                | Q(employee_retired_date__gt=pay_period.end_date)
-            )
-        )
-
         base_queryset = (
-            EmployeeBasicInformation.objects
+            annotate_exit_date(EmployeeBasicInformation.objects)
             .annotate(
                 effective_location=Coalesce(
                     'employee_salary_location',
@@ -214,7 +202,7 @@ class PayrollUtils(AuditLogMixin):
                     'Terminated'
                 ]
             )
-            .filter(eligible_employee_filter)
+            .filter(employment_overlap_filter(pay_period))
             .exclude(pk__in=employee_ids_already_in_pay_period)
             .select_related(
                 'employee_department',
@@ -232,11 +220,13 @@ class PayrollUtils(AuditLogMixin):
                 Q(employee_last_name__icontains=search)
             )
 
+        # `is_active` is deliberately not a hard filter here - it must match
+        # get_salary_structure_for_period(), which the calculation path uses.
+        # Filtering on it would drop leavers whose assignment HR deactivated.
         company_employees_with_salary_structure = (
             base_queryset
             .filter(
                 salary_assignments__isnull=False,
-                salary_assignments__is_active=True,
                 salary_assignments__effective_from__lte=pay_period.end_date,
             )
             .filter(
@@ -247,7 +237,7 @@ class PayrollUtils(AuditLogMixin):
             .distinct()
         )
 
-        return company, company_employees_with_salary_structure
+        return company, pay_period, base_queryset, company_employees_with_salary_structure
 
     @staticmethod
     def _serialize_verification_employee(emp):
@@ -270,7 +260,7 @@ class PayrollUtils(AuditLogMixin):
 
     def verify_payroll(self):
         try:
-            _, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
+            *_, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
 
             employees_with_salary_structure = [
                 self._serialize_verification_employee(emp)
@@ -282,41 +272,27 @@ class PayrollUtils(AuditLogMixin):
 
     def verify_payroll_excluded(self):
         try:
-            pay_period_id = self.request.query_params.get('pay_period_id')
-            company, company_employees_with_salary_structure = self._resolve_payroll_verification_context()
+            (
+                company,
+                pay_period,
+                base_queryset,
+                company_employees_with_salary_structure,
+            ) = self._resolve_payroll_verification_context()
 
             employee_ids_with_salary_structure = set(
-                company_employees_with_salary_structure.values_list('employee_id', flat=True)
+                company_employees_with_salary_structure.values_list('pk', flat=True)
             )
 
-            employee_ids_already_in_pay_period = (
-                PayrollRecord.objects
-                .filter(payroll_run__pay_period_id=pay_period_id)
-                .exclude(payroll_run__status='CANCELLED')
-                .values_list('employee_id', flat=True)
-            )
-
+            # The complement of the included set: same company, locations,
+            # status and employment-period eligibility as base_queryset, minus
+            # everyone who has a salary structure covering the pay period.
+            # Search and the already-in-pay-period exclusion are already applied
+            # by _resolve_payroll_verification_context.
             company_employees_excluded = (
-                EmployeeBasicInformation.objects
-                .filter(employee_company=company)
-                .exclude(employee_id__in=employee_ids_with_salary_structure)
-                .exclude(pk__in=employee_ids_already_in_pay_period)
-                .select_related(
-                    'employee_department',
-                    'employee_designation',
-                    'employee_working_location'
-                )
+                base_queryset
+                .exclude(pk__in=employee_ids_with_salary_structure)
                 .order_by('employee_id')
             )
-            search = self.request.query_params.get('employee_search')
-
-            if search:
-                company_employees_excluded = company_employees_excluded.filter(
-                    Q(employee_id__icontains=search) |
-                    Q(employee_first_name__icontains=search) |
-                    Q(employee_middle_name__icontains=search) |
-                    Q(employee_last_name__icontains=search)
-                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(company_employees_excluded, self.request)
@@ -334,6 +310,10 @@ class PayrollUtils(AuditLogMixin):
             PrivateUserData.can_action(self.request,self.request.data.get('company'))
             serializer = PayrollRunSerializer(data=self.request.data,context={'request':self.request})
             if serializer.is_valid():
+                self._assert_employees_eligible(
+                    serializer.validated_data.get('pay_period'),
+                    serializer.validated_data.get('employees') or [],
+                )
                 locations = serializer.validated_data.pop('location', [])
                 payroll_run = serializer.save(created_by_id=self.request.user.username)
                 if locations:
@@ -341,6 +321,25 @@ class PayrollUtils(AuditLogMixin):
                 return payroll_run
         except Exception:
             raise
+
+    @staticmethod
+    def _assert_employees_eligible(pay_period, employees):
+        """Reject employees who cannot be paid for this pay period.
+
+        The verify endpoints are only a preview - the client POSTs an arbitrary
+        employee list, so eligibility has to be enforced here too.
+        """
+        if not pay_period or not employees:
+            return
+
+        ineligible = validate_employees_for_pay_period(pay_period, employees)
+        if ineligible:
+            raise ValidationError({
+                'employees': [
+                    f"{employee.employee_id} ({employee.employee_full_name()}) {reason}."
+                    for employee, reason in ineligible
+                ]
+            })
 
     @transaction.atomic
     def update_payroll_run(self,pk):
@@ -470,6 +469,16 @@ class PayrollUtils(AuditLogMixin):
                 skip_loan_for_employee = False
 
             employees = payroll_run.employees.all()
+
+            # Employment can change between create and calculate, so re-check
+            # here rather than trusting the create-time validation.
+            ineligible_employees = validate_employees_for_pay_period(
+                payroll_run.pay_period, employees
+            )
+            ineligible_employee_ids = {
+                employee.pk for employee, _ in ineligible_employees
+            }
+
             # Reset loans
             loan_repayments = LoanRepayment.objects.filter(
                 pay_period = payroll_run.pay_period
@@ -512,10 +521,17 @@ class PayrollUtils(AuditLogMixin):
                 'calculation_errors': []
             }
 
+            for employee, reason in ineligible_employees:
+                message = f"Skipped employee {employee.employee_id}: {reason}"
+                calculation_summary['calculation_errors'].append(message)
+                errors.append(message)
+
             fiscal_start_year = ""
             fiscal_end_year = ""
             # Calculate payroll for each employee
             for employee in employees:
+                if employee.pk in ineligible_employee_ids:
+                    continue
                 override_rebate=False
                 skip_loan = False
                 payroll_settings = PayrollSettings.objects.get(company=employee.employee_company)
@@ -1934,11 +1950,12 @@ class PayrollUtils(AuditLogMixin):
         try:
             # Get employee's active salary structure
             with transaction.atomic():
-                salary_structure = EmployeeSalaryStructure.objects.filter(
-                    employee=employee,
-                    is_active=True,
-                    effective_from__gt=date(1991, 1, 1)).filter(
-                    Q(effective_to__isnull=True) | Q(effective_to__gt=date.today())).order_by('-effective_from').first()
+                # Period-relative, not wall-clock relative: a leaver whose
+                # assignment was closed on their exit date must still calculate,
+                # and historical pay periods must be re-runnable.
+                salary_structure = get_salary_structure_for_period(
+                    employee, payroll_run.pay_period
+                )
 
                 if not salary_structure:
                     return None
@@ -2678,37 +2695,42 @@ class PayrollUtils(AuditLogMixin):
         total_days_in_the_month = (pay_period.end_date - pay_period.start_date).days + 1
 
         todays_date = timezone.now().date()
-        end_date = None
-        if todays_date > pay_period.end_date:
-            end_date = pay_period.end_date
-            number_of_days_to_be_marked_absent = 0 
-        else:
-            end_date = todays_date
-            next_day = todays_date + timedelta(days=1)
-            pay_roll_end_date = pay_period.end_date
+
+        # The paid window is the employment period clamped to the pay period.
+        # Both bounds inclusive; the exit date is the employee's last paid day.
+        attendance_start_date, paid_end_date = get_paid_window(employee, pay_period)
+
+        if attendance_start_date > paid_end_date:
+            # Not employed during this period at all. Eligibility should have
+            # caught this upstream; do not emit a nonsensical absent count.
+            return PayrollUtils._empty_working_data(total_days_in_the_month)
+
+        # Unpaid days are always measured against the pay period bounds, never
+        # against today, so the result does not drift with when it is run.
+        days_before_joining = (attendance_start_date - pay_period.start_date).days
+        days_after_termination = (pay_period.end_date - paid_end_date).days
+
+        # Days not yet reached (open pay period) are marked absent, but only up
+        # to the paid window's end, otherwise they double-count the post-exit
+        # tail already covered by days_after_termination.
+        number_of_days_to_be_marked_absent = 0
+        if todays_date < paid_end_date:
             working_days = settings.working_days
             working_days_lower = [day.lower() for day in working_days] if working_days else []
-            number_of_days_to_be_marked_absent = 0 
-            while next_day <= pay_roll_end_date:
+            next_day = todays_date + timedelta(days=1)
+            while next_day <= paid_end_date:
                 day_name = next_day.strftime('%A').lower()
-                
+
                 if day_name in working_days_lower:
                     number_of_days_to_be_marked_absent += 1
-                
+
                 next_day += timedelta(days=1)
 
-        attendance_start_date = pay_period.start_date
+        # Attendance is only read up to today; there are no records beyond it.
+        end_date = min(paid_end_date, todays_date)
+        if end_date < attendance_start_date:
+            end_date = attendance_start_date
 
-        days_before_joining = 0
-        if employee.employee_joining_date and employee.employee_joining_date > attendance_start_date:
-            days_before_joining = (employee.employee_joining_date - attendance_start_date).days
-            attendance_start_date = employee.employee_joining_date
-        
-        days_after_termination = 0
-        if employee.employee_termination_date and employee.employee_termination_date < end_date:
-            days_after_termination = (end_date - employee.employee_termination_date).days
-            end_date = employee.employee_termination_date
-        
 
         on_leave_records = AttendanceRecord.objects.filter(
             employee=employee,
@@ -2761,6 +2783,24 @@ class PayrollUtils(AuditLogMixin):
             'total_workhours': totals['total_workhours'] or Decimal('0.00'),
             'total_overtime_hours': totals['total_overtime'] or Decimal('0.00'),
             'note':'Total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
+        }
+
+    @staticmethod
+    def _empty_working_data(total_days_in_the_month):
+        """Zeroed working data for an employee not employed during the period."""
+        return {
+            'total_working_days': 0,
+            'total_days_in_the_month': total_days_in_the_month,
+            'weekly_holidays': 0,
+            'special_holidays': 0,
+            'days_worked': 0,
+            'days_absent': 0,
+            'days_on_leave': 0,
+            'days_present': 0,
+            'days_half_day': 0,
+            'days_late': 0,
+            'total_workhours': Decimal('0.00'),
+            'total_overtime_hours': Decimal('0.00'),
         }
 
     @staticmethod
@@ -2908,13 +2948,16 @@ class PayrollUtils(AuditLogMixin):
             deduction_type__company=company,
             is_active=True,
         )
-        try:
-            salary_structure_deduction = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.deductions.all())
-        except:
-            return {
-                'total_deductions': Decimal('0.00'),
-                'line_items': line_items
-            }
+        # Deductions defined on the assigned salary structure. A missing or
+        # unresolvable structure only means there are no structure-level
+        # deductions - the employee's own deductions and mess fooding below
+        # must still be applied, so this must not short-circuit the function.
+        salary_structure_assignment = get_salary_structure_for_period(employee, pay_period)
+        salary_structure_deduction = []
+        if salary_structure_assignment and salary_structure_assignment.salary_structure:
+            salary_structure_deduction = list(
+                salary_structure_assignment.salary_structure.deductions.all()
+            )
         if annual:
             mess_fooding_amount = Decimal(
                 MessFoodingDebited.objects.filter(
