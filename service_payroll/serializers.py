@@ -3400,10 +3400,10 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             return 0
         
     def get_outstanding_items(self,obj):
-        employee = obj.employee
-        payroll_run = obj.payroll_run
-
-        records = OutstandingDeductions.objects.filter(employee=employee)
+        # Scope to this payroll record. Filtering by employee alone attached
+        # every outstanding row the employee has ever had - including ones
+        # raised in later pay periods - to every one of their past records.
+        records = OutstandingDeductions.objects.filter(payroll_record=obj)
         serializer = OutstandingDeductionsSerializer(records,many=True)
         return serializer.data
 
