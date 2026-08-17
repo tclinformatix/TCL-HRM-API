@@ -1660,32 +1660,19 @@ class PayrollUtils(AuditLogMixin):
                 
                 deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
-                # Process tax deduction (applied last, after attendance/advance/loan/regular deductions)
-                tax_line_items = tax_data['line_items'] if payroll_settings.tax_calculation_enabled else []
-                items_to_remove = []
-                for item in tax_line_items:
-                    if not carry_forward and net_salary > Decimal('0.00'):
-                        if net_salary - item['amount'] < Decimal('0.00'):
-                            actual_amount = item['amount']
-                            amount_paid = net_salary
-                            item['amount'] = amount_paid
-                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                            item['formula'] = None
-                            carry_forward = True
-                            total_deductions += amount_paid
-                            net_salary -= amount_paid
-
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                            total_outstanding += Decimal(actual_amount - amount_paid)
-                        else:
-                            net_salary -= item['amount']
-                            total_deductions += item['amount']
-                    else:
-                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                        total_outstanding += item['amount']
-                        items_to_remove.append(item)
-
-                tax_line_items = [i for i in tax_line_items if i not in items_to_remove]
+                # Process tax deduction (applied last, after attendance/advance/loan/regular
+                # deductions). Tax is all-or-nothing: if the remaining net salary cannot
+                # cover the full monthly tax, the whole amount carries to next month.
+                tax_waterfall = PayrollUtils._apply_monthly_tax_deduction(
+                    tax_data['line_items'] if payroll_settings.tax_calculation_enabled else [],
+                    net_salary, total_deductions, total_outstanding, outstanding_dict, carry_forward
+                )
+                tax_line_items = tax_waterfall['line_items']
+                net_salary = tax_waterfall['net_salary']
+                total_deductions = tax_waterfall['total_deductions']
+                total_outstanding = tax_waterfall['total_outstanding']
+                carry_forward = tax_waterfall['carry_forward']
+                carried_forward_tax_keys = tax_waterfall['outstanding_keys']
 
 
                 # ============================================================================
@@ -1695,7 +1682,7 @@ class PayrollUtils(AuditLogMixin):
                 # Build actually paid deduction dictionaries
                 paid_tax_dict = {}
                 if payroll_settings.tax_calculation_enabled:
-                    paid_tax_dict['Monthly Tax'] = float(sum((item['amount'] for item in tax_line_items), Decimal('0.00')))
+                    paid_tax_dict['Monthly Tax'] = float(tax_waterfall['tax_paid'])
 
                 paid_regular_deduction_dict = {}
                 for item in deduction_line_items:
@@ -1879,17 +1866,20 @@ class PayrollUtils(AuditLogMixin):
                     # The client echoes back the previously persisted outstanding values, so
                     # stale keys (settled, or no longer carried forward after a user edit)
                     # must be ignored instead of being re-added on top of the fresh amounts.
+                    # A carried-forward tax is all-or-nothing as well, so a stale
+                    # partial tax figure echoed by the client must not replace the
+                    # full amount computed above.
                     filtered_user_outstanding = {
                         key: float(value)
                         for key, value in user_outstanding_deduction_for_current_month.items()
-                        if key in outstanding_dict
+                        if key in outstanding_dict and key not in carried_forward_tax_keys
                     }
 
                     if filtered_user_outstanding:
+                        outstanding_dict.update(filtered_user_outstanding)
                         total_outstanding = Decimal('0.00')
-                        for value in filtered_user_outstanding.values():
+                        for value in outstanding_dict.values():
                             total_outstanding += Decimal(str(value))
-                        outstanding_dict = filtered_user_outstanding
 
                         payroll_record.outstanding_deductions_for_current_month = outstanding_dict
 
@@ -1941,6 +1931,69 @@ class PayrollUtils(AuditLogMixin):
         except Exception as e:
             raise serializers.ValidationError(f"Error occurred when updating payroll record for employee - {record_data.get('employee_id_display', 'Unknown')} - {record_data.get('employee_name', 'Unknown')}: {str(e)}")
         
+    # Rows of the tax breakdown that represent what is actually withheld from
+    # this month's salary. Everything else in tax_data['line_items'] is annual
+    # working (exemption, rebate, bracket breakdown) kept for the audit trail
+    # and must never be deducted from net salary.
+    MONTHLY_TAX_LINE_ITEM_PREFIX = 'MONTHLY-TAX-'
+
+    @staticmethod
+    def _apply_monthly_tax_deduction(tax_line_items, net_salary, total_deductions,
+                                     total_outstanding, outstanding_dict, carry_forward):
+        """Deduct the monthly tax last, all-or-nothing.
+
+        Tax is the final step of the deduction waterfall. Unlike attendance,
+        advance, loan and regular deductions - which are paid down to whatever
+        net salary is left, carrying only the shortfall - tax is never deducted
+        partially: when the remaining net salary cannot cover the full monthly
+        tax, the ENTIRE tax amount is carried forward to next month and nothing
+        is withheld now.
+
+        `carry_forward` is deliberately left untouched: tax is the last item in
+        the waterfall, and any net salary left over after a fully carried tax
+        still belongs to the older outstanding balances recovered afterwards.
+
+        Shared by calculate_payroll_run (via _calculate_employee_payroll) and
+        update_payroll_record_calculation so both agree on the rule.
+        """
+        monthly_tax_items = []
+        informational_items = []
+        for item in tax_line_items:
+            if str(item.get('line_item_type', '')).startswith(PayrollUtils.MONTHLY_TAX_LINE_ITEM_PREFIX):
+                monthly_tax_items.append(item)
+            else:
+                informational_items.append(item)
+
+        tax_due = sum((Decimal(str(item['amount'])) for item in monthly_tax_items), Decimal('0.00'))
+        tax_paid = Decimal('0.00')
+        outstanding_keys = []
+
+        if tax_due > Decimal('0.00'):
+            if not carry_forward and net_salary >= tax_due:
+                net_salary -= tax_due
+                total_deductions += tax_due
+                tax_paid = tax_due
+            else:
+                for item in monthly_tax_items:
+                    amount = Decimal(str(item['amount']))
+                    key = f"Outstanding {item['description']}"
+                    outstanding_dict[key] = float(Decimal(str(outstanding_dict.get(key, 0))) + amount)
+                    outstanding_keys.append(key)
+                    total_outstanding += amount
+                # Nothing is withheld this month, so no tax line item survives.
+                monthly_tax_items = []
+
+        return {
+            'line_items': informational_items + monthly_tax_items,
+            'net_salary': net_salary,
+            'total_deductions': total_deductions,
+            'total_outstanding': total_outstanding,
+            'carry_forward': carry_forward,
+            'tax_due': tax_due,
+            'tax_paid': tax_paid,
+            'outstanding_keys': outstanding_keys,
+        }
+
     @staticmethod
     def _calculate_employee_payroll(payroll_settings, payroll_run, employee, include_overtime=True,
                                 include_bonuses=True, include_loans=True, include_advances=True,
@@ -2338,38 +2391,24 @@ class PayrollUtils(AuditLogMixin):
                 
                 deduction_line_items = [i for i in deduction_line_items if i not in items_to_remove]
 
-                # Process tax deduction (applied last, after attendance/advance/loan/regular deductions)
-                tax_line_items = tax_data['line_items'] if payroll_settings.tax_calculation_enabled else []
-                items_to_remove = []
-                for item in tax_line_items:
-                    if not carry_forward and net_salary > Decimal('0.00'):
-                        if net_salary - item['amount'] < Decimal('0.00'):
-                            actual_amount = item['amount']
-                            item['amount'] = net_salary
-                            amount_paid = net_salary
-                            item['explanation'] = f"Actual deduction amount - {actual_amount}. Deduction - {item['description']} is more than net monthly salary remaining this month. Amount to be paid this month for this deduction - {amount_paid}/-. Remaining amount of, {actual_amount - amount_paid} for this deduction is carried forward for next month"
-                            item['formula'] = None
-                            carry_forward = True
-                            total_deductions += amount_paid
-                            net_salary -= amount_paid
-
-                            outstanding_dict[f"Outstanding {item['description']}"] = float(actual_amount - amount_paid)
-                            total_outstanding += Decimal(actual_amount - amount_paid)
-                        else:
-                            net_salary = net_salary - item['amount']
-                            total_deductions = total_deductions + item['amount']
-                    else:
-                        outstanding_dict[f"Outstanding {item['description']}"] = float(item['amount'])
-                        total_outstanding += item['amount']
-                        items_to_remove.append(item)
-
-                tax_line_items = [i for i in tax_line_items if i not in items_to_remove]
+                # Process tax deduction (applied last, after attendance/advance/loan/regular
+                # deductions). Tax is all-or-nothing: if the remaining net salary cannot
+                # cover the full monthly tax, the whole amount carries to next month.
+                tax_waterfall = PayrollUtils._apply_monthly_tax_deduction(
+                    tax_data['line_items'] if payroll_settings.tax_calculation_enabled else [],
+                    net_salary, total_deductions, total_outstanding, outstanding_dict, carry_forward
+                )
+                tax_line_items = tax_waterfall['line_items']
+                net_salary = tax_waterfall['net_salary']
+                total_deductions = tax_waterfall['total_deductions']
+                total_outstanding = tax_waterfall['total_outstanding']
+                carry_forward = tax_waterfall['carry_forward']
 
 
                 # Build PAID deduction dictionaries (what was actually deducted)
                 tax_dict = {}
                 if payroll_settings.tax_calculation_enabled:
-                    tax_dict['Monthly Tax'] = float(sum((item['amount'] for item in tax_line_items), Decimal('0.00')))
+                    tax_dict['Monthly Tax'] = float(tax_waterfall['tax_paid'])
 
                 regular_deduction_dict = {}
                 for item in deduction_line_items:
