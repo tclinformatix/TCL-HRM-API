@@ -5974,8 +5974,13 @@ class PayrollRunExportUtils:
                 table.setStyle(TableStyle(table_style))
                 return table
 
+            # Name the locations stored on the payroll run rather than claiming
+            # "All Locations"; fall back to whatever the summary actually covers.
+            run_locations = totals_data.get('payroll_locations') or location_names or []
+            locations_label = ', '.join(run_locations) if run_locations else 'All Locations'
+
             elements.append(Paragraph("Summary of Salary", section_header_style))
-            elements.append(Paragraph(f"All Locations for {totals_data.get('payroll_name', '')}", section_subheader_style))
+            elements.append(Paragraph(f"{locations_label} for {totals_data.get('payroll_name', '')}", section_subheader_style))
 
             month_values = {loc: month_label for loc in location_names}
             month_values['__total__'] = month_label
