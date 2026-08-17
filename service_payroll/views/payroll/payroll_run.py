@@ -901,6 +901,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',
@@ -914,6 +915,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',
@@ -986,6 +988,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     account_number = "-"
                     payment_method_type = 'CASH'
 
+                # Location breakdowns follow the salary location, falling back to the
+                # working location - the same rule the location filter above applies.
+                effective_location = record.employee.employee_salary_location or record.employee.employee_working_location
+
                 row_data = OrderedDict()
                 row_data_pdf = {}
                 row_data_excel = {}
@@ -993,7 +999,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Employee ID': record.employee.employee_id,
                     'Employee Name': record.employee.employee_full_name(),
                     'Company': record.employee.employee_company.name if record.employee.employee_company else '',
-                    'Location': record.employee.employee_working_location.name if record.employee.employee_working_location else '',
+                    'Location': effective_location.name if effective_location else '',
                     'Department': record.employee.employee_department.name if record.employee.employee_department else '',
                     'Designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
                     'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
@@ -1048,7 +1054,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf = {
                     'S/N':s_n,
                     'EMP.ID':record.employee.employee_id,
-                    'Location':record.employee.employee_working_location.name if record.employee.employee_working_location else '',
+                    'Location':effective_location.name if effective_location else '',
                     'Name':record.employee.employee_full_name(),
                     'Designation':record.employee.employee_designation.title if record.employee.employee_designation else '',
                     'J.Date': employee_joining_date,
@@ -1126,8 +1132,9 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             location_wise_deductions = {}
             
             for record in payroll_records:
-                location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else 'Unknown'
-                
+                record_location = record.employee.employee_salary_location or record.employee.employee_working_location
+                location_name = record_location.name if record_location else 'Unknown'
+
                 if location_name not in location_wise_deductions:
                     location_wise_deductions[location_name] = {}
 
@@ -1144,15 +1151,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     f"MONTHLY-ATTENDANCE-USER-OVERRIDE-{month}-{year}",
                 ]
 
+                # These line items already belong to `record`, so no further filtering on
+                # the employee's location is needed - and doing so would drop the rows
+                # whenever the salary location differs from the working location.
                 if system_generated:
                     deduction_line_items = record.line_items_system_generated.filter(
                         line_item_type__in=line_item_types,
-                        payroll_record__employee__employee_working_location__name=location_name,
                     )
                 else:
                     deduction_line_items = record.line_items.filter(
                         line_item_type__in=line_item_types,
-                        payroll_record__employee__employee_working_location__name=location_name,
                     )
                 
                 for item in deduction_line_items:
