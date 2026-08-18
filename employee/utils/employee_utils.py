@@ -10,7 +10,7 @@ from rest_framework.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from business_company.models import CompanyLocation,CompanyDepartment,Company,EmployeeIDCreationSettings
 from system_manager.utils.audit_log import AuditLogMixin
-from employee.serializers import EmployeeBasicInformationSerializer,EmployeeBasicInformationListSerializer
+from employee.serializers import EmployeeBasicInformationSerializer,EmployeeBasicInformationListSerializerDetailed,EmployeeDetailSerializer
 from django.contrib.auth import get_user_model
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
 from django.utils import timezone
@@ -79,7 +79,7 @@ class EmployeeUtils(AuditLogMixin):
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
-            serializer = EmployeeBasicInformationSerializer(page, many=True,context={'request': request})
+            serializer = EmployeeBasicInformationListSerializerDetailed(page, many=True,context={'request': self.request})
             data = paginator.get_paginated_response(serializer.data)
             
             self.log_action(
@@ -88,6 +88,21 @@ class EmployeeUtils(AuditLogMixin):
                 model_name='EmployeeBasicInformation',
                 record_id='all'
             )
+            return data
+        except Exception:
+            raise
+
+    def details(self,pk):
+        try:
+            employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
+            serializer = EmployeeDetailSerializer(employee,context={'request': self.request})
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='EmployeeDetailView',
+                record_id=pk
+            )
+            return serializer.data
         except Exception:
             raise
 
