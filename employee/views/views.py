@@ -91,28 +91,6 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         
         return Response(serializer.data)
     
-    # updated utils for later
-    # def utils(self,request):
-        
-    #     builder = MetadataBuilder(self.request)
-    #     companies,locations = PrivateUserData._get_user_company_and_location(request)
-    #     static = self.request.query_params.get("static","false")
-    #     location = self.request.query_params.get("location","false")
-    #     department = self.request.query_params.get("department","false")
-    #     designation = self.request.query_params.get("designation","false")
-
-    #     if static == "true":
-    #         builder.add_choices("status",EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST)
-    #         builder.add_serializer("companies",companies,CompanyListSerializer)
-    #     if location == "true":
-    #         builder.add_serializer("location",locations,CompanyLocationListSerializer)
-    #     if department == "true":
-    #         builder.add_department()
-    #     if designation == "true":
-    #         builder.add_designation()
-        
-    #     return Response(builder.build(),status=status.HTTP_200_OK)
-    
     @require_permission(['employee-list'],['view'])
     @action(detail=False, methods=['get'])
     def utils(self,request):
