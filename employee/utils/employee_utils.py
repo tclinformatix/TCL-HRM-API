@@ -83,7 +83,7 @@ class EmployeeUtils(AuditLogMixin):
             data = paginator.get_paginated_response(serializer.data)
             
             self.log_action(
-                request=request,
+                request=self.request,
                 action='READ',
                 model_name='EmployeeBasicInformation',
                 record_id='all'
