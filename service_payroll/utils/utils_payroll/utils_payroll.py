@@ -6090,7 +6090,13 @@ class PayrollRunExportUtils:
             # Name the locations stored on the payroll run rather than claiming
             # "All Locations"; fall back to whatever the summary actually covers.
             run_locations = totals_data.get('payroll_locations') or location_names or []
-            locations_label = ', '.join(run_locations) if run_locations else 'All Locations'
+            run_location_shorts = [
+                short_name_map.get(loc)
+                or stored_short_names.get(loc)
+                or PayrollRunExportUtils._shorten_location_name(loc)
+                for loc in run_locations
+            ]
+            locations_label = ', '.join(run_location_shorts) if run_location_shorts else 'All Locations'
 
             elements.append(Paragraph("Summary of Salary", section_header_style))
             elements.append(Paragraph(f"{locations_label} for {totals_data.get('payroll_name', '')}", section_subheader_style))
