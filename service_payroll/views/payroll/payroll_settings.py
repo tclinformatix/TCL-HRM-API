@@ -24,6 +24,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return PayrollSettings.objects.filter(company__in=companies).select_related('company')
 
+    @require_permission(['payroll-settings'], ['view'])
     @action(detail=False, methods=['get'])
     def utils(self,request):
         builder = MetadataBuilder(request)
@@ -37,6 +38,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
             builder.add_serializer("companies",companies,CompanyListSerializer)
         return Response(builder.build(),status=status.HTTP_200_OK)
 
+    @require_permission(['payroll-settings'], ['view'])
     @action(detail=False, methods=['get'])
     def fetch_company_payroll_settings(self, request):
         company_id = request.query_params.get("company_id")
@@ -367,6 +369,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-settings'], ['audit-view'])
     @action(detail=True, methods=['get'])
     def get_payroll_settings_history(self, request, pk=None):
         try:
@@ -378,6 +381,7 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission(['payroll-settings'], ['audit-view-model'])
     @action(detail=False, methods=['get'])
     def get_payroll_settings_model_history(self, request):
         try:
