@@ -350,7 +350,7 @@ class CompanyLocation(models.Model):
     name = models.CharField(max_length=255)
     location_type = models.CharField(max_length=10, choices=LOCATION_TYPES, default='HQ')
     location_id_prefix=models.CharField(default='0', help_text="Enter the location ID prefix which will be used to generate the Employee ID",null=False, blank=False)
-    short_name = models.CharField(max_length=5,null=True,blank=True)
+    short_name = models.CharField(max_length=10,null=True,blank=True)
     
     address_line1 = models.CharField(max_length=255)
     address_line2 = models.CharField(max_length=255, blank=True)

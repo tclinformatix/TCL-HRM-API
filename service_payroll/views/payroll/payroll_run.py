@@ -63,6 +63,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
 
     ####################################################### NEW APIS #####################################################
+    @require_permission(['payroll-run-management'], ['view'])
     @action(detail=False, methods=['get'])
     def utility(self,request):
         try:
@@ -70,6 +71,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"Error fetching Payroll Run utils: {flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['payroll-run-management'], ['view'])
     @action(detail=False, methods=['get'])
     def _fetch_all(self, request):
         try:
@@ -87,6 +89,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['view'])
     @action(detail=False, methods=['get'])
     def _details(self, request,pk=None):
         try:
@@ -104,6 +107,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['create'])
     @action(detail=False, methods=['get'])
     def verify_payroll_run(self,request):
         try:
@@ -120,6 +124,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['create'])
     @action(detail=False, methods=['get'])
     def verify_payroll_run_excluded(self,request):
         try:
@@ -132,6 +137,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['create'])
     @action(detail=False, methods=['post'])
     def create_payroll_run(self, request):
         try:
@@ -145,12 +151,20 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
             return Response(PayrollRunSerializer(payroll_run,context={'request':self.request}).data, status=status.HTTP_201_CREATED)
+        except DRFValidationError as e:
+            # Ineligible employees and other validation failures are the
+            # caller's fault, not a server error.
+            return Response(
+                {"error": f"Failed to create payroll run: {flatten_error(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         except Exception as e:
             return Response(
                 {"error": f"Failed to create payroll run: {flatten_error(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['update'])
     @action(detail=True, methods=['patch'])
     def update_payroll_run(self, request, pk=None):
         try:
@@ -170,6 +184,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['delete'])
     @action(detail=True, methods=['delete'])
     def delete_payroll_run(self, request, pk=None):
         try:
@@ -188,6 +203,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['audit-view'])
     @action(detail=True, methods=['get'])
     def get_payroll_history(self, request, pk=None):
         try:
@@ -199,7 +215,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-    # @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @require_permission(['payroll-run-management'], ['audit-view-model'])
     @action(detail=False, methods=['get'])
     def get_payroll_model_history(self, request):
         try:
@@ -212,6 +228,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
                 )
 
+    @require_permission(['payroll-run-management'], ['create'])
     @action(detail=True, methods=['get'])
     def fetch_employees_due_loan(self,request):
         try:
@@ -223,6 +240,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['mark-as-pay'])
     @action(detail=True, methods=['get'])
     def fetch_employees_in_payroll_run(self,request):
         try:
@@ -234,6 +252,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['calculate'])
     @action(detail=True, methods=['post'])
     def calculate_payroll(self, request, pk=None):
         try:
@@ -267,6 +286,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['finalize'])
     @action(detail=True, methods=['post'])
     def finalize_payroll(self, request, pk=None):
         try:
@@ -901,6 +921,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',
@@ -914,6 +935,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',
@@ -942,6 +964,10 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             export_data = []
             pdf_export_data = []
             excel_export_data = []
+            # Short names of the locations the rows are actually grouped under. The run's
+            # own locations are not enough, since a salary location need not be attached
+            # to the run - without this the export falls back to a generated abbreviation.
+            export_location_short_names = {}
             s_n = 1
             for record in payroll_records:
                 # Calculate additional fields
@@ -986,6 +1012,13 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     account_number = "-"
                     payment_method_type = 'CASH'
 
+                # Location breakdowns follow the salary location, falling back to the
+                # working location - the same rule the location filter above applies.
+                effective_location = record.employee.employee_salary_location or record.employee.employee_working_location
+
+                if effective_location and effective_location.short_name:
+                    export_location_short_names[effective_location.name] = effective_location.short_name
+
                 row_data = OrderedDict()
                 row_data_pdf = {}
                 row_data_excel = {}
@@ -993,7 +1026,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     'Employee ID': record.employee.employee_id,
                     'Employee Name': record.employee.employee_full_name(),
                     'Company': record.employee.employee_company.name if record.employee.employee_company else '',
-                    'Location': record.employee.employee_working_location.name if record.employee.employee_working_location else '',
+                    'Location': effective_location.name if effective_location else '',
                     'Department': record.employee.employee_department.name if record.employee.employee_department else '',
                     'Designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
                     'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
@@ -1048,7 +1081,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf = {
                     'S/N':s_n,
                     'EMP.ID':record.employee.employee_id,
-                    'Location':record.employee.employee_working_location.name if record.employee.employee_working_location else '',
+                    'Location':effective_location.name if effective_location else '',
                     'Name':record.employee.employee_full_name(),
                     'Designation':record.employee.employee_designation.title if record.employee.employee_designation else '',
                     'J.Date': employee_joining_date,
@@ -1124,12 +1157,27 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
             deduction_totals = {}
             location_wise_deductions = {}
-            
+            # Same numbers as `location_wise_deductions`, but grouped by the kind of
+            # deduction so the PDF summary can order the rows (absent, late, advance,
+            # loan, other, tax) instead of listing every description alphabetically.
+            location_wise_deduction_categories = {}
+
             for record in payroll_records:
-                location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else 'Unknown'
-                
+                record_location = record.employee.employee_salary_location or record.employee.employee_working_location
+                location_name = record_location.name if record_location else 'Unknown'
+
                 if location_name not in location_wise_deductions:
                     location_wise_deductions[location_name] = {}
+
+                if location_name not in location_wise_deduction_categories:
+                    location_wise_deduction_categories[location_name] = {
+                        'absent': Decimal('0'),
+                        'late': Decimal('0'),
+                        'advance': Decimal('0'),
+                        'loan': Decimal('0'),
+                        'tax': Decimal('0'),
+                        'other': {},
+                    }
 
                 month = record.payroll_run.pay_period.start_date.strftime("%B")
                 year = record.payroll_run.pay_period.end_date.year
@@ -1144,15 +1192,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                     f"MONTHLY-ATTENDANCE-USER-OVERRIDE-{month}-{year}",
                 ]
 
+                # These line items already belong to `record`, so no further filtering on
+                # the employee's location is needed - and doing so would drop the rows
+                # whenever the salary location differs from the working location.
                 if system_generated:
                     deduction_line_items = record.line_items_system_generated.filter(
                         line_item_type__in=line_item_types,
-                        payroll_record__employee__employee_working_location__name=location_name,
                     )
                 else:
                     deduction_line_items = record.line_items.filter(
                         line_item_type__in=line_item_types,
-                        payroll_record__employee__employee_working_location__name=location_name,
                     )
                 
                 for item in deduction_line_items:
@@ -1168,6 +1217,29 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         location_wise_deductions[location_name][deduction_type] = Decimal('0')
                     location_wise_deductions[location_name][deduction_type] += Decimal(item.amount)
 
+                    # Category-wise totals. User-override attendance items reuse the
+                    # system descriptions, so they are routed by description.
+                    line_item_type = item.line_item_type or ''
+                    category_bucket = location_wise_deduction_categories[location_name]
+                    if line_item_type.startswith('MONTHLY-ATTENDANCE-ABSENT-DEDUCTION') or (
+                        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'absent' in deduction_type.lower()
+                    ):
+                        category_bucket['absent'] += Decimal(item.amount)
+                    elif line_item_type.startswith('MONTHLY-ATTENDANCE-LATE-DEDUCTION') or (
+                        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'late' in deduction_type.lower()
+                    ):
+                        category_bucket['late'] += Decimal(item.amount)
+                    elif line_item_type.startswith('MONTHLY-ADVANCE'):
+                        category_bucket['advance'] += Decimal(item.amount)
+                    elif line_item_type.startswith('MONTHLY-LOAN'):
+                        category_bucket['loan'] += Decimal(item.amount)
+                    elif line_item_type.startswith('MONTHLY-TAX'):
+                        category_bucket['tax'] += Decimal(item.amount)
+                    else:
+                        category_bucket['other'][deduction_type] = (
+                            category_bucket['other'].get(deduction_type, Decimal('0')) + Decimal(item.amount)
+                        )
+
             totals_data = {
                 'total_employees': total_employees,
                 'total_allowances': total_allowances,
@@ -1179,6 +1251,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'total_net_salary': total_net_salary,
                 'deduction_totals': deduction_totals,
                 'location_wise_deductions': location_wise_deductions,
+                'location_wise_deduction_categories': location_wise_deduction_categories,
                 'export_settings': export_settings,
                 'company': company.name,
                 'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}',
@@ -1187,9 +1260,12 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'payroll_run_id': payroll_run.id,
                 'payroll_locations': list(payroll_run.location.all().order_by('name').values_list('name', flat=True)),
                 'payroll_location_short_names': {
-                    loc.name: loc.short_name
-                    for loc in payroll_run.location.all()
-                    if loc.short_name
+                    **{
+                        loc.name: loc.short_name
+                        for loc in payroll_run.location.all()
+                        if loc.short_name
+                    },
+                    **export_location_short_names,
                 },
                 'pay_period_month_year': payroll_run.pay_period.start_date.strftime("%b'%y"),
             }

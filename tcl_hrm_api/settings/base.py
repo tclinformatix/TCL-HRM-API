@@ -187,7 +187,12 @@ LANGUAGE_CODE = 'en-us'
 TIME_ZONE = 'Asia/Dhaka'
 USE_I18N = True
 USE_TZ = True
-    
+
+# Admin forms for payroll runs post one field per selected employee across
+# several M2M pickers plus the payroll record inlines, which overruns the
+# default limit of 1000.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 20000
+
 # Resized Image Fields
 DJANGORESIZED_DEFAULT_SIZE = [1920, 1080]
 DJANGORESIZED_DEFAULT_SCALE = 0.5

@@ -1,4 +1,5 @@
 from django.urls import path, include
+from rest_framework.routers import DefaultRouter
 from .views.views import (
     EmployeeBasicInformationViewSet,
     EmployeePersonalInformationViewSet,
@@ -29,6 +30,8 @@ from .views.employee_working_location_transfer_viewset import EmployeeWorkingLoc
 from .views.employee_working_location_transfer_signatory_approval_layer_viewset import EmployeeWorkingLocationTransferApprovalViewset
 # Create the URL patterns for each viewset
 
+
+######################################## LEGACY CODE ###########################################################################
 # Employee Basic Information routes
 employee_basic_info_routes = [
     path('utils/',EmployeeBasicInformationViewSet.as_view({'get':'utils'}),name='utils'),
@@ -296,9 +299,37 @@ employee_working_location_transfer_requests_rooutes = [
 
 ]
 
+##########################################################################################################################################################
+from .views.employee_viewset import (EmployeeBasicInformationViewSet_,
+                                     EmployeePersonalInformationViewSet_,
+                                     EmployeeContactInformationViewSet_,
+                                     EmployeeEducationalInformationViewSet_,
+                                     EmployeeWorkExperienceViewSet_,
+                                     EmployeeNationalityInformationViewSet_,
+                                     EmployeeMedicalHistoryViewSet_,
+                                     EmployeePoliceCaseInformationViewSet_,
+                                     EmployeeBankInformationViewSet_,
+                                     EmployeeWorkScheduleViewSet_,
+                                     EmployeeSalaryStructureViewSet_)
+
+router = DefaultRouter()
+router.register('employee', EmployeeBasicInformationViewSet_,basename='employee'),
+router.register('employee/personal-information',EmployeePersonalInformationViewSet_,basename='employee-personal-information')
+router.register('employee/contact-information', EmployeeContactInformationViewSet_,basename='employee-contact-information')
+router.register('employee/educational-information', EmployeeEducationalInformationViewSet_,basename='employee-educational-information')
+router.register('employee/work-experience-information', EmployeeWorkExperienceViewSet_,basename='employee-work-experience-information')
+router.register('employee/nationality-information', EmployeeNationalityInformationViewSet_,basename='employee-nationality-information')
+router.register('employee/medical-history-information', EmployeeMedicalHistoryViewSet_,basename='employee-medical-information')
+router.register('employee/police-case-information', EmployeePoliceCaseInformationViewSet_,basename='employee-police-case-information')
+router.register('employee/bank-information', EmployeeBankInformationViewSet_,basename='employee-bank-information')
+router.register('employee/work-schedule', EmployeeWorkScheduleViewSet_,basename='employee-work-schedule-information')
+router.register('employee/salary-structure', EmployeeSalaryStructureViewSet_,basename='employee-salary-structure-information')
+
 
 # Combine all routes under their respective paths
 urlpatterns = [
+
+    # TODO: REMOVE LEGACY ENDPOINTS
     path('external-scripts/', include(external_scripts_routes)),
     path('employees/', include(employee_basic_info_routes)),
     path('employee-personal-info/', include(employee_personal_info_routes)),
@@ -329,7 +360,10 @@ urlpatterns = [
     #employee working location transfer
     path('employee-working-location-transfer-signatory-layer/',include(employee_working_location_transfer_signatory_layer_routes)),
     path('employee-working-location-transfer-signatory-approval-layer/',include(employee_working_location_transfer_signatory_approval_layer_routes)),
-    path('employee-working-location-transfer-request-layer/',include(employee_working_location_transfer_requests_rooutes))
+    path('employee-working-location-transfer-request-layer/',include(employee_working_location_transfer_requests_rooutes)),
+
+
+    path('', include(router.urls)),
 
     
 ]

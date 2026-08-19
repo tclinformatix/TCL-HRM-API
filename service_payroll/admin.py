@@ -541,6 +541,7 @@ class PayrollRecordInline(admin.TabularInline):
 class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'id','run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
+        'get_employees',
         'override_rebate_requirement',
         'total_gross_pay', 'total_net_pay', 'status', 'created_at',
         'total_employees_system_generated','total_gross_pay_system_generated',
@@ -560,6 +561,12 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     list_per_page = 50
     inlines = [PayrollRecordInline]
 
+    @admin.display(description="Employees")
+    def get_employees(self, obj):
+        return ", ".join(
+            str(emp) for emp in obj.employees.all()
+        )
+
     @admin.display(description="Skip Loan Employees")
     def get_skip_loan_for_employees(self, obj):
         return ", ".join(
@@ -573,6 +580,7 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         )
     
     filter_vertical = (
+        'employees',
         'apply_rebate_for_employees',
         'skip_loan_for_employees',
     )
@@ -580,6 +588,7 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     fieldsets = (
         ('Basic Information', {
             'fields': ('company', 'location','pay_period', 'run_name','override_rebate_requirement',
+                       'employees',
                        'apply_rebate_for_employees',
                         'skip_loan_for_employee',
                         'skip_loan_for_employees')

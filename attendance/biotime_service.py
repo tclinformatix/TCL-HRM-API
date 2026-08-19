@@ -1012,18 +1012,7 @@ class BiotimeService:
         """Determine attendance status based on work shift and check-in time."""
         try:
             if is_holiday or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,date):
-                if check_in_time:
-                    check_in_normalized = check_in_time.replace(second=0, microsecond=0)
-                    grace_time_normalized = grace_time.replace(second=0, microsecond=0)
-                    if check_in_normalized <= grace_time_normalized:
-                        return AttendanceStatus.PRESENT
-                    else:
-                        if workshift and workshift.flexible_hours:
-                            return AttendanceStatus.PRESENT
-                        else:
-                            return AttendanceStatus.LATE
-                else:
-                    return AttendanceStatus.HOLIDAY
+                return AttendanceStatus.HOLIDAY
             
             if not check_in_time:
                 return AttendanceStatus.ABSENT
@@ -1033,7 +1022,7 @@ class BiotimeService:
             if check_in_normalized <= grace_time_normalized:
                 return AttendanceStatus.PRESENT
             else:
-                if workshift and workshift.flexible_hours:
+                if workshift and getattr(workshift, 'flexible_hours', False):
                     return AttendanceStatus.PRESENT
                 else:
                     return AttendanceStatus.LATE
