@@ -660,7 +660,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_work_schedule_details(self, request,pk=None):
         try:
