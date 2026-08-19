@@ -182,6 +182,7 @@ class EmployeeUtils(AuditLogMixin):
             settings = get_object_or_404(EmployeeIDCreationSettings, company=company)
 
             location = get_object_or_404(CompanyLocation, pk=location_id)
+            department = None
             if department_id:
                 department = get_object_or_404(CompanyDepartment, pk=department_id)
 
