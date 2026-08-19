@@ -169,9 +169,9 @@ class EmployeeUtils(AuditLogMixin):
 
     def auto_generate_id(self):
         try:
-            company_id = self.request.data.get('company_id')
-            location_id = self.request.data.get('location_id')
-            department_id = self.request.data.get('department_id')
+            company_id = self.request.query_params.get('company_id')
+            location_id = self.request.query_params.get('location_id')
+            department_id = self.request.query_params.get('department_id')
 
             if not company_id:
                 raise ValidationError("Company ID is required")
