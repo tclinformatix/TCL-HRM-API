@@ -971,6 +971,9 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
     # @require_permission([permission_name],['view'])
     @action(detail=True, methods=["get"], url_path="detail")
     def employee_work_schedule_details(self, request, pk=None):
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=['get'], url_path='detail')
+    def employee_work_schedule_details(self, request,pk=None):
         try:
             return Response(
                 self.employee_utils.employee_work_schedule_details(pk),
