@@ -37,7 +37,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['payroll-run-management'],['update'])
+    @require_permission(['payroll-run-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all payroll records"""
