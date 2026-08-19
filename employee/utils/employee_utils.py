@@ -65,6 +65,7 @@ import os
 from authentication.models import HRMUser
 from django.db.models import Q
 from system_manager.utils.name_search import NameSearch
+from system_manager.utils.fuzzy_search import FuzzySearch
 from system_manager.utils.pagination import Pagination
 
 class EmployeeUtils(AuditLogMixin):
@@ -119,6 +120,7 @@ class EmployeeUtils(AuditLogMixin):
                 queryset = queryset.filter(employee_department__id=department_id)
             if designation_id:
                 queryset = queryset.filter(employee_designation__id=designation_id)
+            fuzzy = None
             if search:
                 queryset = NameSearch.annotate(queryset)
                 queryset = queryset.filter(NameSearch.build_q(search)|
@@ -127,6 +129,44 @@ class EmployeeUtils(AuditLogMixin):
                             Q(employee_department__name__icontains = search)|
                             Q(employee_designation__title__icontains = search)|
                             Q(employee_status__icontains=search))
+                if not queryset.exists():
+                    # Exact/icontains search found nothing — fall back to
+                    # trigram fuzzy matching to tolerate typos in the name.
+                    fuzzy = FuzzySearch(
+                        fields=[
+                            'employee_first_name',
+                            'employee_middle_name',
+                            'employee_last_name',
+                        ],
+                        extra_fields=[
+                            'employee_id',
+                            'employee_working_location__name',
+                            'employee_department__name',
+                            'employee_designation__title',
+                        ],
+                        threshold=0.3,
+                    )
+                    queryset = fuzzy.apply(
+                        EmployeeBasicInformation.objects.filter(
+                            employee_company__id=company_id
+                        ).select_related(
+                            'employee_department',
+                            'employee_designation',
+                            'employee_working_location',
+                            'employeecontactinformation',
+                        ),
+                        search,
+                    )
+                    if _status:
+                        queryset = queryset.filter(employee_status=_status)
+                    if location_id:
+                        queryset = queryset.filter(employee_working_location__id=location_id)
+                    if department_id:
+                        queryset = queryset.filter(employee_department__id=department_id)
+                    if designation_id:
+                        queryset = queryset.filter(employee_designation__id=designation_id)
+
+            queryset = queryset.order_by('-_relevance') if fuzzy and fuzzy.relevance_applied else queryset.order_by('-employee_id')
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
