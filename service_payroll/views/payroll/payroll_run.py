@@ -1110,6 +1110,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_excel['Payment Method'] = payment_method_type
                 row_data_excel['Bank Name'] = bank_name
                 row_data_excel['Account Number'] = account_number
+                row_data_excel['Is Paid'] = 'Yes' if record.is_paid else 'No'
 
                 row_data_pdf['Payment Method'] = payment_method_type
                 row_data_pdf['Bank Name'] = bank_name
