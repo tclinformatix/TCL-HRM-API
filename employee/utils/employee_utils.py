@@ -884,14 +884,14 @@ class EmployeeUtils(AuditLogMixin):
         try:
             queryset = EmployeeWorkSchedule.objects.filter(
                 employee__employee_id=employee_id
-            ).select_related('employee','workshift').order_by('-is_current','-effective_from')
+            ).select_related('employee','workshift').order_by('-is_current','-effective_from').first()
 
             current_only = self.request.query_params.get('current_only','false')
             if current_only == "true":
                 queryset = queryset.filter(is_current=True)
 
             serializer = EmployeeWorkScheduleListSerializer(
-                queryset, many=True, context={'request': self.request}
+                queryset,context={'request': self.request}
             )
             self.log_action(
                 request=self.request,

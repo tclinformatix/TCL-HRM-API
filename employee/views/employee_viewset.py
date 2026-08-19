@@ -653,7 +653,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
         return EmployeeUtils(self.request)
 
     @require_permission([permission_name],['view'])
-    @action(detail=True, methods=['get'], url_path='list')
+    @action(detail=True, methods=['get'], url_path='detail')
     def employee_work_schedule_list(self, request,pk=None):
         try:
             return Response(self.employee_utils.employee_work_schedule_list(pk),status=status.HTTP_200_OK)
