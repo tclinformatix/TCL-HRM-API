@@ -16,7 +16,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=['get'], url_path='employee-basic-utils')
     def employee_basic_utils(self, request):
         try:
@@ -24,7 +24,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=['get'], url_path='fetch-employees')
     def fetch_all_employees(self, request):
         try:
@@ -32,7 +32,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['get'], url_path='auto-generate-id')
     def fetch_next_employee_id(self, request):
         try:
@@ -40,7 +40,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_basic_information_details(self, request,pk=None):
         try:
@@ -48,7 +48,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_basic_information(self, request):
         try:
@@ -56,7 +56,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_basic_information(self, request,pk=None):
         try:
@@ -64,7 +64,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_basic_information(self, request,pk=None):
         try:
@@ -72,7 +72,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -81,7 +81,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -103,7 +103,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=['get'], url_path='utils')
     def utils(self, request):
         try:
@@ -111,7 +111,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_personal_information_details(self, request,pk=None):
         try:
@@ -119,7 +119,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_personal_information(self, request):
         try:
@@ -127,7 +127,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_personal_information(self, request,pk=None):
         try:
@@ -135,7 +135,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_personal_information(self, request,pk=None):
         try:
@@ -143,7 +143,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -152,7 +152,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -175,7 +175,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_contact_information_details(self, request,pk=None):
         try:
@@ -183,7 +183,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_contact_information(self, request):
         try:
@@ -191,7 +191,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_contact_information(self, request,pk=None):
         try:
@@ -199,7 +199,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_contact_information(self, request,pk=None):
         try:
@@ -207,7 +207,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -216,7 +216,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -239,7 +239,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=['get'], url_path='utils')
     def utils(self, request):
         try:
@@ -247,7 +247,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_educational_information_details(self, request,pk=None):
         try:
@@ -255,7 +255,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_educational_information(self, request):
         try:
@@ -263,7 +263,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_educational_information(self, request,pk=None):
         try:
@@ -271,7 +271,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_educational_information(self, request,pk=None):
         try:
@@ -279,7 +279,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -288,7 +288,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -311,7 +311,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_work_experience_details(self, request,pk=None):
         try:
@@ -319,7 +319,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_work_experience(self, request):
         try:
@@ -327,7 +327,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_work_experience(self, request,pk=None):
         try:
@@ -335,7 +335,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_work_experience(self, request,pk=None):
         try:
@@ -343,7 +343,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -352,7 +352,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -375,7 +375,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=['get'], url_path='utils')
     def utils(self, request):
         try:
@@ -383,7 +383,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_nationality_information_details(self, request,pk=None):
         try:
@@ -391,7 +391,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_nationality_information(self, request):
         try:
@@ -399,7 +399,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_nationality_information(self, request,pk=None):
         try:
@@ -407,7 +407,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_nationality_information(self, request,pk=None):
         try:
@@ -415,7 +415,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -424,7 +424,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -447,7 +447,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_medical_history_details(self, request,pk=None):
         try:
@@ -455,7 +455,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_medical_history(self, request):
         try:
@@ -463,7 +463,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_medical_history(self, request,pk=None):
         try:
@@ -471,7 +471,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_medical_history(self, request,pk=None):
         try:
@@ -479,7 +479,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -488,7 +488,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -511,7 +511,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_police_case_information_details(self, request,pk=None):
         try:
@@ -519,7 +519,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_police_case_information(self, request):
         try:
@@ -527,7 +527,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_police_case_information(self, request,pk=None):
         try:
@@ -535,7 +535,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_police_case_information(self, request,pk=None):
         try:
@@ -543,7 +543,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -552,7 +552,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -575,7 +575,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=['get'], url_path='utils')
     def utils(self, request):
         try:
@@ -583,7 +583,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_bank_information_details(self, request,pk=None):
         try:
@@ -591,7 +591,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_bank_information(self, request):
         try:
@@ -599,7 +599,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_bank_information(self, request,pk=None):
         try:
@@ -607,7 +607,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_bank_information(self, request,pk=None):
         try:
@@ -615,7 +615,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -624,7 +624,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -652,7 +652,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='list')
     def employee_work_schedule_list(self, request,pk=None):
         try:
@@ -660,7 +660,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_work_schedule_details(self, request,pk=None):
         try:
@@ -668,7 +668,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_work_schedule(self, request):
         try:
@@ -676,7 +676,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_work_schedule(self, request,pk=None):
         try:
@@ -684,7 +684,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=['delete'], url_path='delete')
     def delete_employee_work_schedule(self, request,pk=None):
         try:
@@ -692,7 +692,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -701,7 +701,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
@@ -729,7 +729,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=['get'], url_path='utils')
     def utils(self, request):
         try:
@@ -737,7 +737,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_salary_structure_details(self, request,pk=None):
         try:
@@ -745,7 +745,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=['post'], url_path='create')
     def create_employee_salary_structure(self, request):
         try:
@@ -753,7 +753,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=['patch'], url_path='update')
     def update_employee_salary_structure(self, request,pk=None):
         try:
@@ -761,7 +761,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
@@ -770,7 +770,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=['get'],url_path='model-history')
     def get_model_history(self, request):
         try:
