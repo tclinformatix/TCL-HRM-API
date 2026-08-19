@@ -6112,10 +6112,10 @@ class PayrollRunExportUtils:
             }
 
             summary_rows = [('Month', month_values, False, True)]
-            summary_rows.append(('Gross Salary', dict(loc_gross), False, False))
+            summary_rows.append(('Monthly Salary', dict(loc_gross), False, False))
             summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
             summary_rows.append(('Less: Late Deduction', late_values, False, False))
-            summary_rows.append(('Total Income', total_income_values, True, False))
+            summary_rows.append(('Total Gross Salary', total_income_values, True, False))
             summary_rows.append(('Less: Advance', category_row('advance', location_names), False, False))
             summary_rows.append(('Less: Loan', category_row('loan', location_names), False, False))
             for desc in other_descs:
@@ -7091,7 +7091,7 @@ class PayrollRunExportUtils:
             loc_payment_breakdown = totals_data.get('loc_payment_breakdown', {})
             loc_paid_breakdown = totals_data.get('loc_paid_breakdown', {})
             loc_due_breakdown = totals_data.get('loc_due_breakdown', {})
-            location_deductions_map = totals_data.get('location_wise_deductions', {})
+            category_map = totals_data.get('location_wise_deduction_categories', {})
 
             stored_short_names = totals_data.get('payroll_location_short_names') or {}
             short_name_map = {
@@ -7099,17 +7099,21 @@ class PayrollRunExportUtils:
                 for _, loc in columns
             }
 
-            all_deduction_descs = set()
-            for key_map in location_deductions_map.values():
-                all_deduction_descs.update(key_map.keys())
-            tax_descs = sorted(d for d in all_deduction_descs if 'tax' in d.lower())
-            other_descs = sorted(d for d in all_deduction_descs if d not in tax_descs)
+            # Deductions that get their own named row (mess fooding, etc.) - everything
+            # that is not absent/late/advance/loan/tax.
+            other_descs = set()
+            for key_categories in category_map.values():
+                other_descs.update((key_categories.get('other') or {}).keys())
+            other_descs = sorted(other_descs)
 
-            def deduction_value(desc_list, key):
-                total = Decimal('0.00')
-                for desc in desc_list:
-                    total += Decimal(str(location_deductions_map.get(key, {}).get(desc, 0) or 0))
-                return total
+            def category_value(category, key):
+                return Decimal(str((category_map.get(key) or {}).get(category, 0) or 0))
+
+            def other_deduction_value(desc, key):
+                return Decimal(str(((category_map.get(key) or {}).get('other') or {}).get(desc, 0) or 0))
+
+            def category_row(category, keys):
+                return {key: category_value(category, key) for key in keys}
 
             def payment_keys_from(*breakdowns):
                 keys = set()
@@ -7213,12 +7217,23 @@ class PayrollRunExportUtils:
             month_values = {col: month_label for col in columns}
             month_values['__total__'] = month_label
 
+            absent_values = category_row('absent', columns)
+            late_values = category_row('late', columns)
+            total_income_values = {
+                col: loc_gross.get(col, Decimal('0.00')) - absent_values.get(col, Decimal('0.00')) - late_values.get(col, Decimal('0.00'))
+                for col in columns
+            }
+
             summary_rows = [('Month', month_values, False, True)]
-            summary_rows.append(('Gross Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
+            summary_rows.append(('Monthly Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
+            summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
+            summary_rows.append(('Less: Late Deduction', late_values, False, False))
+            summary_rows.append(('Total Gross Salary', total_income_values, True, False))
+            summary_rows.append(('Less: Advance', category_row('advance', columns), False, False))
+            summary_rows.append(('Less: Loan', category_row('loan', columns), False, False))
             for desc in other_descs:
-                summary_rows.append((f'Less: {desc}', {col: deduction_value([desc], col) for col in columns}, False, False))
-            if tax_descs:
-                summary_rows.append(('Tax Deduction', {col: deduction_value(tax_descs, col) for col in columns}, False, False))
+                summary_rows.append((f'Less: {desc}', {col: other_deduction_value(desc, col) for col in columns}, False, False))
+            summary_rows.append(('Less: Tax', category_row('tax', columns), False, False))
             summary_rows.append(('Total Salary Payable', {col: loc_net_payable.get(col, Decimal('0.00')) for col in columns}, True, False))
 
             elements.append(build_matrix_table(summary_rows))
@@ -7306,9 +7321,17 @@ class PayrollRunExportUtils:
             cell.font = Font(italic=True, size=10)
             row_cursor[0] += 2
 
-        def write_table(rows, particulars_label):
+        def write_table(rows, particulars_label, formulas=None):
+            """
+            rows: list of (label, values_by_column, is_total_row, is_text_row)
+            formulas: optional {label: fn(col_letter, row_lookup) -> formula string}
+                      for rows whose per-column cells should be Excel formulas
+                      referencing earlier rows of this same table instead of a
+                      static value. Returns {label: row_number} for this table.
+            """
+            formulas = formulas or {}
             if not columns:
-                return
+                return {}
 
             header_row_1 = row_cursor[0]
             header_row_2 = row_cursor[0] + 1
@@ -7342,34 +7365,49 @@ class PayrollRunExportUtils:
             ws.cell(row=header_row_2, column=total_col).fill = header_fill
 
             data_row = header_row_2 + 1
+            row_lookup = {}
             for label, values, is_total_row, is_text_row in rows:
                 lc = ws.cell(row=data_row, column=1, value=label)
                 lc.font = label_font; lc.alignment = left; lc.border = border
                 if is_total_row:
                     lc.fill = total_fill
 
-                row_total = Decimal('0.00')
+                formula_fn = formulas.get(label) if not is_text_row else None
                 col_idx = 2
+                col_letters = []
                 for col in columns:
-                    v = values.get(col, '' if is_text_row else Decimal('0.00'))
-                    vc = ws.cell(row=data_row, column=col_idx, value=(str(v) if is_text_row else float(v)))
+                    col_letter = get_column_letter(col_idx)
+                    col_letters.append(col_letter)
+                    if formula_fn:
+                        cell_value = formula_fn(col_letter, row_lookup)
+                    else:
+                        v = values.get(col, '' if is_text_row else Decimal('0.00'))
+                        cell_value = str(v) if is_text_row else float(v)
+                    vc = ws.cell(row=data_row, column=col_idx, value=cell_value)
                     vc.alignment = center; vc.border = border
                     if not is_text_row:
                         vc.number_format = '#,##0'
-                        row_total += v
                     if is_total_row:
                         vc.fill = total_fill; vc.font = total_font
                     col_idx += 1
 
-                tc = ws.cell(row=data_row, column=total_col, value=('' if is_text_row else float(row_total)))
-                tc.alignment = center; tc.border = border
-                if not is_text_row:
+                if is_text_row:
+                    tc = ws.cell(row=data_row, column=total_col, value='')
+                else:
+                    tc = ws.cell(
+                        row=data_row, column=total_col,
+                        value=f"=SUM({col_letters[0]}{data_row}:{col_letters[-1]}{data_row})"
+                    )
                     tc.number_format = '#,##0'
+                tc.alignment = center; tc.border = border
                 if is_total_row:
                     tc.fill = total_fill; tc.font = total_font
+
+                row_lookup[label] = data_row
                 data_row += 1
 
             row_cursor[0] = data_row + 1
+            return row_lookup
 
         write_title()
 
@@ -7379,20 +7417,22 @@ class PayrollRunExportUtils:
         loc_payment_breakdown = totals_data.get('loc_payment_breakdown', {})
         loc_paid_breakdown = totals_data.get('loc_paid_breakdown', {})
         loc_due_breakdown = totals_data.get('loc_due_breakdown', {})
-        location_deductions_map = totals_data.get('location_wise_deductions', {})
+        category_map = totals_data.get('location_wise_deduction_categories', {})
         month_label = totals_data.get('pay_period_month_year', '')
 
-        all_deduction_descs = set()
-        for key_map in location_deductions_map.values():
-            all_deduction_descs.update(key_map.keys())
-        tax_descs = sorted(d for d in all_deduction_descs if 'tax' in d.lower())
-        other_descs = sorted(d for d in all_deduction_descs if d not in tax_descs)
+        other_descs = set()
+        for key_categories in category_map.values():
+            other_descs.update((key_categories.get('other') or {}).keys())
+        other_descs = sorted(other_descs)
 
-        def deduction_value(desc_list, key):
-            total = Decimal('0.00')
-            for desc in desc_list:
-                total += Decimal(str(location_deductions_map.get(key, {}).get(desc, 0) or 0))
-            return total
+        def category_value(category, key):
+            return Decimal(str((category_map.get(key) or {}).get(category, 0) or 0))
+
+        def other_deduction_value(desc, key):
+            return Decimal(str(((category_map.get(key) or {}).get('other') or {}).get(desc, 0) or 0))
+
+        def category_row(category, keys):
+            return {key: category_value(category, key) for key in keys}
 
         def payment_keys_from(*breakdowns):
             keys = set()
@@ -7409,26 +7449,67 @@ class PayrollRunExportUtils:
                 for key in keys
             ]
             rows.append((total_label, total_values, True, False))
-            return rows
+            return rows, keys
+
+        def sum_formula_builder(component_labels):
+            def builder(col_letter, row_lookup):
+                rows_present = [row_lookup[label] for label in component_labels if label in row_lookup]
+                if not rows_present:
+                    return 0
+                return f"=SUM({col_letter}{min(rows_present)}:{col_letter}{max(rows_present)})"
+            return builder
 
         month_values = {col: month_label for col in columns}
+        absent_values = category_row('absent', columns)
+        late_values = category_row('late', columns)
+
         summary_rows = [('Month', month_values, False, True)]
-        summary_rows.append(('Gross Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
+        summary_rows.append(('Monthly Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
+        summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
+        summary_rows.append(('Less: Late Deduction', late_values, False, False))
+        summary_rows.append(('Total Gross Salary', {}, True, False))
+        summary_rows.append(('Less: Advance', category_row('advance', columns), False, False))
+        summary_rows.append(('Less: Loan', category_row('loan', columns), False, False))
         for desc in other_descs:
-            summary_rows.append((f'Less: {desc}', {col: deduction_value([desc], col) for col in columns}, False, False))
-        if tax_descs:
-            summary_rows.append(('Tax Deduction', {col: deduction_value(tax_descs, col) for col in columns}, False, False))
-        summary_rows.append(('Total Salary Payable', {col: loc_net_payable.get(col, Decimal('0.00')) for col in columns}, True, False))
-        write_table(summary_rows, 'Particulars')
+            summary_rows.append((f'Less: {desc}', {col: other_deduction_value(desc, col) for col in columns}, False, False))
+        summary_rows.append(('Less: Tax', category_row('tax', columns), False, False))
+        summary_rows.append(('Total Salary Payable', {}, True, False))
+
+        def total_income_formula(col_letter, row_lookup):
+            return (
+                f"={col_letter}{row_lookup['Monthly Salary']}"
+                f"-{col_letter}{row_lookup['Less: Absent Deduction']}"
+                f"-{col_letter}{row_lookup['Less: Late Deduction']}"
+            )
+
+        def total_payable_formula(col_letter, row_lookup):
+            terms = [f"{col_letter}{row_lookup['Total Gross Salary']}"]
+            for label in ['Less: Advance', 'Less: Loan'] + [f'Less: {desc}' for desc in other_descs] + ['Less: Tax']:
+                terms.append(f"{col_letter}{row_lookup[label]}")
+            return "=" + "-".join(terms)
+
+        write_table(summary_rows, 'Particulars', formulas={
+            'Total Gross Salary': total_income_formula,
+            'Total Salary Payable': total_payable_formula,
+        })
 
         loc_net_payable_map = {col: loc_net_payable.get(col, Decimal('0.00')) for col in columns}
-        write_table(payment_rows_from(loc_payment_breakdown, loc_net_payable_map, 'Grand Total'), 'Salary Payment')
+        payment_rows, payment_keys = payment_rows_from(loc_payment_breakdown, loc_net_payable_map, 'Grand Total')
+        write_table(payment_rows, 'Salary Payment', formulas={
+            'Grand Total': sum_formula_builder(payment_keys),
+        })
 
         loc_total_paid = {col: sum(loc_paid_breakdown.get(col, {}).values(), Decimal('0.00')) for col in columns}
-        write_table(payment_rows_from(loc_paid_breakdown, loc_total_paid, 'Total Payment'), 'Salary Already Paid')
+        paid_rows, paid_keys = payment_rows_from(loc_paid_breakdown, loc_total_paid, 'Total Payment')
+        write_table(paid_rows, 'Salary Already Paid', formulas={
+            'Total Payment': sum_formula_builder(paid_keys),
+        })
 
         loc_total_due = {col: sum(loc_due_breakdown.get(col, {}).values(), Decimal('0.00')) for col in columns}
-        write_table(payment_rows_from(loc_due_breakdown, loc_total_due, 'Total Payment'), 'Due Salary')
+        due_rows, due_keys = payment_rows_from(loc_due_breakdown, loc_total_due, 'Total Payment')
+        write_table(due_rows, 'Due Salary', formulas={
+            'Total Payment': sum_formula_builder(due_keys),
+        })
 
         ws.column_dimensions['A'].width = 24
         for col_idx in range(2, len(columns) + 3):
