@@ -1399,6 +1399,17 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             loc_paid_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
             loc_due_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
             location_wise_deductions = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
+            # Same numbers as `location_wise_deductions`, but grouped by the kind of
+            # deduction so the summary can order the rows (absent, late, advance,
+            # loan, other, tax) instead of listing every description alphabetically.
+            location_wise_deduction_categories = defaultdict(lambda: {
+                'absent': Decimal('0'),
+                'late': Decimal('0'),
+                'advance': Decimal('0'),
+                'loan': Decimal('0'),
+                'tax': Decimal('0'),
+                'other': defaultdict(lambda: Decimal('0')),
+            })
             payroll_location_short_names = {}
             runs_meta = []
 
@@ -1467,7 +1478,29 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                     line_items_related = record.line_items_system_generated if system_generated else record.line_items
                     for item in line_items_related.filter(line_item_type__in=line_item_types):
-                        location_wise_deductions[key][item.description] += Decimal(item.amount)
+                        deduction_type = item.description
+                        location_wise_deductions[key][deduction_type] += Decimal(item.amount)
+
+                        # Category-wise totals. User-override attendance items reuse the
+                        # system descriptions, so they are routed by description.
+                        line_item_type = item.line_item_type or ''
+                        category_bucket = location_wise_deduction_categories[key]
+                        if line_item_type.startswith('MONTHLY-ATTENDANCE-ABSENT-DEDUCTION') or (
+                            line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'absent' in deduction_type.lower()
+                        ):
+                            category_bucket['absent'] += Decimal(item.amount)
+                        elif line_item_type.startswith('MONTHLY-ATTENDANCE-LATE-DEDUCTION') or (
+                            line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'late' in deduction_type.lower()
+                        ):
+                            category_bucket['late'] += Decimal(item.amount)
+                        elif line_item_type.startswith('MONTHLY-ADVANCE'):
+                            category_bucket['advance'] += Decimal(item.amount)
+                        elif line_item_type.startswith('MONTHLY-LOAN'):
+                            category_bucket['loan'] += Decimal(item.amount)
+                        elif line_item_type.startswith('MONTHLY-TAX'):
+                            category_bucket['tax'] += Decimal(item.amount)
+                        else:
+                            category_bucket['other'][deduction_type] += Decimal(item.amount)
 
                 if run_locations:
                     runs_meta.append({
@@ -1493,6 +1526,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'loc_paid_breakdown': loc_paid_breakdown,
                 'loc_due_breakdown': loc_due_breakdown,
                 'location_wise_deductions': location_wise_deductions,
+                'location_wise_deduction_categories': location_wise_deduction_categories,
                 'payroll_location_short_names': payroll_location_short_names,
             }
 
