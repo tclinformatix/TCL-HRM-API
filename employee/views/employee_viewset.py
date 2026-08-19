@@ -32,6 +32,14 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
+    # @require_permission([permission_name],['create'])
+    @action(detail=False, methods=['get'], url_path='auto-generate-id')
+    def fetch_next_employee_id(self, request):
+        try:
+            return Response(self.employee_utils.auto_generate_id(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
+
     # @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_basic_information_details(self, request,pk=None):
