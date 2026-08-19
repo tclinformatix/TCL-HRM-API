@@ -903,7 +903,7 @@ class EmployeeUtils(AuditLogMixin):
         except Exception:
             raise
 
-    def employee_work_schedule_details(self,pk):
+    def employee_work_schedule_details(self,employee_id):
         try:
             work_schedule = get_object_or_404(
                 EmployeeWorkSchedule.objects.select_related(
@@ -912,7 +912,7 @@ class EmployeeUtils(AuditLogMixin):
                     'employee__employee_designation',
                     'workshift',
                 ),
-                pk=pk
+                employee__employee_id=employee_id
             )
             serializer = EmployeeWorkScheduleDetailSerializer(
                 work_schedule,context={'request': self.request}
@@ -921,7 +921,7 @@ class EmployeeUtils(AuditLogMixin):
                 request=self.request,
                 action='READ',
                 model_name='EmployeeWorkSchedule',
-                record_id=str(pk)
+                record_id=str(employee_id)
             )
             return serializer.data
         except Exception:

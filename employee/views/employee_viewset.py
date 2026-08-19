@@ -653,14 +653,14 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
         return EmployeeUtils(self.request)
 
     @require_permission([permission_name],['view'])
-    @action(detail=True, methods=['get'], url_path='detail')
+    @action(detail=True, methods=['get'], url_path='list')
     def employee_work_schedule_list(self, request,pk=None):
         try:
             return Response(self.employee_utils.employee_work_schedule_list(pk),status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission([permission_name],['view'])
+    # @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_work_schedule_details(self, request,pk=None):
         try:
