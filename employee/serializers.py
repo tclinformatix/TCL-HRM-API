@@ -153,48 +153,6 @@ class EmployeeBasicInformationListSerializer(serializers.ModelSerializer):
     def get_employee_designation_name(self, obj):
         return obj.employee_designation.title if obj.employee_designation else None
 
-class EmployeeBasicInformationListSerializerDetailed(serializers.ModelSerializer):
-    employee_full_name = serializers.SerializerMethodField()
-    employee_department_name = serializers.SerializerMethodField()
-    employee_designation_name = serializers.SerializerMethodField()
-    employee_photo_url = serializers.SerializerMethodField() 
-    employee_contact_number = serializers.SerializerMethodField()
-    employee_working_location_name = serializers.CharField(source='employee_working_location.name', read_only=True)
-
-    class Meta:
-        model = EmployeeBasicInformation
-        fields = ['employee_id','employee_full_name','employee_department_name',
-                'employee_designation_name','employee_status',
-                'employee_photo_url','employee_contact_number',
-                'employee_working_location_name',
-                'employee_joining_date'
-                ]
-
-        
-    def get_employee_full_name(self, obj):
-        return obj.employee_full_name()
-    
-    def get_employee_department_name(self, obj):
-        return obj.employee_department.name if obj.employee_department else None
-    
-    def get_employee_designation_name(self, obj):
-        return obj.employee_designation.title if obj.employee_designation else None
-    
-    def get_employee_photo_url(self,obj):
-        request = self.context.get('request')
-        if obj.employee_photo and request:
-            return request.build_absolute_uri(obj.employee_photo.url)
-        else:
-            return None
-        
-    def get_employee_contact_number(self,obj):
-        try:
-            employee_personal_information = EmployeeContactInformation.objects.get(employee_id=obj)
-            return employee_personal_information.employee_personal_contact_no if employee_personal_information else ''
-        except:
-            return None
-
-
 class EmployeePersonalInformationSerializer(serializers.ModelSerializer):
     employee_id_details = serializers.SerializerMethodField()
     

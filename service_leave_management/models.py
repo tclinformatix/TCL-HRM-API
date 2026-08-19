@@ -197,13 +197,15 @@ class LeaveRequest(models.Model):
         
         # Check if employee has sufficient leave balance
         if hasattr(self, 'employee') and hasattr(self, 'leave_policy'):
-            # Sum of days already requested (and still Pending) for this same leave type,
-            # excluding this instance itself. Approved requests are excluded since they're
-            # already reflected in total_used_days/leave_balance.
+            # Sum of days already requested (and still Pending) for this same leave type
+            # in the current year, excluding this instance itself. Approved requests are
+            # excluded since they're already reflected in total_used_days/leave_balance.
+            current_year = timezone.now().year
             pending_days_total = LeaveRequest.objects.filter(
                 employee=self.employee,
                 leave_policy=self.leave_policy,
-                status='Pending'
+                status='Pending',
+                leave_start_date__year=current_year
             ).exclude(pk=self.pk).aggregate(total=models.Sum('leave_days'))['total'] or 0
 
             if self.leave_start_date.year != self.leave_end_date.year:

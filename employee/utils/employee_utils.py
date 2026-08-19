@@ -1,5 +1,7 @@
 from django.contrib.auth import get_user_model
-from employee.models import EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeNationalityInformation
+from employee.models import (EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeNationalityInformation,
+    EmployeePersonalInformation,EmployeeContactInformation,EmployeeMedicalHistory,
+    EmployeePoliceCaseInformation,EmployeeBankInformation,EmployeeWorkSchedule)
 from business_company.models import Company
 from rest_framework import status
 from employee.models import EmployeeBasicInformation
@@ -10,7 +12,51 @@ from rest_framework.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from business_company.models import CompanyLocation,CompanyDepartment,Company,EmployeeIDCreationSettings
 from system_manager.utils.audit_log import AuditLogMixin
-from employee.serializers import EmployeeBasicInformationSerializer,EmployeeBasicInformationListSerializerDetailed,EmployeeDetailSerializer
+from employee.serializer import (
+    EmployeeBasicInformationListSerializer,
+    EmployeeBasicInformationDetailSerializer,
+    EmployeeBasicInformationCreateSerializer,
+    EmployeeBasicInformationUpdateSerializer,
+    EmployeePersonalInformationDetailSerializer,
+    EmployeePersonalInformationCreateSerializer,
+    EmployeePersonalInformationUpdateSerializer,
+    EmployeeContactInformationDetailSerializer,
+    EmployeeContactInformationCreateSerializer,
+    EmployeeContactInformationUpdateSerializer,
+    EmployeeEducationalInformationDetailSerializer,
+    EmployeeEducationalInformationCreateSerializer,
+    EmployeeEducationalInformationUpdateSerializer,
+    EmployeeWorkExperienceDetailSerializer,
+    EmployeeWorkExperienceCreateSerializer,
+    EmployeeWorkExperienceUpdateSerializer,
+    EmployeeNationalityInformationDetailSerializer,
+    EmployeeNationalityInformationCreateSerializer,
+    EmployeeNationalityInformationUpdateSerializer,
+    EmployeeMedicalHistoryDetailSerializer,
+    EmployeeMedicalHistoryCreateSerializer,
+    EmployeeMedicalHistoryUpdateSerializer,
+    EmployeePoliceCaseInformationDetailSerializer,
+    EmployeePoliceCaseInformationCreateSerializer,
+    EmployeePoliceCaseInformationUpdateSerializer,
+    EmployeeBankInformationDetailSerializer,
+    EmployeeBankInformationCreateSerializer,
+    EmployeeBankInformationUpdateSerializer,
+    EmployeeWorkScheduleListSerializer,
+    EmployeeWorkScheduleDetailSerializer,
+    EmployeeWorkScheduleCreateSerializer,
+    EmployeeWorkScheduleUpdateSerializer,
+    EmployeeSalaryStructureDetailSerializer,
+    EmployeeSalaryStructureCreateSerializer,
+    EmployeeSalaryStructureUpdateSerializer,
+)
+from service_payroll.models import EmployeeSalaryStructure
+from employee.serializer.employee_educational_information_serializer import CERTIFICATE_FIELDS
+from employee.serializer.employee_work_experience_serializer import (
+    FILE_FIELDS as WORK_EXPERIENCE_FILE_FIELDS,
+)
+from employee.serializer.employee_nationality_information_serializer import (
+    FILE_FIELDS as NATIONALITY_FILE_FIELDS,
+)
 from django.contrib.auth import get_user_model
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
 from django.utils import timezone
@@ -59,6 +105,11 @@ class EmployeeUtils(AuditLogMixin):
 
             queryset = EmployeeBasicInformation.objects.filter(
                 employee_company__id=company_id
+            ).select_related(
+                'employee_department',
+                'employee_designation',
+                'employee_working_location',
+                'employeecontactinformation',
             ).order_by('-employee_id')
             if _status:
                 queryset = queryset.filter(employee_status=_status)
@@ -79,7 +130,7 @@ class EmployeeUtils(AuditLogMixin):
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
-            serializer = EmployeeBasicInformationListSerializerDetailed(page, many=True,context={'request': self.request})
+            serializer = EmployeeBasicInformationListSerializer(page, many=True,context={'request': self.request})
             data = paginator.get_paginated_response(serializer.data)
             
             self.log_action(
@@ -94,12 +145,22 @@ class EmployeeUtils(AuditLogMixin):
 
     def details(self,pk):
         try:
-            employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
-            serializer = EmployeeDetailSerializer(employee,context={'request': self.request})
+            employee = get_object_or_404(
+                EmployeeBasicInformation.objects.select_related(
+                    'employee_company',
+                    'employee_department',
+                    'employee_designation',
+                    'employee_appointment_location',
+                    'employee_working_location',
+                    'employee_salary_location',
+                ),
+                employee_id=pk
+            )
+            serializer = EmployeeBasicInformationDetailSerializer(employee,context={'request': self.request})
             self.log_action(
                 request=self.request,
                 action='READ',
-                model_name='EmployeeDetailView',
+                model_name='EmployeeBasicInformation',
                 record_id=pk
             )
             return serializer.data
@@ -143,7 +204,7 @@ class EmployeeUtils(AuditLogMixin):
     @transaction.atomic
     def create_employee_basic_information(self):
         try:
-            serializer = EmployeeBasicInformationSerializer(data=self.request.data,context={'request': self.request})
+            serializer = EmployeeBasicInformationCreateSerializer(data=self.request.data,context={'request': self.request})
             serializer.is_valid(raise_exception=True)
             employee = serializer.save()
             User=get_user_model()
@@ -167,14 +228,18 @@ class EmployeeUtils(AuditLogMixin):
                     leave_balance = _.leave_days_per_year
                 )
                 balance.save()
+
+            data = EmployeeBasicInformationDetailSerializer(
+                employee,context={'request': self.request}
+            ).data
             self.log_action(
                 request=self.request,
                 action='CREATE',
                 model_name='EmployeeBasicInformation',
                 record_id=employee.employee_id,
-                changes=serializer.data
+                changes=data
             )
-            return serializer.data
+            return data
         except Exception:
             raise
 
@@ -182,12 +247,20 @@ class EmployeeUtils(AuditLogMixin):
     def update_employee_basic_information(self,pk):
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
-            old_data = EmployeeBasicInformationSerializer(employee,context={'request': self.request}).data
+            old_data = EmployeeBasicInformationDetailSerializer(employee,context={'request': self.request}).data
 
-            serializer = EmployeeBasicInformationSerializer(employee,data=self.request.data,context={'request': self.request})
+            serializer = EmployeeBasicInformationUpdateSerializer(
+                employee,
+                data=self.request.data,
+                partial=self.request.method == 'PATCH',
+                context={'request': self.request}
+            )
             serializer.is_valid(raise_exception=True)
-            serializer.save()
-            new_data = serializer.data
+            employee = serializer.save()
+
+            new_data = EmployeeBasicInformationDetailSerializer(
+                employee,context={'request': self.request}
+            ).data
             changes = self._get_changes(old_data, new_data)
             self.log_action(
                 request=self.request,
@@ -196,74 +269,81 @@ class EmployeeUtils(AuditLogMixin):
                 record_id=pk,
                 changes=changes
             )
-            return serializer.data
+            return new_data
         except Exception:
             raise
+
+    @staticmethod
+    def _remove_stored_files(instance, *field_names):
+        """Delete the files behind the given file fields, ignoring missing ones."""
+        if not instance:
+            return
+        for field_name in field_names:
+            file_field = getattr(instance, field_name, None)
+            if not file_field:
+                continue
+            try:
+                path = file_field.path
+            except (ValueError, NotImplementedError):
+                continue
+            if os.path.isfile(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _snapshot_file_paths(instance, field_names):
+        """Record where each file currently lives, before an update replaces it."""
+        paths = {}
+        if not instance:
+            return paths
+        for field_name in field_names:
+            file_field = getattr(instance, field_name, None)
+            if not file_field:
+                continue
+            try:
+                paths[field_name] = file_field.path
+            except (ValueError, NotImplementedError):
+                continue
+        return paths
+
+    @staticmethod
+    def _remove_replaced_files(instance, previous_paths):
+        """Delete the files an update left orphaned (replaced or cleared)."""
+        for field_name, previous_path in previous_paths.items():
+            file_field = getattr(instance, field_name, None)
+            current_path = None
+            if file_field:
+                try:
+                    current_path = file_field.path
+                except (ValueError, NotImplementedError):
+                    current_path = None
+
+            if current_path == previous_path:
+                continue
+            if os.path.isfile(previous_path):
+                try:
+                    os.remove(previous_path)
+                except OSError:
+                    pass
 
     @transaction.atomic
     def delete_employee_basic_information(self,pk):
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
-            employee_data = EmployeeBasicInformationSerializer(employee,context={'request': self.request}).data
-            if employee.employee_photo:
-                path = employee.employee_photo.path
-                if os.path.isfile(path):
-                    os.remove(path)
+            employee_data = EmployeeBasicInformationDetailSerializer(employee,context={'request': self.request}).data
+
+            self._remove_stored_files(employee, 'employee_photo')
+
             educational_info = EmployeeEducationalInformation.objects.filter(employee_id=employee).first()
-            if educational_info:
-                if educational_info.employee_bachelor_certificate:
-                    path = educational_info.employee_bachelor_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
-
-                if educational_info.employee_diploma_certificate:
-                    path = educational_info.employee_diploma_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
-
-                if educational_info.employee_hsc_certificate:
-                    path = educational_info.employee_hsc_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
-
-                if educational_info.employee_phd_certificate:
-                    path = educational_info.employee_phd_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
-
-                if educational_info.employee_ssc_certificate:
-                    path = educational_info.employee_ssc_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
-
-                if educational_info.employee_master_certificate:
-                    path = educational_info.employee_master_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+            self._remove_stored_files(educational_info, *CERTIFICATE_FIELDS)
 
             work_experience = EmployeeWorkExperience.objects.filter(employee_id=employee).first()
-            if work_experience:
-                if work_experience.employee_previous_organization_experience_certificate:
-                    path = work_experience.employee_previous_organization_experience_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+            self._remove_stored_files(work_experience, *WORK_EXPERIENCE_FILE_FIELDS)
 
             nationality_info = EmployeeNationalityInformation.objects.filter(employee_id = employee).first()
-            if nationality_info:
-                if nationality_info.employee_passport_scanned_copy:
-                    path = nationality_info.employee_passport_scanned_copy.path
-                    if os.path.isfile(path):
-                        os.remove(path)
-
-                if nationality_info.employee_national_id_scanned_copy:
-                    path = nationality_info.employee_national_id_scanned_copy.path
-                    if os.path.isfile(path):
-                        os.remove(path)
-
-                if nationality_info.employee_other_nationality_document:
-                    path = nationality_info.employee_other_nationality_document.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+            self._remove_stored_files(nationality_info, *NATIONALITY_FILE_FIELDS)
 
             try:
                 hrm_user = HRMUser.objects.get(employee_profile=employee)
@@ -282,8 +362,821 @@ class EmployeeUtils(AuditLogMixin):
         except Exception:
             raise
 
+    # ----------------------------------------------------------------------------------------------------------------
     
-    
+    def employee_personal_information_utils(self):
+        builder = MetadataBuilder(self.request)
+
+        static = self.request.query_params.get("static","false")
+
+        if static == "true":
+            builder.add_choices("gender_choice_list",EmployeePersonalInformation.GENDER_CHOICE_LIST)
+            builder.add_choices("marital_choice",EmployeePersonalInformation.MARITAL_STATUS_CHOICE_LIST)
+            builder.add_choices("religion_choice",EmployeePersonalInformation.RELIGION_LIST)
+            builder.add_choices("blood_group_choice",EmployeePersonalInformation.BLOOD_GROUP_CHOICE_LIST)
+        return builder.build()
+
+    def employee_personal_information_details(self,pk):
+        """Personal information of a single employee, looked up by employee id."""
+        try:
+            personal_information = get_object_or_404(
+                EmployeePersonalInformation.objects.select_related(
+                    'employee_id',
+                    'employee_id__employee_department',
+                    'employee_id__employee_designation',
+                ),
+                employee_id=pk
+            )
+            serializer = EmployeePersonalInformationDetailSerializer(
+                personal_information,context={'request': self.request}
+            )
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='EmployeePersonalInformation',
+                record_id=pk
+            )
+            return serializer.data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def create_employee_personal_information(self):
+        try:
+            serializer = EmployeePersonalInformationCreateSerializer(
+                data=self.request.data,context={'request': self.request}
+            )
+            serializer.is_valid(raise_exception=True)
+            personal_information = serializer.save()
+
+            data = EmployeePersonalInformationDetailSerializer(
+                personal_information,context={'request': self.request}
+            ).data
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='EmployeePersonalInformation',
+                record_id=personal_information.employee_id_id,
+                changes=data
+            )
+            return data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def update_employee_personal_information(self,pk):
+        try:
+            personal_information = get_object_or_404(EmployeePersonalInformation, employee_id=pk)
+            old_data = EmployeePersonalInformationDetailSerializer(
+                personal_information,context={'request': self.request}
+            ).data
+
+            serializer = EmployeePersonalInformationUpdateSerializer(
+                personal_information,
+                data=self.request.data,
+                partial=self.request.method == 'PATCH',
+                context={'request': self.request}
+            )
+            serializer.is_valid(raise_exception=True)
+            personal_information = serializer.save()
+
+            new_data = EmployeePersonalInformationDetailSerializer(
+                personal_information,context={'request': self.request}
+            ).data
+            changes = self._get_changes(old_data, new_data)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='EmployeePersonalInformation',
+                record_id=pk,
+                changes=changes
+            )
+            return new_data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def delete_employee_personal_information(self,pk):
+        try:
+            personal_information = get_object_or_404(EmployeePersonalInformation, employee_id=pk)
+            personal_information_data = EmployeePersonalInformationDetailSerializer(
+                personal_information,context={'request': self.request}
+            ).data
+
+            personal_information.delete()
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='EmployeePersonalInformation',
+                record_id=pk,
+                changes=personal_information_data
+            )
+            return {'successful':"Deleted Successfully"}
+        except Exception:
+            raise
+
+    # -------------------------------------------------------------------------------------------------------
+    # The blocks below all hang off a single employee. They share one shape:
+    # details / create / update / delete, each keyed by the employee id, each
+    # returning the block's Detail representation.
+    # -------------------------------------------------------------------------------------------------------
+
+    def _block_details(self, model, serializer_class, pk, related=()):
+        """Read one employee's block."""
+        try:
+            queryset = model.objects.select_related(
+                'employee_id',
+                'employee_id__employee_department',
+                'employee_id__employee_designation',
+                *related
+            )
+            instance = get_object_or_404(queryset, employee_id=pk)
+            serializer = serializer_class(instance,context={'request': self.request})
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name=model.__name__,
+                record_id=pk
+            )
+            return serializer.data
+        except Exception:
+            raise
+
+    def _block_create(self, model, create_serializer_class, detail_serializer_class):
+        """Create one employee's block and return its detail representation."""
+        try:
+            serializer = create_serializer_class(
+                data=self.request.data,context={'request': self.request}
+            )
+            serializer.is_valid(raise_exception=True)
+            instance = serializer.save()
+
+            data = detail_serializer_class(instance,context={'request': self.request}).data
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name=model.__name__,
+                record_id=instance.employee_id_id,
+                changes=data
+            )
+            return data
+        except Exception:
+            raise
+
+    def _block_update(self, model, update_serializer_class, detail_serializer_class, pk,
+                      file_fields=()):
+        """
+        Update one employee's block. Files the update replaces or clears are
+        removed from storage once the new value is safely saved.
+        """
+        try:
+            instance = get_object_or_404(model, employee_id=pk)
+            old_data = detail_serializer_class(instance,context={'request': self.request}).data
+            previous_file_paths = self._snapshot_file_paths(instance, file_fields)
+
+            serializer = update_serializer_class(
+                instance,
+                data=self.request.data,
+                partial=self.request.method == 'PATCH',
+                context={'request': self.request}
+            )
+            serializer.is_valid(raise_exception=True)
+            instance = serializer.save()
+
+            if previous_file_paths:
+                transaction.on_commit(
+                    lambda: self._remove_replaced_files(instance, previous_file_paths)
+                )
+
+            new_data = detail_serializer_class(instance,context={'request': self.request}).data
+            changes = self._get_changes(old_data, new_data)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name=model.__name__,
+                record_id=pk,
+                changes=changes
+            )
+            return new_data
+        except Exception:
+            raise
+
+    def _block_delete(self, model, detail_serializer_class, pk, file_fields=()):
+        """Delete one employee's block along with any documents it owns."""
+        try:
+            instance = get_object_or_404(model, employee_id=pk)
+            instance_data = detail_serializer_class(instance,context={'request': self.request}).data
+
+            if file_fields:
+                self._remove_stored_files(instance, *file_fields)
+            instance.delete()
+
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name=model.__name__,
+                record_id=pk,
+                changes=instance_data
+            )
+            return {'successful':"Deleted Successfully"}
+        except Exception:
+            raise
+
+    # ----------------------------- Contact Information -----------------------------
+
+    def employee_contact_information_details(self,pk):
+        return self._block_details(
+            EmployeeContactInformation, EmployeeContactInformationDetailSerializer, pk
+        )
+
+    @transaction.atomic
+    def create_employee_contact_information(self):
+        return self._block_create(
+            EmployeeContactInformation,
+            EmployeeContactInformationCreateSerializer,
+            EmployeeContactInformationDetailSerializer,
+        )
+
+    @transaction.atomic
+    def update_employee_contact_information(self,pk):
+        return self._block_update(
+            EmployeeContactInformation,
+            EmployeeContactInformationUpdateSerializer,
+            EmployeeContactInformationDetailSerializer,
+            pk,
+        )
+
+    @transaction.atomic
+    def delete_employee_contact_information(self,pk):
+        return self._block_delete(
+            EmployeeContactInformation, EmployeeContactInformationDetailSerializer, pk
+        )
+
+    # ---------------------------- Educational Information ---------------------------
+
+    def employee_educational_information_utils(self):
+        builder = MetadataBuilder(self.request)
+
+        if self.request.query_params.get("static","false") == "true":
+            builder.add_choices(
+                "educational_qualification_choice",
+                EmployeeEducationalInformation.EDUCATIONAL_QUALIFICATION_CHOICE_LIST,
+            )
+        return builder.build()
+
+    def employee_educational_information_details(self,pk):
+        return self._block_details(
+            EmployeeEducationalInformation, EmployeeEducationalInformationDetailSerializer, pk
+        )
+
+    @transaction.atomic
+    def create_employee_educational_information(self):
+        return self._block_create(
+            EmployeeEducationalInformation,
+            EmployeeEducationalInformationCreateSerializer,
+            EmployeeEducationalInformationDetailSerializer,
+        )
+
+    @transaction.atomic
+    def update_employee_educational_information(self,pk):
+        return self._block_update(
+            EmployeeEducationalInformation,
+            EmployeeEducationalInformationUpdateSerializer,
+            EmployeeEducationalInformationDetailSerializer,
+            pk,
+            file_fields=CERTIFICATE_FIELDS,
+        )
+
+    @transaction.atomic
+    def delete_employee_educational_information(self,pk):
+        return self._block_delete(
+            EmployeeEducationalInformation,
+            EmployeeEducationalInformationDetailSerializer,
+            pk,
+            file_fields=CERTIFICATE_FIELDS,
+        )
+
+    # ------------------------------- Work Experience --------------------------------
+
+    def employee_work_experience_details(self,pk):
+        return self._block_details(
+            EmployeeWorkExperience, EmployeeWorkExperienceDetailSerializer, pk
+        )
+
+    @transaction.atomic
+    def create_employee_work_experience(self):
+        return self._block_create(
+            EmployeeWorkExperience,
+            EmployeeWorkExperienceCreateSerializer,
+            EmployeeWorkExperienceDetailSerializer,
+        )
+
+    @transaction.atomic
+    def update_employee_work_experience(self,pk):
+        return self._block_update(
+            EmployeeWorkExperience,
+            EmployeeWorkExperienceUpdateSerializer,
+            EmployeeWorkExperienceDetailSerializer,
+            pk,
+            file_fields=WORK_EXPERIENCE_FILE_FIELDS,
+        )
+
+    @transaction.atomic
+    def delete_employee_work_experience(self,pk):
+        return self._block_delete(
+            EmployeeWorkExperience,
+            EmployeeWorkExperienceDetailSerializer,
+            pk,
+            file_fields=WORK_EXPERIENCE_FILE_FIELDS,
+        )
+
+    # ---------------------------- Nationality Information ---------------------------
+
+    def employee_nationality_information_utils(self):
+        builder = MetadataBuilder(self.request)
+
+        if self.request.query_params.get("static","false") == "true":
+            builder.add_choices(
+                "nationality_choice",
+                EmployeeNationalityInformation.NATIONALITY_CHOICE_LIST,
+            )
+        return builder.build()
+
+    def employee_nationality_information_details(self,pk):
+        return self._block_details(
+            EmployeeNationalityInformation, EmployeeNationalityInformationDetailSerializer, pk
+        )
+
+    @transaction.atomic
+    def create_employee_nationality_information(self):
+        return self._block_create(
+            EmployeeNationalityInformation,
+            EmployeeNationalityInformationCreateSerializer,
+            EmployeeNationalityInformationDetailSerializer,
+        )
+
+    @transaction.atomic
+    def update_employee_nationality_information(self,pk):
+        return self._block_update(
+            EmployeeNationalityInformation,
+            EmployeeNationalityInformationUpdateSerializer,
+            EmployeeNationalityInformationDetailSerializer,
+            pk,
+            file_fields=NATIONALITY_FILE_FIELDS,
+        )
+
+    @transaction.atomic
+    def delete_employee_nationality_information(self,pk):
+        return self._block_delete(
+            EmployeeNationalityInformation,
+            EmployeeNationalityInformationDetailSerializer,
+            pk,
+            file_fields=NATIONALITY_FILE_FIELDS,
+        )
+
+    # ------------------------------- Medical History --------------------------------
+
+    def employee_medical_history_details(self,pk):
+        return self._block_details(
+            EmployeeMedicalHistory,
+            EmployeeMedicalHistoryDetailSerializer,
+            pk,
+            related=('employee_id__employeepersonalinformation',),
+        )
+
+    @transaction.atomic
+    def create_employee_medical_history(self):
+        return self._block_create(
+            EmployeeMedicalHistory,
+            EmployeeMedicalHistoryCreateSerializer,
+            EmployeeMedicalHistoryDetailSerializer,
+        )
+
+    @transaction.atomic
+    def update_employee_medical_history(self,pk):
+        return self._block_update(
+            EmployeeMedicalHistory,
+            EmployeeMedicalHistoryUpdateSerializer,
+            EmployeeMedicalHistoryDetailSerializer,
+            pk,
+        )
+
+    @transaction.atomic
+    def delete_employee_medical_history(self,pk):
+        return self._block_delete(
+            EmployeeMedicalHistory, EmployeeMedicalHistoryDetailSerializer, pk
+        )
+
+    # --------------------------- Police Case Information ----------------------------
+
+    def employee_police_case_information_details(self,pk):
+        return self._block_details(
+            EmployeePoliceCaseInformation, EmployeePoliceCaseInformationDetailSerializer, pk
+        )
+
+    @transaction.atomic
+    def create_employee_police_case_information(self):
+        return self._block_create(
+            EmployeePoliceCaseInformation,
+            EmployeePoliceCaseInformationCreateSerializer,
+            EmployeePoliceCaseInformationDetailSerializer,
+        )
+
+    @transaction.atomic
+    def update_employee_police_case_information(self,pk):
+        return self._block_update(
+            EmployeePoliceCaseInformation,
+            EmployeePoliceCaseInformationUpdateSerializer,
+            EmployeePoliceCaseInformationDetailSerializer,
+            pk,
+        )
+
+    @transaction.atomic
+    def delete_employee_police_case_information(self,pk):
+        return self._block_delete(
+            EmployeePoliceCaseInformation, EmployeePoliceCaseInformationDetailSerializer, pk
+        )
+
+    # ------------------------------- Bank Information -------------------------------
+
+    def employee_bank_information_utils(self):
+        builder = MetadataBuilder(self.request)
+
+        if self.request.query_params.get("static","false") == "true":
+            builder.add_choices("account_type_choice",EmployeeBankInformation.ACCOUNT_TYPE)
+        return builder.build()
+
+    def employee_bank_information_details(self,pk):
+        return self._block_details(
+            EmployeeBankInformation, EmployeeBankInformationDetailSerializer, pk
+        )
+
+    @transaction.atomic
+    def create_employee_bank_information(self):
+        return self._block_create(
+            EmployeeBankInformation,
+            EmployeeBankInformationCreateSerializer,
+            EmployeeBankInformationDetailSerializer,
+        )
+
+    @transaction.atomic
+    def update_employee_bank_information(self,pk):
+        return self._block_update(
+            EmployeeBankInformation,
+            EmployeeBankInformationUpdateSerializer,
+            EmployeeBankInformationDetailSerializer,
+            pk,
+        )
+
+    @transaction.atomic
+    def delete_employee_bank_information(self,pk):
+        return self._block_delete(
+            EmployeeBankInformation, EmployeeBankInformationDetailSerializer, pk
+        )
+
+    # -------------------------------- Work Schedule ---------------------------------
+    # Unlike the blocks above, an employee has many work schedules, so this one
+    # is listed per employee and its detail/update/delete are keyed by the
+    # schedule's own id rather than by the employee id.
+
+    def employee_work_schedule_list(self,employee_id):
+        try:
+            queryset = EmployeeWorkSchedule.objects.filter(
+                employee__employee_id=employee_id
+            ).select_related('employee','workshift').order_by('-is_current','-effective_from')
+
+            current_only = self.request.query_params.get('current_only','false')
+            if current_only == "true":
+                queryset = queryset.filter(is_current=True)
+
+            serializer = EmployeeWorkScheduleListSerializer(
+                queryset, many=True, context={'request': self.request}
+            )
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='EmployeeWorkSchedule',
+                record_id=employee_id
+            )
+            return serializer.data
+        except Exception:
+            raise
+
+    def employee_work_schedule_details(self,pk):
+        try:
+            work_schedule = get_object_or_404(
+                EmployeeWorkSchedule.objects.select_related(
+                    'employee',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'workshift',
+                ),
+                pk=pk
+            )
+            serializer = EmployeeWorkScheduleDetailSerializer(
+                work_schedule,context={'request': self.request}
+            )
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='EmployeeWorkSchedule',
+                record_id=str(pk)
+            )
+            return serializer.data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def create_employee_work_schedule(self):
+        try:
+            serializer = EmployeeWorkScheduleCreateSerializer(
+                data=self.request.data,context={'request': self.request}
+            )
+            serializer.is_valid(raise_exception=True)
+            work_schedule = serializer.save()
+
+            data = EmployeeWorkScheduleDetailSerializer(
+                work_schedule,context={'request': self.request}
+            ).data
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='EmployeeWorkSchedule',
+                record_id=str(work_schedule.pk),
+                changes=data
+            )
+            return data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def update_employee_work_schedule(self,pk):
+        try:
+            work_schedule = get_object_or_404(EmployeeWorkSchedule, pk=pk)
+            old_data = EmployeeWorkScheduleDetailSerializer(
+                work_schedule,context={'request': self.request}
+            ).data
+
+            serializer = EmployeeWorkScheduleUpdateSerializer(
+                work_schedule,
+                data=self.request.data,
+                partial=self.request.method == 'PATCH',
+                context={'request': self.request}
+            )
+            serializer.is_valid(raise_exception=True)
+            work_schedule = serializer.save()
+
+            new_data = EmployeeWorkScheduleDetailSerializer(
+                work_schedule,context={'request': self.request}
+            ).data
+            changes = self._get_changes(old_data, new_data)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='EmployeeWorkSchedule',
+                record_id=str(pk),
+                changes=changes
+            )
+            return new_data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def delete_employee_work_schedule(self,pk):
+        try:
+            work_schedule = get_object_or_404(EmployeeWorkSchedule, pk=pk)
+            work_schedule_data = EmployeeWorkScheduleDetailSerializer(
+                work_schedule,context={'request': self.request}
+            ).data
+
+            work_schedule.delete()
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='EmployeeWorkSchedule',
+                record_id=str(pk),
+                changes=work_schedule_data
+            )
+            return {'successful':"Deleted Successfully"}
+        except Exception:
+            raise
+
+    # ----------------------------- Salary Structure ---------------------------------
+    # One assignment per employee (enforced by EmployeeSalaryStructure.clean), so
+    # this block is keyed by the employee id like the profile blocks above.
+
+    def employee_salary_structure_utils(self):
+        builder = MetadataBuilder(self.request)
+
+        static = self.request.query_params.get("static","false")
+        salary_structure = self.request.query_params.get("salary_structure","false")
+
+        if static == "true":
+            builder.add_choices(
+                "salary_type_choice",
+                (('BASE_SALARY','Base Salary'),('HOURLY_RATE','Hourly Rate')),
+            )
+        if salary_structure == "true":
+            builder.add_salary_structure()
+        return builder.build()
+
+    def employee_salary_structure_details(self,pk):
+        try:
+            salary_structure = get_object_or_404(
+                EmployeeSalaryStructure.objects.select_related(
+                    'employee',
+                    'employee__employee_department',
+                    'employee__employee_designation',
+                    'employee__employee_company',
+                    'salary_structure',
+                    'salary_structure__company',
+                    'salary_structure__salary_grade',
+                ),
+                employee__employee_id=pk
+            )
+            serializer = EmployeeSalaryStructureDetailSerializer(
+                salary_structure,context={'request': self.request}
+            )
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='EmployeeSalaryStructure',
+                record_id=pk
+            )
+            return serializer.data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def create_employee_salary_structure(self):
+        try:
+            serializer = EmployeeSalaryStructureCreateSerializer(
+                data=self.request.data,context={'request': self.request}
+            )
+            serializer.is_valid(raise_exception=True)
+            salary_structure = serializer.save()
+
+            data = EmployeeSalaryStructureDetailSerializer(
+                salary_structure,context={'request': self.request}
+            ).data
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='EmployeeSalaryStructure',
+                record_id=salary_structure.employee_id,
+                changes=data
+            )
+            return data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def update_employee_salary_structure(self,pk):
+        try:
+            salary_structure = get_object_or_404(
+                EmployeeSalaryStructure, employee__employee_id=pk
+            )
+            old_data = EmployeeSalaryStructureDetailSerializer(
+                salary_structure,context={'request': self.request}
+            ).data
+
+            serializer = EmployeeSalaryStructureUpdateSerializer(
+                salary_structure,
+                data=self.request.data,
+                partial=self.request.method == 'PATCH',
+                context={'request': self.request}
+            )
+            serializer.is_valid(raise_exception=True)
+            salary_structure = serializer.save()
+
+            new_data = EmployeeSalaryStructureDetailSerializer(
+                salary_structure,context={'request': self.request}
+            ).data
+            changes = self._get_changes(old_data, new_data)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='EmployeeSalaryStructure',
+                record_id=pk,
+                changes=changes
+            )
+            return new_data
+        except Exception:
+            raise
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     def create_user_account(self):
         try:
             employee_id = self.request.data.get('employee_id')
