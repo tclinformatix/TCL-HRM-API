@@ -955,7 +955,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
     def employee_utils(self):
         return EmployeeUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=["get"], url_path="list")
     def employee_work_schedule_list(self, request, pk=None):
         try:
@@ -968,7 +968,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
         
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=['get'], url_path='detail')
     def employee_work_schedule_details(self, request,pk=None):
         try:
