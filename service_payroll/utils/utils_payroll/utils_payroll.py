@@ -1,5 +1,5 @@
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Tuple
 from django.db.models import Sum, Q, Count
 from django.db import transaction
@@ -1343,25 +1343,7 @@ class PayrollUtils(AuditLogMixin):
                 user_advance_deductions = record_data.get('advance_deductions', {}) if payroll_run.include_advances else {}
                 user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
                 user_absent_late_deductions = record_data.get('attendance_deductions',{})
-
-                # The client echoes back the amounts persisted on the record, and what is
-                # persisted is what the salary could actually cover - not what was asked
-                # for. A deduction that was short-paid on the previous run therefore comes
-                # back as the capped figure and would silently become the new "desired"
-                # amount, so the shortfall could never be recovered even once the salary
-                # grew enough (e.g. Mess Fooding capped at 18,336 with 59 carried forward
-                # stayed at 18,336 after the attendance correction freed up money).
-                # Add the carried-forward remainder back so the originally requested
-                # amount is the one put through the waterfall again. A figure the user
-                # genuinely edited differs from the persisted one and is left untouched.
-                user_regular_deductions = PayrollUtils._restore_carried_forward_deductions(
-                    user_amounts=user_regular_deductions,
-                    persisted_amounts=payroll_record.regular_deductions or {},
-                    persisted_outstanding=payroll_record.outstanding_deductions_for_current_month or {},
-                    calculated_amounts=original_regular_deduction_dict,
-                )
-
-                tax_restored_from_carry_forward = False
+                
                 if payroll_settings.tax_calculation_enabled and not payroll_settings.auto_calculate_tax:
                     fixed_tax_record = EmployeeTax.objects.filter(company=payroll_run.company, employee=employee).first()
                     fixed_tax_amount = fixed_tax_record.amount if fixed_tax_record else Decimal('0.00')
@@ -1370,22 +1352,6 @@ class PayrollUtils(AuditLogMixin):
                 else:
                     tax_deductions_dict = record_data.get('tax_deductions', {}) if payroll_settings.tax_calculation_enabled else {}
                     remaining_tax_dict = record_data.get('remaining_amount_after_company_tax_policy', {}) if payroll_settings.tax_calculation_enabled else {}
-
-                    # Only the tax that fitted into the salary is persisted on the record,
-                    # so a run that carried tax forward leaves behind a smaller figure than
-                    # was actually due - and that is what the client echoes back here. Add
-                    # the carried-forward remainder back so the full amount goes through
-                    # the waterfall again; whatever still cannot be deducted is carried
-                    # forward afresh. A figure the user genuinely edited differs from the
-                    # persisted one and is left untouched. Loan and advance deliberately
-                    # keep the echoed (client modified) amount instead.
-                    restored_tax_deductions_dict = PayrollUtils._restore_carried_forward_tax(
-                        user_tax=tax_deductions_dict,
-                        persisted_tax=payroll_record.tax_deductions or {},
-                        persisted_outstanding=payroll_record.outstanding_deductions_for_current_month or {},
-                    )
-                    tax_restored_from_carry_forward = restored_tax_deductions_dict != tax_deductions_dict
-                    tax_deductions_dict = restored_tax_deductions_dict
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
                 remarks = record_data.get('remarks','')
@@ -1464,11 +1430,7 @@ class PayrollUtils(AuditLogMixin):
                             for item in tax_data['line_items']:
                                 if item['line_item_type'].startswith('MONTHLY-TAX-'):
                                     item['amount'] = monthly_tax
-                                    item['explanation'] += (
-                                        ' (Carried Forward Tax Restored)'
-                                        if tax_restored_from_carry_forward
-                                        else ' (User Modified)'
-                                    )
+                                    item['explanation'] += ' (User Modified)'
                                 elif item['line_item_type'].startswith('MONTHLY-REMAINING-TAX-'):
                                     item['amount'] = remaining_tax
                                     item['explanation'] += ' (User Modified)'
@@ -1489,7 +1451,7 @@ class PayrollUtils(AuditLogMixin):
                             'monthly_remaining_tax': Decimal('0.00'),
                             'line_items': [{
                                 'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                                'description': PayrollUtils.MONTHLY_TAX_DESCRIPTION,
+                                'description': 'Monthly Tax Deduction From Salary',
                                 'amount': fixed_tax_amount,
                                 'explanation': 'Fixed monthly tax amount configured for this employee (auto tax calculation disabled).',
                                 'formula': f'Fixed amount = {fixed_tax_amount:,.2f}',
@@ -1990,53 +1952,6 @@ class PayrollUtils(AuditLogMixin):
     # and must never be deducted from net salary.
     MONTHLY_TAX_LINE_ITEM_PREFIX = 'MONTHLY-TAX-'
 
-    # The monthly tax is keyed two different ways: the line item (and therefore the
-    # 'Outstanding <description>' key it carries forward under) uses the description,
-    # while the payroll record's tax_deductions dict uses the short key. Both are
-    # needed to match a carried-forward tax back to the amount echoed by the client.
-    MONTHLY_TAX_DESCRIPTION = 'Monthly Tax Deduction From Salary'
-    MONTHLY_TAX_DICT_KEY = 'Monthly Tax'
-
-    @staticmethod
-    def _restore_carried_forward_tax(user_tax, persisted_tax, persisted_outstanding):
-        """Undo the capping a previous short-paid run baked into the monthly tax.
-
-        Only the tax that the net salary could cover is persisted on the payroll
-        record, so the value the client echoes back after a run that carried tax
-        forward is smaller than the tax that was actually due. Adding the
-        carried-forward remainder back restores the amount that was due, so a
-        recalculation that frees up salary withholds it in full and only the part
-        that still does not fit is carried forward again.
-
-        An amount that differs from the persisted one was edited by the user and is
-        honoured as-is.
-        """
-        restored = dict(user_tax or {})
-
-        echoed_amount = restored.get(PayrollUtils.MONTHLY_TAX_DICT_KEY)
-        persisted_amount = (persisted_tax or {}).get(PayrollUtils.MONTHLY_TAX_DICT_KEY)
-        if echoed_amount is None or persisted_amount is None:
-            return restored
-
-        carried_amount = (persisted_outstanding or {}).get(
-            f'Outstanding {PayrollUtils.MONTHLY_TAX_DESCRIPTION}'
-        )
-
-        try:
-            carried_amount = Decimal(str(carried_amount or 0))
-            if carried_amount <= Decimal('0.00'):
-                return restored
-            if Decimal(str(echoed_amount)) != Decimal(str(persisted_amount)):
-                # User modified the amount - their value is the desired one.
-                return restored
-            restored[PayrollUtils.MONTHLY_TAX_DICT_KEY] = float(
-                Decimal(str(persisted_amount)) + carried_amount
-            )
-        except (InvalidOperation, ValueError, TypeError):
-            return restored
-
-        return restored
-
     @staticmethod
     def _apply_monthly_tax_deduction(tax_line_items, net_salary, total_deductions,
                                      total_outstanding, outstanding_dict, carry_forward):
@@ -2309,7 +2224,7 @@ class PayrollUtils(AuditLogMixin):
                             'monthly_remaining_tax': Decimal('0.00'),
                             'line_items': [{
                                 'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                                'description': PayrollUtils.MONTHLY_TAX_DESCRIPTION,
+                                'description': 'Monthly Tax Deduction From Salary',
                                 'amount': fixed_tax_amount,
                                 'explanation': 'Fixed monthly tax amount configured for this employee (auto tax calculation disabled).',
                                 'formula': f'Fixed amount = {fixed_tax_amount:,.2f}',
@@ -3099,57 +3014,6 @@ class PayrollUtils(AuditLogMixin):
         }
 
     @staticmethod
-    def _restore_carried_forward_deductions(user_amounts, persisted_amounts,
-                                            persisted_outstanding, calculated_amounts):
-        """Undo the capping a previous short-paid run baked into the record.
-
-        Only the amount that could be paid is persisted on the payroll record, so
-        the value the client echoes back for a deduction that hit the net salary
-        ceiling is smaller than the amount that was actually due. Adding the
-        carried-forward remainder back restores the requested amount (the system
-        amount, or the user's own override if that is what fell short), which lets
-        the deduction be taken in full when a recalculation frees up salary.
-
-        An amount that differs from the persisted one was edited by the user and is
-        honoured as-is. A deduction that was carried forward in full leaves nothing
-        on the record for the client to echo, so it falls back to the freshly
-        calculated amount.
-        """
-        restored = dict(user_amounts or {})
-        persisted_amounts = persisted_amounts or {}
-        calculated_amounts = calculated_amounts or {}
-
-        for outstanding_key, carried_amount in (persisted_outstanding or {}).items():
-            if not str(outstanding_key).startswith('Outstanding '):
-                continue
-            description = str(outstanding_key)[len('Outstanding '):]
-
-            try:
-                carried_amount = Decimal(str(carried_amount or 0))
-            except (InvalidOperation, ValueError, TypeError):
-                continue
-            if carried_amount <= Decimal('0.00'):
-                continue
-
-            if description in restored:
-                if description not in persisted_amounts:
-                    continue
-                try:
-                    if Decimal(str(restored[description])) != Decimal(str(persisted_amounts[description])):
-                        # User modified the amount - their value is the desired one.
-                        continue
-                    restored[description] = float(
-                        Decimal(str(persisted_amounts[description])) + carried_amount
-                    )
-                except (InvalidOperation, ValueError, TypeError):
-                    continue
-            elif description in calculated_amounts and description not in persisted_amounts:
-                # Nothing was paid last run, so the client has no amount to echo.
-                restored[description] = float(calculated_amounts[description])
-
-        return restored
-
-    @staticmethod
     def _calculate_deductions(employee,annual_salary,monthly_salary,company,pay_period,
                               fiscal_year_start,fiscal_year_end,
                               months_in_fiscal_year,annual=False):
@@ -3460,7 +3324,7 @@ class PayrollUtils(AuditLogMixin):
         
         line_items.append({
             'line_item_type': f'MONTHLY-TAX-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-            'description': PayrollUtils.MONTHLY_TAX_DESCRIPTION,
+            'description': 'Monthly Tax Deduction From Salary',
             'amount': monthly_payable_tax,
             'explanation': 'Net monthly tax to be paid',
             'formula': f'({company_tax_amount:,.2f} ÷ 12)  = {monthly_payable_tax:,.2f}',
