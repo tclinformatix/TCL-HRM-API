@@ -203,7 +203,7 @@ class MetadataBuilder:
     def add_payroll_run(self,key="payroll_run"):
         from service_payroll.models import PayrollRun
         self.require_company()
-        queryset = PayrollRun.objects.filter(company__id=self.company_id,location__in=self.user_locations)
+        queryset = PayrollRun.objects.filter(company__id=self.company_id,location__in=self.user_locations).distinct()
         self.add_queryset(
             key=key,
             queryset=queryset,
