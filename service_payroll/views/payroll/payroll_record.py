@@ -108,9 +108,19 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
             payroll_run = payroll_record.payroll_run
+            employee = payroll_record.employee
 
             with transaction.atomic():
                 payroll_record.delete()
+
+                # The employee is no longer part of this run, so drop them from the
+                # run's selected employees - otherwise a recalculation would bring
+                # the deleted record straight back. The per employee overrides are
+                # cleared with it so they cannot silently reapply if the employee is
+                # added back to this run later.
+                payroll_run.employees.remove(employee)
+                payroll_run.apply_rebate_for_employees.remove(employee)
+                payroll_run.skip_loan_for_employees.remove(employee)
 
                 payroll_util = PayrollUtils(request)
                 payroll_util._recalculate_payroll_run_totals(payroll_run)
