@@ -86,6 +86,9 @@ from .employee_salary_structure_serializer import (
     EmployeeSalaryStructureCreateSerializer,
     EmployeeSalaryStructureUpdateSerializer,
 )
+from .employee_status_change_audit_serializer import (
+    EmployeeStatusChangeAuditListSerializer,
+)
 
 __all__ = [
     'EmployeeBasicInformationListSerializer',
@@ -147,4 +150,6 @@ __all__ = [
     'EmployeeSalaryStructureDetailSerializer',
     'EmployeeSalaryStructureCreateSerializer',
     'EmployeeSalaryStructureUpdateSerializer',
+
+    'EmployeeStatusChangeAuditListSerializer',
 ]

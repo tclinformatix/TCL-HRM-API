@@ -1,7 +1,8 @@
 from django.contrib.auth import get_user_model
 from employee.models import (EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeNationalityInformation,
     EmployeePersonalInformation,EmployeeContactInformation,EmployeeMedicalHistory,
-    EmployeePoliceCaseInformation,EmployeeBankInformation,EmployeeWorkSchedule)
+    EmployeePoliceCaseInformation,EmployeeBankInformation,EmployeeWorkSchedule,
+    EmployeeStatusChangeAudit)
 from business_company.models import Company
 from rest_framework import status
 from employee.models import EmployeeBasicInformation
@@ -48,8 +49,12 @@ from employee.serializer import (
     EmployeeSalaryStructureDetailSerializer,
     EmployeeSalaryStructureCreateSerializer,
     EmployeeSalaryStructureUpdateSerializer,
+    EmployeeStatusChangeAuditListSerializer,
 )
 from service_payroll.models import EmployeeSalaryStructure
+from employee.serializer.employee_basic_information_serializer import (
+    EXIT_STATUS_DATE_FIELDS,
+)
 from employee.serializer.employee_educational_information_serializer import CERTIFICATE_FIELDS
 from employee.serializer.employee_work_experience_serializer import (
     FILE_FIELDS as WORK_EXPERIENCE_FILE_FIELDS,
@@ -284,11 +289,132 @@ class EmployeeUtils(AuditLogMixin):
         except Exception:
             raise
 
+    @staticmethod
+    def _status_date(employee, employee_status):
+        """
+        The date an employee carries for a given status.
+
+        Only the exit statuses (Resigned / Terminated / Retired) have one; every
+        other status returns None.
+        """
+        date_field = EXIT_STATUS_DATE_FIELDS.get(employee_status)
+        return getattr(employee, date_field, None) if date_field else None
+
+    def _record_status_change(self, employee, old_status, old_status_date):
+        """
+        Write a status transition to the audit trail.
+
+        Called after the employee has been saved, so ``employee`` already holds
+        the new status and — for an exit status — the date that came with it.
+        Nothing is written when the status did not move.
+        """
+        new_status = employee.employee_status
+        if new_status == old_status:
+            return None
+
+        user = getattr(self.request, 'user', None)
+        if user is not None and not getattr(user, 'is_authenticated', False):
+            user = None
+        changed_by_employee = getattr(user, 'employee_profile', None) if user else None
+
+        if changed_by_employee:
+            changed_by_name = changed_by_employee.employee_full_name()
+        elif user:
+            changed_by_name = user.username
+        else:
+            changed_by_name = 'System'
+
+        return EmployeeStatusChangeAudit.objects.create(
+            employee=employee,
+            old_status=old_status,
+            new_status=new_status,
+            old_status_date=old_status_date,
+            new_status_date=self._status_date(employee, new_status),
+            changed_by=user,
+            changed_by_employee=changed_by_employee,
+            changed_by_name=changed_by_name,
+        )
+
+    def employee_status_change_history(self, employee_id=None):
+        """
+        Paginated status change history.
+
+        Scoped to one employee when ``employee_id`` is given, otherwise across
+        the company named by the ``company_id`` query parameter.
+        """
+        try:
+            queryset = EmployeeStatusChangeAudit.objects.select_related(
+                'employee',
+                'changed_by',
+                'changed_by_employee',
+            )
+
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            else:
+                company_id = self.request.query_params.get('company_id')
+                if not company_id:
+                    raise ValidationError("Company ID is required")
+                queryset = queryset.filter(employee__employee_company__id=company_id)
+
+            old_status = self.request.query_params.get('old_status')
+            new_status = self.request.query_params.get('new_status')
+            changed_by = self.request.query_params.get('changed_by')
+            date_from = self.request.query_params.get('date_from')
+            date_to = self.request.query_params.get('date_to')
+            search = self.request.query_params.get('search')
+
+            if old_status:
+                queryset = queryset.filter(old_status=old_status)
+            if new_status:
+                queryset = queryset.filter(new_status=new_status)
+            if changed_by:
+                queryset = queryset.filter(changed_by_employee__employee_id=changed_by)
+            if date_from:
+                queryset = queryset.filter(changed_at__date__gte=date_from)
+            if date_to:
+                queryset = queryset.filter(changed_at__date__lte=date_to)
+            if search:
+                queryset = queryset.filter(
+                    Q(employee__employee_id__icontains=search)|
+                    Q(employee__employee_first_name__icontains=search)|
+                    Q(employee__employee_middle_name__icontains=search)|
+                    Q(employee__employee_last_name__icontains=search)|
+                    Q(old_status__icontains=search)|
+                    Q(new_status__icontains=search)|
+                    Q(changed_by_name__icontains=search)
+                )
+
+            queryset = queryset.order_by('-changed_at')
+
+            paginator = Pagination()
+            page = paginator.paginate_queryset(queryset, self.request)
+            serializer = EmployeeStatusChangeAuditListSerializer(
+                page, many=True, context={'request': self.request}
+            )
+            data = paginator.get_paginated_response(serializer.data)
+
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='EmployeeStatusChangeAudit',
+                record_id=employee_id or 'all'
+            )
+            return data
+        except Exception:
+            raise
+
     @transaction.atomic
     def update_employee_basic_information(self,pk):
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
             old_data = EmployeeBasicInformationDetailSerializer(employee,context={'request': self.request}).data
+
+            # Read the status side of the record before the update overwrites it;
+            # the exit date has to be captured here too, because moving out of an
+            # exit status clears it.
+            old_status = employee.employee_status
+            old_status_date = self._status_date(employee, old_status)
 
             serializer = EmployeeBasicInformationUpdateSerializer(
                 employee,
@@ -298,6 +424,8 @@ class EmployeeUtils(AuditLogMixin):
             )
             serializer.is_valid(raise_exception=True)
             employee = serializer.save()
+
+            self._record_status_change(employee, old_status, old_status_date)
 
             new_data = EmployeeBasicInformationDetailSerializer(
                 employee,context={'request': self.request}

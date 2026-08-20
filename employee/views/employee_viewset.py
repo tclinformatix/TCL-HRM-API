@@ -104,6 +104,20 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="status-change-history")
+    def employee_status_change_history(self, request, pk=None):
+        """Paginated employment status change history for one employee."""
+        try:
+            return Response(
+                self.employee_utils.employee_status_change_history(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
     @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
