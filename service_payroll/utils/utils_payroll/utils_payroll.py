@@ -936,11 +936,15 @@ class PayrollUtils(AuditLogMixin):
         print(f"Payroll run totals recalculated: {payroll_run.total_employees} employees, "
             f"Gross: {payroll_run.total_gross_pay}, Net: {payroll_run.total_net_pay}")
         
-    def _export_hierarchical_excel(self, hierarchical_data, filename_base):
+    def _export_hierarchical_excel(self, hierarchical_data, filename_base, extra_non_editable_columns=None):
         """
         Export payroll data to Excel with single header row for bulk update compatibility
+
+        extra_non_editable_columns carries the dynamic columns the caller knows are
+        system owned (tax and regular deductions and their carry forward), which the
+        bulk update recalculates and therefore refuses to take from the sheet.
         """
-        
+
         # Define non-editable columns for bulk update
         non_editable_columns = {
             'S/N', 'Employee ID', 'Name', 'Designation', 'Joining Date',
@@ -949,7 +953,8 @@ class PayrollUtils(AuditLogMixin):
             'Total Benefits', 'Gross Pay', 'Total Income', 'Adjust',
             'Total Deductions', 'Net Wages', 'Total Leave', 'Total Outstanding'
         }
-        
+        non_editable_columns.update(extra_non_editable_columns or set())
+
         # Add non-editable patterns
         non_editable_patterns = ['Paid Outstanding','Leave']
         
@@ -1337,21 +1342,16 @@ class PayrollUtils(AuditLogMixin):
                 overtime_dict = record_data.get('overtime', {}) if payroll_run.include_overtime else {}
                 bonuses_dict = record_data.get('bonuses', {}) if payroll_run.include_bonuses else {}
                 
-                # User-modified deduction amounts (these are the DESIRED amounts, not necessarily payable)
-                user_regular_deductions = record_data.get('regular_deductions', {})
+                # User-modified deduction amounts (these are the DESIRED amounts, not necessarily payable).
+                # Tax and regular (dynamic) deductions are deliberately NOT taken from the request:
+                # they are statutory/system-owned amounts, so the freshly calculated figures above
+                # (tax_data and original_deduction_data) are the only ones used, and whatever the
+                # salary cannot cover is carried forward by the normal deduction waterfall.
                 user_loan_deductions = record_data.get('loan_deductions', {}) if payroll_run.include_loans and not skip_loan else {}
                 user_advance_deductions = record_data.get('advance_deductions', {}) if payroll_run.include_advances else {}
                 user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
                 user_absent_late_deductions = record_data.get('attendance_deductions',{})
-                
-                if payroll_settings.tax_calculation_enabled and not payroll_settings.auto_calculate_tax:
-                    fixed_tax_record = EmployeeTax.objects.filter(company=payroll_run.company, employee=employee).first()
-                    fixed_tax_amount = fixed_tax_record.amount if fixed_tax_record else Decimal('0.00')
-                    tax_deductions_dict = {'Monthly Tax': float(fixed_tax_amount)}
-                    remaining_tax_dict = {}
-                else:
-                    tax_deductions_dict = record_data.get('tax_deductions', {}) if payroll_settings.tax_calculation_enabled else {}
-                    remaining_tax_dict = record_data.get('remaining_amount_after_company_tax_policy', {}) if payroll_settings.tax_calculation_enabled else {}
+
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
                 remarks = record_data.get('remarks','')
@@ -1373,11 +1373,8 @@ class PayrollUtils(AuditLogMixin):
                 for amount in bonuses_dict.values():
                     total_allowances += Decimal(str(amount))
 
-                # Tax components
-                monthly_tax = Decimal(str(tax_deductions_dict.get('Monthly Tax', 0)))
-                remaining_tax = Decimal(str(remaining_tax_dict.get('Remaining Tax After Company Policy', 0)))
-                
-                total_allowances += remaining_tax
+                # Tax is not part of gross salary: it is withheld through the deduction
+                # waterfall in STEP 4, exactly as calculate_payroll_run does it.
                 monthly_gross_salary = monthly_salary + total_allowances
 
                 if 'gross_salary' in record_data and record_data['gross_salary'] is not None:
@@ -1421,22 +1418,9 @@ class PayrollUtils(AuditLogMixin):
                         original_tax_dict = {}
                         original_tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
 
-                        # Override with user-specified amounts if provided
-                        if tax_deductions_dict:
-                            monthly_tax = Decimal(str(tax_deductions_dict.get('Monthly Tax')))
-                            remaining_tax = Decimal(str(remaining_tax_dict.get('Remaining Tax After Company Policy', tax_data['monthly_remaining_tax'])))
-
-                            # Update the final tax line items with user amounts
-                            for item in tax_data['line_items']:
-                                if item['line_item_type'].startswith('MONTHLY-TAX-'):
-                                    item['amount'] = monthly_tax
-                                    item['explanation'] += ' (User Modified)'
-                                elif item['line_item_type'].startswith('MONTHLY-REMAINING-TAX-'):
-                                    item['amount'] = remaining_tax
-                                    item['explanation'] += ' (User Modified)'
-                        else:
-                            monthly_tax = tax_data['monthly_tax']
-                            remaining_tax = tax_data['monthly_remaining_tax']
+                        # Tax is system owned - user supplied tax amounts are ignored.
+                        monthly_tax = tax_data['monthly_tax']
+                        remaining_tax = tax_data['monthly_remaining_tax']
                     else:
                         # Auto tax calculation disabled: use the fixed amount configured for this employee
                         fixed_tax_record = EmployeeTax.objects.filter(company=payroll_run.company, employee=employee).first()
@@ -1595,7 +1579,12 @@ class PayrollUtils(AuditLogMixin):
 
                 # Process regular (dynamic) deductions first of the money deductions:
                 # Mess Fooding and friends outrank tax, loan repayment and advance recovery.
-                deduction_line_items = convert_dict_to_line_items(user_regular_deductions,'MONTHLY-DEDUCTION',original_deduction_references,'deduction_type')
+                # Amounts come from the fresh system calculation, never from the request, so a
+                # user cannot lower (or raise) a statutory deduction by editing the record.
+                deduction_line_items = [dict(item) for item in original_deduction_data['line_items']]
+                for item in deduction_line_items:
+                    if 'deduction_type' not in item and item['description'] in original_deduction_references:
+                        item['deduction_type'] = original_deduction_references[item['description']]
                 items_to_remove = []
                 for item in deduction_line_items:
                     if not carry_forward and net_salary > Decimal('0.00'):
@@ -1631,7 +1620,12 @@ class PayrollUtils(AuditLogMixin):
                 total_deductions = tax_waterfall['total_deductions']
                 total_outstanding = tax_waterfall['total_outstanding']
                 carry_forward = tax_waterfall['carry_forward']
+                # Carry-forward of the system owned deductions (tax and the dynamic
+                # deductions) is system owned as well and must not be overridden below.
                 carried_forward_tax_keys = tax_waterfall['outstanding_keys']
+                system_owned_outstanding_keys = set(carried_forward_tax_keys) | {
+                    f"Outstanding {item['description']}" for item in original_deduction_data['line_items']
+                }
 
                 # Process loan deductions
                 loan_line_items = convert_dict_to_line_items(user_loan_deductions, 'MONTHLY-LOAN',original_loan_references,'loan')
@@ -1850,7 +1844,9 @@ class PayrollUtils(AuditLogMixin):
                 if payroll_run.include_bonuses:
                     payroll_record.bonuses = bonuses_dict
                 if payroll_settings.tax_calculation_enabled:
-                    payroll_record.remaining_amount_after_company_tax_policy = remaining_tax_dict
+                    # Kept empty exactly like calculate_payroll_run does: the remaining tax
+                    # after the company policy is informational and never user supplied.
+                    payroll_record.remaining_amount_after_company_tax_policy = {}
                     payroll_record.tax_deductions = paid_tax_dict
                 
                 payroll_record.base_salary = base_salary
@@ -1887,7 +1883,7 @@ class PayrollUtils(AuditLogMixin):
                     filtered_user_outstanding = {
                         key: float(value)
                         for key, value in user_outstanding_deduction_for_current_month.items()
-                        if key in outstanding_dict and key not in carried_forward_tax_keys
+                        if key in outstanding_dict and key not in system_owned_outstanding_keys
                     }
 
                     if filtered_user_outstanding:
