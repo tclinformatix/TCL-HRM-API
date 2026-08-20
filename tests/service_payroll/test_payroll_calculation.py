@@ -1112,3 +1112,92 @@ class DeductionOrderExportTests(PayrollEngineTestCase):
         advance_keys = engine_order[ordering.ADVANCE_FAMILY]
         self.assertTrue(loan_keys and advance_keys)
         self.assertLess(flat.index(loan_keys[0]), flat.index(advance_keys[0]))
+
+
+class SystemOwnedDeductionTests(PayrollEngineTestCase):
+    """The record-edit path must not take statutory amounts from the request.
+
+    ``update_payroll_record_calculation`` re-runs the maths with user-supplied figures, and
+    it used to accept *every* figure — including the regular (Mess Fooding and friends) and
+    tax deductions. An operator editing the record sheet could therefore lower, or raise,
+    their own statutory deductions, and the run would happily persist it.
+
+    Those two families are now always taken from the fresh system calculation. The families
+    the operator legitimately owns — loans, advances, attendance — are still honoured, so
+    this pins both halves: what the request may change and what it may not.
+    """
+
+    def _configured_deduction(self, amount='2000.00'):
+        deduction = DeductionType.objects.create(
+            company=self.company, deduction_name='Welfare Fund', deduction_code='WELF',
+            category='OTHER', calculation_type='FIXED',
+            default_amount=Decimal(amount), is_active=True,
+        )
+        self.structure.deductions.add(deduction)
+        return deduction
+
+    def _calculated_record(self):
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        self._calculate(run, self.employee_a)
+        return PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+
+    def _edit(self, record, **overrides):
+        payload = {
+            'id': record.pk,
+            'base_salary': str(record.base_salary),
+            'allowances': record.allowances or {},
+            'attendance_deductions': record.attendance_deductions or {},
+            'loan_deductions': record.loan_deductions or {},
+            'advance_deductions': record.advance_deductions or {},
+        }
+        payload.update(overrides)
+        PayrollUtils.update_payroll_record_calculation(payload)
+        record.refresh_from_db()
+        return record
+
+    def test_a_lowered_regular_deduction_in_the_request_is_ignored(self):
+        self._configured_deduction('2000.00')
+        record = self._calculated_record()
+        self.assertEqual(Decimal(str(record.regular_deductions['Welfare Fund'])),
+                         Decimal('2000.00'))
+
+        record = self._edit(record, regular_deductions={'Welfare Fund': 1.0})
+
+        self.assertEqual(Decimal(str(record.regular_deductions['Welfare Fund'])),
+                         Decimal('2000.00'))
+
+    def test_a_raised_regular_deduction_in_the_request_is_ignored(self):
+        self._configured_deduction('2000.00')
+        record = self._calculated_record()
+
+        record = self._edit(record, regular_deductions={'Welfare Fund': 25000.0})
+
+        self.assertEqual(Decimal(str(record.regular_deductions['Welfare Fund'])),
+                         Decimal('2000.00'))
+
+    def test_a_deduction_the_request_omits_entirely_is_still_taken(self):
+        """Dropping the key is the cheapest way to evade a deduction, so it is worth its own case."""
+        self._configured_deduction('2000.00')
+        record = self._calculated_record()
+
+        record = self._edit(record, regular_deductions={})
+
+        self.assertEqual(Decimal(str(record.regular_deductions['Welfare Fund'])),
+                         Decimal('2000.00'))
+
+    def test_loan_recovery_is_still_taken_from_the_request(self):
+        """The operator does own this one — a partial recovery is a legitimate edit."""
+        self._loan(self.employee_a, installment='1000.00')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        # The edit path reads include_loans off the *run*, not from its caller's arguments,
+        # so a run left at the model default ignores loan_deductions in the request.
+        run.include_loans = True
+        run.save()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        description = next(iter(record.loan_deductions))
+
+        record = self._edit(record, loan_deductions={description: 400.0})
+
+        self.assertEqual(Decimal(str(record.loan_deductions[description])),
+                         Decimal('400.00'))

@@ -42,6 +42,53 @@ from ...utils.utils_payroll.utils_payroll import PayrollUtils
 from ...utils.utils_payroll import summary
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
 
+# Deduction line items written by `PayrollWorkflowManager` carry these bare types
+# instead of the month-stamped ones the payroll utils use. They still count towards
+# the record's total_deductions, so every summary that lists deductions has to pick
+# them up or its rows stop reconciling with net salary.
+LEGACY_DEDUCTION_LINE_ITEM_TYPES = ['DEDUCTION', 'LOAN', 'ADVANCE', 'TAX']
+
+
+def deduction_line_item_types_for(month, year):
+    """Every line item type that represents a deduction for the given pay period."""
+    return [
+        f"MONTHLY-DEDUCTION-{month}-{year}",
+        f"MONTHLY-LOAN-{month}-{year}",
+        f"MONTHLY-ADVANCE-{month}-{year}",
+        f"MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{month}-{year}",
+        f"MONTHLY-ATTENDANCE-LATE-DEDUCTION-{month}-{year}",
+        f"MONTHLY-TAX-{month}-{year}",
+        f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
+        f"MONTHLY-ATTENDANCE-USER-OVERRIDE-{month}-{year}",
+        *LEGACY_DEDUCTION_LINE_ITEM_TYPES,
+    ]
+
+
+def deduction_category_for(line_item_type, description):
+    """
+    Bucket a deduction line item as absent/late/advance/loan/tax, or None when it
+    belongs in the free-form 'other' bucket keyed by description. User-override
+    attendance items reuse the system descriptions, so they are routed by description.
+    """
+    line_item_type = line_item_type or ''
+    description = description or ''
+    if line_item_type.startswith('MONTHLY-ATTENDANCE-ABSENT-DEDUCTION') or (
+        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'absent' in description.lower()
+    ):
+        return 'absent'
+    if line_item_type.startswith('MONTHLY-ATTENDANCE-LATE-DEDUCTION') or (
+        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'late' in description.lower()
+    ):
+        return 'late'
+    if line_item_type.startswith('MONTHLY-ADVANCE') or line_item_type == 'ADVANCE':
+        return 'advance'
+    if line_item_type.startswith('MONTHLY-LOAN') or line_item_type == 'LOAN':
+        return 'loan'
+    if line_item_type.startswith('MONTHLY-TAX') or line_item_type == 'TAX':
+        return 'tax'
+    return None
+
+
 class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing payroll runs with full CRUD operations and audit logging.
@@ -65,6 +112,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
 
     ####################################################### NEW APIS #####################################################
+    @require_permission(['payroll-run-management'], ['view'])
     @action(detail=False, methods=['get'])
     def utility(self,request):
         try:
@@ -72,6 +120,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"Error fetching Payroll Run utils: {flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['payroll-run-management'], ['view'])
     @action(detail=False, methods=['get'])
     def _fetch_all(self, request):
         try:
@@ -89,6 +138,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['view'])
     @action(detail=False, methods=['get'])
     def _details(self, request,pk=None):
         try:
@@ -106,6 +156,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['create'])
     @action(detail=False, methods=['get'])
     def verify_payroll_run(self,request):
         try:
@@ -122,6 +173,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['create'])
     @action(detail=False, methods=['get'])
     def verify_payroll_run_excluded(self,request):
         try:
@@ -134,6 +186,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['create'])
     @action(detail=False, methods=['post'])
     def create_payroll_run(self, request):
         try:
@@ -165,6 +218,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['update'])
     @action(detail=True, methods=['patch'])
     def update_payroll_run(self, request, pk=None):
         try:
@@ -192,6 +246,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['delete'])
     @action(detail=True, methods=['delete'])
     def delete_payroll_run(self, request, pk=None):
         try:
@@ -215,6 +270,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['audit-view'])
     @action(detail=True, methods=['get'])
     def get_payroll_history(self, request, pk=None):
         try:
@@ -226,7 +282,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-    # @require_permission(['salary-advance-signatory'],['audit-view-model'])
+    @require_permission(['payroll-run-management'], ['audit-view-model'])
     @action(detail=False, methods=['get'])
     def get_payroll_model_history(self, request):
         try:
@@ -239,6 +295,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
                 )
 
+    @require_permission(['payroll-run-management'], ['create'])
     @action(detail=True, methods=['get'])
     def fetch_employees_due_loan(self,request):
         try:
@@ -250,6 +307,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['mark-as-pay'])
     @action(detail=True, methods=['get'])
     def fetch_employees_in_payroll_run(self,request):
         try:
@@ -308,6 +366,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['calculate'])
     @action(detail=True, methods=['post'])
     def calculate_payroll(self, request, pk=None):
         try:
@@ -348,6 +407,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['finalize'])
     @action(detail=True, methods=['post'])
     def finalize_payroll(self, request, pk=None):
         try:
@@ -1182,6 +1242,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data_excel['Payment Method'] = payment_method_type
                 row_data_excel['Bank Name'] = bank_name
                 row_data_excel['Account Number'] = account_number
+                row_data_excel['Is Paid'] = 'Yes' if record.is_paid else 'No'
 
                 row_data_pdf['Payment Method'] = payment_method_type
                 row_data_pdf['Bank Name'] = bank_name
@@ -1240,16 +1301,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 month = record.payroll_run.pay_period.start_date.strftime("%B")
                 year = record.payroll_run.pay_period.end_date.year
-                line_item_types = [
-                    f"MONTHLY-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-LOAN-{month}-{year}",
-                    f"MONTHLY-ADVANCE-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-LATE-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-TAX-{month}-{year}",
-                    f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-USER-OVERRIDE-{month}-{year}",
-                ]
+                line_item_types = deduction_line_item_types_for(month, year)
 
                 # These line items already belong to `record`, so no further filtering on
                 # the employee's location is needed - and doing so would drop the rows
@@ -1276,24 +1328,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         location_wise_deductions[location_name][deduction_type] = Decimal('0')
                     location_wise_deductions[location_name][deduction_type] += Decimal(item.amount)
 
-                    # Category-wise totals. User-override attendance items reuse the
-                    # system descriptions, so they are routed by description.
-                    line_item_type = item.line_item_type or ''
+                    # Category-wise totals.
                     category_bucket = location_wise_deduction_categories[location_name]
-                    if line_item_type.startswith('MONTHLY-ATTENDANCE-ABSENT-DEDUCTION') or (
-                        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'absent' in deduction_type.lower()
-                    ):
-                        category_bucket['absent'] += Decimal(item.amount)
-                    elif line_item_type.startswith('MONTHLY-ATTENDANCE-LATE-DEDUCTION') or (
-                        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'late' in deduction_type.lower()
-                    ):
-                        category_bucket['late'] += Decimal(item.amount)
-                    elif line_item_type.startswith('MONTHLY-ADVANCE'):
-                        category_bucket['advance'] += Decimal(item.amount)
-                    elif line_item_type.startswith('MONTHLY-LOAN'):
-                        category_bucket['loan'] += Decimal(item.amount)
-                    elif line_item_type.startswith('MONTHLY-TAX'):
-                        category_bucket['tax'] += Decimal(item.amount)
+                    category = deduction_category_for(item.line_item_type, deduction_type)
+                    if category:
+                        category_bucket[category] += Decimal(item.amount)
                     else:
                         category_bucket['other'][deduction_type] = (
                             category_bucket['other'].get(deduction_type, Decimal('0')) + Decimal(item.amount)
@@ -1458,12 +1497,23 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             loc_paid_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
             loc_due_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
             location_wise_deductions = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
+            # Same numbers as `location_wise_deductions`, but grouped by the kind of
+            # deduction so the summary can order the rows (absent, late, advance,
+            # loan, other, tax) instead of listing every description alphabetically.
+            location_wise_deduction_categories = defaultdict(lambda: {
+                'absent': Decimal('0'),
+                'late': Decimal('0'),
+                'advance': Decimal('0'),
+                'loan': Decimal('0'),
+                'tax': Decimal('0'),
+                'other': defaultdict(lambda: Decimal('0')),
+            })
             payroll_location_short_names = {}
             runs_meta = []
 
             for payroll_run in payroll_runs:
                 records = record_model.objects.filter(payroll_run=payroll_run).select_related(
-                    'employee', 'employee__employee_working_location'
+                    'employee', 'employee__employee_working_location', 'employee__employee_salary_location'
                 )
                 if not records.exists():
                     continue
@@ -1474,20 +1524,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                 month = payroll_run.pay_period.start_date.strftime("%B")
                 year = payroll_run.pay_period.end_date.year
-                line_item_types = [
-                    f"MONTHLY-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-LOAN-{month}-{year}",
-                    f"MONTHLY-ADVANCE-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-LATE-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-TAX-{month}-{year}",
-                    f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-USER-OVERRIDE-{month}-{year}",
-                ]
+                line_item_types = deduction_line_item_types_for(month, year)
 
                 run_locations = set()
                 for record in records:
-                    loc = record.employee.employee_working_location.name if record.employee.employee_working_location else 'Unknown'
+                    # Salary location decides which site a record's money belongs to, the
+                    # same rule `export_payroll_run` uses. Falling back to the working
+                    # location only when no salary location is set keeps both exports on
+                    # the same figures for every column.
+                    record_location = record.employee.employee_salary_location or record.employee.employee_working_location
+                    loc = record_location.name if record_location else 'Unknown'
                     run_locations.add(loc)
                     key = (payroll_run.id, loc)
 
@@ -1526,7 +1572,16 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                     line_items_related = record.line_items_system_generated if system_generated else record.line_items
                     for item in line_items_related.filter(line_item_type__in=line_item_types):
-                        location_wise_deductions[key][item.description] += Decimal(item.amount)
+                        deduction_type = item.description
+                        location_wise_deductions[key][deduction_type] += Decimal(item.amount)
+
+                        # Category-wise totals.
+                        category_bucket = location_wise_deduction_categories[key]
+                        category = deduction_category_for(item.line_item_type, deduction_type)
+                        if category:
+                            category_bucket[category] += Decimal(item.amount)
+                        else:
+                            category_bucket['other'][deduction_type] += Decimal(item.amount)
 
                 if run_locations:
                     runs_meta.append({
@@ -1552,6 +1607,7 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'loc_paid_breakdown': loc_paid_breakdown,
                 'loc_due_breakdown': loc_due_breakdown,
                 'location_wise_deductions': location_wise_deductions,
+                'location_wise_deduction_categories': location_wise_deduction_categories,
                 'payroll_location_short_names': payroll_location_short_names,
             }
 
@@ -1925,15 +1981,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         })
                     
                     # Get deduction line items
-                    deduction_line_item_types = [
-                        f"MONTHLY-DEDUCTION-{month}-{year}",
-                        f"MONTHLY-LOAN-{month}-{year}",
-                        f"MONTHLY-ADVANCE-{month}-{year}",
-                        f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
-                        f"MONTHLY-TAX-{month}-{year}",
-                        f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
-                    ]
-                    
+                    deduction_line_item_types = deduction_line_item_types_for(month, year)
+
                     deduction_line_items = record.line_items_system_generated.filter(line_item_type__in=deduction_line_item_types)
                     for item in deduction_line_items:
                         line_items.append({
@@ -1969,15 +2018,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                         })
                     
                     # Get deduction line items
-                    deduction_line_item_types = [
-                        f"MONTHLY-DEDUCTION-{month}-{year}",
-                        f"MONTHLY-LOAN-{month}-{year}",
-                        f"MONTHLY-ADVANCE-{month}-{year}",
-                        f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
-                        f"MONTHLY-TAX-{month}-{year}",
-                        f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
-                    ]
-                    
+                    deduction_line_item_types = deduction_line_item_types_for(month, year)
+
                     deduction_line_items = record.line_items.filter(line_item_type__in=deduction_line_item_types)
                     for item in deduction_line_items:
                         line_items.append({
@@ -2095,15 +2137,8 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 month = record.payroll_run.pay_period.start_date.strftime("%B")
                 year = record.payroll_run.pay_period.end_date.year
                 
-                deduction_line_item_types = [
-                    f"MONTHLY-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-LOAN-{month}-{year}",
-                    f"MONTHLY-ADVANCE-{month}-{year}",
-                    f"MONTHLY-ATTENDANCE-DEDUCTION-{month}-{year}",
-                    f"MONTHLY-TAX-{month}-{year}",
-                    f"MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-{month}-{year}",
-                ]
-                
+                deduction_line_item_types = deduction_line_item_types_for(month, year)
+
                 if system_generated:
                     deduction_line_items = record.line_items_system_generated.filter(line_item_type__in=deduction_line_item_types)
                 else:

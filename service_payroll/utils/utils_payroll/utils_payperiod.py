@@ -305,7 +305,7 @@ class PayPeriodUtils(AuditLogMixin):
                         record_id=str(period_id),
                         changes={
                             'action': 'BULK_STATUS_UPDATE',
-                            **changes  
+                            **(changes or {})
                         }
                     )
 
