@@ -279,7 +279,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'successful': 0,
                 'failed': 0,
                 'errors': [],
-                'updated_records': []
+                'updated_records': [],
+                'ignored_fields': []
             }
             
             
@@ -446,13 +447,48 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         }
                         
                         updated_fields = []
-                        
+
+                        # Tax and regular (dynamic) deductions - and the carry forward they
+                        # produce - are recalculated by update_payroll_record_calculation from
+                        # the system figures, so a sheet edit on them is reported and dropped
+                        # instead of silently looking like it was applied.
+                        system_owned_names = (set(current_regular_deductions)
+                                              | set(current_tax_deductions)
+                                              | set(current_remaining_tax))
+                        system_owned_columns = set(system_owned_names)
+                        system_owned_columns.update(f"Outstanding {name}" for name in system_owned_names)
+
                         # Process all columns except ignored ones
                         for column in df.columns:
-                            if (column in ignored_columns or 
+                            if (column in ignored_columns or
                                 column.startswith('Paid Outstanding')):
                                 continue
-                                
+
+                            if column in system_owned_columns:
+                                try:
+                                    sheet_value = float(row[column]) if pd.notna(row[column]) else 0.0
+                                except (ValueError, TypeError):
+                                    sheet_value = None
+                                current_value = float(
+                                    current_regular_deductions.get(
+                                        column,
+                                        current_tax_deductions.get(
+                                            column,
+                                            current_remaining_tax.get(
+                                                column,
+                                                current_outstanding_deductions_for_current_month.get(column, 0)
+                                            )
+                                        )
+                                    ) or 0
+                                )
+                                if sheet_value is not None and sheet_value != current_value:
+                                    results['ignored_fields'].append(
+                                        f"Row {index + 2}: '{column}' is system calculated and cannot be edited - "
+                                        f"the system amount was kept"
+                                    )
+                                continue
+
+
                             try:
                                 new_value = row[column]
                                 old_value = None
@@ -649,7 +685,16 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     else:
                                         # Use cached category or default to allowances
                                         target_category = column_category_cache.get(column, 'allowances')
-                                        
+
+                                        # System owned categories are never taken from the sheet
+                                        if target_category in ('regular_deductions', 'tax_deductions'):
+                                            results['ignored_fields'].append(
+                                                f"Row {index + 2}: '{column}' is system calculated and cannot be edited - "
+                                                f"the system amount was kept"
+                                            )
+                                            continue
+
+
                                         # Process the column with discovered/default category
                                         old_value = 0.0  # New columns default to 0
                                         try:
@@ -931,7 +976,11 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             all_deductions = set()
             all_outstanding = set()
             all_attendance_deductions = set()
-            
+            # Tax and regular (dynamic) deductions are system owned: they are always
+            # recalculated on update, so their columns - and the carry forward they
+            # produce - must be locked in the exported sheet.
+            system_owned_deductions = set()
+
             for record in payroll_records:
                 # Collect leave types from each record's frozen leave breakdown
                 if record.leave_breakdown:
@@ -948,8 +997,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Collect deductions
                 if record.regular_deductions:
                     all_deductions.update(record.regular_deductions.keys())
+                    system_owned_deductions.update(record.regular_deductions.keys())
                 if record.tax_deductions and export_settings['tax_calculation_enabled']:
                     all_deductions.update(record.tax_deductions.keys())
+                    system_owned_deductions.update(record.tax_deductions.keys())
                 if record.loan_deductions and export_settings['include_loans']:
                     all_deductions.update(record.loan_deductions.keys())
                 if record.advance_deductions and export_settings['include_advances']:
@@ -1120,7 +1171,11 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             
             if export_format == 'excel':
                 payroll_util = PayrollUtils(request)
-                return payroll_util._export_hierarchical_excel(hierarchical_export_data, filename_base)
+                locked_columns = set(system_owned_deductions)
+                locked_columns.update(f"Outstanding {name}" for name in system_owned_deductions)
+                return payroll_util._export_hierarchical_excel(
+                    hierarchical_export_data, filename_base, extra_non_editable_columns=locked_columns
+                )
             
             # For other formats, you can adapt the data as needed
             return Response({"message": "Export format not yet implemented for hierarchical structure"})
