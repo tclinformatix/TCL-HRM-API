@@ -23,7 +23,10 @@ from .advance_pay_period.views import AdvancePayPeriodReportViewSet
 from .advance_recovery_schedule.views import AdvanceRecoveryScheduleReportViewSet
 from .advance_register.views import AdvanceRegisterReportViewSet
 from .advance_statement.views import AdvanceStatementReportViewSet
-from .catalogue.views import AdvanceReportCatalogueViewSet, LoanReportCatalogueViewSet
+from .catalogue.views import (
+    AdvanceReportCatalogueViewSet, LoanReportCatalogueViewSet,
+    PayrollReportCatalogueHubViewSet,
+)
 from .loan_approval_pipeline.views import LoanApprovalPipelineReportViewSet
 from .loan_arrears.views import LoanArrearsReportViewSet
 from .loan_employee_history.views import LoanEmployeeHistoryReportViewSet
@@ -32,6 +35,13 @@ from .loan_pay_period.views import LoanPayPeriodReportViewSet
 from .loan_recovery_schedule.views import LoanRecoveryScheduleReportViewSet
 from .loan_statement.views import LoanStatementReportViewSet
 from .loan_register.views import LoanRegisterReportViewSet
+from .payroll_comparison.views import PayrollComparisonReportViewSet
+from .payroll_deduction_summary.views import PayrollDeductionSummaryReportViewSet
+from .payroll_disbursement.views import PayrollDisbursementReportViewSet
+from .payroll_location_summary.views import PayrollLocationSummaryReportViewSet
+from .payroll_pay_period.views import PayrollPayPeriodReportViewSet
+from .payroll_register.views import PayrollRegisterReportViewSet
+from .payroll_tax_summary.views import PayrollTaxSummaryReportViewSet
 
 #: ``{slug: viewset}``. A slug here must match the registry's, or the hub will
 #: render a card whose endpoints 404.
@@ -55,6 +65,20 @@ ADVANCE_REPORT_VIEWSETS = {
     'advance-approval-pipeline': AdvanceApprovalPipelineReportViewSet,
     'advance-statement': AdvanceStatementReportViewSet,
     'advance-employee-history': AdvanceEmployeeHistoryReportViewSet,
+}
+
+
+#: The payroll module's reports. These replace the hand-rolled reportlab/openpyxl exports
+#: on PayrollRunExportUtils, which sent every PDF as an attachment — report_engine serves
+#: them inline, so a payroll report is previewed before it is downloaded.
+PAYROLL_REPORT_VIEWSETS = {
+    'payroll-register': PayrollRegisterReportViewSet,
+    'payroll-location-summary': PayrollLocationSummaryReportViewSet,
+    'payroll-pay-period': PayrollPayPeriodReportViewSet,
+    'payroll-comparison': PayrollComparisonReportViewSet,
+    'payroll-deduction-summary': PayrollDeductionSummaryReportViewSet,
+    'payroll-tax-summary': PayrollTaxSummaryReportViewSet,
+    'payroll-disbursement': PayrollDisbursementReportViewSet,
 }
 
 
@@ -87,12 +111,24 @@ loan_report_routes = (catalogue_routes(LoanReportCatalogueViewSet, 'loan-reports
 advance_report_routes = (catalogue_routes(AdvanceReportCatalogueViewSet, 'advance-reports')
                          + report_routes(ADVANCE_REPORT_VIEWSETS))
 
+payroll_report_routes = (catalogue_routes(PayrollReportCatalogueHubViewSet, 'payroll-reports')
+                         + report_routes(PAYROLL_REPORT_VIEWSETS))
+
 
 # ── dashboards ───────────────────────────────────────────────────────────────
 # Mounted under each module's own prefix rather than under `reports/`: the
 # dashboard sits on the management list page, not in the report hub, and carries
 # that page's permission.
-from .dashboard.views import AdvanceDashboardViewSet, LoanDashboardViewSet
+from .dashboard.views import (
+    AdvanceDashboardViewSet, LoanDashboardViewSet, PayPeriodDashboardViewSet,
+)
+
+# The pay-period detail page. Registered here beside the other dashboards rather than in the
+# pay-period routes, so all three stay one obvious group.
+pay_period_dashboard_routes = [
+    path('<int:pk>/dashboard/', PayPeriodDashboardViewSet.as_view({'get': 'dashboard'}),
+         name='pay-period-dashboard'),
+]
 
 loan_dashboard_routes = [
     path('company-summary/', LoanDashboardViewSet.as_view({'get': 'company_summary'}),

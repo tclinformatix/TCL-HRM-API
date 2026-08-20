@@ -35,12 +35,32 @@ from ...models import (
     SalaryAdvance,
 )
 
-#: Loans/advances that have money out the door. A DRAFT or PENDING request has
-#: not been disbursed, so it can be neither in arrears nor part of a schedule.
-LOAN_DISBURSED_STATUSES = ('APPROVED', 'ACTIVE', 'COMPLETED')
-LOAN_OPEN_STATUSES = ('APPROVED', 'ACTIVE')
-ADVANCE_DISBURSED_STATUSES = ('APPROVED', 'PAID', 'RECOVERED')
-ADVANCE_OPEN_STATUSES = ('APPROVED', 'PAID')
+#: Loans/advances that have money out the door. A DRAFT, PENDING or merely APPROVED request
+#: has not been disbursed, so it can be neither in arrears nor part of a schedule.
+#:
+#: These are **derived from the model constants, never restated**. They used to be written as
+#: literals — ``('APPROVED', 'ACTIVE')`` and ``('APPROVED', 'PAID')`` — from before DISBURSED
+#: existed. When disbursement started setting DISBURSED (and migration 0099 moved every
+#: advance off the retired PAID), the literals silently stopped matching anything payroll
+#: actually recovers from:
+#:
+#: * every advance being recovered sits at DISBURSED, so the advance forecasts returned
+#:   nothing at all;
+#: * a loan is DISBURSED from payout until its first repayment flips it to ACTIVE — exactly
+#:   the window a forward schedule is for — so loans were invisible when they mattered most,
+#:   while approved-but-unpaid loans were wrongly counted.
+#:
+#: ``EmployeeLoan`` documents this trap at its own RECOVERABLE_STATUSES. Deriving here means a
+#: future status can only be added in one place. ``test_reporting_statuses_match_the_models``
+#: fails if these ever drift again.
+#: "Open" is the same question payroll asks before it deducts — money is out and the balance
+#: is not settled — so it reads the recovery constants directly. The advance side additionally
+#: keeps the retired PAID via ``PAID_STATUSES``, because rows written before migration 0099
+#: may still carry it and a report that dropped them would under-state a real exposure.
+LOAN_OPEN_STATUSES = tuple(EmployeeLoan.RECOVERABLE_STATUSES)
+LOAN_DISBURSED_STATUSES = LOAN_OPEN_STATUSES + ('COMPLETED',)
+ADVANCE_OPEN_STATUSES = tuple(SalaryAdvance.PAID_STATUSES)
+ADVANCE_DISBURSED_STATUSES = ADVANCE_OPEN_STATUSES + ('RECOVERED',)
 
 #: Ageing buckets, in periods behind. Ordered widest-last; the first bucket whose
 #: bound the record does not exceed wins.
@@ -69,6 +89,48 @@ def periods_for_company(company, upto=None, since=None):
     if upto is not None:
         queryset = queryset.filter(start_date__lte=upto)
     return list(queryset.order_by('start_date'))
+
+
+#: Pay-period states that money can no longer come back in. ``CLOSED`` is set when payroll
+#: processes a period; ``FINALIZED`` is set when it is approved. Excluding only ``CLOSED`` —
+#: which every copy of this query used to do — treated fully approved periods as upcoming.
+SETTLED_PERIOD_STATUSES = ('CLOSED', 'FINALIZED')
+
+
+def future_periods(company, count=None, as_of=None):
+    """
+    The next pay periods money can still be recovered in, earliest first.
+
+    Anchored **forwards**. Four separate copies of this query used to read
+
+    .. code-block:: python
+
+        PayPeriod.objects.filter(company=company).exclude(status='CLOSED') \\
+                 .order_by('start_date')[:count]
+
+    with no lower bound at all, so the ascending slice returned the *oldest* unprocessed
+    periods. The normal pattern — generate twelve periods, process three — left nine stale
+    OPEN periods in the past, and the "forward" schedule projected into months that had
+    already happened. Confidently wrong, which is worse than empty.
+
+    The anchor is the later of ``as_of`` and the last period payroll actually processed, so a
+    period whose run is still open counts as future even once the calendar has passed it —
+    money can genuinely still come back in it.
+    """
+    as_of = as_of or date.today()
+
+    last_processed = (PayPeriod.objects
+                      .filter(company=company, payroll_processed_date__isnull=False)
+                      .order_by('-start_date')
+                      .values_list('start_date', flat=True)
+                      .first())
+    anchor = max(as_of, last_processed) if last_processed else as_of
+
+    queryset = (PayPeriod.objects
+                .filter(company=company, start_date__gte=anchor)
+                .exclude(status__in=SETTLED_PERIOD_STATUSES)
+                .order_by('start_date'))
+    return list(queryset[:count] if count else queryset)
 
 
 def elapsed_periods(company, anchor, as_of=None, periods=None):
@@ -109,10 +171,17 @@ def skipped_employee_ids_by_period(company, periods=None):
     ``skip_loan_for_employees`` is only populated once payroll calculation has
     actually run, so a period with no run contributes nothing — which is correct:
     an unprocessed period has not skipped anybody, it simply has not happened.
+
+    The M2M is the record of what was skipped; the ``skip_loan_for_employee`` boolean beside
+    it is only a presentation flag. Filtering on the boolean — as this did — meant any path
+    that populated the M2M without also setting it made every skip invisible, so the pay
+    period sheet labelled those rows "Missed" and the arrears report counted the borrower as
+    a defaulter for a deduction the company itself had suspended.
     """
     runs = (PayrollRun.objects
-            .filter(company=company, skip_loan_for_employee=True)
+            .filter(company=company, skip_loan_for_employees__isnull=False)
             .exclude(status='CANCELLED')
+            .distinct()
             .prefetch_related('skip_loan_for_employees'))
     if periods is not None:
         runs = runs.filter(pay_period__in=periods)
@@ -390,7 +459,8 @@ __all__ = [
     'LOAN_DISBURSED_STATUSES', 'LOAN_OPEN_STATUSES',
     'ADVANCE_DISBURSED_STATUSES', 'ADVANCE_OPEN_STATUSES',
     'INSTALLMENT_BURDEN_THRESHOLD', 'EXPOSURE_MULTIPLE_THRESHOLD',
-    'periods_for_company', 'elapsed_periods', 'loan_anchor', 'advance_anchor',
+    'periods_for_company', 'future_periods', 'SETTLED_PERIOD_STATUSES',
+    'elapsed_periods', 'loan_anchor', 'advance_anchor',
     'skipped_employee_ids_by_period', 'ageing_bucket', 'expected_recovered_to_date',
     'arrears', 'loan_arrears', 'advance_arrears',
     'forward_schedule', 'loan_forward_schedule', 'advance_forward_schedule',

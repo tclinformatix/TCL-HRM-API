@@ -1,4 +1,6 @@
+from django.db import connection
 from django.test import TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase, APIClient
 from rest_framework import status
@@ -19,7 +21,10 @@ class BaseAPITestCase(APITestCase):
     
     def setUp(self):
         # Create test user and authenticate
-        self.user = User.objects.create_user(
+        # Superuser, because every endpoint under test is wrapped in @require_permission
+        # and this fixture grants no permissions — without it each of these cases asserted
+        # against a 403 it never looked at. require_permission short-circuits on is_superuser.
+        self.user = User.objects.create_superuser(
             username='testuser',
             password='testpass123',
             email='test@example.com'
@@ -65,7 +70,6 @@ class BaseAPITestCase(APITestCase):
         # Create test designation
         self.designation = Designation.objects.create(
             company=self.company,
-            department=self.department,
             title='Software Engineer',
             designation_weight=100
         )
@@ -212,7 +216,7 @@ class BonusTypeViewSetTestCase(BaseAPITestCase):
             'bonus_name': 'Performance Bonus',
             'bonus_code': 'PERF',
             'calculation_type': 'PERCENTAGE',
-            'default_amount': '10.00',
+            'percentage': '10.00',
             'is_taxable': True,
             'is_active': True,
             'description': 'Performance-based bonus'
@@ -250,7 +254,8 @@ class BonusTypeViewSetTestCase(BaseAPITestCase):
         response = self.client.post(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'Duplicate bonus code for this company')
+        self.assertIn('bonus_code', response.data)
+        self.assertIn('already exists for this company', str(response.data['bonus_code']))
     
     def test_create_bonus_type_missing_required_fields(self):
         """Test creating bonus type with missing required fields"""
@@ -292,7 +297,8 @@ class BonusTypeViewSetTestCase(BaseAPITestCase):
             'bonus_name': 'Updated Annual Bonus',
             'bonus_code': 'ANNUAL',
             'calculation_type': 'PERCENTAGE',
-            'default_amount': '15.00',
+            'percentage': '15.00',
+            'default_amount': '',
             'is_taxable': False,
             'is_active': True,
             'description': 'Updated annual bonus'
@@ -338,7 +344,8 @@ class BonusTypeViewSetTestCase(BaseAPITestCase):
         response = self.client.put(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'Duplicate bonus code for this company')
+        self.assertIn('bonus_code', response.data)
+        self.assertIn('already exists for this company', str(response.data['bonus_code']))
     
     def test_update_non_existent_bonus_type(self):
         """Test updating non-existent bonus type"""
@@ -695,7 +702,8 @@ class BonusRecordViewSetTestCase(BaseAPITestCase):
         response = self.client.put(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'Cannot update bonus record that has been paid')
+        self.assertEqual(response.data['error'],
+                         'Cannot update bonus record that has been paid, approved, or rejected')
     
     def test_approve_bonus_record_success(self):
         """Test approving a bonus record successfully"""
@@ -842,7 +850,7 @@ class BonusAuthenticationTestCase(APITestCase):
     def test_approval_without_employee_profile(self):
         """Test approval operations without employee profile"""
         # Create test data
-        user = User.objects.create_user(
+        user = User.objects.create_superuser(
             username='testuser2',
             password='testpass123',
             email='test2@example.com'
@@ -900,7 +908,7 @@ class BonusFilterTestCase(BaseAPITestCase):
             bonus_name='Performance Bonus',
             bonus_code='PERF',
             calculation_type='PERCENTAGE',
-            default_amount=Decimal('15.00'),
+            percentage=Decimal('15.00'),
             is_taxable=False,
             is_active=True
         )
@@ -1142,7 +1150,7 @@ class BonusUtilitiesTestCase(BaseAPITestCase):
             bonus_name='Percentage Bonus',
             bonus_code='PCT',
             calculation_type='PERCENTAGE',
-            default_amount=Decimal('10.00')
+            percentage=Decimal('10.00')
         )
         
         amount = BonusValidationUtils.calculate_bonus_amount(
@@ -1193,9 +1201,10 @@ class BonusAuditLogTestCase(BaseAPITestCase):
             'bonus_name': 'Updated Audit Bonus',
             'bonus_code': 'AUDIT',
             'calculation_type': 'PERCENTAGE',
-            'default_amount': '15.00'
+            'percentage': '15.00',
+            'default_amount': ''
         }
-        self.client.put(url, update_data)
+        self.client.put(url, update_data, format='json')
         
         update_log = CRUDLog.objects.filter(action='UPDATE').last()
         self.assertIsNotNone(update_log)
@@ -1303,7 +1312,10 @@ class BonusBusinessLogicTestCase(BaseAPITestCase):
             'status': 'PENDING'
         })
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('Cannot change status from APPROVED to PENDING', str(response.data))
+        # The rule is broader than a status-transition table: once a record is APPROVED,
+        # PAID or REJECTED it is closed to edits of any kind, status included.
+        self.assertIn('Cannot update bonus record that has been paid, approved, or rejected',
+                      str(response.data))
     
     def test_company_consistency_validation(self):
         """Test that all related entities belong to the same company"""
@@ -1474,29 +1486,45 @@ class BonusPerformanceTestCase(BaseAPITestCase):
         self.assertEqual(len(response.data), 50)
     
     def test_query_optimization(self):
-        """Test that queries are optimized with select_related"""
-        # This test ensures that the viewsets use select_related
-        # to avoid N+1 query problems
-        
-        # Create bonus record
-        BonusRecord.objects.create(
-            employee=self.employee,
-            bonus_type=self.bonus_type,
-            bonus_amount=Decimal('1000.00'),
-            bonus_date=date.today(),
-            status='PENDING'
-        )
-        
-        # Test that fetching records doesn't cause excessive queries
-        with self.assertNumQueries(2):
-            url = '/api/service_payroll/bonus-records/fetch-all/'
-            response = self.client.get(url)
-            
-            # Access related data to trigger queries if not optimized
-            for record in response.data:
-                _ = record['employee_name']
-                _ = record['bonus_type_name']
-                _ = record['company_name']
+        """The record count must not drive the query count."""
+        # A fixed budget (this asserted 2) can never hold: authentication, the superuser
+        # company and location lookups, the record query and the audit-log insert already
+        # cost more than that before a single row is serialized. What select_related is
+        # actually there to guarantee is that the count does not *grow* with the rows —
+        # so that is what this measures, by reading the same endpoint at two sizes.
+        url = '/api/service_payroll/bonus-records/fetch-all/'
+
+        def read_and_count(expected_rows):
+            with CaptureQueriesContext(connection) as captured:
+                response = self.client.get(url)
+                for record in response.data:
+                    _ = record['employee_name']
+                    _ = record['bonus_type_name']
+                    _ = record['company_name']
+                    _ = record['pay_period_name']
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(len(response.data), expected_rows)
+            return len(captured)
+
+        def add_record(amount):
+            BonusRecord.objects.create(
+                employee=self.employee,
+                bonus_type=self.bonus_type,
+                pay_period=self.pay_period,
+                bonus_amount=Decimal(amount),
+                bonus_date=date.today(),
+                status='PENDING'
+            )
+
+        add_record('1000.00')
+        one_record = read_and_count(expected_rows=1)
+
+        for amount in ('1100.00', '1200.00', '1300.00', '1400.00'):
+            add_record(amount)
+        five_records = read_and_count(expected_rows=5)
+
+        self.assertEqual(one_record, five_records,
+                         'query count grew with the number of records — an N+1 crept back in')
 
 
 class BonusIntegrationTestCase(TransactionTestCase):
@@ -1504,7 +1532,7 @@ class BonusIntegrationTestCase(TransactionTestCase):
     
     def setUp(self):
         self.client = APIClient()
-        self.user = User.objects.create_user(
+        self.user = User.objects.create_superuser(
             username='integration_user',
             password='testpass123',
             email='integration@example.com'
@@ -1538,7 +1566,6 @@ class BonusIntegrationTestCase(TransactionTestCase):
         
         self.designation = Designation.objects.create(
             company=self.company,
-            department=self.department,
             title='Software Engineer',
             designation_weight=100
         )

@@ -18,7 +18,10 @@ class BaseOvertimeTestCase(APITestCase):
     
     def setUp(self):
         # Create test user and authenticate
-        self.user = User.objects.create_user(
+        # Superuser, because every endpoint under test is wrapped in @require_permission
+        # and this fixture grants no permissions — without it each of these cases asserted
+        # against a 403 it never looked at. require_permission short-circuits on is_superuser.
+        self.user = User.objects.create_superuser(
             username='testuser',
             password='testpass123',
             email='test@example.com'
@@ -184,23 +187,55 @@ class OvertimeTypeViewSetTestCase(BaseOvertimeTestCase):
         self.assertEqual(log.model_name, 'OvertimeType')
         self.assertEqual(log.changes['overtime_name'], 'Holiday Overtime')
     
-    def test_create_duplicate_overtime_code(self):
-        """Test creating overtime type with duplicate code"""
+    def test_create_duplicate_overtime_name(self):
+        """A duplicate name in the same company is refused, and named as the name."""
+        # `overtime_code` is read-only and derived from the name by
+        # OvertimeType._generate_unique_overtime_code, so a duplicate *code* is not
+        # something a caller can send — a duplicate name is. This case used to post a
+        # duplicate code, which the serializer discarded, and then assert on the 400 that
+        # never came.
         url = '/api/service_payroll/overtime-types/create/'
         data = {
             'company': self.company.id,
-            'overtime_name': 'Another Overtime',
-            'overtime_code': 'REG_OT',  # Duplicate code
+            'overtime_name': self.overtime_type.overtime_name,
             'calculation_type': 'HOURLY',
             'rate_multiplier': '1.75'
         }
-        
+
         response = self.client.post(url, data, format='json')
-        
+
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('non_field_errors', response.data)
-        self.assertIn('unique set', str(response.data['non_field_errors'][0]))
-    
+        self.assertIn('already exists for this company', str(response.data))
+
+    def test_same_overtime_name_is_allowed_in_another_company(self):
+        """Two companies may both run a 'Regular Overtime' type."""
+        # The code generator only checks for collisions within a company, but the column
+        # also carried a global `unique=True` — so the second company to use a name the
+        # first had already used died on an unhandled IntegrityError.
+        other_company = Company.objects.create(
+            name='Second Company', short_name='SC', company_type='LLC',
+            email='second@company.com', status='ACTIVE'
+        )
+
+        url = '/api/service_payroll/overtime-types/create/'
+        payload = {
+            'overtime_name': 'Night Shift Overtime',
+            'calculation_type': 'HOURLY',
+            'rate_multiplier': '1.50',
+        }
+
+        first = self.client.post(url, {**payload, 'company': self.company.id},
+                                 format='json')
+        second = self.client.post(url, {**payload, 'company': other_company.id},
+                                  format='json')
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        # Both companies get the same generated code — which is exactly what the stray
+        # global unique constraint made impossible.
+        self.assertEqual(first.data['overtime_code'], second.data['overtime_code'])
+
+
     def test_create_overtime_type_invalid_rate(self):
         """Test creating overtime type with invalid rate multiplier"""
         url = '/api/service_payroll/overtime-types/create/'

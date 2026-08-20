@@ -18,7 +18,7 @@ from ..base import (
 from ..base.filters import (
     EMPLOYEE_SELECT_RELATED, apply_workforce_filters, employee_facts,
 )
-from ..base.recovery import ADVANCE_OPEN_STATUSES
+from ..base.recovery import ADVANCE_OPEN_STATUSES, advance_anchor
 
 DETAIL_COLUMNS = [
     column('employee', 'Employee', width=1.8),
@@ -141,6 +141,11 @@ class AdvancePayPeriodReport(BaseAdvanceReport):
         queryset = self.ctx.scope(queryset, company)
         queryset, _ = apply_workforce_filters(queryset, params)
         for advance in queryset:
+            # An advance whose recovery starts after this period was never due in it, so it
+            # is not an un-recovered one. Without this gate an advance approved today, with
+            # recovery starting three months out, was reported as due now.
+            if advance_anchor(advance) > period.end_date:
+                continue
             installment = min(to_decimal(advance.installment_amount),
                               to_decimal(advance.remaining_balance))
             rows.append({
@@ -165,6 +170,10 @@ class AdvancePayPeriodReport(BaseAdvanceReport):
 
         rows = []
         for advance in queryset:
+            # Nothing is scheduled before recovery_start_period. This is the gate the legacy
+            # builder had (via compute_advance_breakdown's due_amount) and this one dropped.
+            if advance_anchor(advance) > period.end_date:
+                continue
             balance = to_decimal(advance.remaining_balance)
             installment = min(to_decimal(advance.installment_amount), balance)
             rows.append({

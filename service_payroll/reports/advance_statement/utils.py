@@ -14,14 +14,14 @@ from django.core.exceptions import ValidationError
 
 from system_manager.utils.private_user_data import PrivateUserData
 
-from ...models import AdvanceRecovery, PayPeriod, SalaryAdvance
+from ...models import AdvanceRecovery, SalaryAdvance
 from ..base import (
     FMT_DATE, FMT_MONEY, FMT_PERCENT, BaseAdvanceReport, ZERO, card,
     cards_section, column, fmt_number, fmt_percent, info_section, note_section,
     table_section, to_decimal,
 )
 from ..base.recovery import (
-    ADVANCE_OPEN_STATUSES, advance_anchor, advance_arrears, periods_for_company,
+    ADVANCE_OPEN_STATUSES, advance_anchor, advance_arrears, future_periods, periods_for_company,
 )
 
 LEDGER_COLUMNS = [
@@ -183,8 +183,7 @@ class AdvanceStatementReport(BaseAdvanceReport):
         # Cap at the installments actually left, so a company with a long
         # pay-period calendar cannot produce a schedule longer than the advance.
         needed = int(-(-remaining // installment))
-        periods = list(PayPeriod.objects.filter(company=company)
-                       .exclude(status='CLOSED').order_by('start_date')[:needed])
+        periods = future_periods(company, needed)
 
         rows, total = [], ZERO
         balance = remaining

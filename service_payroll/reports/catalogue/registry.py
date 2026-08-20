@@ -26,6 +26,18 @@ GROUPS = [
     {'key': 'individual', 'label': 'Individual Records',
      'description': 'A single employee or a single agreement, end to end.',
      'icon': 'solar:user-id-broken'},
+
+    # Payroll's own groups. The vocabulary is shared with loans and advances — a group
+    # with no reports in a module is dropped, so the two sets coexist in one list.
+    {'key': 'payroll_run', 'label': 'Payroll Run',
+     'description': 'What one payroll run paid, component by component and person by person.',
+     'icon': 'solar:document-text-broken'},
+    {'key': 'payroll_period', 'label': 'Pay Period',
+     'description': 'Every run in a period, consolidated — and how it compares with another.',
+     'icon': 'solar:calendar-mark-broken'},
+    {'key': 'payroll_money', 'label': 'Deductions, Tax & Disbursement',
+     'description': 'What came out of payroll, what was withheld, and what has actually been paid.',
+     'icon': 'solar:banknote-2-broken'},
 ]
 
 #: Reusable filter descriptors. ``source`` names a key in the catalogue utils
@@ -72,6 +84,23 @@ FILTER_DEFINITIONS = {
     'only_over_threshold': {'key': 'only_over_threshold',
                             'label': 'Only records over the affordability threshold',
                             'type': 'boolean', 'default': False},
+
+    # Payroll. A run and a period are different scopes on purpose: a period may hold
+    # several runs, so a figure that belongs to one run must not be reported as the
+    # period's.
+    'payroll_run_id': {'key': 'payroll_run_id', 'label': 'Payroll Run', 'type': 'select',
+                       'source': 'payroll_runs', 'placeholder': 'Select a payroll run…',
+                       'required': True},
+    'payroll_run_optional': {'key': 'payroll_run_id', 'label': 'Payroll Run',
+                             'type': 'select', 'source': 'payroll_runs',
+                             'placeholder': 'All runs in the pay period'},
+    'compare_run_id': {'key': 'compare_run_id', 'label': 'Compare With', 'type': 'select',
+                       'source': 'payroll_runs',
+                       'placeholder': 'Select the run to compare against…',
+                       'required': True},
+    'payment_status': {'key': 'payment_status', 'label': 'Payment Status',
+                       'type': 'select', 'source': 'payment_statuses',
+                       'placeholder': 'Paid and unpaid'},
 }
 
 PERIOD = ['date_from', 'date_to']
@@ -265,9 +294,90 @@ ADVANCE_REPORTS = [
     },
 ]
 
+PAYROLL_REPORTS = [
+    {
+        'slug': 'payroll-register',
+        'group': 'payroll_run',
+        'title': 'Payroll Register',
+        'subtitle': 'Run',
+        'description': ('Every employee in one run with earnings, each deduction as its own '
+                        'column, and net pay — the definitive record of what the run paid.'),
+        'icon': 'solar:clipboard-list-broken',
+        'orientation': 'landscape',
+        'filters': ['payroll_run_id'] + _WORKFORCE,
+    },
+    {
+        'slug': 'payroll-location-summary',
+        'group': 'payroll_run',
+        'title': 'Location Breakdown',
+        'subtitle': 'Sites',
+        'description': ('Payroll totalled per location with each location\'s departments '
+                        'nested underneath and subtotalled.'),
+        'icon': 'solar:map-point-broken',
+        'orientation': 'landscape',
+        'filters': ['payroll_run_optional', 'pay_period_id'] + _WORKFORCE,
+    },
+    {
+        'slug': 'payroll-pay-period',
+        'group': 'payroll_period',
+        'title': 'Pay Period Summary',
+        'subtitle': 'Consolidated',
+        'description': ('Every payroll run in one pay period, consolidated, with deductions '
+                        'by family and net pay by location.'),
+        'icon': 'solar:calendar-mark-broken',
+        'orientation': 'landscape',
+        'filters': ['pay_period_id'] + _WORKFORCE,
+    },
+    {
+        'slug': 'payroll-comparison',
+        'group': 'payroll_period',
+        'title': 'Payroll Comparison',
+        'subtitle': 'Movement',
+        'description': ('One run against another: movement per component, and the joiners, '
+                        'leavers and pay changes that account for it.'),
+        'icon': 'solar:transfer-horizontal-broken',
+        'orientation': 'landscape',
+        'filters': ['payroll_run_id', 'compare_run_id'] + _WORKFORCE,
+    },
+    {
+        'slug': 'payroll-deduction-summary',
+        'group': 'payroll_money',
+        'title': 'Deduction Summary',
+        'subtitle': 'Deductions',
+        'description': ('What came out of payroll, by family and by description, in the '
+                        'order the deductions are actually applied.'),
+        'icon': 'solar:minus-square-broken',
+        'orientation': 'landscape',
+        'filters': ['payroll_run_optional', 'pay_period_id'] + _WORKFORCE,
+    },
+    {
+        'slug': 'payroll-tax-summary',
+        'group': 'payroll_money',
+        'title': 'Tax Summary',
+        'subtitle': 'Withholding',
+        'description': ('Tax withheld per employee with the effective rate against total '
+                        'income, rolled up by component and department.'),
+        'icon': 'solar:bill-list-broken',
+        'orientation': 'landscape',
+        'filters': ['payroll_run_optional', 'pay_period_id'] + _WORKFORCE,
+    },
+    {
+        'slug': 'payroll-disbursement',
+        'group': 'payroll_money',
+        'title': 'Disbursement Report',
+        'subtitle': 'Payments',
+        'description': ('Who has been paid and who has not, by location and by payment '
+                        'method — the outstanding batch, between disbursements.'),
+        'icon': 'solar:dollar-minimalistic-broken',
+        'orientation': 'landscape',
+        'filters': ['payroll_run_optional', 'pay_period_id', 'payment_status'] + _WORKFORCE,
+    },
+]
+
 MODULES = {
     'loan': LOAN_REPORTS,
     'advance': ADVANCE_REPORTS,
+    'payroll': PAYROLL_REPORTS,
 }
 
 

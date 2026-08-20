@@ -389,7 +389,15 @@ salary_advance_routes = [
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
     path('<int:pk>/delete/', SalaryAdvanceViewSet.as_view({'delete': 'delete_advance'}), name='salary-advance-delete'),
-    path('<int:pk>/mark-paid/', SalaryAdvanceViewSet.as_view({'post': 'mark_paid'}), name='salary-advance-mark-paid'),
+    # Disbursement. `mark_paid` was removed in favour of `disburse` — it flipped the
+    # status to PAID and recorded nothing else, so no accounting entry could be built from
+    # it — but its route was left behind pointing at a method that no longer exists (a
+    # guaranteed 500), and the three endpoints that replaced it were never routed at all.
+    # The frontend has been calling all three since, and getting 404s.
+    path('<int:pk>/disburse/', SalaryAdvanceViewSet.as_view({'post': 'disburse'}), name='salary-advance-disburse'),
+    path('<int:pk>/void-disbursement/', SalaryAdvanceViewSet.as_view({'post': 'void_disbursement'}), name='salary-advance-void-disbursement'),
+    path('<int:pk>/disbursements/', SalaryAdvanceViewSet.as_view({'get': 'disbursements'}), name='salary-advance-disbursements'),
+    path('erp-bank-accounts/', SalaryAdvanceViewSet.as_view({'get': 'erp_bank_accounts'}), name='salary-advance-erp-bank-accounts'),
     path('<int:pk>/submit/', SalaryAdvanceViewSet.as_view({'post': 'submit_advance'}), name='submit-advance'),
     path('<int:pk>/history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_history'}),name='get-salary-advance-history'),
     path('history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_model_history'}),name='get-salary-advance-model-history'),
@@ -426,6 +434,8 @@ payroll_run_routes = [
     path('model-history/', PayrollRunViewSet.as_view({'get': 'get_payroll_model_history'}), name='get-payroll-model-history'),
     path('employees-loans/',PayrollRunViewSet.as_view({'get':'fetch_employees_due_loan'}),name='fetch-employees-due-loan'),
     path('payroll-employees/',PayrollRunViewSet.as_view({'get':'fetch_employees_in_payroll_run'}),name='fetch-employees-in-payroll-run'),
+    path('<int:pk>/add-employees/', PayrollRunViewSet.as_view({'post': 'add_employees'}), name='payroll-run-add-employees'),
+    path('<int:pk>/addable-employees/', PayrollRunViewSet.as_view({'get': 'addable_employees'}), name='payroll-run-addable-employees'),
     path('<int:pk>/calculate/', PayrollRunViewSet.as_view({'post': 'calculate_payroll'}), name='payroll-run-calculate'),
     path('<int:pk>/finalize/', PayrollRunViewSet.as_view({'post': 'finalize_payroll'}), name='payroll-run-finalize'),
     path('<int:pk>/mark-paid/', PayrollRunViewSet.as_view({'post': 'mark_as_paid'}), name='payroll-run-mark-paid'),
@@ -468,7 +478,6 @@ payroll_record_routes = [
     path('<int:pk>/fetch-payroll-record/', PayrollRecordViewSet.as_view({'get': 'fetch_payroll_record'}),name='payroll-record-fetch'),
     path('update/', PayrollRecordViewSet.as_view({'patch': 'update_payroll_record'}),name='payroll-record-update'),
     path('<int:pk>/delete/', PayrollRecordViewSet.as_view({'delete': 'delete_payroll_record'}),name='payroll-record-delete'),
-    path('<int:pk>/update/individual/', PayrollRecordViewSet.as_view({'put': 'update_payroll_record_individual'}),name='update_payroll_record_individual'),
     path('export-template/', PayrollRecordViewSet.as_view({'get': 'export_template'}), name='export-template'),
     path('bulk-update/', PayrollRecordViewSet.as_view({'post': 'bulk_update_from_excel'}), name='bulk-update-from-excel'),
 ]
@@ -551,7 +560,7 @@ loan = [
 
 from service_payroll.reports.urls import (
     advance_dashboard_routes, advance_report_routes, loan_dashboard_routes,
-    loan_report_routes,
+    loan_report_routes, pay_period_dashboard_routes, payroll_report_routes,
 )
 from service_payroll.views.application_template_viewset import (
     AdvanceApplicationDocumentViewSet, ApplicationTemplateViewSet,
@@ -615,6 +624,8 @@ advance_settings_routes = _module_settings_routes(AdvanceSettingsViewSet, 'advan
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
     path('pay-periods/', include(pay_period_routes)),
+    # The pay-period detail dashboard — payroll's entry point for a period.
+    path('pay-periods/', include(pay_period_dashboard_routes)),
 
     path('salary-grades/', include(salary_grade_routes)),
     path('allowance-types/', include(allowance_type_routes)),
@@ -655,6 +666,7 @@ urlpatterns = [
     # prefix so the two carry separate permission features.
     path('loan/reports/', include(loan_report_routes)),
     path('salary-advances/reports/', include(advance_report_routes)),
+    path('payroll/reports/', include(payroll_report_routes)),
 
     # One-call company dashboards, replacing loan-analytics' seven.
     path('loan/dashboard/', include(loan_dashboard_routes)),

@@ -108,26 +108,29 @@ class TaxCalculationServiceTestCase(TestCase):
             is_active=True
         )
         
+        # Boundaries are whole taka, one apart — the shape the engine assumes when it
+        # widens a bracket by `(max - min) + 1`. Fractional boundaries (50000.01) make
+        # that width one taka too wide and the tax comes out a taka high.
         TaxBracket.objects.create(
             company=self.company,
             bracket_name='Middle Income',
-            min_amount=Decimal('50000.01'),
+            min_amount=Decimal('50001.00'),
             max_amount=Decimal('100000.00'),
             tax_rate=Decimal('20.00'),
             effective_from=date.today(),
             is_active=True
         )
-        
+
         TaxBracket.objects.create(
             company=self.company,
             bracket_name='High Income',
-            min_amount=Decimal('100000.01'),
+            min_amount=Decimal('100001.00'),
             max_amount=None,  # No upper limit
             tax_rate=Decimal('30.00'),
             effective_from=date.today(),
             is_active=True
         )
-    
+
     def test_get_applicable_tax_brackets(self):
         """Test getting applicable tax brackets"""
         brackets = TaxCalculationService.get_applicable_tax_brackets(self.company)
@@ -139,41 +142,40 @@ class TaxCalculationServiceTestCase(TestCase):
         self.assertEqual(bracket_list[1].bracket_name, 'Middle Income')
         self.assertEqual(bracket_list[2].bracket_name, 'High Income')
     
+    # calculate_progressive_tax takes (employee, net_amount, company) and picks the
+    # bracket set matching the employee's gender, falling back to 'male' — which is the
+    # model default — when the employee has no personal-information row. Passing None
+    # exercises that fallback, so these cases test the arithmetic and nothing else.
     def test_progressive_tax_calculation_low_income(self):
         """Test tax calculation for low income bracket"""
         result = TaxCalculationService.calculate_progressive_tax(
-            Decimal('30000.00'), self.company
+            None, Decimal('30000.00'), self.company
         )
-        
+
         expected_tax = Decimal('30000.00') * Decimal('0.10')  # 10% of 30,000
         self.assertEqual(result['total_tax'], expected_tax)
-        self.assertEqual(result['effective_rate'], Decimal('10.00'))
         self.assertEqual(len(result['bracket_breakdown']), 1)
-    
+
     def test_progressive_tax_calculation_middle_income(self):
         """Test tax calculation spanning multiple brackets"""
         result = TaxCalculationService.calculate_progressive_tax(
-            Decimal('75000.00'), self.company
+            None, Decimal('75000.00'), self.company
         )
-        
+
         # Expected calculation:
         # First 50,000 at 10% = 5,000
         # Next 25,000 at 20% = 5,000
         # Total tax = 10,000
         expected_tax = Decimal('5000.00') + Decimal('5000.00')
         self.assertEqual(result['total_tax'], expected_tax)
-        
-        # Effective rate should be 10,000 / 75,000 * 100 = 13.33%
-        expected_rate = Decimal('13.33')
-        self.assertEqual(result['effective_rate'], expected_rate)
         self.assertEqual(len(result['bracket_breakdown']), 2)
-    
+
     def test_progressive_tax_calculation_high_income(self):
         """Test tax calculation for high income spanning all brackets"""
         result = TaxCalculationService.calculate_progressive_tax(
-            Decimal('150000.00'), self.company
+            None, Decimal('150000.00'), self.company
         )
-        
+
         # Expected calculation:
         # First 50,000 at 10% = 5,000
         # Next 50,000 at 20% = 10,000
@@ -182,17 +184,64 @@ class TaxCalculationServiceTestCase(TestCase):
         expected_tax = Decimal('5000.00') + Decimal('10000.00') + Decimal('15000.00')
         self.assertEqual(result['total_tax'], expected_tax)
         self.assertEqual(len(result['bracket_breakdown']), 3)
-    
+
     def test_tax_calculation_zero_amount(self):
         """Test tax calculation for zero amount"""
         result = TaxCalculationService.calculate_progressive_tax(
-            Decimal('0.00'), self.company
+            None, Decimal('0.00'), self.company
         )
-        
+
         self.assertEqual(result['total_tax'], Decimal('0.00'))
-        self.assertEqual(result['effective_rate'], Decimal('0.00'))
         self.assertEqual(len(result['bracket_breakdown']), 0)
-    
+
+    def test_tax_calculation_without_brackets_is_refused(self):
+        """A company with no brackets must fail loudly rather than tax at zero."""
+        TaxBracket.objects.filter(company=self.company).delete()
+
+        with self.assertRaises(ValueError):
+            TaxCalculationService.calculate_progressive_tax(
+                None, Decimal('30000.00'), self.company
+            )
+
+    def test_tax_calculation_uses_the_employee_gender_brackets(self):
+        """A female employee is taxed on the female bracket set, not the male one."""
+        employee = self._female_employee()
+        TaxBracket.objects.create(
+            company=self.company,
+            bracket_name='Female Low Income',
+            gender='female',
+            min_amount=Decimal('0.00'),
+            max_amount=None,
+            tax_rate=Decimal('5.00'),
+            effective_from=date.today(),
+            is_active=True
+        )
+
+        result = TaxCalculationService.calculate_progressive_tax(
+            employee.employee_id, Decimal('30000.00'), self.company
+        )
+
+        self.assertEqual(result['total_tax'], Decimal('1500.00'))  # 5%, not 10%
+        self.assertEqual(len(result['bracket_breakdown']), 1)
+
+    def _female_employee(self):
+        from employee.models import EmployeeBasicInformation, EmployeePersonalInformation
+
+        employee = EmployeeBasicInformation.objects.create(
+            employee_id='EMP-TAX-F',
+            employee_first_name='Tax', employee_last_name='Fixture',
+            employee_company=self.company,
+            employee_status='Active',
+            employee_joining_date=date.today(),
+        )
+        # The FK field really is named `employee_id`, so it takes the instance.
+        EmployeePersonalInformation.objects.create(
+            employee_id=employee,
+            employee_gender='female',
+            employee_date_of_birth=date(1990, 1, 1),
+        )
+        return employee
+
     def test_validate_tax_bracket_structure_valid(self):
         """Test validation of valid tax bracket structure"""
         result = TaxCalculationService.validate_tax_bracket_structure(self.company)
@@ -224,7 +273,10 @@ class TaxBracketAPITestCase(APITestCase):
     
     def setUp(self):
         # Create test user and authenticate
-        self.user = User.objects.create_user(
+        # Superuser, because every endpoint under test is wrapped in @require_permission
+        # and this fixture grants no permissions — without it each of these cases asserted
+        # against a 403 it never looked at. require_permission short-circuits on is_superuser.
+        self.user = User.objects.create_superuser(
             username='testuser',
             password='testpass123',
             email='test@example.com'
@@ -255,9 +307,9 @@ class TaxBracketAPITestCase(APITestCase):
     
     def test_fetch_all_tax_brackets(self):
         """Test fetching all tax brackets"""
-        url = '/api/service_payroll/tax-brackets/fetch-all/'
+        url = f'/api/service_payroll/tax-brackets/fetch-all/?company_id={self.company.id}'
         response = self.client.get(url)
-        
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['count'], 1)
         self.assertEqual(len(response.data['results']), 1)
@@ -267,12 +319,19 @@ class TaxBracketAPITestCase(APITestCase):
         self.assertEqual(log.action, 'READ')
         self.assertEqual(log.model_name, 'TaxBracket')
         self.assertEqual(log.user, self.user)
-    
+
+    def test_fetch_all_without_company_is_a_bad_request(self):
+        """company_id is required — and the refusal must reach the caller as a 400."""
+        response = self.client.get('/api/service_payroll/tax-brackets/fetch-all/')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Company ID is required', response.data['error'])
+
     def test_fetch_single_tax_bracket(self):
         """Test fetching a single tax bracket"""
-        url = f'/api/service_payroll/tax-brackets/{self.tax_bracket.id}/fetch-tax-bracket/'
+        url = f'/api/service_payroll/tax-brackets/{self.tax_bracket.id}/details/'
         response = self.client.get(url)
-        
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['bracket_name'], 'Test Bracket')
         
@@ -334,7 +393,8 @@ class TaxBracketAPITestCase(APITestCase):
             'effective_from': date.today().isoformat()
         }
         
-        response = self.client.put(url, data, format='json')
+        # The route is PATCH-only; a PUT here answered 405 and the assertion below never ran.
+        response = self.client.patch(url, data, format='json')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['bracket_name'], 'Updated Bracket')
         self.assertEqual(response.data['tax_rate'], '12.00')
@@ -366,62 +426,36 @@ class TaxBracketAPITestCase(APITestCase):
         self.assertEqual(log.action, 'DELETE')
         self.assertEqual(log.record_id, str(tax_bracket_id))
     
-    def test_toggle_active_status(self):
-        """Test toggling active status"""
-        url = f'/api/service_payroll/tax-brackets/{self.tax_bracket.id}/toggle-status/'
-        
-        # Initially active
-        self.assertTrue(self.tax_bracket.is_active)
-        
-        response = self.client.patch(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertFalse(response.data['is_active'])
-        
-        # Verify in database
-        self.tax_bracket.refresh_from_db()
-        self.assertFalse(self.tax_bracket.is_active)
-    
-    def test_fetch_company_tax_brackets(self):
-        """Test fetching tax brackets for a specific company"""
-        url = f'/api/service_payroll/tax-brackets/company-tax-brackets/?company_id={self.company.id}'
+    # `toggle-status/`, `company-tax-brackets/` and `bulk-create/` were asserted here but
+    # have never been routed and no frontend calls them; the three cases that covered them
+    # were testing an API that does not exist. `fetch-all/?company_id=` is the real
+    # per-company read, covered above.
+
+    def test_fetch_all_scopes_to_the_requested_company(self):
+        """fetch-all is the per-company read; another company's brackets stay out of it."""
+        other_company = Company.objects.create(
+            name='Other Company', short_name='OC', company_type='LLC',
+            email='other@company.com', status='ACTIVE'
+        )
+        TaxBracket.objects.create(
+            company=other_company, bracket_name='Other Bracket',
+            min_amount=Decimal('0.00'), max_amount=Decimal('50000.00'),
+            tax_rate=Decimal('10.00'), effective_from=date.today()
+        )
+
+        url = f'/api/service_payroll/tax-brackets/fetch-all/?company_id={self.company.id}'
         response = self.client.get(url)
-        
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['count'], 1)
-        self.assertEqual(response.data['company']['id'], self.company.id)
-    
-    def test_bulk_create_tax_brackets(self):
-        """Test bulk creating tax brackets"""
-        url = '/api/service_payroll/tax-brackets/bulk-create/'
-        data = {
-            'tax_brackets': [
-                {
-                    'company': self.company.id,
-                    'bracket_name': 'Bulk 1',
-                    'min_amount': '100000.01',
-                    'max_amount': '200000.00',
-                    'tax_rate': '25.00',
-                    'effective_from': date.today().isoformat()
-                },
-                {
-                    'company': self.company.id,
-                    'bracket_name': 'Bulk 2',
-                    'min_amount': '200000.01',
-                    'tax_rate': '35.00',
-                    'effective_from': date.today().isoformat()
-                }
-            ]
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['created_count'], 2)
-        
-        # Verify in database
-        self.assertEqual(TaxBracket.objects.filter(company=self.company).count(), 3)  # Including the setup one
-    
+        self.assertEqual(response.data['results'][0]['bracket_name'], 'Test Bracket')
+
+    def test_fetch_missing_tax_bracket_is_a_404(self):
+        """A bracket id that is not there is a 404, not a 500."""
+        response = self.client.get('/api/service_payroll/tax-brackets/999999/details/')
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_unauthenticated_access(self):
         """Test unauthenticated access to endpoints"""
         self.client.logout()

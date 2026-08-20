@@ -29,7 +29,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all bonus records"""
-        queryset = self.get_queryset(request).select_related('employee', 'bonus_type', 'bonus_type__company')
+        queryset = self.get_queryset(request).select_related('employee', 'bonus_type', 'bonus_type__company', 'pay_period')
         serializer = BonusRecordListSerializer(queryset, many=True)
 
         # Log the read action
@@ -138,7 +138,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
         try:
             queryset = BonusRecord.objects.filter(employee__employee_id=employee_id).select_related(
-                'employee', 'bonus_type', 'bonus_type__company'
+                'employee', 'bonus_type', 'bonus_type__company', 'pay_period'
             )
             serializer = BonusRecordListSerializer(queryset, many=True)
 
@@ -164,7 +164,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
 
         try:
             queryset = BonusRecord.objects.filter(status=status_filter).select_related(
-                'employee', 'bonus_type', 'bonus_type__company'
+                'employee', 'bonus_type', 'bonus_type__company', 'pay_period'
             )
             serializer = BonusRecordListSerializer(queryset, many=True)
 
@@ -185,7 +185,7 @@ class BonusRecordViewSet(AuditLogMixin, viewsets.ViewSet):
     def fetch_pending_approvals(self, request):
         """Fetch bonus records pending approval"""
         queryset = BonusRecord.objects.filter(status='PENDING').select_related(
-            'employee', 'bonus_type', 'bonus_type__company'
+            'employee', 'bonus_type', 'bonus_type__company', 'pay_period'
         )
         serializer = BonusRecordListSerializer(queryset, many=True)
 

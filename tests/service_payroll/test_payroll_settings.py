@@ -14,7 +14,10 @@ class BasePayrollTestCase(APITestCase):
     
     def setUp(self):
         # Create test user and authenticate
-        self.user = User.objects.create_user(
+        # Superuser, because every endpoint under test is wrapped in @require_permission
+        # and this fixture grants no permissions — without it each of these cases asserted
+        # against a 403 it never looked at. require_permission short-circuits on is_superuser.
+        self.user = User.objects.create_superuser(
             username='testuser',
             password='testpass123',
             email='test@example.com'
@@ -244,7 +247,7 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
             'round_to_nearest_cent': False
         }
         
-        response = self.client.put(url, data, format='json')
+        response = self.client.patch(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['payroll_frequency'], 'WEEKLY')
@@ -271,7 +274,7 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
             'payroll_frequency': 'WEEKLY'
         }
         
-        response = self.client.put(url, data, format='json')
+        response = self.client.patch(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(response.data['error'], 'Payroll settings not found')
@@ -288,7 +291,7 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
             'standard_working_hours_per_day': 30,  # Too many hours
         }
         
-        response = self.client.put(url, data, format='json')
+        response = self.client.patch(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
     
@@ -536,7 +539,7 @@ class PayrollSettingsAuditLogTestCase(BasePayrollTestCase):
         # UPDATE
         new_settings = PayrollSettings.objects.get(company=self.company2)
         url = f'/api/service_payroll/payroll-settings/{new_settings.id}/update/'
-        self.client.put(url, {
+        self.client.patch(url, {
             'company': self.company2.id,
             'payroll_frequency': 'MONTHLY',
             'currency': 'EUR'
@@ -587,7 +590,7 @@ class PayrollSettingsAuditLogTestCase(BasePayrollTestCase):
             'standard_working_hours_per_day': '7.50'
         }
         
-        self.client.put(url, data, format='json')
+        self.client.patch(url, data, format='json')
         
         log = CRUDLog.objects.filter(action='UPDATE').last()
         changes = log.changes

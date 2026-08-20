@@ -31,9 +31,10 @@ from .domain import (  # noqa: F401
     COMPANY_LOOKUPS, company_lookup_warnings, company_lookups, company_q,
     scope_to_companies, scope_to_company, validate_company_lookups,
 )
+from . import payroll_records  # noqa: F401
 from .views import (  # noqa: F401
     ADVANCE_REPORT_FEATURE, AdvanceReportViewSet, LOAN_REPORT_FEATURE,
-    LoanReportViewSet,
+    LoanReportViewSet, PAYROLL_REPORT_FEATURE, PayrollReportViewSet,
 )
 
 
@@ -50,4 +51,10 @@ class BaseLoanReport(BasePayrollReport):
 
 
 class BaseAdvanceReport(BasePayrollReport):
+    IS_LANDSCAPE = True
+
+
+class BasePayrollRunReport(BasePayrollReport):
+    """Payroll reports: landscape, because a payroll sheet is employee-per-row and wide."""
+
     IS_LANDSCAPE = True

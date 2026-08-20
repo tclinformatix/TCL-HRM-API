@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -6,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from system_manager.utils.audit_log import AuditLogMixin
+from system_manager.utils.error_handler import flatten_error
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
@@ -156,9 +158,20 @@ class BonusTypeViewSet(AuditLogMixin, viewsets.ViewSet):
                     else:
                         error_dict['non_field_errors'] = [str(e)]
                     return Response({"error": error_dict}, status=status.HTTP_400_BAD_REQUEST)
-            
-        except Exception as e:
+
+            # An invalid serializer used to fall off the end of the function and return
+            # None, which DRF reports as "Expected a Response ... received NoneType" —
+            # a 500. Every rejected field on a bonus-type update surfaced as a server
+            # error instead of a 400 naming the field.
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        except Http404:
             return Response({"error": "Bonus type not found"}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            # Anything else really is a server error; reporting it as a 404 told the
+            # operator the record was missing when it was sitting right there.
+            return Response({"error": f"Failed to update bonus type: {flatten_error(e)}"},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['bonus-types'],['delete'])
     @action(detail=True, methods=['delete'])

@@ -1,0 +1,1114 @@
+"""
+Regression tests for the payroll calculation engine.
+
+Every case here pins a defect that shipped and cost real money, and none of them was covered
+before. They deliberately drive the engine directly rather than through the viewsets: the
+bugs are in the arithmetic and in what it writes to rows other runs own, and a request/response
+test would not have caught any of them.
+
+The existing ``test_payroll_system.py`` fixture sets ``employee_status='ACTIVE'`` while
+``EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST`` spells it ``'Active'``, so its
+employees fail every eligibility filter. This module builds its own fixture with the value
+the model actually declares.
+"""
+
+from datetime import date
+from decimal import Decimal
+
+from types import SimpleNamespace
+
+from django.test import TestCase
+
+from attendance.models import AttendanceSettings
+from business_company.models import Company, CompanyDepartment, CompanyLocation
+from employee.models import EmployeeBasicInformation
+from mess_fooding.models import (
+    MessFooding, MessFoodingDebited, MessFoodingHeader,
+)
+from service_payroll.models import (
+    AdvanceRecovery, DeductionType, EmployeeLoan, EmployeeSalaryStructure, LoanRepayment,
+    LoanType, OutstandingDeductions, PayPeriod, PayrollRecord, PayrollRecordSystemGenerated,
+    PayrollRun, PayrollSettings, SalaryAdvance, SalaryStructure,
+)
+from service_payroll.reports.base import recovery
+from system_manager.utils.private_user_data import PrivateUserData
+from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
+from service_payroll.utils.utils_payroll.calculation import waterfall
+from service_payroll.utils.utils_payroll.deductions import mess_fooding, ordering
+from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+
+
+class PayrollEngineTestCase(TestCase):
+    """Fixture: one company, two locations, two salaried employees, three pay periods."""
+
+    def setUp(self):
+        self.company = Company.objects.create(
+            name='Engine Test Co', short_name='ETC', company_type='LLC',
+            email='engine@test.com', status='ACTIVE',
+        )
+        self.location_a = CompanyLocation.objects.create(
+            company=self.company, name='Site A', short_name='SA',
+            location_id_prefix='A', address_line1='1 A Road', city='Dhaka', country='BD',
+        )
+        self.location_b = CompanyLocation.objects.create(
+            company=self.company, name='Site B', short_name='SB',
+            location_id_prefix='B', address_line1='2 B Road', city='Dhaka', country='BD',
+        )
+        self.department = CompanyDepartment.objects.create(
+            company=self.company, name='Operations',
+        )
+        # _calculate_working_data reads company.attendance_settings unguarded, so payroll
+        # cannot be calculated at all for a company without it.
+        AttendanceSettings.objects.create(
+            company=self.company, tracking_methods=['manual'],
+            working_days=['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
+            standard_work_hours=Decimal('8.00'),
+        )
+
+        self.settings = PayrollSettings.objects.create(
+            company=self.company, payroll_frequency='MONTHLY', currency='BDT',
+            pay_period_start_day=1, pay_period_end_day=31, default_payment_date=5,
+            standard_working_hours_per_day=8, overtime_multiplier=Decimal('1.5'),
+            tax_calculation_enabled=False, fiscal_start=date(2024, 7, 1),
+            fiscal_end=date(2025, 6, 30),
+        )
+
+        self.period_dec = self._pay_period('December 2024', date(2024, 12, 1),
+                                           date(2024, 12, 31), date(2025, 1, 5))
+        self.period_jan = self._pay_period('January 2025', date(2025, 1, 1),
+                                           date(2025, 1, 31), date(2025, 2, 5))
+        self.period_feb = self._pay_period('February 2025', date(2025, 2, 1),
+                                           date(2025, 2, 28), date(2025, 3, 5))
+
+        self.structure = SalaryStructure.objects.create(
+            company=self.company, structure_name='Standard',
+            base_salary=Decimal('30000.00'), is_active=True,
+        )
+
+        self.employee_a = self._employee('EMP-A', self.location_a)
+        self.employee_b = self._employee('EMP-B', self.location_b)
+
+    # ── fixture helpers ─────────────────────────────────────────────────────
+    def _pay_period(self, name, start, end, payment):
+        return PayPeriod.objects.create(
+            company=self.company, period_name=name, start_date=start,
+            end_date=end, payment_date=payment, status='OPEN',
+        )
+
+    def _employee(self, employee_id, location, structure=None):
+        employee = EmployeeBasicInformation.objects.create(
+            employee_id=employee_id, employee_first_name=employee_id,
+            employee_last_name='Tester', employee_company=self.company,
+            employee_department=self.department, employee_working_location=location,
+            # 'Active', not 'ACTIVE' — see the module docstring.
+            employee_status='Active', employee_joining_date=date(2024, 1, 1),
+        )
+        EmployeeSalaryStructure.objects.create(
+            employee=employee, salary_structure=structure or self.structure,
+            effective_from=date(2024, 1, 1), is_active=True,
+        )
+        return employee
+
+    def _payroll_run(self, pay_period, locations, employees, name='Run'):
+        run = PayrollRun.objects.create(
+            company=self.company, pay_period=pay_period, run_name=name, status='DRAFT',
+        )
+        run.location.set(locations)
+        run.employees.set(employees)
+        return run
+
+    def _calculate(self, run, employee):
+        return PayrollUtils._calculate_employee_payroll(
+            self.settings, run, employee,
+            include_overtime=False, include_bonuses=False,
+            include_loans=True, include_advances=True,
+        )
+
+    def _loan(self, employee, amount='12000.00', installment='1000.00', status='DISBURSED'):
+        loan_type, _ = LoanType.objects.get_or_create(
+            company=self.company, loan_code='PL',
+            defaults={'loan_name': 'Personal Loan', 'allow_multiple': True},
+        )
+        return EmployeeLoan.objects.create(
+            employee=employee, loan_type=loan_type, loan_amount=Decimal(amount),
+            interest_rate=Decimal('0'), loan_date=date(2024, 6, 1),
+            repayment_start_date=date(2024, 7, 1), total_installments=12,
+            installment_amount=Decimal(installment), remaining_balance=Decimal(amount),
+            status=status,
+        )
+
+    def _advance(self, employee, amount='6000.00', status='DISBURSED'):
+        return SalaryAdvance.objects.create(
+            employee=employee, advance_amount=Decimal(amount),
+            advance_date=date(2024, 12, 1), recovery_start_period=self.period_dec,
+            recovery_installments=6, installment_amount=Decimal('1000.00'),
+            remaining_balance=Decimal(amount), status=status,
+        )
+
+
+class HourlyRateTests(PayrollEngineTestCase):
+    """1.3 — an HOURLY_RATE structure used to raise KeyError before producing anything."""
+
+    def test_hourly_rate_employee_calculates_without_raising(self):
+        hourly = SalaryStructure.objects.create(
+            company=self.company, structure_name='Hourly',
+            hourly_rate=Decimal('200.00'), is_active=True,
+        )
+        employee = self._employee('EMP-H', self.location_a, structure=hourly)
+        run = self._payroll_run(self.period_jan, [self.location_a], [employee])
+
+        record = self._calculate(run, employee)
+
+        self.assertIsNotNone(record)
+        self.assertEqual(record.employee_id, employee.pk)
+
+
+class RunScopedResetTests(PayrollEngineTestCase):
+    """1.1 — the reset used to be scoped by pay period, so it ate other runs' history."""
+
+    def _repayment(self, loan, record, pay_period, amount='1000.00'):
+        return LoanRepayment.objects.create(
+            loan=loan, pay_period=pay_period, payroll_record=record,
+            repayment_date=pay_period.payment_date, amount_paid=Decimal(amount),
+            principal_amount=Decimal(amount), interest_amount=Decimal('0.00'),
+        )
+
+    def test_recalculating_one_run_leaves_another_runs_repayments_alone(self):
+        loan_a = self._loan(self.employee_a)
+        loan_b = self._loan(self.employee_b)
+
+        run_a = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a], 'A')
+        run_b = self._payroll_run(self.period_jan, [self.location_b], [self.employee_b], 'B')
+        record_a = self._calculate(run_a, self.employee_a)
+        record_b = self._calculate(run_b, self.employee_b)
+
+        repayment_a = self._repayment(loan_a, record_a, self.period_jan)
+        self._repayment(loan_b, record_b, self.period_jan)
+
+        PayrollUtils._reverse_run_recoveries(run_b)
+
+        self.assertTrue(
+            LoanRepayment.objects.filter(pk=repayment_a.pk).exists(),
+            "Recalculating run B deleted run A's repayment — the two share a pay period.",
+        )
+        self.assertEqual(LoanRepayment.objects.filter(loan=loan_b).count(), 0)
+
+    def test_recalculating_leaves_manual_repayments_alone(self):
+        """A repayment entered by hand has no payroll_record and is not payroll's to delete."""
+        loan = self._loan(self.employee_a)
+        manual = LoanRepayment.objects.create(
+            loan=loan, pay_period=self.period_jan, payroll_record=None,
+            repayment_date=date(2025, 1, 20), amount_paid=Decimal('500.00'),
+            principal_amount=Decimal('500.00'), interest_amount=Decimal('0.00'),
+        )
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        PayrollUtils._reverse_run_recoveries(run)
+
+        self.assertTrue(LoanRepayment.objects.filter(pk=manual.pk).exists())
+
+    def test_reversal_reopens_a_completed_loan_to_a_recoverable_status(self):
+        """Reopening to APPROVED put the loan outside RECOVERABLE_STATUSES for good."""
+        loan = self._loan(self.employee_a, amount='1000.00', installment='1000.00')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        record = self._calculate(run, self.employee_a)
+
+        self._repayment(loan, record, self.period_jan, amount='1000.00')
+        loan.remaining_balance = Decimal('0.00')
+        loan.total_paid = Decimal('1000.00')
+        loan.status = 'COMPLETED'
+        loan.save()
+
+        PayrollUtils._reverse_run_recoveries(run)
+
+        loan.refresh_from_db()
+        self.assertIn(loan.status, EmployeeLoan.RECOVERABLE_STATUSES)
+        self.assertEqual(loan.remaining_balance, Decimal('1000.00'))
+
+    def test_reversal_refuses_on_an_approved_run(self):
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        run.status = 'APPROVED'
+        run.save()
+
+        with self.assertRaises(Exception):
+            PayrollUtils._reverse_run_recoveries(run)
+
+    def test_advance_recovery_reversal_is_run_scoped(self):
+        advance_a = self._advance(self.employee_a)
+        advance_b = self._advance(self.employee_b)
+
+        run_a = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a], 'A')
+        run_b = self._payroll_run(self.period_jan, [self.location_b], [self.employee_b], 'B')
+        record_a = self._calculate(run_a, self.employee_a)
+        record_b = self._calculate(run_b, self.employee_b)
+
+        recovery_a = AdvanceRecovery.objects.create(
+            advance=advance_a, pay_period=self.period_jan, payroll_record=record_a,
+            recovery_date=date(2025, 2, 5), amount_recovered=Decimal('1000.00'),
+        )
+        AdvanceRecovery.objects.create(
+            advance=advance_b, pay_period=self.period_jan, payroll_record=record_b,
+            recovery_date=date(2025, 2, 5), amount_recovered=Decimal('1000.00'),
+        )
+
+        PayrollUtils._reverse_run_recoveries(run_b)
+
+        self.assertTrue(AdvanceRecovery.objects.filter(pk=recovery_a.pk).exists())
+        self.assertEqual(AdvanceRecovery.objects.filter(advance=advance_b).count(), 0)
+
+
+class OutstandingRecoveryTests(PayrollEngineTestCase):
+    """1.2 — recalculating used to collect the same carried-forward arrears again."""
+
+    def _arrears(self, employee, amount='4000.00'):
+        """An arrears row raised by an earlier run, as the engine would have written it."""
+        earlier_run = self._payroll_run(
+            self.period_dec, [self.location_a], [employee], 'December',
+        )
+        record = PayrollRecord.objects.create(payroll_run=earlier_run, employee=employee)
+        return OutstandingDeductions.objects.create(
+            employee=employee, payroll_run=earlier_run, payroll_record=record,
+            total_outstanding=Decimal(amount),
+            outstanding={'Outstanding Mess Fooding': float(amount)},
+        )
+
+    def test_arrears_are_collected_once(self):
+        arrears = self._arrears(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        result = outstanding_recovery.consume(
+            OutstandingDeductions, self.employee_a, run,
+            Decimal('10000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('0.00'))
+        self.assertEqual(result['total_deductions'], Decimal('4000.00'))
+        self.assertEqual(result['net_salary'], Decimal('6000.00'))
+
+    def test_recalculation_does_not_collect_the_same_arrears_twice(self):
+        arrears = self._arrears(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        first = outstanding_recovery.consume(
+            OutstandingDeductions, self.employee_a, run,
+            Decimal('10000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+        # What calculate_payroll_run now does before recalculating.
+        outstanding_recovery.reverse_consumption(run)
+        second = outstanding_recovery.consume(
+            OutstandingDeductions, self.employee_a, run,
+            Decimal('10000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+
+        self.assertEqual(first['total_deductions'], second['total_deductions'])
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('0.00'))
+        self.assertEqual(
+            arrears.outstanding['Outstanding Mess Fooding'], 0.0,
+            'The second pass should have collected the same 4000, not another 4000.',
+        )
+
+    def test_reversal_restores_a_part_paid_arrear(self):
+        arrears = self._arrears(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        outstanding_recovery.consume(
+            OutstandingDeductions, self.employee_a, run,
+            Decimal('1500.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('2500.00'))
+
+        outstanding_recovery.reverse_consumption(run)
+
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('4000.00'))
+        self.assertEqual(arrears.outstanding['Outstanding Mess Fooding'], 4000.0)
+        self.assertEqual(arrears.payment_history, [])
+
+    def test_legacy_string_history_still_reverses(self):
+        """Rows raised before the structured history existed must still give the money back."""
+        arrears = self._arrears(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        arrears.outstanding = {'Outstanding Mess Fooding': 1000.0}
+        arrears.total_outstanding = Decimal('1000.00')
+        arrears.payment_history = [{
+            'payroll_run_id': run.pk,
+            'Outstanding Mess Fooding': 'old amount: 4000.0, new amount: 1000.0',
+            'amount_paid': 3000.0,
+            'remaining_amount': 1000.0,
+        }]
+        arrears.save()
+
+        outstanding_recovery.reverse_consumption(run)
+
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('4000.00'))
+        self.assertEqual(arrears.outstanding['Outstanding Mess Fooding'], 4000.0)
+
+    def test_reversal_leaves_another_runs_collection_alone(self):
+        arrears = self._arrears(self.employee_a)
+        run_one = self._payroll_run(self.period_jan, [self.location_a],
+                                    [self.employee_a], 'Jan')
+        run_two = self._payroll_run(self.period_feb, [self.location_a],
+                                    [self.employee_a], 'Feb')
+
+        outstanding_recovery.consume(
+            OutstandingDeductions, self.employee_a, run_one,
+            Decimal('1000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+        outstanding_recovery.reverse_consumption(run_two)
+
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('3000.00'))
+
+
+class MessFoodingTests(PayrollEngineTestCase):
+    """1.5 — the deduction vanished whenever the header status moved underneath payroll."""
+
+    def _mess_charge(self, employee, location, pay_period, amount='2500.00',
+                     status='FINALIZED'):
+        mess, _ = MessFooding.objects.get_or_create(company=self.company, location=location)
+        header, _ = MessFoodingHeader.objects.get_or_create(
+            mess_fooding=mess, pay_period=pay_period, defaults={'status': status},
+        )
+        header.status = status
+        header.save()
+        MessFoodingDebited.objects.create(
+            mess_fooding_header=header, employee=employee,
+            date=pay_period.end_date, amount=Decimal(amount),
+        )
+        return header
+
+    def test_finalized_charge_is_deducted(self):
+        self._mess_charge(self.employee_a, self.location_a, self.period_jan)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        amount = mess_fooding.amount_for_period(self.employee_a, self.period_jan, run)
+
+        self.assertEqual(amount, Decimal('2500.00'))
+
+    def test_collected_charge_is_still_deducted_on_a_recalculation(self):
+        """Approval flips the header to COLLECTED; re-running must reproduce the charge."""
+        self._mess_charge(self.employee_a, self.location_a, self.period_jan,
+                          status='COLLECTED')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        amount = mess_fooding.amount_for_period(self.employee_a, self.period_jan, run)
+
+        self.assertEqual(amount, Decimal('2500.00'))
+
+    def test_draft_charge_is_not_deducted_but_is_reported(self):
+        self._mess_charge(self.employee_a, self.location_a, self.period_jan, status='DRAFT')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        self.assertEqual(
+            mess_fooding.amount_for_period(self.employee_a, self.period_jan, run),
+            Decimal('0.00'),
+        )
+        warning = mess_fooding.unready_header_warning(run)
+        self.assertIsNotNone(warning)
+        self.assertIn('Site A', warning)
+
+    def test_charge_from_another_location_is_not_swept_in(self):
+        """The join had no location scoping, so a second site's charge was added too."""
+        self._mess_charge(self.employee_a, self.location_a, self.period_jan, '2500.00')
+        self._mess_charge(self.employee_a, self.location_b, self.period_jan, '9999.00')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        amount = mess_fooding.amount_for_period(self.employee_a, self.period_jan, run)
+
+        self.assertEqual(amount, Decimal('2500.00'))
+
+    def test_deduction_name_matching_tolerates_case_and_spacing(self):
+        for name in ('Mess Fooding', 'mess fooding', '  MESS FOODING  '):
+            self.assertTrue(mess_fooding.is_mess_fooding_deduction(name), name)
+        for name in ('Mess', 'Fooding Mess', '', None):
+            self.assertFalse(mess_fooding.is_mess_fooding_deduction(name), name)
+
+    def test_charge_replaces_the_configured_deduction_rather_than_adding_to_it(self):
+        configured = DeductionType.objects.create(
+            company=self.company, deduction_name='Mess Fooding', deduction_code='MESS',
+            category='OTHER', calculation_type='FIXED',
+            default_amount=Decimal('1500.00'), is_active=True,
+        )
+        self.structure.deductions.add(configured)
+        self._mess_charge(self.employee_a, self.location_a, self.period_jan, '2500.00')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        result = PayrollUtils._calculate_deductions(
+            employee=self.employee_a, annual_salary=Decimal('360000.00'),
+            monthly_salary=Decimal('30000.00'), company=self.company,
+            pay_period=self.period_jan, fiscal_year_start=date(2024, 7, 1),
+            fiscal_year_end=date(2025, 6, 30), months_in_fiscal_year=12,
+            annual=False, payroll_run=run,
+        )
+
+        descriptions = [item['description'] for item in result['line_items']]
+        self.assertEqual(descriptions.count('Mess Fooding'), 1)
+        self.assertEqual(result['total_deductions'], Decimal('2500.00'))
+
+
+class DeductionOrderTests(PayrollEngineTestCase):
+    """1.6 — jsonb loses key order, so the sequence comes from the line items instead."""
+
+    def test_family_order_is_the_order_the_waterfall_applies(self):
+        self.assertEqual(
+            ordering.DEDUCTION_FAMILY_ORDER,
+            ('attendance_deductions', 'regular_deductions', 'tax_deductions',
+             'loan_deductions', 'advance_deductions', 'outstanding_deductions'),
+        )
+
+    def test_line_item_types_map_to_the_right_family(self):
+        cases = {
+            'MONTHLY-ATTENDANCE-DEDUCTION-January-2025': 'attendance_deductions',
+            'MONTHLY-DEDUCTION-January-2025': 'regular_deductions',
+            'MONTHLY-TAX-January-2025': 'tax_deductions',
+            'MONTHLY-LOAN-January-2025': 'loan_deductions',
+            'MONTHLY-ADVANCE-January-2025': 'advance_deductions',
+            'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-January-2025':
+                'outstanding_deductions',
+            'MONTHLY-ALLOWANCE-January-2025': None,
+            'MONTHLY-BONUS-January-2025': None,
+        }
+        for line_item_type, expected in cases.items():
+            self.assertEqual(
+                ordering.family_for_line_item_type(line_item_type), expected,
+                line_item_type,
+            )
+
+    def test_order_survives_the_database_round_trip(self):
+        """The point of the whole module: jsonb would have re-sorted these."""
+        first = DeductionType.objects.create(
+            company=self.company, deduction_name='Zzz Welfare Fund', deduction_code='ZWF',
+            category='OTHER', calculation_type='FIXED',
+            default_amount=Decimal('300.00'), is_active=True,
+        )
+        second = DeductionType.objects.create(
+            company=self.company, deduction_name='Aaa Provident Fund', deduction_code='APF',
+            category='OTHER', calculation_type='FIXED',
+            default_amount=Decimal('500.00'), is_active=True,
+        )
+        self.structure.deductions.add(first, second)
+
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        record = self._calculate(run, self.employee_a)
+
+        emitted = [item.description for item in record.line_items.order_by('id')
+                   if item.line_item_type.startswith('MONTHLY-DEDUCTION-')]
+        resolved = ordering.deduction_column_order(run)['regular_deductions']
+
+        self.assertEqual(resolved, emitted)
+        self.assertEqual(
+            ordering.record_deduction_order(record)['regular_deductions'], emitted,
+        )
+
+    def test_unknown_keys_sort_last_and_are_never_dropped(self):
+        ordered = ordering.order_within_family(
+            ['Surprise', 'Tax', 'Mess'], ['Mess', 'Tax'],
+        )
+        self.assertEqual(ordered, ['Mess', 'Tax', 'Surprise'])
+
+
+class WaterfallTests(TestCase):
+    """The deduction rule itself, now that all nine hand-written copies are one function.
+
+    Pure arithmetic — no fixture needed. This is what decides who goes short when the salary
+    cannot cover everything, so it is worth stating explicitly rather than inferring from an
+    end-to-end run.
+    """
+
+    @staticmethod
+    def _items(*pairs):
+        return [{'description': name, 'amount': Decimal(amount)} for name, amount in pairs]
+
+    def test_everything_fits(self):
+        state = waterfall.WaterfallState(net_salary=Decimal('1000'))
+        surviving = waterfall.apply_stage(self._items(('A', '300'), ('B', '200')), state)
+
+        self.assertEqual(len(surviving), 2)
+        self.assertEqual(state.net_salary, Decimal('500'))
+        self.assertEqual(state.total_deductions, Decimal('500'))
+        self.assertEqual(state.outstanding, {})
+        self.assertFalse(state.carry_forward)
+
+    def test_the_item_that_does_not_fit_is_part_paid(self):
+        state = waterfall.WaterfallState(net_salary=Decimal('500'))
+        surviving = waterfall.apply_stage(self._items(('A', '300'), ('B', '400')), state)
+
+        self.assertEqual(state.net_salary, Decimal('0'))
+        self.assertEqual(state.total_deductions, Decimal('500'))
+        # B took the remaining 200; the other 200 is carried.
+        self.assertEqual(surviving[1]['amount'], Decimal('200'))
+        self.assertEqual(state.outstanding, {'Outstanding B': 200.0})
+        self.assertEqual(state.total_outstanding, Decimal('200'))
+        self.assertTrue(state.carry_forward)
+        self.assertIsNotNone(surviving[1]['explanation'])
+
+    def test_items_after_the_shortfall_are_carried_whole_and_dropped(self):
+        state = waterfall.WaterfallState(net_salary=Decimal('500'))
+        surviving = waterfall.apply_stage(
+            self._items(('A', '400'), ('B', '300'), ('C', '250')), state,
+        )
+
+        # A paid in full, B part-paid, C never happened — so C is not a line item.
+        self.assertEqual([item['description'] for item in surviving], ['A', 'B'])
+        self.assertEqual(state.outstanding,
+                         {'Outstanding B': 200.0, 'Outstanding C': 250.0})
+        self.assertEqual(state.total_outstanding, Decimal('450'))
+
+    def test_carry_forward_latches_across_stages(self):
+        state = waterfall.WaterfallState(net_salary=Decimal('100'))
+        waterfall.apply_stage(self._items(('A', '400')), state)
+        self.assertTrue(state.carry_forward)
+
+        # A later stage collects nothing even though it is called with the same state.
+        surviving = waterfall.apply_stage(self._items(('B', '50')), state)
+
+        self.assertEqual(surviving, [])
+        self.assertEqual(state.outstanding['Outstanding B'], 50.0)
+
+    def test_a_repeated_description_accumulates_rather_than_overwrites(self):
+        """The hand-written stages assigned, losing the first of two identical keys."""
+        state = waterfall.WaterfallState(net_salary=Decimal('0'))
+        waterfall.apply_stage(self._items(('Mess Fooding', '300'),
+                                          ('Mess Fooding', '200')), state)
+
+        self.assertEqual(state.outstanding, {'Outstanding Mess Fooding': 500.0})
+        self.assertEqual(state.total_outstanding, Decimal('500'))
+
+    def test_an_exact_fit_does_not_set_carry_forward(self):
+        state = waterfall.WaterfallState(net_salary=Decimal('300'))
+        surviving = waterfall.apply_stage(self._items(('A', '300')), state)
+
+        self.assertEqual(len(surviving), 1)
+        self.assertEqual(state.net_salary, Decimal('0'))
+        self.assertFalse(state.carry_forward)
+        self.assertEqual(state.outstanding, {})
+
+
+class AdvanceRecoveryStatusTests(PayrollEngineTestCase):
+    """1.7 — an approved-but-undisbursed advance is money the employee never received."""
+
+    def test_undisbursed_advance_is_not_recovered(self):
+        self._advance(self.employee_a, status='APPROVED')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        result = PayrollUtils._calculate_advance_deductions(
+            employee=self.employee_a, pay_period=self.period_jan,
+        )
+
+        self.assertEqual(result['advance_deductions'], Decimal('0.00'))
+        self.assertEqual(result['line_items'], [])
+
+    def test_disbursed_advance_is_recovered(self):
+        self._advance(self.employee_a, status='DISBURSED')
+
+        result = PayrollUtils._calculate_advance_deductions(
+            employee=self.employee_a, pay_period=self.period_jan,
+        )
+
+        self.assertEqual(result['advance_deductions'], Decimal('1000.00'))
+
+
+class AddEmployeesToRunTests(PayrollEngineTestCase):
+    """4.1 — adding somebody after calculation, without rebuilding the whole run."""
+
+    def _utils(self, data=None):
+        """PayrollUtils bound to a request carrying `data`, with permission checks stubbed."""
+        from unittest.mock import patch
+
+        request = type('Request', (), {})()
+        request.data = data or {}
+        request.query_params = {}
+        request.user = type('User', (), {'username': 'tester', 'is_superuser': True})()
+
+        utils = PayrollUtils(request)
+        # can_action reads the caller's company scope from the auth layer, which this
+        # engine-level test does not stand up.
+        self._patch = patch.object(PrivateUserData, 'can_action', return_value=True)
+        self._patch.start()
+        self.addCleanup(self._patch.stop)
+        return utils
+
+    def _calculated_run(self, employees, locations=None):
+        run = self._payroll_run(
+            self.period_jan, locations or [self.location_a], employees,
+        )
+        for employee in employees:
+            self._calculate(run, employee)
+        run.status = 'CALCULATED'
+        run.include_loans = True
+        run.include_advances = True
+        run.save()
+        return run
+
+    def test_a_named_employee_is_added_and_calculated(self):
+        run = self._calculated_run([self.employee_a])
+        newcomer = self._employee('EMP-C', self.location_a)
+
+        utils = self._utils({'employee_ids': [newcomer.pk]})
+        run, added, errors = utils.add_employees_to_run(run.pk)
+
+        self.assertEqual(errors, [])
+        self.assertEqual([record.employee_id for record in added], [newcomer.pk])
+        self.assertTrue(
+            PayrollRecord.objects.filter(payroll_run=run, employee=newcomer).exists(),
+        )
+        self.assertIn(newcomer, run.employees.all())
+
+    def test_the_existing_records_are_left_alone(self):
+        """The whole point: a late addition must not rebuild the rest of the run."""
+        run = self._calculated_run([self.employee_a])
+        original = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        original.remarks = 'edited by hand on the sheet'
+        original.save(skip_recalculate=True)
+        newcomer = self._employee('EMP-C', self.location_a)
+
+        utils = self._utils({'employee_ids': [newcomer.pk]})
+        utils.add_employees_to_run(run.pk)
+
+        original.refresh_from_db()
+        self.assertEqual(original.remarks, 'edited by hand on the sheet')
+        self.assertEqual(original.pk, PayrollRecord.objects.get(
+            payroll_run=run, employee=self.employee_a).pk)
+
+    def test_a_whole_location_can_be_added(self):
+        run = self._calculated_run([self.employee_a])
+        self._employee('EMP-C', self.location_b)
+        self._employee('EMP-D', self.location_b)
+
+        utils = self._utils({'location_ids': [self.location_b.pk]})
+        run, added, errors = utils.add_employees_to_run(run.pk)
+
+        self.assertEqual(
+            sorted(record.employee_id for record in added), ['EMP-B', 'EMP-C', 'EMP-D'],
+        )
+
+    def test_run_totals_are_updated(self):
+        run = self._calculated_run([self.employee_a])
+        before = run.total_net_pay
+        self._employee('EMP-C', self.location_a)
+
+        utils = self._utils({'location_ids': [self.location_a.pk]})
+        run, added, _ = utils.add_employees_to_run(run.pk)
+
+        run.refresh_from_db()
+        self.assertGreater(run.total_net_pay, before)
+        self.assertEqual(run.total_employees,
+                         PayrollRecord.objects.filter(payroll_run=run).count())
+
+    def test_someone_already_in_the_pay_period_is_not_offered(self):
+        """A second run in the same period must not double-pay somebody."""
+        run_a = self._calculated_run([self.employee_a])
+        run_b = self._payroll_run(self.period_jan, [self.location_a], [], 'B')
+
+        utils = self._utils({'employee_ids': [self.employee_a.pk]})
+        with self.assertRaises(Exception):
+            utils.add_employees_to_run(run_b.pk)
+
+        self.assertEqual(
+            PayrollRecord.objects.filter(
+                payroll_run__pay_period=self.period_jan, employee=self.employee_a,
+            ).count(),
+            1,
+        )
+
+    def test_an_approved_run_refuses_additions(self):
+        run = self._calculated_run([self.employee_a])
+        run.status = 'APPROVED'
+        run.save()
+        self._employee('EMP-C', self.location_a)
+
+        utils = self._utils({'location_ids': [self.location_a.pk]})
+        with self.assertRaises(Exception):
+            utils.add_employees_to_run(run.pk)
+
+    def test_an_employee_without_a_salary_structure_is_not_offered(self):
+        run = self._calculated_run([self.employee_a])
+        EmployeeBasicInformation.objects.create(
+            employee_id='EMP-NOSTRUCT', employee_first_name='No',
+            employee_last_name='Structure', employee_company=self.company,
+            employee_department=self.department,
+            employee_working_location=self.location_a,
+            employee_status='Active', employee_joining_date=date(2024, 1, 1),
+        )
+
+        utils = self._utils({'employee_ids': ['EMP-NOSTRUCT']})
+        with self.assertRaises(Exception):
+            utils.add_employees_to_run(run.pk)
+
+    def test_the_run_settings_are_reused_not_the_defaults(self):
+        """A latecomer is paid by the rules the run was calculated with."""
+        run = self._calculated_run([self.employee_a])
+        run.include_loans = False
+        run.save()
+        newcomer = self._employee('EMP-C', self.location_a)
+        self._loan(newcomer)
+
+        utils = self._utils({'employee_ids': [newcomer.pk]})
+        run, added, _ = utils.add_employees_to_run(run.pk)
+
+        # include_loans was off for this run, so no loan was deducted from the newcomer.
+        self.assertEqual(added[0].loan_deductions, {})
+
+
+class ReportingStatusTests(PayrollEngineTestCase):
+    """2.1 — the reporting constants drifted from the models and blanked every forecast."""
+
+    def test_reporting_statuses_match_the_models(self):
+        self.assertEqual(
+            recovery.LOAN_OPEN_STATUSES, tuple(EmployeeLoan.RECOVERABLE_STATUSES),
+        )
+        self.assertEqual(
+            recovery.ADVANCE_OPEN_STATUSES, tuple(SalaryAdvance.PAID_STATUSES),
+        )
+        # The specific regression: DISBURSED is what disbursement writes, and it was absent
+        # from all four constants, so nothing payroll actually recovers from was reportable.
+        for constant in (recovery.LOAN_OPEN_STATUSES, recovery.LOAN_DISBURSED_STATUSES,
+                         recovery.ADVANCE_OPEN_STATUSES, recovery.ADVANCE_DISBURSED_STATUSES):
+            self.assertIn('DISBURSED', constant)
+
+    def test_open_helpers_find_a_disbursed_record(self):
+        loan = self._loan(self.employee_a, status='DISBURSED')
+        advance = self._advance(self.employee_a, status='DISBURSED')
+
+        self.assertIn(loan, recovery.open_loans(EmployeeLoan.objects.all()))
+        self.assertIn(advance, recovery.open_advances(SalaryAdvance.objects.all()))
+
+    def test_forward_schedule_covers_a_disbursed_loan(self):
+        loan = self._loan(self.employee_a, amount='3000.00', installment='1000.00')
+        periods = [self.period_jan, self.period_feb]
+
+        schedule = recovery.loan_forward_schedule([loan], periods)
+
+        self.assertEqual(sum(slot['total'] for slot in schedule), Decimal('2000.00'))
+        self.assertEqual(schedule[0]['rows'][0]['record'], loan)
+
+
+class FuturePeriodTests(PayrollEngineTestCase):
+    """2.2 — the 'forward' schedule window pointed at the oldest unprocessed periods."""
+
+    def test_window_starts_at_the_anchor_not_at_the_oldest_open_period(self):
+        # December is stale and open; the window must not begin there.
+        self.period_dec.payroll_processed_date = date(2025, 1, 2)
+        self.period_dec.save()
+
+        periods = recovery.future_periods(self.company, as_of=date(2024, 12, 15))
+
+        self.assertNotIn(self.period_dec, periods)
+        self.assertIn(self.period_jan, periods)
+
+    def test_finalized_periods_are_excluded(self):
+        self.period_jan.status = 'FINALIZED'
+        self.period_jan.save()
+
+        periods = recovery.future_periods(self.company, as_of=date(2024, 12, 1))
+
+        self.assertNotIn(self.period_jan, periods)
+        self.assertIn(self.period_feb, periods)
+
+    def test_closed_periods_are_excluded(self):
+        self.period_jan.status = 'CLOSED'
+        self.period_jan.save()
+
+        periods = recovery.future_periods(self.company, as_of=date(2024, 12, 1))
+
+        self.assertNotIn(self.period_jan, periods)
+
+    def test_window_is_capped_and_ordered(self):
+        periods = recovery.future_periods(self.company, count=2, as_of=date(2024, 11, 1))
+
+        self.assertEqual(periods, [self.period_dec, self.period_jan])
+
+
+class AdminCalculationTests(PayrollEngineTestCase):
+    """4.5 — a record added through the Django admin must calculate itself.
+
+    Before this, an admin-added record was saved exactly as typed: base_salary whatever was
+    entered, every deduction blob empty, no line items, and no PayrollRecordSystemGenerated
+    sibling — which every export pairs and mark_as_paid looks up.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.run = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], name='Admin Run',
+        )
+        # calculate_employees_on_run reads these off the run, so they have to be set on it
+        # rather than passed — that is the whole point of the method.
+        self.run.include_loans = True
+        self.run.include_advances = True
+        self.run.save()
+        PayrollUtils._calculate_employee_payroll(
+            self.settings, self.run, self.employee_a,
+            include_overtime=False, include_bonuses=False,
+            include_loans=True, include_advances=True,
+        )
+        PayrollUtils.recalculate_run_totals(self.run)
+
+    def test_calculating_a_latecomer_produces_a_full_record(self):
+        # With a loan to recover, so the record has something to itemise — the engine
+        # writes line items for the components, not for the bare base salary.
+        self._loan(self.employee_b)
+        self.run.employees.add(self.employee_b)
+
+        records, errors = PayrollUtils.calculate_employees_on_run(self.run, [self.employee_b])
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(record.base_salary, Decimal('30000.00'))
+        self.assertEqual(record.net_salary, Decimal('29000.00'))
+        self.assertEqual(
+            sum(Decimal(str(v)) for v in record.loan_deductions.values()),
+            Decimal('1000.00'),
+        )
+        # Line items are what deduction_column_order recovers the serial order from, so an
+        # admin-added record without them would have no place in the sheet's columns.
+        self.assertTrue(
+            record.line_items.filter(line_item_type__startswith='MONTHLY-LOAN-').exists()
+        )
+
+    def test_the_system_generated_sibling_is_written_too(self):
+        """Without it the record cannot be exported and cannot be marked paid."""
+        self.run.employees.add(self.employee_b)
+
+        PayrollUtils.calculate_employees_on_run(self.run, [self.employee_b])
+
+        self.assertTrue(
+            PayrollRecordSystemGenerated.objects
+            .filter(payroll_run=self.run, employee=self.employee_b).exists()
+        )
+
+    def test_the_run_settings_are_used_not_the_defaults(self):
+        """A latecomer is paid by the rules the rest of the run was paid by."""
+        loan = self._loan(self.employee_b)
+        self.run.include_loans = False
+        self.run.save()
+        self.run.employees.add(self.employee_b)
+
+        records, _ = PayrollUtils.calculate_employees_on_run(self.run, [self.employee_b])
+
+        self.assertEqual(records[0].loan_deductions, {})
+        loan.refresh_from_db()
+        self.assertEqual(loan.remaining_balance, Decimal('12000.00'))
+
+    def test_an_employee_without_a_salary_structure_is_reported_not_raised(self):
+        """One bad employee must not abort the batch and lose the others' reasons."""
+        stray = EmployeeBasicInformation.objects.create(
+            employee_id='EMP-NO-STRUCT', employee_first_name='No', employee_last_name='Struct',
+            employee_company=self.company, employee_department=self.department,
+            employee_working_location=self.location_a, employee_status='Active',
+            employee_joining_date=date(2024, 1, 1),
+        )
+
+        records, errors = PayrollUtils.calculate_employees_on_run(
+            self.run, [stray, self.employee_b],
+        )
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].employee, self.employee_b)
+        self.assertEqual(len(errors), 1)
+        self.assertIn('EMP-NO-STRUCT', errors[0])
+
+    def test_the_run_totals_follow_the_new_record(self):
+        self.run.employees.add(self.employee_b)
+        PayrollUtils.calculate_employees_on_run(self.run, [self.employee_b])
+
+        PayrollUtils.recalculate_run_totals(self.run)
+
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.total_employees, 2)
+        self.assertEqual(
+            self.run.total_net_pay,
+            sum(record.net_salary for record in self.run.payroll_records.all()),
+        )
+
+    def test_calculating_nobody_is_a_no_op(self):
+        records, errors = PayrollUtils.calculate_employees_on_run(self.run, [])
+
+        self.assertEqual((records, errors), ([], []))
+
+
+class AdminHookWiringTests(PayrollEngineTestCase):
+    """The admin hooks themselves — that they call the engine, and refuse when locked.
+
+    Deliberately exercised through the ModelAdmin methods Django calls, because the bug
+    being fixed was that nothing called the engine at all.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from django.contrib import admin as django_admin
+        from service_payroll.admin import PayrollRecordAdmin, PayrollRunAdmin
+
+        self.run = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], name='Admin Run',
+        )
+        self.run.include_loans = True
+        self.run.save()
+
+        self.run_admin = PayrollRunAdmin(PayrollRun, django_admin.site)
+        self.record_admin = PayrollRecordAdmin(PayrollRecord, django_admin.site)
+        # message_user needs the messages middleware; the hooks are what is under test.
+        self.messages = []
+        for site_admin in (self.run_admin, self.record_admin):
+            site_admin.message_user = (
+                lambda request, message, level=None, *a, **kw: self.messages.append(message)
+            )
+
+    def _form_for(self, instance):
+        # ModelAdmin.save_related calls form.save_m2m(); the M2M is already set here.
+        return SimpleNamespace(instance=instance, save_m2m=lambda: None)
+
+    def test_adding_an_employee_to_the_run_calculates_them(self):
+        self.run.employees.add(self.employee_b)
+
+        self.run_admin.save_related(None, self._form_for(self.run), [], change=True)
+
+        self.assertTrue(
+            PayrollRecord.objects.filter(payroll_run=self.run, employee=self.employee_b).exists()
+        )
+
+    def test_employees_already_calculated_are_not_calculated_twice(self):
+        self.run.employees.add(self.employee_b)
+        self.run_admin.save_related(None, self._form_for(self.run), [], change=True)
+        first = PayrollRecord.objects.get(payroll_run=self.run, employee=self.employee_b)
+
+        self.run_admin.save_related(None, self._form_for(self.run), [], change=True)
+
+        self.assertEqual(
+            PayrollRecord.objects.filter(payroll_run=self.run, employee=self.employee_b).count(), 1
+        )
+        self.assertEqual(
+            PayrollRecord.objects.get(payroll_run=self.run, employee=self.employee_b).pk, first.pk
+        )
+
+    def test_an_approved_run_is_refused_not_recalculated(self):
+        """The ERP accrual voucher points at these numbers."""
+        self.run.status = 'APPROVED'
+        self.run.save()
+        self.run.employees.add(self.employee_b)
+
+        self.run_admin.save_related(None, self._form_for(self.run), [], change=True)
+
+        self.assertFalse(
+            PayrollRecord.objects.filter(payroll_run=self.run, employee=self.employee_b).exists()
+        )
+        self.assertTrue(any('APPROVED' in message for message in self.messages))
+
+    def test_a_record_added_through_the_record_admin_is_calculated(self):
+        record = PayrollRecord(
+            payroll_run=self.run, employee=self.employee_b, base_salary=Decimal('0.00'),
+        )
+
+        self.record_admin.save_model(None, record, form=None, change=False)
+
+        calculated = PayrollRecord.objects.get(payroll_run=self.run, employee=self.employee_b)
+        # Saved as typed it would have been 0.00 with no sibling and no line items.
+        self.assertEqual(calculated.base_salary, Decimal('30000.00'))
+        self.assertTrue(
+            PayrollRecordSystemGenerated.objects
+            .filter(payroll_run=self.run, employee=self.employee_b).exists()
+        )
+
+    def test_editing_an_existing_record_keeps_the_manual_correction(self):
+        """Editing is how an operator makes a deliberate change; do not overwrite it."""
+        record = PayrollRecord.objects.create(
+            payroll_run=self.run, employee=self.employee_b,
+            base_salary=Decimal('12345.00'), remarks='hand-corrected',
+        )
+
+        self.record_admin.save_model(None, record, form=None, change=True)
+
+        record.refresh_from_db()
+        self.assertEqual(record.base_salary, Decimal('12345.00'))
+        self.assertEqual(record.remarks, 'hand-corrected')
+
+
+class EmployeeLocationColumnTests(PayrollEngineTestCase):
+    """4.3 — the sheet's Employee Location column, used for filtering and bulk disbursement."""
+
+    def _serialized(self, employee):
+        from service_payroll.serializers import PayrollRecordSerializer
+        run = self._payroll_run(self.period_jan, [self.location_a], [employee])
+        record = self._calculate(run, employee)
+        return PayrollRecordSerializer(record).data
+
+    def test_the_short_name_is_reported(self):
+        self.assertEqual(self._serialized(self.employee_a)['employee_location_short'], 'SA')
+
+    def test_the_salary_location_wins_over_the_working_location(self):
+        """Payroll pays against the salary location, so the column must name that one."""
+        self.employee_a.employee_salary_location = self.location_b
+        self.employee_a.save()
+
+        self.assertEqual(self._serialized(self.employee_a)['employee_location_short'], 'SB')
+
+    def test_a_location_without_a_short_name_falls_back_to_its_name(self):
+        self.location_a.short_name = None
+        self.location_a.save()
+
+        self.assertEqual(
+            self._serialized(self.employee_a)['employee_location_short'], 'Site A',
+        )
+
+    def test_an_employee_with_no_location_is_blank_not_an_error(self):
+        self.employee_a.employee_working_location = None
+        self.employee_a.save()
+
+        self.assertEqual(self._serialized(self.employee_a)['employee_location_short'], '')
+
+
+class DeductionOrderExportTests(PayrollEngineTestCase):
+    """4.2 — the exported sheet must use the engine's column order, not alphabetical.
+
+    The template this produces is re-uploaded through bulk_update_from_excel, so an
+    operator reconciles it against the on-screen sheet by eye. Alphabetical order made the
+    two disagree column for column.
+    """
+
+    def test_order_within_family_follows_the_engine_not_the_alphabet(self):
+        engine_order = ['Mess Fooding', 'Advance Salary', 'Personal Loan']
+        columns = ['Personal Loan', 'Advance Salary', 'Mess Fooding']
+
+        self.assertEqual(
+            ordering.order_within_family(columns, engine_order),
+            ['Mess Fooding', 'Advance Salary', 'Personal Loan'],
+        )
+
+    def test_unknown_columns_sort_last_and_are_never_dropped(self):
+        """A column typed in by hand still has to appear somewhere stable."""
+        ordered = ordering.order_within_family(
+            ['Zebra Levy', 'Personal Loan', 'Apple Levy'], ['Personal Loan'],
+        )
+
+        self.assertEqual(ordered, ['Personal Loan', 'Apple Levy', 'Zebra Levy'])
+
+    def test_flatten_concatenates_families_in_waterfall_order(self):
+        flat = ordering.flatten({
+            ordering.LOAN_FAMILY: ['Personal Loan'],
+            ordering.ATTENDANCE_FAMILY: ['Absent Deduction'],
+            ordering.TAX_FAMILY: ['Monthly Tax'],
+        })
+
+        self.assertEqual(flat, ['Absent Deduction', 'Monthly Tax', 'Personal Loan'])
+
+    def test_the_export_order_matches_the_engine_order_for_a_real_run(self):
+        self._loan(self.employee_a)
+        self._advance(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        self._calculate(run, self.employee_a)
+
+        engine_order = ordering.deduction_column_order(run)
+        flat = ordering.flatten(engine_order)
+
+        # Loan is recovered before advance — the waterfall's rule, and the reason advance
+        # is the family that goes short when the salary cannot cover everything.
+        loan_keys = engine_order[ordering.LOAN_FAMILY]
+        advance_keys = engine_order[ordering.ADVANCE_FAMILY]
+        self.assertTrue(loan_keys and advance_keys)
+        self.assertLess(flat.index(loan_keys[0]), flat.index(advance_keys[0]))
