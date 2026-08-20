@@ -1,0 +1,1166 @@
+from rest_framework import viewsets, status
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated
+from ..utils.employee_utils import EmployeeUtils
+from manage_permissions.manage_permission_decorators import require_permission
+from system_manager.utils.error_handler import flatten_error
+from system_manager.utils.audit_history_utils import (
+    get_instance_history,
+    get_model_history,
+)
+
+
+class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="employee-basic-utils")
+    def employee_basic_utils(self, request):
+        try:
+            return Response(
+                self.employee_utils.employee_basic_info_utils(),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="fetch-employees")
+    def fetch_all_employees(self, request):
+        try:
+            return Response(self.employee_utils.fetch_all(), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["get"], url_path="auto-generate-id")
+    def fetch_next_employee_id(self, request):
+        try:
+            return Response(
+                self.employee_utils.auto_generate_id(), status=status.HTTP_200_OK
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_basic_information_details(self, request, pk=None):
+        try:
+            return Response(self.employee_utils.details(pk), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_basic_information(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_basic_information(),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_basic_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_basic_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_basic_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_basic_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="status-change-history")
+    def employee_status_change_history(self, request, pk=None):
+        """Paginated employment status change history for one employee."""
+        try:
+            return Response(
+                self.employee_utils.employee_status_change_history(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeBasicInformation",
+                record_id=pk,
+                label="Employee Basic Information",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeeBasicInformation
+
+            history = get_model_history(EmployeeBasicInformation, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee basic information model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-personal-information"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="utils")
+    def utils(self, request):
+        try:
+            return Response(
+                self.employee_utils.employee_personal_information_utils(),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_personal_information_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_personal_information_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_personal_information(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_personal_information(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_personal_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_personal_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_personal_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_personal_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeePersonalInformation",
+                record_id=pk,
+                label="Employee Personal Information",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeePersonalInformation
+
+            history = get_model_history(EmployeePersonalInformation, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee personal information model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeeContactInformationViewSet_(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-contact-information"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_contact_information_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_contact_information_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_contact_information(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_contact_information(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_contact_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_contact_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_contact_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_contact_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeContactInformation",
+                record_id=pk,
+                label="Employee Contact Information",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeeContactInformation
+
+            history = get_model_history(EmployeeContactInformation, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee contact information model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-educational-information"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="utils")
+    def utils(self, request):
+        try:
+            return Response(
+                self.employee_utils.employee_educational_information_utils(),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_educational_information_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_educational_information_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_educational_information(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_educational_information(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_educational_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_educational_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_educational_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_educational_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeEducationalInformation",
+                record_id=pk,
+                label="Employee Educational Information",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeeEducationalInformation
+
+            history = get_model_history(EmployeeEducationalInformation, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee educational information model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-work-experience"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_work_experience_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_work_experience_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_work_experience(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_work_experience(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_work_experience(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_work_experience(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_work_experience(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_work_experience(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeWorkExperience",
+                record_id=pk,
+                label="Employee Work Experience",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeeWorkExperience
+
+            history = get_model_history(EmployeeWorkExperience, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee work experience model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-nationality-information"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="utils")
+    def utils(self, request):
+        try:
+            return Response(
+                self.employee_utils.employee_nationality_information_utils(),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_nationality_information_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_nationality_information_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_nationality_information(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_nationality_information(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_nationality_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_nationality_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_nationality_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_nationality_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeNationalityInformation",
+                record_id=pk,
+                label="Employee Nationality Information",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeeNationalityInformation
+
+            history = get_model_history(EmployeeNationalityInformation, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee nationality information model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-medical-history"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_medical_history_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_medical_history_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_medical_history(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_medical_history(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_medical_history(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_medical_history(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_medical_history(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_medical_history(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeMedicalHistory",
+                record_id=pk,
+                label="Employee Medical History",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeeMedicalHistory
+
+            history = get_model_history(EmployeeMedicalHistory, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee medical history model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-police-case-information"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_police_case_information_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_police_case_information_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_police_case_information(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_police_case_information(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_police_case_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_police_case_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_police_case_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_police_case_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeePoliceCaseInformation",
+                record_id=pk,
+                label="Employee Police Case Information",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeePoliceCaseInformation
+
+            history = get_model_history(EmployeePoliceCaseInformation, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee police case information model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeeBankInformationViewSet_(viewsets.ViewSet):
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-bank-information"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="utils")
+    def utils(self, request):
+        try:
+            return Response(
+                self.employee_utils.employee_bank_information_utils(),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_bank_information_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_bank_information_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_bank_information(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_bank_information(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_bank_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_bank_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_bank_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_bank_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeBankInformation",
+                record_id=pk,
+                label="Employee Bank Information",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeeBankInformation
+
+            history = get_model_history(EmployeeBankInformation, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee bank information model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
+    """
+    Unlike the one-per-employee blocks above, an employee can have several
+    work schedules, so ``list`` is keyed by the employee id while
+    detail/update/delete are keyed by the schedule's own id.
+    """
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-work-schedule"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="list")
+    def employee_work_schedule_list(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_work_schedule_list(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+        
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=['get'], url_path='detail')
+    def employee_work_schedule_details(self, request,pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_work_schedule_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_work_schedule(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_work_schedule(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_work_schedule(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_work_schedule(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_work_schedule(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_work_schedule(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeWorkSchedule",
+                record_id=pk,
+                label="Employee Work Schedule",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeeWorkSchedule
+
+            history = get_model_history(EmployeeWorkSchedule, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee work schedule model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
+    """
+    One salary structure assignment per employee (enforced in
+    EmployeeSalaryStructure.clean), so this is keyed by the employee id
+    like the profile blocks. No delete endpoint — matching the utils layer.
+    """
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee-salary-structure"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="utils")
+    def utils(self, request):
+        try:
+            return Response(
+                self.employee_utils.employee_salary_structure_utils(),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="detail")
+    def employee_salary_structure_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_salary_structure_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_salary_structure(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_salary_structure(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_salary_structure(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_salary_structure(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeSalaryStructure",
+                record_id=pk,
+                label="Employee Salary Structure",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from service_payroll.models import EmployeeSalaryStructure
+
+            history = get_model_history(EmployeeSalaryStructure, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee salary structure model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )

@@ -13,7 +13,7 @@ from .viewset.my_regularization_request_viewset import MyRegularizationRequestVi
 
 # Create a router and register our viewset with it
 router = DefaultRouter()
-router.register('attendance-settings', AttendanceSettingsViewSet,basename='attendance-settings'),
+router.register('attendance-settings', AttendanceSettingsViewSet,basename='attendance-settings')
 router.register('workshifts',WorkShiftViewSet,basename='workshifts')
 router.register('attendance-records',AttendanceRecordViewSet,basename='attendance-records')
 router.register('manual-attendance',ManualAttendanceViewSet,basename='manual-attendance')

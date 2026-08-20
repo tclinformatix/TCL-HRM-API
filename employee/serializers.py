@@ -33,7 +33,14 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     employee_contact_number = serializers.SerializerMethodField()
     employee_email = serializers.SerializerMethodField()
     employee_working_location_name = serializers.CharField(source='employee_working_location.name', read_only=True)
-    
+
+    # Exit statuses and the date field each one requires
+    EXIT_STATUS_DATE_FIELDS = {
+        'Resigned': 'employee_resigned_date',
+        'Terminated': 'employee_termination_date',
+        'Retired': 'employee_retired_date',
+    }
+
     class Meta:
         model = EmployeeBasicInformation
         fields = '__all__'
@@ -42,7 +49,40 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
 
         if not data.get('employee_salary_location'):
             data['employee_salary_location'] = None
+        self._validate_exit_status_dates(data)
         return data
+
+    def _validate_exit_status_dates(self, data):
+        """
+        Require the matching exit date when the status is Resigned/Terminated/Retired,
+        and clear any exit date that no longer matches the status.
+        """
+        employee_status = data.get('employee_status')
+        if employee_status is None:
+            if self.instance is None or 'employee_status' not in self.initial_data:
+                employee_status = getattr(self.instance, 'employee_status', None)
+
+        required_field = self.EXIT_STATUS_DATE_FIELDS.get(employee_status)
+
+        if required_field:
+            if required_field in data:
+                exit_date = data[required_field]
+            elif self.partial and self.instance is not None:
+                exit_date = getattr(self.instance, required_field)
+            else:
+                exit_date = None
+
+            if not exit_date:
+                raise serializers.ValidationError({
+                    required_field: [
+                        _(f"This field is required when the employment status is '{employee_status}'.")
+                    ]
+                })
+            data[required_field] = exit_date
+
+        for date_field in self.EXIT_STATUS_DATE_FIELDS.values():
+            if date_field != required_field:
+                data[date_field] = None
 
     def update(self, instance, validated_data):
         if 'employee_photo' in validated_data and validated_data['employee_photo']:
@@ -112,9 +152,6 @@ class EmployeeBasicInformationListSerializer(serializers.ModelSerializer):
     
     def get_employee_designation_name(self, obj):
         return obj.employee_designation.title if obj.employee_designation else None
-
-
-
 
 class EmployeePersonalInformationSerializer(serializers.ModelSerializer):
     employee_id_details = serializers.SerializerMethodField()

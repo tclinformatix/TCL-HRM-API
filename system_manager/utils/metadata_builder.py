@@ -224,3 +224,17 @@ class MetadataBuilder:
             search_fields=["overtime_name","overtime_code"],
             limit=20
         )
+
+    def add_salary_structure(self,key="salary_structure"):
+        from service_payroll.models import SalaryStructure
+        self.require_company()
+        self.add_queryset(
+            key="salary_structures",
+            queryset=SalaryStructure.objects.filter(
+                company__id=self.company_id, is_active=True
+            ),
+            values=["id","structure_name","base_salary","hourly_rate"],
+            search=self.request.query_params.get("salary_structure_search"),
+            search_fields=["structure_name"],
+            limit=20
+        )
