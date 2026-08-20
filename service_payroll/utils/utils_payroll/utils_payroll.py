@@ -1,5 +1,5 @@
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from typing import Dict, List, Tuple
 from django.db.models import Sum, Q, Count
 from django.db import transaction
@@ -1343,7 +1343,24 @@ class PayrollUtils(AuditLogMixin):
                 user_advance_deductions = record_data.get('advance_deductions', {}) if payroll_run.include_advances else {}
                 user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
                 user_absent_late_deductions = record_data.get('attendance_deductions',{})
-                
+
+                # The client echoes back the amounts persisted on the record, and what is
+                # persisted is what the salary could actually cover - not what was asked
+                # for. A deduction that was short-paid on the previous run therefore comes
+                # back as the capped figure and would silently become the new "desired"
+                # amount, so the shortfall could never be recovered even once the salary
+                # grew enough (e.g. Mess Fooding capped at 18,336 with 59 carried forward
+                # stayed at 18,336 after the attendance correction freed up money).
+                # Add the carried-forward remainder back so the originally requested
+                # amount is the one put through the waterfall again. A figure the user
+                # genuinely edited differs from the persisted one and is left untouched.
+                user_regular_deductions = PayrollUtils._restore_carried_forward_deductions(
+                    user_amounts=user_regular_deductions,
+                    persisted_amounts=payroll_record.regular_deductions or {},
+                    persisted_outstanding=payroll_record.outstanding_deductions_for_current_month or {},
+                    calculated_amounts=original_regular_deduction_dict,
+                )
+
                 if payroll_settings.tax_calculation_enabled and not payroll_settings.auto_calculate_tax:
                     fixed_tax_record = EmployeeTax.objects.filter(company=payroll_run.company, employee=employee).first()
                     fixed_tax_amount = fixed_tax_record.amount if fixed_tax_record else Decimal('0.00')
@@ -3012,6 +3029,57 @@ class PayrollUtils(AuditLogMixin):
             'total_allowances': Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
             'line_items': line_items
         }
+
+    @staticmethod
+    def _restore_carried_forward_deductions(user_amounts, persisted_amounts,
+                                            persisted_outstanding, calculated_amounts):
+        """Undo the capping a previous short-paid run baked into the record.
+
+        Only the amount that could be paid is persisted on the payroll record, so
+        the value the client echoes back for a deduction that hit the net salary
+        ceiling is smaller than the amount that was actually due. Adding the
+        carried-forward remainder back restores the requested amount (the system
+        amount, or the user's own override if that is what fell short), which lets
+        the deduction be taken in full when a recalculation frees up salary.
+
+        An amount that differs from the persisted one was edited by the user and is
+        honoured as-is. A deduction that was carried forward in full leaves nothing
+        on the record for the client to echo, so it falls back to the freshly
+        calculated amount.
+        """
+        restored = dict(user_amounts or {})
+        persisted_amounts = persisted_amounts or {}
+        calculated_amounts = calculated_amounts or {}
+
+        for outstanding_key, carried_amount in (persisted_outstanding or {}).items():
+            if not str(outstanding_key).startswith('Outstanding '):
+                continue
+            description = str(outstanding_key)[len('Outstanding '):]
+
+            try:
+                carried_amount = Decimal(str(carried_amount or 0))
+            except (InvalidOperation, ValueError, TypeError):
+                continue
+            if carried_amount <= Decimal('0.00'):
+                continue
+
+            if description in restored:
+                if description not in persisted_amounts:
+                    continue
+                try:
+                    if Decimal(str(restored[description])) != Decimal(str(persisted_amounts[description])):
+                        # User modified the amount - their value is the desired one.
+                        continue
+                    restored[description] = float(
+                        Decimal(str(persisted_amounts[description])) + carried_amount
+                    )
+                except (InvalidOperation, ValueError, TypeError):
+                    continue
+            elif description in calculated_amounts and description not in persisted_amounts:
+                # Nothing was paid last run, so the client has no amount to echo.
+                restored[description] = float(calculated_amounts[description])
+
+        return restored
 
     @staticmethod
     def _calculate_deductions(employee,annual_salary,monthly_salary,company,pay_period,
