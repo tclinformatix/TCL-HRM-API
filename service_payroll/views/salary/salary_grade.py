@@ -344,7 +344,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                 record_id=str(pk),
                 changes={
                     'action': 'TOGGLE_STATUS',
-                    **changes
+                    **(changes or {})
                 }
             )
 
@@ -401,7 +401,7 @@ class SalaryGradeViewSet(AuditLogMixin, viewsets.ViewSet):
                             record_id=str(grade_id),
                             changes={
                                 'action': 'BULK_STATUS_UPDATE',
-                                **changes
+                                **(changes or {})
                             }
                         )
 
