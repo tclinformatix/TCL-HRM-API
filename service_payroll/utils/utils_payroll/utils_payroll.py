@@ -115,6 +115,7 @@ class PayrollUtils(AuditLogMixin):
             pay_period = self.request.query_params.get('pay_period_id')
             start_date = self.request.query_params.get('start_date')
             end_date = self.request.query_params.get('end_date')
+            search = self.request.query_params.get('search')
 
             if not company_id:
                 raise ValidationError("Company ID is required")
@@ -135,6 +136,11 @@ class PayrollUtils(AuditLogMixin):
                 queryset = queryset.filter(pay_period__start_date__gte=start_date)
             if end_date:
                 queryset = queryset.filter(pay_period__end_date__lte=end_date)
+            if search:
+                queryset = queryset.filter(
+                    Q(run_name__icontains=search) |
+                    Q(pay_period__period_name__icontains=search)
+                )
 
             queryset = queryset.order_by('-created_at')
             paginator = Pagination()
