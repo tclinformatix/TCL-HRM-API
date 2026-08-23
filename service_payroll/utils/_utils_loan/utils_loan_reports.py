@@ -784,8 +784,21 @@ class LoanReportDataBuilder:
         # payroll_processed_date, since unprocessed placeholder periods can
         # exist interleaved before real processing history and would
         # otherwise be mistaken for upcoming/due periods.
+        #
+        # The window is anchored on the record, so `periods` is empty whenever the anchor
+        # runs past the company's pay-period calendar. That used to leave
+        # last_processed_date as None, which made `is_past` below permanently False and
+        # emitted every row — including ones from years ago — as "Expected", understating
+        # what had actually been recovered. Fall back to the company's own processing
+        # history, which does not depend on the anchor.
         processed_dates = [p.start_date for p in periods if p.payroll_processed_date]
-        last_processed_date = max(processed_dates) if processed_dates else None
+        last_processed_date = max(processed_dates) if processed_dates else (
+            PayPeriod.objects
+            .filter(company=company, payroll_processed_date__isnull=False)
+            .order_by('-start_date')
+            .values_list('start_date', flat=True)
+            .first()
+        )
 
         installments_consumed = 0
         period_index = 0

@@ -92,12 +92,31 @@ class PayrollApprovalUtil:
         # Update overtime and bonus records
         self._update_overtime_bonus_status(payroll_run)
 
-        # Mark mess fooding headers as COLLECTED for locations in this payroll run
-        MessFoodingHeader.objects.filter(
-            status='FINALIZED',
-            pay_period=payroll_run.pay_period,
-            mess_fooding__location__in=payroll_run.location.all()
-        ).update(status='COLLECTED')
+        # Mark mess fooding headers as COLLECTED — but only those this run actually charged.
+        #
+        # This used to sweep every FINALIZED header at the run's locations. A pay period can
+        # hold several runs, so approving the first one marked headers collected for
+        # employees who were in the *second* run and had not been charged yet; that run then
+        # calculated no mess fooding at all. Restricting it to headers carrying a debited row
+        # for an employee in this run keeps the other runs' headers alone.
+        #
+        # (The calculation side now also accepts COLLECTED, so a recalculation after approval
+        # still finds the charge — see deductions.mess_fooding.CHARGEABLE_HEADER_STATUSES.)
+        # Resolved to ids first: the employee join multiplies rows, and Django refuses an
+        # update() on a distinct() queryset.
+        collected_header_ids = set(
+            MessFoodingHeader.objects.filter(
+                status='FINALIZED',
+                pay_period=payroll_run.pay_period,
+                mess_fooding__company=payroll_run.company,
+                mess_fooding__location__in=payroll_run.location.all(),
+                mess_fooding_debited__employee__in=payroll_run.employees.all(),
+            ).values_list('pk', flat=True)
+        )
+        if collected_header_ids:
+            MessFoodingHeader.objects.filter(pk__in=collected_header_ids).update(
+                status='COLLECTED'
+            )
 
     def _update_overtime_bonus_status(self, payroll_run):
         """Update overtime and bonus records to PAID status"""

@@ -615,7 +615,9 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 'employee_id': employee.employee_id,
                 'employee_name': employee.employee_full_name(),
                 'total_loans': len(loan_details),
-                'active_loans_count': len([l for l in loan_details if l['status'] in ['APPROVED', 'ACTIVE']]),
+                # LIVE_STATUSES, not the ['APPROVED', 'ACTIVE'] literal it used to be: a
+                # disbursed loan is very much still the employee's to see.
+                'active_loans_count': len([l for l in loan_details if l['status'] in EmployeeLoan.LIVE_STATUSES]),
                 'completed_loans_count': len([l for l in loan_details if l['status'] == 'COMPLETED']),
                 'loans': loan_details
             }

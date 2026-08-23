@@ -420,10 +420,23 @@ class EmployeeSalaryStructure(models.Model):
         elif self.custom_hourly_rate and self.custom_hourly_rate > 0:
             working_hours_per_month = get_working_hours_per_month(self.employee.employee_company)
             return Decimal(self.custom_hourly_rate * working_hours_per_month)
+        elif self.salary_structure:
+            # Written as `Decimal(base_salary) or Decimal(hourly_rate * hours)`, which reads
+            # like a fallback but is not one: Python evaluates the left operand before `or`
+            # can short-circuit, so an hourly-only structure — where base_salary is NULL —
+            # raised `conversion from NoneType to Decimal`. That made every hourly employee
+            # impossible to pay, and impossible to save (the sync provider reads this
+            # property from a post_save signal).
+            if self.salary_structure.base_salary:
+                return Decimal(self.salary_structure.base_salary)
+            if self.salary_structure.hourly_rate:
+                working_hours_per_month = get_working_hours_per_month(
+                    self.employee.employee_company
+                )
+                return Decimal(self.salary_structure.hourly_rate) * working_hours_per_month
+            return None
         else:
-            working_hours_per_month = get_working_hours_per_month(self.employee.employee_company)
-            return (Decimal(self.salary_structure.base_salary) or 
-                   Decimal(self.salary_structure.hourly_rate * working_hours_per_month)) if self.salary_structure else None
+            return None
     
     def __str__(self):
         return f"{self.employee.employee_id} - {self.salary_structure.structure_name}"
@@ -592,7 +605,14 @@ class OvertimeType(models.Model):
     
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='overtime_types')
     overtime_name = models.CharField(max_length=100, help_text="e.g., 'Regular Overtime', 'Holiday Overtime'")
-    overtime_code = models.CharField(max_length=20, blank=True,unique=True)
+    # Scoped by `unique_together = ('company', 'overtime_code')` below, like every other
+    # code field on this module (grade_code, allowance_code, deduction_code, bonus_code,
+    # loan_code). It also carried a global `unique=True`, which contradicted that: the
+    # generator below only checks for collisions *within* a company, so the moment a
+    # second company created an overtime type with a name the first one already used —
+    # "Regular Overtime" being the obvious one — the insert died on the global constraint
+    # with an unhandled IntegrityError.
+    overtime_code = models.CharField(max_length=20, blank=True)
 
     calculation_type = models.CharField(max_length=20, choices=CALCULATION_TYPE_CHOICES, default='HOURLY')
     rate_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50,  # type: ignore
@@ -1467,8 +1487,16 @@ class SalaryAdvance(models.Model):
     ]
 
     # See EmployeeLoan.RECOVERABLE_STATUSES — same reasoning, same reason it is a constant.
-    # TODO: REMOVE APPROVED STATUS ******************************
-    RECOVERABLE_STATUSES = ('DISBURSED','APPROVED')
+    #
+    # APPROVED used to be here, with a TODO to remove it. Approving an advance authorises
+    # handing the money over; it does not hand it over. Recovering from an approved but
+    # undisbursed advance takes an installment out of the salary of somebody who has received
+    # nothing — the employee is repaying a loan they never got. Recovery starts when the money
+    # actually leaves, which is what AdvanceDisbursement records and what sets DISBURSED.
+    #
+    # Run `manage.py audit_advance_recovery` to see advances that were recovered against under
+    # the old rule before relying on this.
+    RECOVERABLE_STATUSES = ('DISBURSED',)
 
     # Exists and is not finished. PAID is included because historical rows may still carry
     # it: it is the retired value DISBURSED replaced, and a statistic that dropped it would

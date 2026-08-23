@@ -1,7 +1,9 @@
 from django.db import transaction
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -134,7 +136,14 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def create_payroll_settings(self, request):
         """Create new payroll settings"""
-        PrivateUserData.can_action(self.request,request.data.get('company'))
+        # Scope-check only a company that was actually named. This ran unconditionally, so
+        # a payload that simply omitted `company` was refused with "You do not have
+        # permission for this company" — the operator is told they lack access when what
+        # they really did was leave a required field out. An absent company now falls
+        # through to the serializer, which names the field.
+        company_id = request.data.get('company')
+        if company_id:
+            PrivateUserData.can_action(self.request, company_id)
         serializer = PayrollSettingsSerializer(data=request.data)
 
         if serializer.is_valid():
@@ -195,10 +204,17 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
 
                     return Response(serializer.data, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except (Http404, PayrollSettings.DoesNotExist):
+            return Response({"error": "Payroll settings not found"},
+                            status=status.HTTP_404_NOT_FOUND)
+        except DRFValidationError as e:
+            # `can_action` refuses with a ValidationError. Reported as 404 it read as
+            # "these settings do not exist" rather than "this company is not yours".
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response(
                 {"error": f"Error updating Payroll settings: {flatten_error(e)}"},
-                status=status.HTTP_404_NOT_FOUND
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
     @require_permission(['payroll-settings'],['delete'])
@@ -233,10 +249,15 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
                     {"message": "Payroll settings deleted successfully"},
                     status=status.HTTP_204_NO_CONTENT
                 )
+        except (Http404, PayrollSettings.DoesNotExist):
+            return Response({"error": "Payroll settings not found"},
+                            status=status.HTTP_404_NOT_FOUND)
+        except DRFValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response(
                 {"error": f"Error deleting Payroll Settings: {flatten_error(e)}"},
-                status=status.HTTP_404_NOT_FOUND
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
     # TODO: REMOVE

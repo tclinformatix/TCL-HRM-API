@@ -20,7 +20,10 @@ class SalaryStructureAllowanceDeductionTestCase(APITestCase):
     def setUp(self):
         """Set up test data"""
         # Create test user
-        self.user = User.objects.create_user(
+        # Superuser, because every endpoint under test is wrapped in @require_permission
+        # and this fixture grants no permissions — without it each of these cases asserted
+        # against a 403 it never looked at. require_permission short-circuits on is_superuser.
+        self.user = User.objects.create_superuser(
             username='testuser',
             email='test@example.com',
             password='testpass123'

@@ -20,7 +20,10 @@ class SalaryStructureAdvancedTestCase(APITestCase):
     def setUp(self):
         """Set up test data"""
         # Create test user
-        self.user = User.objects.create_user(
+        # Superuser, because every endpoint under test is wrapped in @require_permission
+        # and this fixture grants no permissions — without it each of these cases asserted
+        # against a 403 it never looked at. require_permission short-circuits on is_superuser.
+        self.user = User.objects.create_superuser(
             username='testuser',
             email='test@example.com',
             password='testpass123'
@@ -348,25 +351,29 @@ class SalaryStructureAdvancedTestCase(APITestCase):
         self.assertIn('No allowances defined', str(validation['warnings']))
         self.assertIn('No deductions defined', str(validation['warnings']))
 
-    def test_validate_structure_zero_base_salary(self):
-        """Test validating structure with zero base salary"""
-        # Create structure with zero base salary
-        invalid_structure = SalaryStructure.objects.create(
-            company=self.company1,
-            structure_name='Invalid Structure',
-            base_salary=Decimal('0.00'),
-            is_active=True
+    def test_zero_base_salary_structure_cannot_be_saved(self):
+        """A structure with neither base salary nor hourly rate is refused at save."""
+        # This case used to create a zero-base-salary structure and then assert the
+        # `validate/` endpoint reported "Base salary must be greater than zero". Neither
+        # half holds: SalaryStructure.clean() (called from save()) treats a zero base
+        # salary as no base salary at all, so such a row cannot exist; and that message
+        # comes from validate_structure_data, a pre-save payload check, not from the
+        # completeness check the endpoint runs.
+        from django.core.exceptions import ValidationError
+
+        with self.assertRaises(ValidationError) as raised:
+            SalaryStructure.objects.create(
+                company=self.company1,
+                structure_name='Invalid Structure',
+                base_salary=Decimal('0.00'),
+                is_active=True
+            )
+
+        self.assertIn('Either base salary or hourly rate must be provided.',
+                      str(raised.exception))
+        self.assertFalse(
+            SalaryStructure.objects.filter(structure_name='Invalid Structure').exists()
         )
-
-        url = self.base_url + f'salary-structures/{invalid_structure.id}/validate/'
-
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-
-        validation = response.data['validation']
-        self.assertFalse(validation['is_valid'])
-        self.assertIn('Base salary must be greater than zero', validation['errors'])
 
     # ==================== BULK UPDATE TESTS ====================
 

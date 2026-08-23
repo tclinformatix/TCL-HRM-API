@@ -516,10 +516,14 @@ class DepartmentType(models.Model):
 
 
 def generate_company_department_code(company_pk,location_pk,department_name):
-    """Generate company department code based on company pk and location pk"""
+    """Generate company department code based on company pk and location pk.
+
+    ``location_pk`` may be ``None`` — the FK is nullable — in which case the slot reads
+    ``X``. The code only has to be unique, and the uuid segment already guarantees that.
+    """
     department_prefix=department_name[:3].upper()
     unique_id = str(uuid.uuid4())[:8].upper()
-    generated_code=f"{department_prefix}-{unique_id}-{company_pk}-{location_pk}"
+    generated_code=f"{department_prefix}-{unique_id}-{company_pk}-{location_pk if location_pk is not None else 'X'}"
     return generated_code
 class CompanyDepartment(models.Model):
     """Company department"""
@@ -546,10 +550,16 @@ class CompanyDepartment(models.Model):
             raise ValidationError("Location name must be set before generating department code")
 
         collision_codes = []  # Track collisions for debugging
-        
+        last_error = None
+
         for attempt in range(max_attempts):
             try:
-                potential_code=generate_company_department_code(company_pk=self.company.pk,location_pk=self.location.pk,department_name=self.name)
+                # `location` is a nullable FK, so a department may legitimately have none —
+                # reading `self.location.pk` unconditionally raised AttributeError for those,
+                # every attempt, and the bare `except: continue` below turned it into
+                # "Collision codes: []" after ten silent failures. A department with no
+                # location was simply impossible to save.
+                potential_code=generate_company_department_code(company_pk=self.company.pk,location_pk=self.location_id,department_name=self.name)
                 existing_query=CompanyDepartment.objects.filter(department_code=potential_code)
                 if self.pk:
                     existing_query=existing_query.exclude(pk=self.pk)
@@ -557,14 +567,20 @@ class CompanyDepartment(models.Model):
                     return potential_code
                 collision_codes.append(potential_code)
             except Exception as e:
+                # Remembered rather than discarded: the generator failing for a reason that
+                # is not a collision is the far more likely cause of exhausting the attempts,
+                # and the message needs to say so instead of blaming collisions.
+                last_error = e
                 continue
-        
+
         # If we've exhausted all attempts, raise a validation error
         error_msg = (
             f"Unable to generate unique department code after {max_attempts} attempts. "
             f"Collision codes: {collision_codes}. "
             f"Consider increasing max_attempts or reviewing the code generation logic."
         )
+        if last_error is not None:
+            error_msg += f" Last error: {last_error!r}."
         raise ValidationError(error_msg)
 
     def save(self,*args,**kwargs):

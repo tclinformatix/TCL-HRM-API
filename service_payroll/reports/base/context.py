@@ -92,6 +92,32 @@ class PayrollReportContext:
             message="You do not have permission to report on this pay period's company.")
         return period
 
+    def resolve_payroll_run(self, params, key='payroll_run_id', required=False):
+        """One payroll run, permission-checked against its company.
+
+        A pay period legitimately holds several runs, so the payroll reports scope to a run
+        where the figure belongs to a run (a register, a disbursement batch) and to a period
+        where it belongs to the period (the consolidated period report).
+        """
+        from ...models import PayrollRun
+
+        value = (params.get(key) or '').strip() if params.get(key) else None
+        if not value:
+            if required:
+                raise ValidationError(f"'{key}' is required for this report.")
+            return None
+        run = (PayrollRun.objects
+               .select_related('company', 'pay_period')
+               .prefetch_related('location')
+               .filter(pk=value)
+               .first())
+        if run is None:
+            raise ValidationError(f"Payroll run '{value}' does not exist.")
+        PrivateUserData.can_action(
+            self.request, run.company_id,
+            message="You do not have permission to report on this payroll run's company.")
+        return run
+
     def resolve_loan_type(self, params, key='loan_type_id'):
         value = (params.get(key) or '').strip() if params.get(key) else None
         if not value:

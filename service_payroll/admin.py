@@ -1,5 +1,5 @@
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.urls import reverse
 from django.utils.html import format_html
 from django.db.models import Q,Count,Sum
@@ -537,8 +537,63 @@ class PayrollRecordInline(admin.TabularInline):
     ]
 
 
+class PayrollCalculationAdminMixin:
+    """Run the payroll engine for records created or edited through the admin.
+
+    A ``PayrollRecord`` added by hand — through the inline below, or the record admin —
+    used to be saved exactly as typed: ``base_salary`` whatever was entered, every
+    deduction blob empty, no line items, and **no ``PayrollRecordSystemGenerated``
+    sibling**. That last one matters beyond the missing numbers: every export pairs the two
+    copies, and ``mark_as_paid`` looks the sibling up. So an admin-added employee appeared
+    on the sheet, was paid nothing the engine had agreed to, and could not be reported on.
+
+    This is an explicit admin hook rather than a ``post_save`` signal on purpose: the
+    engine writes ``PayrollRecord`` rows itself, and a signal would re-enter it on every
+    one of those writes.
+    """
+
+    #: Once approved the money is committed and an ERP accrual voucher points at these
+    #: numbers. Recalculating underneath it would silently diverge the ledger.
+    LOCKED_STATUSES = ('APPROVED', 'PAID')
+
+    @staticmethod
+    def _recalculate_totals_only(payroll_run):
+        """Keep the run's headline totals in step with a hand-edited record."""
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+        PayrollUtils.recalculate_run_totals(payroll_run)
+
+    def _calculate_for(self, request, payroll_run, employees):
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+
+        if not employees:
+            return
+
+        if payroll_run.status in self.LOCKED_STATUSES:
+            self.message_user(
+                request,
+                f"'{payroll_run.run_name}' is {payroll_run.status}; payroll was not "
+                f"recalculated. Records saved as entered.",
+                level=messages.ERROR,
+            )
+            return
+
+        with transaction.atomic():
+            records, errors = PayrollUtils.calculate_employees_on_run(payroll_run, employees)
+            PayrollUtils.recalculate_run_totals(payroll_run)
+
+        if records:
+            self.message_user(
+                request,
+                f"Calculated payroll for {len(records)} employee(s) on "
+                f"'{payroll_run.run_name}'.",
+                level=messages.SUCCESS,
+            )
+        for error in errors:
+            self.message_user(request, error, level=messages.WARNING)
+
+
 @admin.register(PayrollRun)
-class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+class PayrollRunAdmin(PayrollCalculationAdminMixin, AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'id','run_name', 'company', 'pay_period', 'total_employees','fiscal_start_year','fiscal_end_year',
         'get_employees',
@@ -585,6 +640,25 @@ class PayrollRunAdmin(AuditLogAdminMixin, admin.ModelAdmin):
         'skip_loan_for_employees',
     )
 
+    def save_related(self, request, form, formsets, change):
+        """Calculate any employee added to the run's M2M who has no record yet.
+
+        save_related, not save_model: ``employees`` is a many-to-many, so it is not
+        populated until after the formsets are saved — in save_model the run still has the
+        employee list it had before the edit.
+        """
+        super().save_related(request, form, formsets, change)
+
+        payroll_run = form.instance
+        already_calculated = set(
+            payroll_run.payroll_records.values_list('employee_id', flat=True)
+        )
+        missing = [
+            employee for employee in payroll_run.employees.all()
+            if employee.pk not in already_calculated
+        ]
+        self._calculate_for(request, payroll_run, missing)
+
     fieldsets = (
         ('Basic Information', {
             'fields': ('company', 'location','pay_period', 'run_name','override_rebate_requirement',
@@ -625,7 +699,7 @@ class PayrollLineItemInline(admin.TabularInline):
 
 
 @admin.register(PayrollRecord)
-class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
+class PayrollRecordAdmin(PayrollCalculationAdminMixin, AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
         'employee', 'payroll_run', 'base_salary', 'allowances','overtime','bonuses','remaining_amount_after_company_tax_policy',
         'net_salary', 'is_paid', 'payment_date','regular_deductions','tax_deductions','loan_deductions',
@@ -643,6 +717,26 @@ class PayrollRecordAdmin(AuditLogAdminMixin, admin.ModelAdmin):
     date_hierarchy = 'payment_date'
     list_per_page = 50
     inlines = [PayrollLineItemInline]
+
+    def save_model(self, request, obj, form, change):
+        """A newly added record is calculated; an edited one is left alone.
+
+        Editing is how an operator makes a deliberate manual correction, and recalculating
+        would throw it away. Creation is the case that produced an empty record.
+        """
+        is_new = obj.pk is None
+        super().save_model(request, obj, form, change)
+
+        if is_new:
+            # The engine writes its own record for this employee, so the placeholder just
+            # saved would collide with it on the (payroll_run, employee) unique constraint.
+            employee, payroll_run = obj.employee, obj.payroll_run
+            if payroll_run.status not in self.LOCKED_STATUSES:
+                obj.delete()
+                payroll_run.employees.add(employee)
+            self._calculate_for(request, payroll_run, [employee])
+        else:
+            PayrollCalculationAdminMixin._recalculate_totals_only(obj.payroll_run)
 
 @admin.register(PayrollLineItem)
 class PayrollLineItemAdmin(AuditLogAdminMixin, admin.ModelAdmin):
@@ -1893,7 +1987,11 @@ class LoanTypeAdmin(admin.ModelAdmin):
 
     def active_loans_count(self, obj):
         """Display count of active loans for this loan type"""
-        count = obj.employeeloan_set.filter(status__in=['PENDING', 'APPROVED', 'ACTIVE']).count()
+        # LIVE_STATUSES rather than the old ['APPROVED', 'ACTIVE'] literal, which stopped
+        # counting loans the day DISBURSED was introduced.
+        count = obj.employeeloan_set.filter(
+            status__in=['PENDING'] + list(EmployeeLoan.LIVE_STATUSES)
+        ).count()
         if count > 0:
             url = reverse('admin:service_payroll_employeeloan_changelist')
             return format_html(
@@ -2215,11 +2313,13 @@ class LoanRepaymentAdmin(admin.ModelAdmin):
         """Customize foreign key fields with proper filtering"""
         try:
             if db_field.name == "loan":
-                # Only show active loans
+                # Only loans a repayment can actually be recorded against — i.e. ones the
+                # money has left for. The literal here excluded DISBURSED, so the picker
+                # offered no loan at all between payout and first repayment.
                 kwargs["queryset"] = EmployeeLoan.objects.select_related(
                     'employee', 'loan_type'
                 ).filter(
-                    status__in=['APPROVED', 'ACTIVE']
+                    status__in=EmployeeLoan.RECOVERABLE_STATUSES
                 ).order_by('employee__employee_id')
             elif db_field.name == "pay_period":
                 # Only show open or processing pay periods

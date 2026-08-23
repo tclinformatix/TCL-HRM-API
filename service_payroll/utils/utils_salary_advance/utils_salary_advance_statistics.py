@@ -8,8 +8,12 @@ from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import 
     attach_period_vouchers,
 )
 
-DISBURSED_STATUSES = ['APPROVED', 'PAID', 'RECOVERED']
-ACTIVE_STATUSES = ['APPROVED', 'PAID']
+# Derived, never restated. These were literals from before DISBURSED existed; migration 0099
+# then moved every advance off PAID, so an advance actually being recovered matched neither
+# list and the legacy advance reports went blank. See SalaryAdvance.PAID_STATUSES and
+# reports/base/recovery.py, which share the fix.
+ACTIVE_STATUSES = list(SalaryAdvance.PAID_STATUSES)
+DISBURSED_STATUSES = ACTIVE_STATUSES + ['RECOVERED']
 
 
 class SalaryAdvanceStatistics:

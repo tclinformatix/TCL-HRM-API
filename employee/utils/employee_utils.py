@@ -1,7 +1,8 @@
 from django.contrib.auth import get_user_model
 from employee.models import (EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeNationalityInformation,
     EmployeePersonalInformation,EmployeeContactInformation,EmployeeMedicalHistory,
-    EmployeePoliceCaseInformation,EmployeeBankInformation,EmployeeWorkSchedule)
+    EmployeePoliceCaseInformation,EmployeeBankInformation,EmployeeWorkSchedule,
+    EmployeeStatusChangeAudit)
 from business_company.models import Company
 from rest_framework import status
 from employee.models import EmployeeBasicInformation
@@ -48,8 +49,12 @@ from employee.serializer import (
     EmployeeSalaryStructureDetailSerializer,
     EmployeeSalaryStructureCreateSerializer,
     EmployeeSalaryStructureUpdateSerializer,
+    EmployeeStatusChangeAuditListSerializer,
 )
 from service_payroll.models import EmployeeSalaryStructure
+from employee.serializer.employee_basic_information_serializer import (
+    EXIT_STATUS_DATE_FIELDS,
+)
 from employee.serializer.employee_educational_information_serializer import CERTIFICATE_FIELDS
 from employee.serializer.employee_work_experience_serializer import (
     FILE_FIELDS as WORK_EXPERIENCE_FILE_FIELDS,
@@ -65,6 +70,7 @@ import os
 from authentication.models import HRMUser
 from django.db.models import Q
 from system_manager.utils.name_search import NameSearch
+from system_manager.utils.fuzzy_search import FuzzySearch
 from system_manager.utils.pagination import Pagination
 
 class EmployeeUtils(AuditLogMixin):
@@ -119,6 +125,7 @@ class EmployeeUtils(AuditLogMixin):
                 queryset = queryset.filter(employee_department__id=department_id)
             if designation_id:
                 queryset = queryset.filter(employee_designation__id=designation_id)
+            fuzzy = None
             if search:
                 queryset = NameSearch.annotate(queryset)
                 queryset = queryset.filter(NameSearch.build_q(search)|
@@ -127,6 +134,44 @@ class EmployeeUtils(AuditLogMixin):
                             Q(employee_department__name__icontains = search)|
                             Q(employee_designation__title__icontains = search)|
                             Q(employee_status__icontains=search))
+                if not queryset.exists():
+                    # Exact/icontains search found nothing — fall back to
+                    # trigram fuzzy matching to tolerate typos in the name.
+                    fuzzy = FuzzySearch(
+                        fields=[
+                            'employee_first_name',
+                            'employee_middle_name',
+                            'employee_last_name',
+                        ],
+                        extra_fields=[
+                            'employee_id',
+                            'employee_working_location__name',
+                            'employee_department__name',
+                            'employee_designation__title',
+                        ],
+                        threshold=0.3,
+                    )
+                    queryset = fuzzy.apply(
+                        EmployeeBasicInformation.objects.filter(
+                            employee_company__id=company_id
+                        ).select_related(
+                            'employee_department',
+                            'employee_designation',
+                            'employee_working_location',
+                            'employeecontactinformation',
+                        ),
+                        search,
+                    )
+                    if _status:
+                        queryset = queryset.filter(employee_status=_status)
+                    if location_id:
+                        queryset = queryset.filter(employee_working_location__id=location_id)
+                    if department_id:
+                        queryset = queryset.filter(employee_department__id=department_id)
+                    if designation_id:
+                        queryset = queryset.filter(employee_designation__id=designation_id)
+
+            queryset = queryset.order_by('-_relevance') if fuzzy and fuzzy.relevance_applied else queryset.order_by('-employee_id')
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
@@ -169,9 +214,9 @@ class EmployeeUtils(AuditLogMixin):
 
     def auto_generate_id(self):
         try:
-            company_id = self.request.data.get('company_id')
-            location_id = self.request.data.get('location_id')
-            department_id = self.request.data.get('department_id')
+            company_id = self.request.query_params.get('company_id')
+            location_id = self.request.query_params.get('location_id')
+            department_id = self.request.query_params.get('department_id')
 
             if not company_id:
                 raise ValidationError("Company ID is required")
@@ -182,6 +227,7 @@ class EmployeeUtils(AuditLogMixin):
             settings = get_object_or_404(EmployeeIDCreationSettings, company=company)
 
             location = get_object_or_404(CompanyLocation, pk=location_id)
+            department = None
             if department_id:
                 department = get_object_or_404(CompanyDepartment, pk=department_id)
 
@@ -243,11 +289,132 @@ class EmployeeUtils(AuditLogMixin):
         except Exception:
             raise
 
+    @staticmethod
+    def _status_date(employee, employee_status):
+        """
+        The date an employee carries for a given status.
+
+        Only the exit statuses (Resigned / Terminated / Retired) have one; every
+        other status returns None.
+        """
+        date_field = EXIT_STATUS_DATE_FIELDS.get(employee_status)
+        return getattr(employee, date_field, None) if date_field else None
+
+    def _record_status_change(self, employee, old_status, old_status_date):
+        """
+        Write a status transition to the audit trail.
+
+        Called after the employee has been saved, so ``employee`` already holds
+        the new status and — for an exit status — the date that came with it.
+        Nothing is written when the status did not move.
+        """
+        new_status = employee.employee_status
+        if new_status == old_status:
+            return None
+
+        user = getattr(self.request, 'user', None)
+        if user is not None and not getattr(user, 'is_authenticated', False):
+            user = None
+        changed_by_employee = getattr(user, 'employee_profile', None) if user else None
+
+        if changed_by_employee:
+            changed_by_name = changed_by_employee.employee_full_name()
+        elif user:
+            changed_by_name = user.username
+        else:
+            changed_by_name = 'System'
+
+        return EmployeeStatusChangeAudit.objects.create(
+            employee=employee,
+            old_status=old_status,
+            new_status=new_status,
+            old_status_date=old_status_date,
+            new_status_date=self._status_date(employee, new_status),
+            changed_by=user,
+            changed_by_employee=changed_by_employee,
+            changed_by_name=changed_by_name,
+        )
+
+    def employee_status_change_history(self, employee_id=None):
+        """
+        Paginated status change history.
+
+        Scoped to one employee when ``employee_id`` is given, otherwise across
+        the company named by the ``company_id`` query parameter.
+        """
+        try:
+            queryset = EmployeeStatusChangeAudit.objects.select_related(
+                'employee',
+                'changed_by',
+                'changed_by_employee',
+            )
+
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            else:
+                company_id = self.request.query_params.get('company_id')
+                if not company_id:
+                    raise ValidationError("Company ID is required")
+                queryset = queryset.filter(employee__employee_company__id=company_id)
+
+            old_status = self.request.query_params.get('old_status')
+            new_status = self.request.query_params.get('new_status')
+            changed_by = self.request.query_params.get('changed_by')
+            date_from = self.request.query_params.get('date_from')
+            date_to = self.request.query_params.get('date_to')
+            search = self.request.query_params.get('search')
+
+            if old_status:
+                queryset = queryset.filter(old_status=old_status)
+            if new_status:
+                queryset = queryset.filter(new_status=new_status)
+            if changed_by:
+                queryset = queryset.filter(changed_by_employee__employee_id=changed_by)
+            if date_from:
+                queryset = queryset.filter(changed_at__date__gte=date_from)
+            if date_to:
+                queryset = queryset.filter(changed_at__date__lte=date_to)
+            if search:
+                queryset = queryset.filter(
+                    Q(employee__employee_id__icontains=search)|
+                    Q(employee__employee_first_name__icontains=search)|
+                    Q(employee__employee_middle_name__icontains=search)|
+                    Q(employee__employee_last_name__icontains=search)|
+                    Q(old_status__icontains=search)|
+                    Q(new_status__icontains=search)|
+                    Q(changed_by_name__icontains=search)
+                )
+
+            queryset = queryset.order_by('-changed_at')
+
+            paginator = Pagination()
+            page = paginator.paginate_queryset(queryset, self.request)
+            serializer = EmployeeStatusChangeAuditListSerializer(
+                page, many=True, context={'request': self.request}
+            )
+            data = paginator.get_paginated_response(serializer.data)
+
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='EmployeeStatusChangeAudit',
+                record_id=employee_id or 'all'
+            )
+            return data
+        except Exception:
+            raise
+
     @transaction.atomic
     def update_employee_basic_information(self,pk):
         try:
             employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
             old_data = EmployeeBasicInformationDetailSerializer(employee,context={'request': self.request}).data
+
+            # Read the status side of the record before the update overwrites it;
+            # the exit date has to be captured here too, because moving out of an
+            # exit status clears it.
+            old_status = employee.employee_status
+            old_status_date = self._status_date(employee, old_status)
 
             serializer = EmployeeBasicInformationUpdateSerializer(
                 employee,
@@ -257,6 +424,8 @@ class EmployeeUtils(AuditLogMixin):
             )
             serializer.is_valid(raise_exception=True)
             employee = serializer.save()
+
+            self._record_status_change(employee, old_status, old_status_date)
 
             new_data = EmployeeBasicInformationDetailSerializer(
                 employee,context={'request': self.request}
@@ -843,14 +1012,14 @@ class EmployeeUtils(AuditLogMixin):
         try:
             queryset = EmployeeWorkSchedule.objects.filter(
                 employee__employee_id=employee_id
-            ).select_related('employee','workshift').order_by('-is_current','-effective_from')
+            ).select_related('employee','workshift').order_by('-is_current','-effective_from').first()
 
             current_only = self.request.query_params.get('current_only','false')
             if current_only == "true":
                 queryset = queryset.filter(is_current=True)
 
             serializer = EmployeeWorkScheduleListSerializer(
-                queryset, many=True, context={'request': self.request}
+                queryset,context={'request': self.request}
             )
             self.log_action(
                 request=self.request,
@@ -862,7 +1031,7 @@ class EmployeeUtils(AuditLogMixin):
         except Exception:
             raise
 
-    def employee_work_schedule_details(self,pk):
+    def employee_work_schedule_details(self,employee_id):
         try:
             work_schedule = get_object_or_404(
                 EmployeeWorkSchedule.objects.select_related(
@@ -871,7 +1040,7 @@ class EmployeeUtils(AuditLogMixin):
                     'employee__employee_designation',
                     'workshift',
                 ),
-                pk=pk
+                employee__employee_id=employee_id
             )
             serializer = EmployeeWorkScheduleDetailSerializer(
                 work_schedule,context={'request': self.request}
@@ -880,7 +1049,7 @@ class EmployeeUtils(AuditLogMixin):
                 request=self.request,
                 action='READ',
                 model_name='EmployeeWorkSchedule',
-                record_id=str(pk)
+                record_id=str(employee_id)
             )
             return serializer.data
         except Exception:

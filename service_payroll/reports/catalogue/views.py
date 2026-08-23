@@ -22,9 +22,11 @@ from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
-from ...models import EmployeeLoan, LoanType, PayPeriod, SalaryAdvance
+from ...models import EmployeeLoan, LoanType, PayPeriod, PayrollRun, SalaryAdvance
 from ..base.recovery import AGEING_BUCKETS, AGEING_OVERFLOW
-from ..base.views import ADVANCE_REPORT_FEATURE, LOAN_REPORT_FEATURE
+from ..base.views import (
+    ADVANCE_REPORT_FEATURE, LOAN_REPORT_FEATURE, PAYROLL_REPORT_FEATURE,
+)
 from .registry import catalogue
 
 logger = logging.getLogger(__name__)
@@ -68,8 +70,11 @@ class PayrollReportCatalogueViewSet(viewsets.ViewSet):
                 'periods_ahead': [{'id': str(n), 'name': f'Next {n} periods'}
                                   for n in PERIODS_AHEAD_CHOICES],
                 'purposes': _choices(getattr(EmployeeLoan, 'PURPOSE_CHOICES', [])),
+                'payment_statuses': [{'id': 'PAID', 'name': 'Paid'},
+                                     {'id': 'UNPAID', 'name': 'Unpaid'}],
                 'departments': [], 'designations': [], 'loan_types': [],
                 'pay_periods': [], 'employees': [], 'loans': [], 'advances': [],
+                'payroll_runs': [],
             }
 
             company_id = request.query_params.get('company_id')
@@ -116,7 +121,18 @@ class PayrollReportCatalogueViewSet(viewsets.ViewSet):
                            'name': f'{e.employee_full_name()} ({e.employee_id})'}
                           for e in employees],
         }
-        if self.module == 'loan':
+        if self.module == 'payroll':
+            # Newest first, and labelled with the period, because the same run name is
+            # reused month after month — "Regular Payroll" alone identifies nothing.
+            options['payroll_runs'] = [
+                {'id': run.id,
+                 'name': (f'{run.run_name} — {run.pay_period.period_name} '
+                          f'({run.status})')}
+                for run in PayrollRun.objects
+                .filter(company_id=company_id)
+                .select_related('pay_period').order_by('-created_at')[:500]
+            ]
+        elif self.module == 'loan':
             options['loans'] = [
                 {'id': loan.id,
                  'name': (f'{loan.employee.employee_full_name()} '
@@ -159,5 +175,24 @@ class AdvanceReportCatalogueViewSet(PayrollReportCatalogueViewSet):
         return self._catalogue(request)
 
     @require_permission([ADVANCE_REPORT_FEATURE], ['view'])
+    def utils(self, request):
+        return self._utils(request)
+
+
+class PayrollReportCatalogueHubViewSet(PayrollReportCatalogueViewSet):
+    """The payroll hub's own catalogue and filter options.
+
+    Named ...HubViewSet because the shared base above already carries the name
+    ``PayrollReportCatalogueViewSet`` — it is "payroll" in the sense of the whole
+    service_payroll app, not of the payroll module specifically.
+    """
+
+    module = 'payroll'
+
+    @require_permission([PAYROLL_REPORT_FEATURE], ['view'])
+    def list_catalogue(self, request):
+        return self._catalogue(request)
+
+    @require_permission([PAYROLL_REPORT_FEATURE], ['view'])
     def utils(self, request):
         return self._utils(request)

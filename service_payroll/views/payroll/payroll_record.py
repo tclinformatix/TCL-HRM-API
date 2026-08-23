@@ -47,13 +47,31 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error':"Payroll Run ID is required"},status=status.HTTP_400_BAD_REQUEST)
             payroll_run = PayrollRun.objects.select_related('company').get(pk=payroll_run_id)
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
-            queryset = PayrollRecord.objects.filter(payroll_run__id=payroll_run_id).order_by('employee__employee_id')
+            # select_related for the location/department/designation the serializer reads —
+            # without it the sheet costs four extra queries per employee.
+            queryset = (
+                PayrollRecord.objects
+                .filter(payroll_run__id=payroll_run_id)
+                .select_related(
+                    'employee', 'employee__employee_salary_location',
+                    'employee__employee_working_location',
+                    'employee__employee_department', 'employee__employee_designation',
+                )
+                .order_by('employee__employee_id')
+            )
 
             employee_id = request.query_params.get('employee_id')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
 
-            serializer = PayrollRecordSerializer(queryset, many=True)
+            # Resolved once for the whole run and handed to every record, instead of one
+            # query per record. This is the order the deductions were actually applied in —
+            # jsonb does not preserve it, so the sheet cannot derive it from the values.
+            from service_payroll.utils.utils_payroll.deductions import ordering
+            serializer = PayrollRecordSerializer(
+                queryset, many=True,
+                context={'deduction_order': ordering.deduction_column_order(payroll_run)},
+            )
 
             # Log the read action
             self.log_action(
@@ -1181,10 +1199,17 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             
             if export_format == 'excel':
                 payroll_util = PayrollUtils(request)
+                # Tax and the dynamic deductions are recalculated on upload, so the sheet
+                # must not offer them as editable columns.
                 locked_columns = set(system_owned_deductions)
                 locked_columns.update(f"Outstanding {name}" for name in system_owned_deductions)
+                # The run, when the export is scoped to one, so the deduction columns come
+                # out in the order the engine applied them rather than alphabetically —
+                # matching the record sheet.
                 return payroll_util._export_hierarchical_excel(
-                    hierarchical_export_data, filename_base, extra_non_editable_columns=locked_columns
+                    hierarchical_export_data, filename_base,
+                    payroll_run=payroll_run if payroll_run_id else None,
+                    extra_non_editable_columns=locked_columns,
                 )
             
             # For other formats, you can adapt the data as needed

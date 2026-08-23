@@ -13,7 +13,7 @@ it, a subtotal closing each band, and a grand total. Payroll reads one band and
 knows exactly what to expect that month.
 """
 
-from ...models import EmployeeLoan, PayPeriod
+from ...models import EmployeeLoan
 from ..base import (
     FMT_INT, FMT_MONEY, BaseLoanReport, ZERO, breakdown_section, card,
     cards_section, chart, column, fmt_int, fmt_number, group_row, info_section,
@@ -22,7 +22,7 @@ from ..base import (
 from ..base.filters import (
     EMPLOYEE_SELECT_RELATED, apply_workforce_filters, employee_facts,
 )
-from ..base.recovery import LOAN_OPEN_STATUSES, loan_forward_schedule
+from ..base.recovery import LOAN_OPEN_STATUSES, future_periods, loan_forward_schedule
 
 DEFAULT_PERIODS_AHEAD = 6
 MAX_PERIODS_AHEAD = 24
@@ -62,7 +62,7 @@ class LoanRecoveryScheduleReport(BaseLoanReport):
         queryset, labels = apply_workforce_filters(queryset, params)
 
         loans = list(queryset)
-        periods = self._future_periods(company, periods_ahead)
+        periods = future_periods(company, periods_ahead)
         schedule = loan_forward_schedule(loans, periods)
 
         rows, band_rows = self._grouped_rows(schedule)
@@ -94,6 +94,18 @@ class LoanRecoveryScheduleReport(BaseLoanReport):
             }),
         ]
 
+        # An empty schedule has two very different causes, and the reader can only act on
+        # one of them. Naming it is the difference between "there is nothing to recover" and
+        # "nobody has generated next year's pay periods yet".
+        if not periods:
+            sections.append(note_section(
+                f'{self.ctx.company_label(company)} has no upcoming pay periods, so there '
+                'is nothing to project a recovery schedule onto. Generate the pay-period '
+                'calendar for the months ahead (Payroll → Pay Periods → Generate Periods) '
+                'and this report will fill in. The outstanding balances above are '
+                'unaffected — they are simply not yet scheduled against a period.',
+                header='No pay periods defined'))
+
         if band_rows:
             sections.append(breakdown_section(
                 'Projected Inflow by Pay Period', band_rows,
@@ -106,8 +118,10 @@ class LoanRecoveryScheduleReport(BaseLoanReport):
 
         sections.append(table_section(
             'Schedule Detail', DETAIL_COLUMNS, rows, grouped=True, serial=True,
-            empty_text=('Nothing is scheduled for recovery in this window — either no '
-                        'loan is open, or the company has no future pay periods defined.')))
+            empty_text=('No upcoming pay periods are defined for this company, so nothing '
+                        'can be scheduled — generate the pay-period calendar first.'
+                        if not periods else
+                        'No loan is open for recovery in this window.')))
 
         sections.append(note_section(
             'Each open loan contributes its installment to successive pay periods '
@@ -124,20 +138,6 @@ class LoanRecoveryScheduleReport(BaseLoanReport):
                           else 'No future pay periods'),
             'sections': sections,
         }
-
-    @staticmethod
-    def _future_periods(company, count):
-        """
-        The next ``count`` pay periods that have not been paid out yet.
-
-        Anchored on payroll state rather than on today's date: if March's run is
-        still open, March is the first period money can still come back in, even
-        if the calendar has moved past it.
-        """
-        return list(PayPeriod.objects
-                    .filter(company=company)
-                    .exclude(status='CLOSED')
-                    .order_by('start_date')[:count])
 
     @staticmethod
     def _grouped_rows(schedule):

@@ -17,7 +17,10 @@ class BasePayPeriodTestCase(APITestCase):
     
     def setUp(self):
         # Create test user and authenticate
-        self.user = User.objects.create_user(
+        # Superuser, because every endpoint under test is wrapped in @require_permission
+        # and this fixture grants no permissions — without it each of these cases asserted
+        # against a 403 it never looked at. require_permission short-circuits on is_superuser.
+        self.user = User.objects.create_superuser(
             username='testuser',
             password='testpass123',
             email='test@example.com'
@@ -141,7 +144,7 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
         response = self.client.get(url)
         
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertEqual(response.data['error'], 'Pay period not found')
+        self.assertIn('does not exist', str(response.data))
     
     def test_create_pay_period_success(self):
         """Test creating a new pay period"""
@@ -185,7 +188,9 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
         response = self.client.post(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('period_name', response.data)
+        # Field errors are flattened into one 'error' string, so the field name is in the
+        # message rather than a dict key — see system_manager.utils.error_handler.
+        self.assertIn('period_name', str(response.data))
     
     def test_create_pay_period_invalid_dates(self):
         """Test creating pay period with invalid date relationships"""
@@ -201,7 +206,7 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
         response = self.client.post(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('end_date', response.data)
+        self.assertIn('end_date', str(response.data))
     
     def test_create_pay_period_payment_date_before_end(self):
         """Test creating pay period with payment date before end date"""
@@ -217,7 +222,7 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
         response = self.client.post(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('payment_date', response.data)
+        self.assertIn('payment_date', str(response.data))
     
     def test_update_pay_period_success(self):
         """Test updating a pay period"""
@@ -247,26 +252,28 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
         self.assertEqual(log.record_id, str(self.pay_period1.id))
         self.assertIsNotNone(log.changes)
     
-    def test_partial_update_pay_period(self):
-        """Test partially updating a pay period"""
-        url = f'/api/service_payroll/pay-periods/{self.pay_period1.id}/partial-update/'
-        data = {
-            'payment_date': '2025-02-15'
-        }
-        
-        response = self.client.patch(url, data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['payment_date'], '2025-02-15')
-        
-        # Verify other fields unchanged
-        self.assertEqual(response.data['period_name'], 'January 2025')
-        
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'UPDATE')
-        self.assertIn('payment_date', log.changes)
-    
+    def test_update_replaces_the_whole_record(self):
+        """There is no `partial-update/` route — update/ is a PUT and expects every field.
+
+        Sending a subset is rejected for the missing ones rather than merged, which is what
+        PUT means and what the edit modal sends.
+        """
+        url = f'/api/service_payroll/pay-periods/{self.pay_period1.id}/update/'
+
+        partial = self.client.put(url, {'period_name': 'Renamed'}, format='json')
+        self.assertEqual(partial.status_code, status.HTTP_400_BAD_REQUEST)
+
+        full = self.client.put(url, {
+            'company': self.company1.id,
+            'period_name': 'Renamed',
+            'start_date': '2025-01-01',
+            'end_date': '2025-01-31',
+            'payment_date': '2025-02-05',
+        }, format='json')
+        self.assertEqual(full.status_code, status.HTTP_200_OK)
+        self.pay_period1.refresh_from_db()
+        self.assertEqual(self.pay_period1.period_name, 'Renamed')
+
     def test_update_finalized_pay_period(self):
         """Test updating a finalized pay period (should fail)"""
         # Create finalized period
@@ -294,7 +301,7 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
         response = self.client.put(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('status', response.data)
+        self.assertIn('status', str(response.data))
     
     def test_delete_pay_period_open_status(self):
         """Test deleting a pay period with OPEN status"""
@@ -303,7 +310,8 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
         
         response = self.client.delete(url)
         
-        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        # The endpoint answers 200 with a success body rather than an empty 204.
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         
         # Verify deletion
         self.assertFalse(PayPeriod.objects.filter(id=period_id).exists())
@@ -330,221 +338,139 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
 class PayPeriodAdvancedQueryTestCase(BasePayPeriodTestCase):
-    """Test cases for advanced query operations"""
-    
-    def test_fetch_by_company(self):
-        """Test fetching pay periods by company"""
-        url = f'/api/service_payroll/pay-periods/fetch-by-company/?company_id={self.company1.id}'
-        response = self.client.get(url)
-        
+    """Filtering pay periods.
+
+    These cases used to target `fetch-by-company/`, `fetch-by-status/`, `active-periods/`
+    and `current-period/` — four endpoints that have never been routed. The real API is a
+    single paginated `fetch/` that takes `company_id` (required), `status` and `search`,
+    which is what the pay-period list page actually calls.
+    """
+
+    BASE = '/api/service_payroll/pay-periods/fetch/'
+
+    def test_fetch_requires_a_company(self):
+        """Every pay period belongs to a company, so an unscoped list is meaningless."""
+        response = self.client.get(self.BASE)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Company ID', str(response.data))
+
+    def test_fetch_scopes_to_the_requested_company(self):
+        response = self.client.get(f'{self.BASE}?company_id={self.company1.id}')
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 2)  # company1 has 2 periods
-        
-        # Check all periods belong to company1
-        for period in response.data:
-            self.assertEqual(period['company'], self.company1.id)
-        
-        # Check audit log
+        results = response.data['results']
+        self.assertEqual(len(results), 2)  # company1 has 2 periods
+        names = {row['period_name'] for row in results}
+        self.assertEqual(names, {'January 2025', 'February 2025'})
+
+    def test_fetch_does_not_leak_another_companys_periods(self):
+        response = self.client.get(f'{self.BASE}?company_id={self.company2.id}')
+
+        results = response.data['results']
+        self.assertEqual([row['period_name'] for row in results], ['Week 1 - 2025'])
+
+    def test_fetch_filters_by_status(self):
+        response = self.client.get(
+            f'{self.BASE}?company_id={self.company1.id}&status=OPEN')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        results = response.data['results']
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]['status'], 'OPEN')
+
+    def test_fetch_filters_by_search(self):
+        response = self.client.get(
+            f'{self.BASE}?company_id={self.company1.id}&search=February')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        results = response.data['results']
+        self.assertEqual([row['period_name'] for row in results], ['February 2025'])
+
+    def test_fetch_logs_the_read(self):
+        self.client.get(f'{self.BASE}?company_id={self.company1.id}')
+
         log = CRUDLog.objects.last()
         self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, f'company_{self.company1.id}')
-    
-    def test_fetch_by_company_missing_parameter(self):
-        """Test fetching by company without company_id parameter"""
-        url = '/api/service_payroll/pay-periods/fetch-by-company/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'company_id parameter is required')
-    
-    def test_fetch_by_status(self):
-        """Test fetching pay periods by status"""
-        url = '/api/service_payroll/pay-periods/fetch-by-status/?status=OPEN'
-        response = self.client.get(url)
-        
+        self.assertEqual(log.model_name, 'PayPeriod')
+
+    def test_the_dashboard_is_the_detail_view_for_a_period(self):
+        """The period detail page replaced the read-only modal; it is one call."""
+        response = self.client.get(
+            f'/api/service_payroll/pay-periods/{self.pay_period1.id}/dashboard/')
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)  # Only one OPEN period
-        self.assertEqual(response.data[0]['status'], 'OPEN')
-        
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.record_id, 'status_OPEN')
-    
-    def test_fetch_by_status_with_company(self):
-        """Test fetching pay periods by status and company"""
-        url = f'/api/service_payroll/pay-periods/fetch-by-status/?status=PROCESSING&company_id={self.company1.id}'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['status'], 'PROCESSING')
-        self.assertEqual(response.data[0]['company'], self.company1.id)
-        
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.record_id, f'status_PROCESSING_company_{self.company1.id}')
-    
-    def test_fetch_by_status_missing_parameter(self):
-        """Test fetching by status without status parameter"""
-        url = '/api/service_payroll/pay-periods/fetch-by-status/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'status parameter is required')
-    
-    def test_get_active_periods(self):
-        """Test getting active (OPEN) periods"""
-        url = '/api/service_payroll/pay-periods/active-periods/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)  # Only one OPEN period
-        self.assertEqual(response.data[0]['status'], 'OPEN')
-        
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.record_id, 'active_periods')
-    
-    def test_get_active_periods_by_company(self):
-        """Test getting active periods for specific company"""
-        url = f'/api/service_payroll/pay-periods/active-periods/?company_id={self.company1.id}'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['company'], self.company1.id)
-        self.assertEqual(response.data[0]['status'], 'OPEN')
-    
-    def test_get_current_period(self):
-        """Test getting current period containing today's date"""
-        # Create a period that contains today
-        today = timezone.now().date()
-        current_period = PayPeriod.objects.create(
-            company=self.company1,
-            period_name='Current Period',
-            start_date=today - timedelta(days=5),
-            end_date=today + timedelta(days=5),
-            payment_date=today + timedelta(days=10),
-            status='OPEN'
-        )
-        
-        url = f'/api/service_payroll/pay-periods/current-period/?company_id={self.company1.id}'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['id'], current_period.id)
-        self.assertEqual(response.data['period_name'], 'Current Period')
-        
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.record_id, f'current_period_company_{self.company1.id}')
-    
-    def test_get_current_period_not_found(self):
-        """Test getting current period when none exists"""
-        url = f'/api/service_payroll/pay-periods/current-period/?company_id={self.company2.id}'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertEqual(response.data['error'], 'No current pay period found for this company')
-    
-    def test_get_current_period_missing_company(self):
-        """Test getting current period without company_id"""
-        url = '/api/service_payroll/pay-periods/current-period/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'company_id parameter is required')
+        self.assertEqual(response.data['pay_period']['name'], 'January 2025')
+
 
 class PayPeriodStatusManagementTestCase(BasePayPeriodTestCase):
-    """Test cases for status management operations"""
-    
-    def test_update_status_open_to_processing(self):
-        """Test updating status from OPEN to PROCESSING"""
-        url = f'/api/service_payroll/pay-periods/{self.pay_period1.id}/update-status/'
-        data = {
-            'status': 'PROCESSING'
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['status'], 'PROCESSING')
-        self.assertIsNotNone(response.data['payroll_processed_date'])
-        
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'UPDATE')
-        self.assertEqual(log.changes['action'], 'STATUS_UPDATE')
-        self.assertIn('status', log.changes)
-    
-    def test_update_status_to_finalized(self):
-        """Test updating status to FINALIZED"""
-        url = f'/api/service_payroll/pay-periods/{self.pay_period1.id}/update-status/'
-        data = {
-            'status': 'FINALIZED'
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['status'], 'FINALIZED')
-        self.assertIsNotNone(response.data['payroll_processed_date'])
-        self.assertIsNotNone(response.data['payroll_finalized_date'])
-    
+    """Moving a pay period through its statuses.
+
+    There is no per-period `update-status/` endpoint — status is changed either through the
+    ordinary update, or in bulk through `bulk-status-update/`, which is registered for
+    PATCH (these cases used to POST to it and read the 405 as a failure).
+    """
+
+    BULK_URL = '/api/service_payroll/pay-periods/bulk-status-update/'
+
     def test_bulk_status_update_success(self):
-        """Test bulk updating status of multiple periods"""
-        url = '/api/service_payroll/pay-periods/bulk-status-update/'
-        data = {
-            'period_ids': [self.pay_period1.id],
-            'status': 'PROCESSING'
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
+        data = {'period_ids': [self.pay_period1.id], 'status': 'PROCESSING'}
+
+        response = self.client.patch(self.BULK_URL, data, format='json')
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data['updated_periods']), 1)
-        self.assertEqual(response.data['updated_periods'][0]['status'], 'PROCESSING')
-        
-        # Check individual audit logs created
-        logs = CRUDLog.objects.filter(action='UPDATE').order_by('-timestamp')
-        self.assertTrue(any(log.changes.get('action') == 'BULK_STATUS_UPDATE' for log in logs))
-    
-    def test_bulk_status_update_missing_periods(self):
-        """Test bulk status update without period_ids"""
-        url = '/api/service_payroll/pay-periods/bulk-status-update/'
-        data = {
-            'status': 'PROCESSING'
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
+        self.pay_period1.refresh_from_db()
+        self.assertEqual(self.pay_period1.status, 'PROCESSING')
+
+    def test_bulk_status_update_logs_each_period(self):
+        self.client.patch(
+            self.BULK_URL,
+            {'period_ids': [self.pay_period1.id], 'status': 'PROCESSING'},
+            format='json')
+
+        logs = CRUDLog.objects.filter(action='UPDATE', model_name='PayPeriod')
+        self.assertTrue(logs.exists())
+
+    def test_bulk_status_update_requires_period_ids(self):
+        response = self.client.patch(
+            self.BULK_URL, {'status': 'PROCESSING'}, format='json')
+
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'period_ids list is required')
-    
-    def test_bulk_status_update_missing_status(self):
-        """Test bulk status update without status"""
-        url = '/api/service_payroll/pay-periods/bulk-status-update/'
-        data = {
-            'period_ids': [self.pay_period1.id]
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
+        self.assertIn('Period Id List is required', str(response.data))
+
+    def test_bulk_status_update_requires_a_status(self):
+        response = self.client.patch(
+            self.BULK_URL, {'period_ids': [self.pay_period1.id]}, format='json')
+
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'status is required')
-    
-    def test_bulk_status_update_non_existent_period(self):
-        """Test bulk status update with non-existent period ID"""
-        url = '/api/service_payroll/pay-periods/bulk-status-update/'
-        data = {
-            'period_ids': [999],
-            'status': 'PROCESSING'
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
+        self.assertIn('Status is required', str(response.data))
+
+    def test_bulk_status_update_on_a_missing_period_is_a_404(self):
+        """It used to be a 500: PayPeriod.DoesNotExist fell through to the catch-all."""
+        response = self.client.patch(
+            self.BULK_URL, {'period_ids': [999999], 'status': 'PROCESSING'},
+            format='json')
+
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertIn('Pay period 999 not found', response.data['error'])
+
+    def test_status_can_be_changed_through_the_ordinary_update(self):
+        url = f'/api/service_payroll/pay-periods/{self.pay_period1.id}/update/'
+        data = {
+            'company': self.company1.id,
+            'period_name': 'January 2025',
+            'start_date': '2025-01-01',
+            'end_date': '2025-01-31',
+            'payment_date': '2025-02-05',
+            'status': 'PROCESSING',
+        }
+
+        response = self.client.put(url, data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.pay_period1.refresh_from_db()
+        self.assertEqual(self.pay_period1.status, 'PROCESSING')
+
 
 class PayPeriodGenerationTestCase(BasePayPeriodTestCase):
     """Test cases for period generation operations"""
@@ -556,12 +482,12 @@ class PayPeriodGenerationTestCase(BasePayPeriodTestCase):
         # Test with no data
         response = self.client.post(url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'company_id is required')
+        self.assertIn('Company ID is required', str(response.data))
         
         # Test with only company_id
         response = self.client.post(url, {'company_id': self.company1.id}, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'start_date is required')
+        self.assertIn('Start Date is required', str(response.data))
     
     def test_generate_periods_monthly_success(self):
         """Test generating monthly periods"""
@@ -632,7 +558,7 @@ class PayPeriodGenerationTestCase(BasePayPeriodTestCase):
         response = self.client.post(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'company_id is required')
+        self.assertIn('Company ID is required', str(response.data))
     
     def test_generate_periods_missing_start_date(self):
         """Test generating periods without start_date"""
@@ -645,7 +571,7 @@ class PayPeriodGenerationTestCase(BasePayPeriodTestCase):
         response = self.client.post(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'start_date is required')
+        self.assertIn('Start Date is required', str(response.data))
     
     def test_generate_periods_no_payroll_settings(self):
         """Test generating periods for company without payroll settings"""
@@ -713,31 +639,24 @@ class PayPeriodGenerationTestCase(BasePayPeriodTestCase):
 class PayPeriodUtilityTestCase(BasePayPeriodTestCase):
     """Test cases for utility operations"""
     
-    def test_get_status_choices(self):
-        """Test getting status choices"""
-        url = '/api/service_payroll/pay-periods/status-choices/'
+    def test_status_choices_come_from_utils(self):
+        """There is no `status-choices/` route — utils/ is the metadata endpoint."""
+        url = '/api/service_payroll/pay-periods/utils/?static=true'
         response = self.client.get(url)
-        
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('choices', response.data)
-        self.assertIsInstance(response.data['choices'], list)
-        
-        # Check structure
-        for choice in response.data['choices']:
-            self.assertIn('value', choice)
-            self.assertIn('label', choice)
-        
-        # Check specific choices
-        choice_values = [choice['value'] for choice in response.data['choices']]
-        self.assertIn('OPEN', choice_values)
-        self.assertIn('PROCESSING', choice_values)
-        self.assertIn('CLOSED', choice_values)
-        self.assertIn('FINALIZED', choice_values)
-        
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, 'status_choices')
+        # A {value: label} map, which is what the filter panel renders from.
+        choices = response.data['status']
+        for expected in ('OPEN', 'PROCESSING', 'CLOSED', 'FINALIZED'):
+            self.assertIn(expected, choices)
+
+    def test_utils_offers_the_companies_the_user_may_see(self):
+        response = self.client.get(
+            '/api/service_payroll/pay-periods/utils/?static=true')
+
+        names = {company['name'] for company in response.data['companies']}
+        self.assertEqual(names, {'Test Company 1', 'Test Company 2'})
+
 
 class PayPeriodValidationTestCase(BasePayPeriodTestCase):
     """Test cases for validation and error handling"""
@@ -753,10 +672,11 @@ class PayPeriodValidationTestCase(BasePayPeriodTestCase):
         response = self.client.post(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('period_name', response.data)
-        self.assertIn('start_date', response.data)
-        self.assertIn('end_date', response.data)
-        self.assertIn('payment_date', response.data)
+        # Field errors are flattened into one 'error' string, so the field name is in the
+        # message rather than a dict key — see system_manager.utils.error_handler.
+        message = str(response.data)
+        for field in ('period_name', 'start_date', 'end_date', 'payment_date'):
+            self.assertIn(field, message)
     
     def test_create_with_invalid_foreign_key(self):
         """Test creating with invalid company reference"""
@@ -821,8 +741,9 @@ class PayPeriodAuditLogTestCase(BasePayPeriodTestCase):
         self.assertEqual(create_log.model_name, 'PayPeriod')
         self.assertEqual(create_log.user, self.user)
         
-        # READ
-        url = '/api/service_payroll/pay-periods/fetch-all/'
+        # READ. `fetch/`, not the deprecated `fetch-all/` — the latter is the one read
+        # endpoint that does not write an audit entry.
+        url = f'/api/service_payroll/pay-periods/fetch/?company_id={self.company1.id}'
         self.client.get(url)
         
         read_log = CRUDLog.objects.filter(action='READ').last()
@@ -858,7 +779,7 @@ class PayPeriodAuditLogTestCase(BasePayPeriodTestCase):
     
     def test_audit_log_ip_address_capture(self):
         """Test that IP address is captured in audit logs"""
-        url = '/api/service_payroll/pay-periods/fetch-all/'
+        url = f'/api/service_payroll/pay-periods/fetch/?company_id={self.company1.id}'
         self.client.get(url, REMOTE_ADDR='192.168.1.100')
         
         log = CRUDLog.objects.last()
@@ -866,7 +787,7 @@ class PayPeriodAuditLogTestCase(BasePayPeriodTestCase):
     
     def test_audit_log_user_agent_capture(self):
         """Test that user agent is captured in audit logs"""
-        url = '/api/service_payroll/pay-periods/fetch-all/'
+        url = f'/api/service_payroll/pay-periods/fetch/?company_id={self.company1.id}'
         self.client.get(url, HTTP_USER_AGENT='TestUserAgent/1.0')
         
         log = CRUDLog.objects.last()
@@ -913,11 +834,11 @@ class PayPeriodSecurityTestCase(BasePayPeriodTestCase):
         endpoints = [
             ('/api/service_payroll/pay-periods/fetch-all/', 'get'),
             (f'/api/service_payroll/pay-periods/{self.pay_period1.id}/fetch-pay-period/', 'get'),
-            ('/api/service_payroll/pay-periods/fetch-by-company/?company_id=1', 'get'),
+            (f'/api/service_payroll/pay-periods/fetch/?company_id=1', 'get'),
             ('/api/service_payroll/pay-periods/create/', 'post'),
             (f'/api/service_payroll/pay-periods/{self.pay_period1.id}/update/', 'put'),
             (f'/api/service_payroll/pay-periods/{self.pay_period1.id}/delete/', 'delete'),
-            ('/api/service_payroll/pay-periods/status-choices/', 'get'),
+            ('/api/service_payroll/pay-periods/utils/?static=true', 'get'),
             ('/api/service_payroll/pay-periods/generate-periods/', 'post'),
         ]
         
@@ -951,7 +872,9 @@ class PayPeriodModelConstraintTestCase(BasePayPeriodTestCase):
         response = self.client.post(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('period_name', response.data)
+        # Field errors are flattened into one 'error' string, so the field name is in the
+        # message rather than a dict key — see system_manager.utils.error_handler.
+        self.assertIn('period_name', str(response.data))
     
     def test_same_period_name_different_companies(self):
         """Test that same period name can exist in different companies"""
@@ -959,9 +882,12 @@ class PayPeriodModelConstraintTestCase(BasePayPeriodTestCase):
         data = {
             'company': self.company2.id,  # Different company
             'period_name': 'January 2025',  # Same name as company1's period
-            'start_date': '2025-01-01',
-            'end_date': '2025-01-31',
-            'payment_date': '2025-02-05'
+            # March, not January: company2 already holds 'Week 1 - 2025' over 1-7 January,
+            # and periods may not overlap *within* a company. The name is what this case
+            # is about, so the dates must not be what fails it.
+            'start_date': '2025-03-01',
+            'end_date': '2025-03-31',
+            'payment_date': '2025-04-05'
         }
         
         response = self.client.post(url, data, format='json')

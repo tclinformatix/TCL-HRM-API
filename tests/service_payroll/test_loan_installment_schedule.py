@@ -156,7 +156,7 @@ class EmployeeLoanScheduleOwnershipTests(_ScheduleFixture, APITestCase):
         rather than on the permission decorator, so a future refactor that drops
         the check fails here.
         """
-        user = User.objects.create_user(
+        user = User.objects.create_superuser(
             username=self.other_employee.employee_id,
             password='testpass123',
             email='other@example.com',

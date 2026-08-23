@@ -28,6 +28,7 @@ from system_manager.utils.numbered_canvas import NumberedCanvas
 from system_manager.utils.error_handler import flatten_error
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.exceptions import ParseError
 from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingClient, ERPAccountingError,
 )
@@ -38,6 +39,7 @@ from service_payroll.utils._utils_erp_accounting.utils_payroll_reversal import (
     reverse_payroll_run_vouchers,
 )
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
+from ...utils.utils_payroll import summary
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
 
 # Deduction line items written by `PayrollWorkflowManager` carry these bare types
@@ -198,6 +200,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
             return Response(PayrollRunSerializer(payroll_run,context={'request':self.request}).data, status=status.HTTP_201_CREATED)
+        except ParseError:
+            # Malformed request body. DRF already classifies this as 400; the blanket
+            # handler below was turning it into a 500 and reporting a server fault for a
+            # request the server never managed to read.
+            raise
         except DRFValidationError as e:
             # Ineligible employees and other validation failures are the
             # caller's fault, not a server error.
@@ -225,6 +232,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 changes=changes
             )
             return Response(PayrollRunSerializer(updated_payroll_run).data, status=status.HTTP_200_OK)
+        except (DjangoValidationError, DRFValidationError) as e:
+            # "Cannot update Approved or Paid payroll run" and every rejected field are the
+            # caller's to fix, not a server fault. As a 500 the frontend showed a generic
+            # failure toast and threw the message away.
+            return Response(
+                {"error": f"Failed to update payroll run: {flatten_error(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         except Exception as e:
             return Response(
                 {"error": f"Failed to update payroll run: {flatten_error(e)}"},
@@ -244,6 +259,11 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 changes=payroll_run_data
             )
             return Response(status=status.HTTP_204_NO_CONTENT)
+        except (DjangoValidationError, DRFValidationError) as e:
+            return Response(
+                {"error": f"Failed to delete payroll run: {flatten_error(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         except Exception as e:
             return Response(
                 {"error": f"Failed to delete payroll run: {flatten_error(e)}"},
@@ -299,6 +319,53 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['update'])
+    @action(detail=True, methods=['post'])
+    def add_employees(self, request, pk=None):
+        """Add employees (or whole locations) to an already-calculated run.
+
+        Only the new people are calculated — the rest of the run, including any manual edits
+        made on the record sheet, is left exactly as it is.
+        """
+        try:
+            payroll_run, added, errors = self.utils.add_employees_to_run(pk)
+            return Response({
+                'message': f'{len(added)} employee(s) added to {payroll_run.run_name}.',
+                'added': [
+                    {
+                        'employee_id': record.employee.employee_id,
+                        'employee_name': record.employee.employee_full_name(),
+                        'net_salary': record.net_salary,
+                    }
+                    for record in added
+                ],
+                'errors': errors,
+                'total_employees': payroll_run.total_employees,
+                'total_net_pay': payroll_run.total_net_pay,
+            }, status=status.HTTP_200_OK)
+        except (DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to add employees to payroll run: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @require_permission(['payroll-run-management'], ['update'])
+    @action(detail=True, methods=['get'])
+    def addable_employees(self, request, pk=None):
+        """Who could still be added to this run, for the picker to preview."""
+        try:
+            employees = self.utils.addable_employees(pk)
+            return Response(employees, status=status.HTTP_200_OK)
+        except (DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to fetch addable employees: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     @require_permission(['payroll-run-management'], ['calculate'])
     @action(detail=True, methods=['post'])
     def calculate_payroll(self, request, pk=None):
@@ -322,12 +389,19 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 
             }, status=status.HTTP_200_OK)
 
+        except (DjangoValidationError, DRFValidationError) as e:
+            # A run with no eligible employees, or one already approved, is a refusal the
+            # operator can act on. calculate_payroll_run is atomic, so nothing was written.
+            return Response(
+                {"error": f"Failed to calculate payroll: {flatten_error(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         except Exception as e:
             # Rollback status if calculation fails
             if 'payroll_run' in locals():
                 payroll_run.status = 'DRAFT'
                 payroll_run.save()
-            
+
             return Response(
                 {"error": f"Failed to calculate payroll: {flatten_error(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -355,6 +429,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                 'finalized_at': payroll_run.finalized_at
             }, status=status.HTTP_200_OK)
 
+        except (DjangoValidationError, DRFValidationError) as e:
+            # "must be calculated before finalization", and the duplicate-employee check —
+            # both name exactly what to fix. An ERP signatory failure is not caught here:
+            # it stays a 500, because it is a server-side fault.
+            return Response(
+                {"error": f"Failed to finalize payroll: {flatten_error(e)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         except Exception as e:
             return Response(
                 {"error": f"Failed to finalize payroll: {flatten_error(e)}"},
@@ -662,24 +744,14 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
         """Get summary of a payroll run"""
         try:
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            PrivateUserData.can_action(request, payroll_run.company.pk)
 
-            # Calculate summary data
-            records = payroll_run.payroll_records.all()
-
-            summary_data = {
-                'total_employees': records.count(),
-                'total_gross_pay': records.aggregate(Sum('gross_salary'))['gross_salary__sum'] or 0,
-                'total_deductions': records.aggregate(Sum('total_deductions'))['total_deductions__sum'] or 0,
-                'total_net_pay': records.aggregate(Sum('net_salary'))['net_salary__sum'] or 0,
-                'total_allowances': records.aggregate(Sum('total_allowances'))['total_allowances__sum'] or 0,
-                'total_overtime': records.aggregate(Sum('total_overtime'))['total_overtime__sum'] or 0,
-                'total_bonuses': records.aggregate(Sum('total_bonuses'))['total_bonuses__sum'] or 0,
-                'total_loan_deductions': records.aggregate(Sum('loan_deductions'))['loan_deductions__sum'] or 0,
-                'total_advance_deductions': records.aggregate(Sum('advance_deductions'))['advance_deductions__sum'] or 0,
-                'total_tax_deductions': records.aggregate(Sum('tax_deductions'))['tax_deductions__sum'] or 0,
-            }
-
-            serializer = PayrollSummarySerializer(summary_data)
+            # Every figure here used to be a Sum() over a JSONField, or over a column that
+            # does not exist - so this endpoint raised FieldError on every call. The maths
+            # lives in utils_payroll.summary now, shared with the pay-period dashboard.
+            serializer = PayrollSummarySerializer(
+                summary.summarise(payroll_run.payroll_records.all())
+            )
 
             # Log the read action
             self.log_action(
