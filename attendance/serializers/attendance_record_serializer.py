@@ -20,6 +20,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
     employee_location = serializers.CharField(source='employee.employee_working_location.name', read_only=True)
     status = serializers.SerializerMethodField()
     leave_details = serializers.SerializerMethodField()
+    regularization_details = serializers.SerializerMethodField()
     created_by = serializers.SerializerMethodField()
     updated_by = serializers.SerializerMethodField()
     
@@ -56,6 +57,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'employee_department',
             'employee_location',
             'leave_details',
+            'regularization_details'
         ]
         read_only_fields = ['created_at', 'updated_at']
 
@@ -299,5 +301,17 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             }
         return {
             'applied_for_leave':False,
+            'link':''
+        }
+    def get_regularization_details(self,obj):
+        regularization_request = AttendanceRegularizationRequest.objects.filter(employee=obj.employee,attendance_record__date=obj.date,status='pending').first()
+        if regularization_request:
+            link = notification_service.generate_link(f'attendance/employee-regularization/{regularization_request.pk}?company={regularization_request.employee.employee_company.pk}')
+            return {
+                'applied_for_regularization':True,
+                'link': link
+            }
+        return {
+            'applied_for_regularization':False,
             'link':''
         }
