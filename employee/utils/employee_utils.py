@@ -163,7 +163,7 @@ class EmployeeUtils(AuditLogMixin):
                 'employee_designation',
                 'employee_working_location',
                 'employeecontactinformation',
-            ).order_by('-employee_id')
+            ).order_by('employee_id')
             if _status:
                 queryset = queryset.filter(employee_status=_status)
             if location_id:
