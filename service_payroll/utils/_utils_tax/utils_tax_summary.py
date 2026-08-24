@@ -63,8 +63,6 @@ class TaxSummaryUtils(AuditLogMixin):
 
             fiscal_start_year = self.request.query_params.get('fiscal_start_year', None)
             fiscal_end_year = self.request.query_params.get('fiscal_end_year', None)
-            if fiscal_end_year and not fiscal_start_year:
-                raise ValidationError("Must provide fiscal start year for a given end year.")
 
             date_pattern = r"^\d{4}-\d{2}-\d{2}$"
             if fiscal_start_year and not re.match(date_pattern, fiscal_start_year):
@@ -79,10 +77,10 @@ class TaxSummaryUtils(AuditLogMixin):
                 company = Company.objects.get(pk=company_id)
                 queryset = queryset.filter(company=company)
                 
-            if start_date and end_date:
-                queryset = queryset.filter(
-                    Q(fiscal_start_year__lte=end_date) & Q(fiscal_end_year__gte=start_date)
-                ).distinct()
+            if start_date:
+                queryset = queryset.filter(fiscal_start_year__gte=start_date)
+            if end_date:
+                queryset = queryset.filter(fiscal_end_year__lte=end_date)
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
