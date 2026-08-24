@@ -737,9 +737,14 @@ class LoanEligibilityChecker:
             })
 
         # 3. Existing active loans check
+        #
+        # Reads LIVE_STATUSES rather than a literal list. The literal was written
+        # before DISBURSED joined the status vocabulary and never grew to include
+        # it, so a loan that had been paid out but not yet had its first
+        # deduction did not count towards the concurrency ceiling.
         active_loans = EmployeeLoan.objects.filter(
             employee=employee,
-            status__in=['PENDING', 'APPROVED', 'ACTIVE']
+            status__in=('PENDING',) + EmployeeLoan.LIVE_STATUSES
         ).count()
 
         max_concurrent_loans = LoanEligibilityChecker.MAX_CONCURRENT_LOANS
@@ -784,9 +789,17 @@ class LoanEligibilityChecker:
             })
 
         # 5. Repayment capacity check (basic)
+        #
+        # This summed status='ACTIVE' alone. Nothing in the codebase has ever set
+        # that status, so the total was always zero and the debt-ratio test below
+        # passed every applicant regardless of what they already owed — the check
+        # existed but never rejected anything. LIVE_STATUSES is the constant the
+        # model itself nominates for exactly this ("Statistics and eligibility
+        # checks want this one"), and it covers the statuses a loan actually
+        # holds while it is being repaid.
         total_existing_obligations = EmployeeLoan.objects.filter(
             employee=employee,
-            status='ACTIVE'
+            status__in=EmployeeLoan.LIVE_STATUSES
         ).aggregate(Sum('installment_amount'))['installment_amount__sum'] or Decimal('0')
 
         # Price the requested tenure, not the loan type's maximum — the longest

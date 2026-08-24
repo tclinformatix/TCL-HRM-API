@@ -12,14 +12,14 @@ two loans for the same employee overwrote each other on download. The engine's
 reference is in the sub-title.
 """
 
-from ...models import EmployeeLoan, LoanRepayment, PayPeriod
+from ...models import EmployeeLoan, LoanRepayment
 from ..base import (
     FMT_DATE, FMT_INT, FMT_MONEY, FMT_PERCENT, BaseLoanReport, ZERO, card,
     cards_section, column, fmt_number, fmt_percent, info_section, note_section,
     table_section, to_decimal,
 )
 from ..base.recovery import (
-    LOAN_OPEN_STATUSES, loan_anchor, loan_arrears, periods_for_company,
+    LOAN_OPEN_STATUSES, future_periods, loan_anchor, loan_arrears, periods_for_company,
     skipped_employee_ids_by_period,
 )
 
@@ -195,8 +195,7 @@ class LoanStatementReport(BaseLoanReport):
         # company with a long pay-period calendar does not produce a schedule
         # longer than the loan.
         needed = int(-(-remaining // installment))
-        periods = list(PayPeriod.objects.filter(company=company)
-                       .exclude(status='CLOSED').order_by('start_date')[:needed])
+        periods = future_periods(company, needed)
 
         rows, total = [], ZERO
         balance = remaining

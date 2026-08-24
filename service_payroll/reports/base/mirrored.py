@@ -24,7 +24,7 @@ from .filters import (
 )
 from .recovery import (
     AGEING_BUCKETS, AGEING_OVERFLOW, EXPOSURE_MULTIPLE_THRESHOLD,
-    INSTALLMENT_BURDEN_THRESHOLD, affordability, monthly_gross_map,
+    INSTALLMENT_BURDEN_THRESHOLD, affordability, future_periods, monthly_gross_map,
     periods_for_company, skipped_employee_ids_by_period,
 )
 
@@ -477,7 +477,6 @@ class MirroredRecoveryScheduleReport(MirroredReport):
         return columns
 
     def build(self, params):
-        from ...models import PayPeriod
 
         flavour = self.flavour
         company = self.ctx.resolve_company(params, required=True)
@@ -492,10 +491,7 @@ class MirroredRecoveryScheduleReport(MirroredReport):
         queryset, labels = self._scoped(params, company, queryset)
 
         records = list(queryset)
-        # Anchored on payroll state rather than today's date: if a run is still
-        # open, that period is the first in which money can still come back.
-        periods = list(PayPeriod.objects.filter(company=company)
-                       .exclude(status='CLOSED').order_by('start_date')[:periods_ahead])
+        periods = future_periods(company, periods_ahead)
         schedule = flavour.schedule_fn(records, periods)
         rows, band_rows = self._grouped_rows(schedule)
 
@@ -527,6 +523,17 @@ class MirroredRecoveryScheduleReport(MirroredReport):
             }),
         ]
 
+        # An empty schedule has two very different causes and the reader can only act on
+        # one of them — see the same note on LoanRecoveryScheduleReport.
+        if not periods:
+            sections.append(note_section(
+                f'{self.ctx.company_label(company)} has no upcoming pay periods, so there '
+                f'is nothing to project a recovery schedule onto. Generate the pay-period '
+                f'calendar for the months ahead (Payroll → Pay Periods → Generate Periods) '
+                f'and this report will fill in. The outstanding balances above are '
+                f'unaffected — they are simply not yet scheduled against a period.',
+                header='No pay periods defined'))
+
         if band_rows:
             sections.append(breakdown_section(
                 'Projected Inflow by Pay Period', band_rows,
@@ -540,9 +547,10 @@ class MirroredRecoveryScheduleReport(MirroredReport):
 
         sections.append(table_section(
             'Schedule Detail', self._columns(), rows, grouped=True, serial=True,
-            empty_text=(f'Nothing is scheduled for recovery in this window — either '
-                        f'no {flavour.noun} is open, or the company has no future '
-                        f'pay periods defined.')))
+            empty_text=('No upcoming pay periods are defined for this company, so nothing '
+                        'can be scheduled — generate the pay-period calendar first.'
+                        if not periods else
+                        f'No {flavour.noun} is open for recovery in this window.')))
 
         sections.append(note_section(
             f'Each open {flavour.noun} contributes its installment to successive '

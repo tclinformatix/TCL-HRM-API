@@ -15,6 +15,7 @@ class EmployeeBasicInformationAdmin(admin.ModelAdmin):
         'employee_joining_date',
         'employee_resigned_date',
         'employee_retired_date',
+        'employee_inactive_date',
         'employee_termination_date',
         'employee_status',
         'employee_photo'

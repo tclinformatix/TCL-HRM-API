@@ -126,18 +126,24 @@ class EmployeeBasicInformation(models.Model):
     employee_termination_date = models.DateField(
         null=True,
         blank=True,
-        verbose_name="Resignation/Termination Date"
+        verbose_name="Termination Date"
     )
     employee_resigned_date = models.DateField(
         null=True,
         blank=True,
-        verbose_name="Resignation/Resigned Date"
+        verbose_name="Resignation Date"
     )
 
     employee_retired_date = models.DateField(
         null=True,
         blank=True,
-        verbose_name="Resignation/Retired Date"
+        verbose_name="Retired Date"
+    )
+
+    employee_inactive_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Inactive Date"
     )
 
     class Meta:
@@ -1471,3 +1477,94 @@ class EmployeeSkill(models.Model):
 
     def __str__(self):
         return f"{self.employee_id} · {self.skill.name} ({self.proficiency})"
+
+
+class EmployeeStatusChangeAudit(models.Model):
+    """
+    One row per employment-status transition: which employee moved from which
+    status to which, when, and who did it.
+
+    Exit statuses (Resigned / Terminated / Retired) carry a date on the
+    employee record. That date is captured on both sides of the transition, so
+    moving *into* an exit status records the date that was set, and moving back
+    *out* of one records the date that was cleared.
+
+    Written by ``EmployeeUtils.update_employee_basic_information`` — the single
+    path through which an employee's status is edited.
+    """
+
+    employee = models.ForeignKey(
+        EmployeeBasicInformation,
+        on_delete=models.CASCADE,
+        related_name='status_change_audits',
+        verbose_name="Employee",
+    )
+    old_status = models.CharField(
+        max_length=20,
+        null=True,
+        blank=True,
+        verbose_name="Previous Status",
+    )
+    new_status = models.CharField(
+        max_length=20,
+        verbose_name="New Status",
+    )
+
+    # The exit date attached to each side of the transition. Both are null for
+    # a transition between two non-exit statuses.
+    old_status_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Previous Status Date",
+        help_text="Exit date the employee carried before the change; cleared by this change.",
+    )
+    new_status_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="New Status Date",
+        help_text="Exit date set by this change.",
+    )
+
+    # Who made the change. ``changed_by`` is the authenticated account and
+    # ``changed_by_employee`` its employee profile, with the name kept
+    # denormalised so the history still reads correctly once either is gone.
+    changed_by = models.ForeignKey(
+        'authentication.HRMUser',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='employee_status_changes_made',
+        verbose_name="Changed By",
+    )
+    changed_by_employee = models.ForeignKey(
+        EmployeeBasicInformation,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='employee_status_changes_initiated',
+        verbose_name="Changed By Employee",
+    )
+    changed_by_name = models.CharField(
+        max_length=150,
+        null=True,
+        blank=True,
+        verbose_name="Changed By (snapshot)",
+        help_text="Name captured at the time of the change; 'System' for unattended changes.",
+    )
+
+    changed_at = models.DateTimeField(auto_now_add=True, verbose_name="Changed At")
+
+    class Meta:
+        verbose_name = "Employee Status Change Audit"
+        verbose_name_plural = "Employee Status Change Audits"
+        ordering = ['-changed_at']
+        indexes = [
+            models.Index(fields=['employee', '-changed_at']),
+            models.Index(fields=['-changed_at']),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.employee_id}: {self.old_status or 'N/A'} -> {self.new_status} "
+            f"by {self.changed_by_name or 'System'}"
+        )

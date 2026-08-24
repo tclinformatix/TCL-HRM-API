@@ -23,7 +23,9 @@ from ..base import (
 from ..base.filters import (
     EMPLOYEE_SELECT_RELATED, apply_workforce_filters, employee_facts,
 )
-from ..base.recovery import LOAN_OPEN_STATUSES, skipped_employee_ids_by_period
+from ..base.recovery import (
+    LOAN_OPEN_STATUSES, loan_anchor, skipped_employee_ids_by_period,
+)
 
 DETAIL_COLUMNS = [
     column('employee', 'Employee', width=1.7),
@@ -166,6 +168,11 @@ class LoanPayPeriodReport(BaseLoanReport):
 
         rows = []
         for loan in queryset:
+            # A loan whose recovery had not started by this period was never due, so it was
+            # not "missed". Without this gate a loan disbursed after the period closed was
+            # reported as a missed deduction against it.
+            if loan_anchor(loan) > period.end_date:
+                continue
             was_skipped = loan.employee_id in skipped_ids
             installment = min(to_decimal(loan.installment_amount),
                               to_decimal(loan.remaining_balance))
@@ -198,6 +205,10 @@ class LoanPayPeriodReport(BaseLoanReport):
 
         rows = []
         for loan in queryset:
+            # Nothing is scheduled before recovery is due to start. `loan_anchor` falls back
+            # to loan_date because repayment_start_date is nullable.
+            if loan_anchor(loan) > period.end_date:
+                continue
             balance = to_decimal(loan.remaining_balance)
             installment = min(to_decimal(loan.installment_amount), balance)
             was_skipped = loan.employee_id in skipped_ids

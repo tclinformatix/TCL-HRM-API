@@ -30,16 +30,37 @@ class NotificationSerializer(serializers.ModelSerializer):
 class UserNotificationSerializer(serializers.ModelSerializer):
     notification = NotificationSerializer(read_only=True)
     notification_to_name = serializers.CharField(source='notification_to.username', read_only=True)
+    created_at = serializers.SerializerMethodField()
+    read_at = serializers.SerializerMethodField()
     time_ago = serializers.SerializerMethodField()
     
     class Meta:
         model = UserNotification
         fields = [
-            'id', 'notification', 'notification_to', 'notification_to_name', 
-            'read', 'read_at', 'push_sent', 'push_sent_at', 'created_at', 'time_ago'
+            'id',
+            'notification',
+            'notification_to',
+            'notification_to_name',
+            'read',
+            'read_at',
+            'push_sent',
+            'push_sent_at',
+            'created_at',
+            'time_ago',
         ]
-        read_only_fields = ['id', 'created_at', 'notification_to_name', 'time_ago']
-    
+        read_only_fields = [
+            'id',
+            'created_at',
+            'notification_to_name',
+            'time_ago',
+        ]
+
+    def get_created_at(self, obj):
+        return obj.created_at.strftime('%d/%m/%Y') if obj.created_at else None
+
+    def get_read_at(self, obj):
+        return obj.read_at.strftime('%d/%m/%Y') if obj.read_at else None
+
     def get_time_ago(self, obj):
         from django.utils.timesince import timesince
         return timesince(obj.created_at)

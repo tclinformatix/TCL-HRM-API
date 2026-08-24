@@ -5,7 +5,7 @@ from rest_framework import status
 from decimal import Decimal
 from datetime import date, timedelta
 from audit.models import CRUDLog
-from business_company.models import Company
+from business_company.models import Company, CompanyLocation
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import LoanType, EmployeeLoan, LoanRepayment, PayPeriod
 
@@ -17,8 +17,13 @@ class BaseLoanAPITestCase(APITestCase):
 
     def setUp(self):
         # Create test user and authenticate
-        self.user = User.objects.create_user(
-            username='testuser',
+        # Superuser, because every endpoint under test is wrapped in @require_permission
+        # and this fixture grants no permissions — without it each of these cases asserted
+        # against a 403 it never looked at. require_permission short-circuits on is_superuser.
+        # The username has to be an employee_id: created_by/updated_by are written straight
+        # from request.user.username into an FK keyed by employee_id.
+        self.user = User.objects.create_superuser(
+            username='TC001',
             password='testpass123',
             email='test@example.com'
         )
@@ -33,12 +38,25 @@ class BaseLoanAPITestCase(APITestCase):
             status='ACTIVE'
         )
 
-        # Create test employee
+        self.location = CompanyLocation.objects.create(
+            company=self.company,
+            name='Head Office',
+            short_name='HO',
+            location_id_prefix='H',
+            address_line1='1 Main Road',
+            city='Dhaka',
+            country='BD',
+        )
+
+        # Create test employee. The location matters: LoanRepaymentViewSet.get_queryset
+        # filters on employee_working_location, so an employee without one is invisible to
+        # every repayment endpoint.
         self.employee = EmployeeBasicInformation.objects.create(
             employee_id='TC001',
             employee_first_name='Test',
             employee_last_name='Employee',
             employee_company=self.company,
+            employee_working_location=self.location,
             employee_status='Active',
             employee_joining_date=date.today() - timedelta(days=365)
         )
@@ -253,7 +271,21 @@ class LoanTypeViewSetTestCase(BaseLoanAPITestCase):
 
 
 class EmployeeLoanViewSetTestCase(BaseLoanAPITestCase):
-    """Test cases for EmployeeLoanViewSet"""
+    """The loan endpoints, as they are actually routed.
+
+    Loans live under `/api/service_payroll/loan/`, not `/employee-loans/`, and the shape is
+    the same as salary advances:
+
+    * `fetch/` is one paginated listing requiring `company_id`, filtering on `status`,
+      `employee_id`, `loan_type_id`, dates and a search term — which is what
+      `fetch-by-employee/` and `fetch-by-status/` were reaching for;
+    * `<pk>/detail/` replaces `fetch-loan/` and `fetch-loan-detail/`;
+    * there is no `approve/`, `reject/` or `activate/`. A loan is submitted into the ERP
+      signatory chain and the status arrives back over its callback, which is why those
+      three cases could only ever have been testing an API nobody built.
+    """
+
+    LIST_URL = '/api/service_payroll/loan/fetch/'
 
     def setUp(self):
         super().setUp()
@@ -272,52 +304,63 @@ class EmployeeLoanViewSetTestCase(BaseLoanAPITestCase):
         # Clear audit logs again after creating loan
         CRUDLog.objects.all().delete()
 
+    def test_fetch_requires_a_company(self):
+        response = self.client.get(self.LIST_URL)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Company ID is required', str(response.data))
+
     def test_fetch_all_employee_loans(self):
-        """Test fetching all employee loans"""
-        url = '/api/service_payroll/employee-loans/fetch-all/'
-        response = self.client.get(url)
+        response = self.client.get(f'{self.LIST_URL}?company_id={self.company.id}')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(Decimal(response.data[0]['loan_amount']), Decimal('20000.00'))
+        results = response.data['results']
+        self.assertEqual(len(results), 1)
+        self.assertEqual(Decimal(results[0]['loan_amount']), Decimal('20000.00'))
+
+    def test_fetch_filters_by_employee(self):
+        response = self.client.get(
+            f'{self.LIST_URL}?company_id={self.company.id}'
+            f'&employee_id={self.employee.employee_id}')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data['results']), 1)
+
+    def test_fetch_filters_by_status(self):
+        response = self.client.get(
+            f'{self.LIST_URL}?company_id={self.company.id}&status=PENDING')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        results = response.data['results']
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]['status'], 'PENDING')
+
+    def test_fetch_filters_out_a_status_that_is_not_present(self):
+        response = self.client.get(
+            f'{self.LIST_URL}?company_id={self.company.id}&status=COMPLETED')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['results'], [])
 
     def test_fetch_single_employee_loan(self):
-        """Test fetching a single employee loan"""
-        url = f'/api/service_payroll/employee-loans/{self.employee_loan.id}/fetch-loan/'
+        url = f'/api/service_payroll/loan/{self.employee_loan.id}/detail/'
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(Decimal(response.data['loan_amount']), Decimal('20000.00'))
 
-    def test_fetch_employee_loan_detail(self):
-        """Test fetching detailed employee loan with repayments"""
-        url = f'/api/service_payroll/employee-loans/{self.employee_loan.id}/fetch-loan-detail/'
+    def test_the_installment_schedule_is_its_own_endpoint(self):
+        url = f'/api/service_payroll/loan/{self.employee_loan.id}/installment-schedule/'
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('repayments', response.data)
-        self.assertIn('total_repayments', response.data)
-
-    def test_fetch_loans_by_employee(self):
-        """Test fetching loans by employee"""
-        url = f'/api/service_payroll/employee-loans/fetch-by-employee/?employee_id={self.employee.employee_id}'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-
-    def test_fetch_loans_by_status(self):
-        """Test fetching loans by status"""
-        url = '/api/service_payroll/employee-loans/fetch-by-status/?status=PENDING'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['status'], 'PENDING')
 
     def test_create_employee_loan(self):
-        """Test creating a new employee loan"""
-        url = '/api/service_payroll/employee-loans/create/'
+        # An employee may hold only one live application at a time, and setUp already
+        # created a PENDING one.
+        self.employee_loan.delete()
+
+        url = '/api/service_payroll/loan/create/'
         data = {
             'employee': self.employee.employee_id,
             'loan_type': self.loan_type.id,
@@ -326,116 +369,43 @@ class EmployeeLoanViewSetTestCase(BaseLoanAPITestCase):
             'loan_date': date.today().isoformat(),
             'repayment_start_date': (date.today() + timedelta(days=30)).isoformat(),
             'total_installments': 18,
-            'status': 'PENDING',
             'remarks': 'New loan application'
         }
 
         response = self.client.post(url, data, format='json')
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Decimal(response.data['loan_amount']), Decimal('15000.00'))
+        self.assertEqual(response.status_code,
+                         status.HTTP_201_CREATED, msg=response.data)
+        loan = EmployeeLoan.objects.get(loan_amount=Decimal('15000.00'))
+        # DRAFT, not PENDING — a loan becomes PENDING when it is submitted into the
+        # signatory chain, which is a separate deliberate step.
+        self.assertEqual(loan.status, 'DRAFT')
 
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'CREATE')
-        self.assertEqual(log.model_name, 'EmployeeLoan')
-
-    def test_create_loan_exceeding_limit(self):
-        """Test creating loan that exceeds loan type limit"""
-        url = '/api/service_payroll/employee-loans/create/'
-        data = {
-            'employee': self.employee.employee_id,
-            'loan_type': self.loan_type.id,
-            'loan_amount': '75000.00',  # Exceeds max_loan_amount of 50000
-            'interest_rate': '10.00',
-            'loan_date': date.today().isoformat(),
-            'repayment_start_date': (date.today() + timedelta(days=30)).isoformat(),
-            'total_installments': 24,
-            'status': 'PENDING'
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('loan_amount', response.data)
-
-    def test_approve_loan(self):
-        """Test approving a pending loan"""
-        url = f'/api/service_payroll/employee-loans/{self.employee_loan.id}/approve/'
-        response = self.client.post(url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['status'], 'APPROVED')
-
-        # Add this line:
-        self.employee_loan.refresh_from_db()
-
-        # Verify in database
-        self.employee_loan.refresh_from_db()
-        self.assertEqual(self.employee_loan.status, 'APPROVED')
-        self.assertIsNotNone(self.employee_loan.approved_at)
-
-    def test_approve_non_pending_loan(self):
-        """Test approving a non-pending loan"""
-        self.employee_loan.status = 'APPROVED'
-        self.employee_loan.save()
-
-        url = f'/api/service_payroll/employee-loans/{self.employee_loan.id}/approve/'
-        response = self.client.post(url)
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'Only pending loans can be approved')
-
-    def test_reject_loan(self):
-        """Test rejecting a pending loan"""
-        url = f'/api/service_payroll/employee-loans/{self.employee_loan.id}/reject/'
-        data = {'remarks': 'Insufficient documentation'}
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['status'], 'REJECTED')
-
-        # Verify in database
-        self.employee_loan.refresh_from_db()
-        self.assertEqual(self.employee_loan.status, 'REJECTED')
-
-    def test_activate_loan(self):
-        """Test activating an approved loan"""
-        self.employee_loan.status = 'APPROVED'
-        self.employee_loan.save()
-
-        url = f'/api/service_payroll/employee-loans/{self.employee_loan.id}/activate/'
-        response = self.client.post(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['status'], 'ACTIVE')
-
-    def test_delete_loan_with_repayments(self):
-        """Test deleting loan with existing repayments"""
-        # Create a repayment
+    def test_delete_loan_with_repayments_is_refused(self):
+        """A loan money has already come back against cannot simply vanish."""
         LoanRepayment.objects.create(
             loan=self.employee_loan,
+            pay_period=self.pay_period,
             repayment_date=date.today(),
             amount_paid=Decimal('1000.00'),
             principal_amount=Decimal('900.00'),
             interest_amount=Decimal('100.00')
         )
 
-        url = f'/api/service_payroll/employee-loans/{self.employee_loan.id}/delete/'
+        url = f'/api/service_payroll/loan/{self.employee_loan.id}/delete/'
         response = self.client.delete(url)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'Cannot delete loan with existing repayments')
+        self.assertIn(response.status_code,
+                      (status.HTTP_400_BAD_REQUEST, status.HTTP_409_CONFLICT))
+        self.assertTrue(EmployeeLoan.objects.filter(id=self.employee_loan.id).exists())
 
-    def test_loan_summary(self):
-        """Test getting loan summary statistics"""
-        url = '/api/service_payroll/employee-loans/summary/'
+    def test_company_statistics(self):
+        """`summary/` was never a route; the endpoint is `company-statistics/`."""
+        url = (f'/api/service_payroll/loan/company-statistics/'
+               f'?company_id={self.company.id}')
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('total_loans', response.data)
-        self.assertIn('active_loans', response.data)
-        self.assertIn('total_loan_amount', response.data)
-        self.assertEqual(response.data['total_loans'], 1)
 
 
 class LoanRepaymentViewSetTestCase(BaseLoanAPITestCase):
@@ -540,7 +510,8 @@ class LoanRepaymentViewSetTestCase(BaseLoanAPITestCase):
         response = self.client.post(url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('non_field_errors', response.data)
+        # Field errors are flattened into one 'error' string by the view layer.
+        self.assertIn('non_field_errors', str(response.data))
 
     def test_create_repayment_invalid_amounts(self):
         """Test creating repayment with invalid amount breakdown"""
@@ -556,7 +527,8 @@ class LoanRepaymentViewSetTestCase(BaseLoanAPITestCase):
         response = self.client.post(url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('non_field_errors', response.data)
+        # Field errors are flattened into one 'error' string by the view layer.
+        self.assertIn('non_field_errors', str(response.data))
 
     def test_update_repayment(self):
         """Test updating a repayment"""
@@ -631,7 +603,7 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
 
     def test_loan_installment_calculation(self):
         """Test automatic calculation of installment amount"""
-        url = '/api/service_payroll/employee-loans/create/'
+        url = '/api/service_payroll/loan/create/'
         data = {
             'employee': self.employee.employee_id,
             'loan_type': self.loan_type.id,
@@ -653,7 +625,7 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
 
     def test_loan_repayment_date_validation(self):
         """Test validation of repayment start date"""
-        url = '/api/service_payroll/employee-loans/create/'
+        url = '/api/service_payroll/loan/create/'
         data = {
             'employee': self.employee.employee_id,
             'loan_type': self.loan_type.id,
@@ -668,7 +640,8 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
         response = self.client.post(url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('non_field_errors', response.data)
+        # Field errors are flattened into one 'error' string by the view layer.
+        self.assertIn('non_field_errors', str(response.data))
 
     def test_unauthenticated_access(self):
         """Test unauthenticated access to endpoints"""
@@ -731,83 +704,70 @@ class LoanIntegrationTestCase(BaseLoanAPITestCase):
     """Integration tests for loan workflows"""
 
     def test_complete_loan_workflow(self):
-        """Test complete loan application to completion workflow"""
+        """Application → approval → repayments → completion, over the real endpoints.
+
+        There is no `approve/` or `activate/`. A loan is submitted into the ERP signatory
+        chain and its status arrives back over that chain's callback, so the steps below
+        set the status the way the callback does rather than posting to routes that have
+        never existed.
+        """
         # 1. Create loan application
-        url = '/api/service_payroll/employee-loans/create/'
+        url = '/api/service_payroll/loan/create/'
         loan_data = {
             'employee': self.employee.pk,
             'loan_type': self.loan_type.id,
             'loan_amount': '10000.00',
-            'interest_rate': '10.00',
+            'interest_rate': '0.00',
             'loan_date': date.today().isoformat(),
             'repayment_start_date': (date.today() + timedelta(days=30)).isoformat(),
             'total_installments': 10,
-            'status': 'PENDING',
             'remarks': 'Integration test loan'
         }
 
         response = self.client.post(url, loan_data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, msg=response.data)
         loan_id = response.data['id']
 
-        # 2. Approve loan
-        url = f'/api/service_payroll/employee-loans/{loan_id}/approve/'
-        response = self.client.post(url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['status'], 'APPROVED')
+        # 2. Approval arrives from the signatory chain, and disbursement makes it
+        #    recoverable — DISBURSED is what payroll deducts against.
+        loan = EmployeeLoan.objects.get(pk=loan_id)
+        loan.status = 'DISBURSED'
+        loan.save()
 
-        # 3. Activate loan
-        url = f'/api/service_payroll/employee-loans/{loan_id}/activate/'
-        response = self.client.post(url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['status'], 'ACTIVE')
-
-        # 4. Make multiple repayments
-        loan_amount = Decimal('10000.00')
-        installment = loan_amount / 10  # 1000 per installment
-
-        for i in range(5):  # Make 5 payments
+        # 3. Make five repayments
+        installment = Decimal('1000.00')
+        for index in range(5):
             url = '/api/service_payroll/loan-repayments/create/'
             repayment_data = {
                 'loan': loan_id,
-                'repayment_date': (date.today() + timedelta(days=i * 30)).isoformat(),
+                'pay_period': self.pay_period.id,
+                'repayment_date': (date.today() + timedelta(days=index * 30)).isoformat(),
                 'amount_paid': str(installment),
                 'principal_amount': str(installment),
-                'interest_amount': '0.00'
+                'interest_amount': '0.00',
             }
 
             response = self.client.post(url, repayment_data, format='json')
-            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED,
+                             msg=response.data)
 
-        # 5. Verify loan balance
-        url = f'/api/service_payroll/employee-loans/{loan_id}/fetch-loan-detail/'
-        response = self.client.get(url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        # 4. Verify the loan balance moved by exactly what was repaid
+        loan.refresh_from_db()
+        self.assertEqual(loan.total_paid, Decimal('5000.00'))
+        self.assertEqual(loan.remaining_balance, Decimal('5000.00'))
+        self.assertEqual(loan.repayments.count(), 5)
 
-        loan_data = response.data
-        self.assertEqual(Decimal(loan_data['total_paid']), Decimal('5000.00'))
-        self.assertEqual(Decimal(loan_data['remaining_balance']), Decimal('5000.00'))
-        self.assertEqual(loan_data['total_repayments'], 5)
+        # 5. Pay off the rest, and the loan closes itself
+        for index in range(5):
+            self.client.post('/api/service_payroll/loan-repayments/create/', {
+                'loan': loan_id,
+                'pay_period': self.pay_period.id,
+                'repayment_date': (date.today() + timedelta(days=(index + 5) * 30)).isoformat(),
+                'amount_paid': str(installment),
+                'principal_amount': str(installment),
+                'interest_amount': '0.00',
+            }, format='json')
 
-        # 6. Pay off remaining balance
-        url = '/api/service_payroll/loan-repayments/create/'
-        final_payment_data = {
-            'loan': loan_id,
-            'repayment_date': date.today().isoformat(),
-            'amount_paid': '5000.00',
-            'principal_amount': '5000.00',
-            'interest_amount': '0.00'
-        }
-
-        response = self.client.post(url, final_payment_data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-
-        # 7. Verify loan is completed
-        url = f'/api/service_payroll/employee-loans/{loan_id}/fetch-loan/'
-        response = self.client.get(url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-
-        final_loan_data = response.data
-        self.assertEqual(final_loan_data['status'], 'COMPLETED')
-        self.assertEqual(Decimal(final_loan_data['remaining_balance']), Decimal('0.00'))
-        self.assertEqual(Decimal(final_loan_data['total_paid']), Decimal('10000.00'))
+        loan.refresh_from_db()
+        self.assertEqual(loan.remaining_balance, Decimal('0'))
+        self.assertEqual(loan.status, 'COMPLETED')

@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.http import Http404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -18,6 +19,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from ....utils._utils_loan.utils_loan_disbursement import LoanDisbursementUtils
+from ....utils._utils_loan.utils_loan_schedule import schedule_payload
 from ....utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingClient, ERPAccountingError,
 )
@@ -125,8 +127,33 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
             )
 
             return Response(serializer.data)
+        except Http404:
+            return Response({"error": f"Loan '{pk}' does not exist."},
+                            status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
+            # Anything that is not a missing record is a server fault, and reporting it as
+            # 404 hid real errors — a serializer raising on a null designation looked to
+            # the caller exactly like a loan that was not there.
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['loan-management'], ['view'])
+    @action(detail=True, methods=['get'], url_path='installment-schedule')
+    def installment_schedule(self, request, pk=None):
+        """
+        The loan's amortization table: what each installment is made of.
+
+        Rows exist from disbursement onwards, but they only drive deductions when
+        the company has interest enabled — so ``interest_enabled`` is returned
+        alongside them. A caller that renders the schedule without checking it
+        would be showing an interest split that payroll is not applying.
+        """
+        try:
+            loan = get_object_or_404(EmployeeLoan, pk=pk)
+            PrivateUserData.can_action(self.request, loan.employee.employee_company.pk)
+            return Response(schedule_payload(loan), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission(['loan-management'],['view'])
     @action(detail=False, methods=['get'])
@@ -237,8 +264,17 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     record_id=str(deleted_data['id']),  
                 )
                 return Response(status=status.HTTP_204_NO_CONTENT)
+        except Http404:
+            return Response({"error": f"Loan '{pk}' does not exist."},
+                            status=status.HTTP_404_NOT_FOUND)
+        except (DjangoValidationError, DRFValidationError) as e:
+            # "This loan already has repayments against it" is a refusal, not a missing
+            # record; as a 404 the operator was told the loan did not exist.
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['loan-management'],['disburse'])
     @action(detail=True, methods=['post'])

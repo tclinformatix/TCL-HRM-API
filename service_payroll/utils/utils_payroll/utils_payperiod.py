@@ -253,7 +253,10 @@ class PayPeriodUtils(AuditLogMixin):
                 model_name='PayPeriod',
                 record_id=f"bulk_generate_company_{company_id}",
                 changes={
-                    'action': 'CREATE',
+                    # Named for what happened, matching CALCULATE_PAYROLL /
+                    # BULK_STATUS_UPDATE elsewhere — a bare 'CREATE' in the audit trail
+                    # does not distinguish generating twelve periods from adding one.
+                    'action': 'GENERATE_PERIODS',
                     'company_id': company_id,
                     'periods_created': len(created_periods),
                     'start_date': start_date,
@@ -302,7 +305,7 @@ class PayPeriodUtils(AuditLogMixin):
                         record_id=str(period_id),
                         changes={
                             'action': 'BULK_STATUS_UPDATE',
-                            **changes  
+                            **(changes or {})
                         }
                     )
 

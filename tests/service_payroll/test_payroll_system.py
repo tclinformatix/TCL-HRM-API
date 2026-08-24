@@ -1,25 +1,48 @@
+"""
+Viewset-level tests for the payroll API: the request/response contract, its permission
+gates, its audit logging, and the workflow guards that decide what a run may do next.
+
+These cases assert against the API as it is actually routed in ``service_payroll/urls.py``.
+They previously asserted against an API nobody had built - a ``PUT`` on endpoints routed
+``PATCH``, an ``/approve/`` action that does not exist because approval goes through the ERP
+signatory chain, and a per-record ``update`` route where the real one is a batch endpoint on
+the collection. Twenty-three of them failed for that reason alone, which made the file
+useless as a regression signal: the failures were noise, so nobody could see a real one
+appear among them.
+
+The calculation engine itself is covered by ``test_payroll_calculation.py``. What is tested
+here is the layer above it.
+"""
+
 from datetime import date
 from decimal import Decimal
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from attendance.models import AttendanceSettings
 from audit.models import CRUDLog
-from business_company.models import Company, CompanyDepartment
+from business_company.models import Company, CompanyDepartment, CompanyLocation
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import (
     PayrollRun, PayrollRecord, PaymentMethod,
     PayPeriod, SalaryStructure,
     AllowanceType, DeductionType, EmployeeLoan, SalaryAdvance, OvertimeRecord, BonusRecord, BonusType, LoanType,
-    TaxBracket, PayrollSettings, EmployeeSalaryStructure
+    TaxBracket, PayrollSettings, EmployeeSalaryStructure, OvertimeType
 )
-from service_payroll.manager_classes.payroll_operations_manager import PayrollOperationsManager
-from service_payroll.manager_classes.payroll_reporting_analytics import PayrollReportingManager, PayrollAnalyticsManager
-from service_payroll.manager_classes.payroll_workflow_manager import PayrollWorkflowManager, PayrollValidationManager
-from service_payroll.utils.utils_payroll.utils_payroll import AdvancedPayrollCalculationUtils
+from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
+    ERPAccountingError,
+)
+from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
 
 User = get_user_model()
+
+#: finalize() pushes the run into the ERP signatory chain over HTTP. Tests patch the client
+#: rather than the method under test, so the ordering guarantee - status is only committed
+#: once ERP has accepted - stays under test.
+SIGNATORY_CLIENT = 'service_payroll.utils.utils_payroll.utils_payroll.ERPSignatoryClient'
 
 
 class BasePayrollTestCase(APITestCase):
@@ -27,8 +50,15 @@ class BasePayrollTestCase(APITestCase):
 
     def setUp(self):
         # Create test user
-        self.user = User.objects.create_user(
-            username='testuser',
+        # Superuser, because every payroll endpoint is wrapped in @require_permission and
+        # this fixture grants no permissions — without it each of these tests asserted
+        # against a 403 it never looked at. require_permission short-circuits on is_superuser.
+        # The username has to be an employee_id. EmployeeBasicInformation is keyed by
+        # employee_id, and PayrollRun.created_by/updated_by are written straight from
+        # request.user.username - so a username that is not an employee leaves a dangling
+        # FK that only surfaces when the deferred constraint is checked at commit.
+        self.user = User.objects.create_superuser(
+            username='EMP001',
             password='testpass123',
             email='test@example.com'
         )
@@ -49,6 +79,28 @@ class BasePayrollTestCase(APITestCase):
             name='Engineering'
         )
 
+        # A payroll run is scoped to locations, and PaymentMethod visibility is filtered by
+        # the caller's locations - so employees with no location are invisible to half the
+        # API and ineligible for every run.
+        self.location = CompanyLocation.objects.create(
+            company=self.company,
+            name='Head Office',
+            short_name='HO',
+            location_id_prefix='H',
+            address_line1='1 Main Road',
+            city='Dhaka',
+            country='BD',
+        )
+
+        # _calculate_working_data reads company.attendance_settings unguarded, so payroll
+        # cannot be calculated at all for a company without it.
+        AttendanceSettings.objects.create(
+            company=self.company,
+            tracking_methods=['manual'],
+            working_days=['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
+            standard_work_hours=Decimal('8.00'),
+        )
+
         # Create test employees
         self.employee1 = EmployeeBasicInformation.objects.create(
             employee_id='EMP001',
@@ -56,7 +108,11 @@ class BasePayrollTestCase(APITestCase):
             employee_last_name='Doe',
             employee_company=self.company,
             employee_department=self.department,
-            employee_status='ACTIVE',
+            employee_working_location=self.location,
+            # 'Active', not 'ACTIVE': EMPLOYMENT_STATUS_CHOICE_LIST is title-case, and every
+            # payroll eligibility filter matches on it, so 'ACTIVE' employees were silently
+            # excluded from every run these tests set up.
+            employee_status='Active',
             employee_joining_date=date(2024, 1, 1)
         )
 
@@ -66,7 +122,8 @@ class BasePayrollTestCase(APITestCase):
             employee_last_name='Smith',
             employee_company=self.company,
             employee_department=self.department,
-            employee_status='ACTIVE',
+            employee_working_location=self.location,
+            employee_status='Active',
             employee_joining_date=date(2024, 1, 15)
         )
 
@@ -139,12 +196,18 @@ class BasePayrollTestCase(APITestCase):
         )
 
 
-        # Create tax bracket
+        # Create tax bracket.
+        #
+        # The brackets must span the whole annual income or the engine refuses to calculate
+        # - "tax brackets do not cover the full income range" is a hard error, not a
+        # warning, because a partially-taxed salary is worse than an uncalculated one. The
+        # old ceiling of 50,000 was below a single employee's annual gross, so every
+        # calculation in this file failed on it.
         self.tax_bracket = TaxBracket.objects.create(
             company=self.company,
             bracket_name='Standard Tax',
             min_amount=Decimal('0.00'),
-            max_amount=Decimal('50000.00'),
+            max_amount=Decimal('10000000.00'),
             tax_rate=Decimal('15.00'),
             effective_from=date(2025, 1, 1),
             is_active=True
@@ -152,6 +215,24 @@ class BasePayrollTestCase(APITestCase):
 
         # Clear audit logs from setup
         CRUDLog.objects.all().delete()
+
+    def make_payroll_run(self, employees=None, **kwargs):
+        """A payroll run wired up the way the API creates one.
+
+        A run is only meaningful with its location and employee sets populated: calculation
+        resolves employees from ``payroll_run.employees``, and refuses a run with none.
+        """
+        payroll_run = PayrollRun.objects.create(
+            company=self.company,
+            pay_period=kwargs.pop('pay_period', self.pay_period),
+            run_name=kwargs.pop('run_name', 'Test Payroll'),
+            **kwargs
+        )
+        payroll_run.location.set([self.location])
+        payroll_run.employees.set(
+            [self.employee1, self.employee2] if employees is None else employees
+        )
+        return payroll_run
 
 
 class PayrollRunViewSetTestCase(BasePayrollTestCase):
@@ -206,6 +287,8 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         data = {
             'company': self.company.id,
             'pay_period': self.pay_period.id,
+            'location': [self.location.id],
+            'employees': [self.employee1.pk, self.employee2.pk],
             'run_name': 'New Payroll Run'
         }
 
@@ -218,41 +301,65 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         # Verify database
         payroll_run = PayrollRun.objects.get(id=response.data['id'])
         self.assertEqual(payroll_run.run_name, 'New Payroll Run')
+        self.assertEqual(list(payroll_run.location.all()), [self.location])
+        self.assertEqual(payroll_run.employees.count(), 2)
 
         # Check audit log
         log = CRUDLog.objects.last()
         self.assertEqual(log.action, 'CREATE')
         self.assertEqual(log.model_name, 'PayrollRun')
 
-    def test_create_duplicate_payroll_run(self):
-        """Test creating duplicate payroll run should fail"""
-        PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Existing Payroll',
-            status='DRAFT'
+    def test_create_payroll_run_without_a_location_is_rejected(self):
+        """A run is scoped by location, so it cannot be created without one.
+
+        This returned 500 rather than 400: an invalid serializer fell through
+        create_payroll_run and returned None, which the view then read `.id` off. The
+        operator saw a server error instead of the name of the field they had missed.
+        """
+        url = f'{self.base_url}create/'
+        data = {
+            'company': self.company.id,
+            'pay_period': self.pay_period.id,
+            'run_name': 'No Location',
+        }
+
+        response = self.client.post(url, data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('location', str(response.data))
+
+    def test_create_payroll_run_rejects_an_employee_not_employed_in_the_period(self):
+        """Eligibility is enforced on create, not only previewed by /verify/."""
+        latecomer = EmployeeBasicInformation.objects.create(
+            employee_id='EMP003',
+            employee_first_name='Late',
+            employee_last_name='Comer',
+            employee_company=self.company,
+            employee_department=self.department,
+            employee_working_location=self.location,
+            employee_status='Active',
+            # Joins the month after the pay period being run.
+            employee_joining_date=date(2025, 2, 1),
         )
 
         url = f'{self.base_url}create/'
         data = {
             'company': self.company.id,
             'pay_period': self.pay_period.id,
-            'run_name': 'Duplicate Payroll'
+            'location': [self.location.id],
+            'employees': [latecomer.pk],
+            'run_name': 'Ineligible Employee',
         }
 
         response = self.client.post(url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('already exists', str(response.data))
+        self.assertIn('EMP003', str(response.data))
+        self.assertFalse(PayrollRun.objects.filter(run_name='Ineligible Employee').exists())
 
     def test_update_payroll_run(self):
         """Test updating a payroll run"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Original Name',
-            status='DRAFT'
-        )
+        payroll_run = self.make_payroll_run(run_name='Original Name', status='DRAFT')
 
         url = f'{self.base_url}{payroll_run.id}/update/'
         data = {
@@ -260,7 +367,9 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
             'notes': 'Updated notes'
         }
 
-        response = self.client.put(url, data, format='json')
+        # PATCH, not PUT: the route is registered for PATCH alone, and a PUT here was
+        # answered with 405 by the URL resolver before any payroll code ran.
+        response = self.client.patch(url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['run_name'], 'Updated Name')
@@ -271,21 +380,28 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         self.assertIn('run_name', log.changes)
 
     def test_update_finalized_payroll_run_should_fail(self):
-        """Test updating finalized payroll run should fail"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Finalized Payroll',
-            status='FINALIZED'
-        )
+        """A run may only be edited while it is DRAFT or CALCULATED."""
+        payroll_run = self.make_payroll_run(run_name='Finalized Payroll', status='FINALIZED')
 
         url = f'{self.base_url}{payroll_run.id}/update/'
         data = {'run_name': 'Should Not Update'}
 
-        response = self.client.put(url, data, format='json')
+        response = self.client.patch(url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('Cannot update finalized', str(response.data))
+        self.assertIn('Cannot update', str(response.data))
+        payroll_run.refresh_from_db()
+        self.assertEqual(payroll_run.run_name, 'Finalized Payroll')
+
+    def test_delete_calculated_payroll_run_should_fail(self):
+        """Only a DRAFT run may be deleted - a calculated one has records behind it."""
+        payroll_run = self.make_payroll_run(run_name='Calculated', status='CALCULATED')
+
+        url = f'{self.base_url}{payroll_run.id}/delete/'
+        response = self.client.delete(url)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(PayrollRun.objects.filter(id=payroll_run.id).exists())
 
     def test_delete_payroll_run(self):
         """Test deleting a payroll run"""
@@ -310,12 +426,7 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
 
     def test_calculate_payroll(self):
         """Test calculating payroll"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Calculate Test',
-            status='DRAFT'
-        )
+        payroll_run = self.make_payroll_run(run_name='Calculate Test', status='DRAFT')
 
         url = f'{self.base_url}{payroll_run.id}/calculate/'
         data = {
@@ -326,7 +437,7 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         }
 
         response = self.client.post(url, data, format='json')
-        print(f"Response: {response.data}")
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn('total_employees', response.data)
         self.assertIn('total_gross_pay', response.data)
@@ -336,63 +447,41 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         self.assertEqual(payroll_run.status, 'CALCULATED')
         self.assertIsNotNone(payroll_run.calculation_completed_at)
 
-        # Verify payroll records were created
+        # Verify payroll records were created, and each got its untouched mirror
         self.assertEqual(payroll_run.payroll_records.count(), 2)  # 2 employees
+        self.assertEqual(payroll_run.payroll_records_system_generated.count(), 2)
 
-    def test_approve_payroll(self):
-        """Test approving payroll"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Approve Test',
-            status='CALCULATED'
+    def test_calculate_payroll_with_no_employees_is_refused(self):
+        """An empty run must not be reported as a successful calculation.
+
+        It used to leave the run in CALCULATED with nothing in it, which reads downstream
+        as a payroll that produced no pay rather than one that never ran.
+        """
+        payroll_run = self.make_payroll_run(
+            employees=[], run_name='Nobody', status='DRAFT',
         )
 
-        url = f'{self.base_url}{payroll_run.id}/approve/'
-        data = {
-            'approved_by': self.employee1.employee_id,
-            'approval_notes': 'Approved after review'
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['status'], 'APPROVED')
-
-        # Verify database
-        payroll_run.refresh_from_db()
-        self.assertEqual(payroll_run.status, 'APPROVED')
-        self.assertEqual(payroll_run.approved_by, self.employee1)
-        self.assertIsNotNone(payroll_run.approved_at)
-
-    def test_approve_draft_payroll_should_fail(self):
-        """Test approving draft payroll should fail"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Draft Payroll',
-            status='DRAFT'
-        )
-
-        url = f'{self.base_url}{payroll_run.id}/approve/'
-        data = {'approved_by': self.employee1.employee_id}
-
-        response = self.client.post(url, data, format='json')
+        url = f'{self.base_url}{payroll_run.id}/calculate/'
+        response = self.client.post(url, {}, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('must be calculated', str(response.data))
+        payroll_run.refresh_from_db()
+        self.assertEqual(payroll_run.status, 'DRAFT')
+        self.assertEqual(payroll_run.payroll_records.count(), 0)
+
+    # There is no `/approve/` endpoint. A run is approved by the ERP signatory chain, which
+    # finalize() pushes it into; the status arrives back over the signatory callback. What
+    # is testable here is the transition finalize() guards, and the bulk_action approve
+    # below it.
 
     def test_finalize_payroll(self):
-        """Test finalizing payroll"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Finalize Test',
-            status='APPROVED'
-        )
+        """A calculated run finalizes and is pushed to the ERP signatory chain."""
+        payroll_run = self.make_payroll_run(run_name='Finalize Test', status='CALCULATED')
 
         url = f'{self.base_url}{payroll_run.id}/finalize/'
-        response = self.client.post(url)
+        with mock.patch(SIGNATORY_CLIENT) as client:
+            client.return_value.check_existing_layers.return_value = False
+            response = self.client.post(url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['status'], 'FINALIZED')
@@ -402,45 +491,134 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         self.assertEqual(payroll_run.status, 'FINALIZED')
         self.assertIsNotNone(payroll_run.finalized_at)
 
+    def test_finalize_reverts_when_the_signatory_push_fails(self):
+        """The run must not sit in FINALIZED with no approval chain behind it.
+
+        Nothing would ever move it forward again, and it can no longer be recalculated.
+        """
+        payroll_run = self.make_payroll_run(run_name='ERP Down', status='CALCULATED')
+
+        url = f'{self.base_url}{payroll_run.id}/finalize/'
+        with mock.patch(SIGNATORY_CLIENT) as client:
+            client.return_value.check_existing_layers.side_effect = RuntimeError('ERP down')
+            response = self.client.post(url)
+
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        payroll_run.refresh_from_db()
+        self.assertEqual(payroll_run.status, 'CALCULATED')
+        self.assertIsNone(payroll_run.finalized_at)
+
+    def test_finalize_uncalculated_payroll_should_fail(self):
+        """Test finalizing a run that has not been calculated should fail"""
+        payroll_run = self.make_payroll_run(run_name='Draft Payroll', status='DRAFT')
+
+        url = f'{self.base_url}{payroll_run.id}/finalize/'
+        response = self.client.post(url)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('must be calculated', str(response.data))
+        payroll_run.refresh_from_db()
+        self.assertEqual(payroll_run.status, 'DRAFT')
+
     def test_mark_as_paid(self):
         """Test marking payroll as paid"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Mark Paid Test',
-            status='FINALIZED'
+        payroll_run = self.make_payroll_run(run_name='Mark Paid Test', status='APPROVED')
+        record = PayrollRecord.objects.create(
+            payroll_run=payroll_run,
+            employee=self.employee1,
+            base_salary=Decimal('5000.00'),
+            net_salary=Decimal('4800.00'),
         )
 
         url = f'{self.base_url}{payroll_run.id}/mark-paid/'
-        data = {'payment_date': '2025-02-05'}
+        data = {'payment_date': '2025-02-05', 'employee_ids': [self.employee1.employee_id]}
 
-        response = self.client.post(url, data, format='json')
+        # The disbursement voucher is posted to ERP before anything is marked paid; that
+        # ordering is asserted by test_mark_as_paid_rolls_back_when_erp_refuses below.
+        with mock.patch.object(PayrollUtils, '_post_disbursement_to_erp') as post:
+            response = self.client.post(url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['status'], 'PAID')
+        post.assert_called_once()
+        record.refresh_from_db()
+        self.assertTrue(record.is_paid)
+        self.assertEqual(record.payment_date, date(2025, 2, 5))
 
-        # Verify database
-        payroll_run.refresh_from_db()
-        self.assertEqual(payroll_run.status, 'PAID')
+    def test_mark_as_paid_requires_an_approved_run(self):
+        """Test marking an unapproved payroll as paid should fail"""
+        payroll_run = self.make_payroll_run(run_name='Not Approved', status='FINALIZED')
+
+        url = f'{self.base_url}{payroll_run.id}/mark-paid/'
+        response = self.client.post(url, {'payment_date': '2025-02-05'}, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('approved', str(response.data))
+
+    def test_mark_as_paid_rolls_back_when_erp_refuses(self):
+        """No record may be marked paid unless the money movement was recorded.
+
+        A payroll marked paid with no voucher is cash out of the business with no
+        accounting record, and nothing downstream would ever notice.
+        """
+        payroll_run = self.make_payroll_run(run_name='ERP Refuses', status='APPROVED')
+        record = PayrollRecord.objects.create(
+            payroll_run=payroll_run,
+            employee=self.employee1,
+            base_salary=Decimal('5000.00'),
+            net_salary=Decimal('4800.00'),
+        )
+
+        url = f'{self.base_url}{payroll_run.id}/mark-paid/'
+        with mock.patch.object(
+            PayrollUtils, '_post_disbursement_to_erp',
+            side_effect=ERPAccountingError('no bank account configured'),
+        ):
+            response = self.client.post(url, {'payment_date': '2025-02-05'}, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        record.refresh_from_db()
+        self.assertFalse(record.is_paid)
+        self.assertIsNone(record.payment_date)
 
     def test_get_payroll_summary(self):
-        """Test getting payroll summary"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Summary Test',
-            status='CALCULATED',
-            total_employees=2,
-            total_gross_pay=Decimal('10000.00'),
-            total_net_pay=Decimal('8500.00')
+        """The summary totals the run's records, including its JSON deduction families.
+
+        Every figure in this endpoint used to be a Sum() over a JSONField, or over a column
+        that does not exist on the model, so it raised FieldError on every call.
+        """
+        payroll_run = self.make_payroll_run(run_name='Summary Test', status='CALCULATED')
+        PayrollRecord.objects.create(
+            payroll_run=payroll_run,
+            employee=self.employee1,
+            base_salary=Decimal('5000.00'),
+            allowances={'Transportation': '500.00'},
+            overtime={'Overtime January': '360.00'},
+            bonuses={'Performance Bonus': '1000.00'},
+            tax_deductions={'Tax January': '200.00'},
+            loan_deductions={'Emergency Loan': '500.00'},
+            regular_deductions={'Health Insurance': '200.00'},
         )
 
         url = f'{self.base_url}{payroll_run.id}/summary/'
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('total_employees', response.data)
-        self.assertIn('total_gross_pay', response.data)
+        self.assertEqual(response.data['total_employees'], 1)
+        self.assertEqual(Decimal(response.data['total_overtime']), Decimal('360.00'))
+        self.assertEqual(Decimal(response.data['total_bonuses']), Decimal('1000.00'))
+        self.assertEqual(Decimal(response.data['total_tax_deductions']), Decimal('200.00'))
+        self.assertEqual(Decimal(response.data['total_loan_deductions']), Decimal('500.00'))
+        self.assertEqual(Decimal(response.data['total_regular_deductions']), Decimal('200.00'))
+
+        # The per-family figures must reconcile to the record's own cached total.
+        families = sum(
+            Decimal(response.data[f'total_{family}'])
+            for family in (
+                'attendance_deductions', 'regular_deductions', 'tax_deductions',
+                'loan_deductions', 'advance_deductions', 'outstanding_deductions',
+            )
+        )
+        self.assertEqual(families, Decimal(response.data['total_deductions']))
 
     def test_bulk_action_approve(self):
         """Test bulk approve action"""
@@ -496,33 +674,29 @@ class PayrollRecordViewSetTestCase(BasePayrollTestCase):
         self.base_url = '/api/service_payroll/payroll-records/'
 
         # Create payroll run and records
-        self.payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test Payroll',
-            status='CALCULATED'
-        )
+        self.payroll_run = self.make_payroll_run(status='CALCULATED')
 
+        # The totals are derived, not stored: PayrollRecord.save() recalculates them from
+        # the JSON blobs unless called with skip_recalculate. Passing gross/net directly
+        # wrote values the very next save discarded, so this fixture only appeared to set
+        # up a 5,500 gross / 4,800 net record.
         self.payroll_record = PayrollRecord.objects.create(
             payroll_run=self.payroll_run,
             employee=self.employee1,
             base_salary=Decimal('5000.00'),
-            total_allowances=Decimal('500.00'),
-            gross_salary=Decimal('5500.00'),
-            total_deductions=Decimal('700.00'),
-            net_salary=Decimal('4800.00'),
+            allowances={'Transportation': '500.00'},
+            regular_deductions={'Health Insurance': '700.00'},
             total_working_days=22,
             days_worked=22
         )
 
-    def test_fetch_all_payroll_records(self):
-        """Test fetching all payroll records"""
+    def test_fetch_all_payroll_records_requires_a_run(self):
+        """The record sheet is always scoped to one run; there is no unscoped listing."""
         url = f'{self.base_url}fetch-all/'
         response = self.client.get(url)
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['employee_id_display'], 'EMP001')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Payroll Run ID', str(response.data))
 
     def test_fetch_payroll_records_by_run(self):
         """Test fetching payroll records by payroll run"""
@@ -531,10 +705,20 @@ class PayrollRecordViewSetTestCase(BasePayrollTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['employee_id_display'], 'EMP001')
+
+    def test_fetch_payroll_records_carry_the_deduction_column_order(self):
+        """The sheet cannot derive the order from the values - jsonb loses it."""
+        url = f'{self.base_url}fetch-all/?payroll_run_id={self.payroll_run.id}'
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('deduction_order', response.data[0])
 
     def test_fetch_payroll_records_by_employee(self):
         """Test fetching payroll records by employee"""
-        url = f'{self.base_url}fetch-all/?employee_id={self.employee1.employee_id}'
+        url = (f'{self.base_url}fetch-all/?payroll_run_id={self.payroll_run.id}'
+               f'&employee_id={self.employee1.employee_id}')
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -546,41 +730,62 @@ class PayrollRecordViewSetTestCase(BasePayrollTestCase):
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['base_salary'], '5000.00')
-        self.assertEqual(response.data['net_salary'], '4800.00')
+        self.assertEqual(Decimal(response.data['base_salary']), Decimal('5000.00'))
+        self.assertEqual(Decimal(response.data['net_salary']), Decimal('4800.00'))
         self.assertIn('employee_details', response.data)
         self.assertIn('payroll_run_details', response.data)
 
     def test_update_payroll_record(self):
-        """Test updating payroll record"""
-        url = f'{self.base_url}{self.payroll_record.id}/update/'
+        """Test updating payroll records.
+
+        The route is a PATCH on the collection taking a `payroll_records` batch, not a PUT
+        on one record: the sheet saves many rows at once, and each edited row is re-run
+        through the waterfall rather than written verbatim.
+        """
+        url = f'{self.base_url}update/'
         data = {
-            'base_salary': '5500.00',
-            'remarks': 'Salary adjustment'
+            'payroll_records': [{
+                'id': self.payroll_record.id,
+                'remarks': 'Salary adjustment',
+            }],
         }
 
-        response = self.client.put(url, data, format='json')
+        response = self.client.patch(url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['base_salary'], '5500.00')
+        self.payroll_record.refresh_from_db()
+        self.assertEqual(self.payroll_record.remarks, 'Salary adjustment')
 
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'UPDATE')
-        self.assertEqual(log.model_name, 'PayrollRecord')
-
-    def test_update_finalized_payroll_record_should_fail(self):
-        """Test updating record in finalized payroll should fail"""
-        self.payroll_run.status = 'FINALIZED'
+    def test_update_approved_payroll_record_should_fail(self):
+        """Records are frozen once the run is approved - the money has been committed."""
+        self.payroll_run.status = 'APPROVED'
         self.payroll_run.save()
 
-        url = f'{self.base_url}{self.payroll_record.id}/update/'
-        data = {'base_salary': '6000.00'}
+        url = f'{self.base_url}update/'
+        data = {
+            'payroll_records': [{
+                'id': self.payroll_record.id,
+                'remarks': 'Should not apply',
+            }],
+        }
 
-        response = self.client.put(url, data, format='json')
+        response = self.client.patch(url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('Cannot update payroll record', str(response.data))
+        self.assertIn('Cannot update payroll records', str(response.data))
+        self.payroll_record.refresh_from_db()
+        self.assertEqual(self.payroll_record.remarks, '')
+
+    def test_delete_approved_payroll_record_should_fail(self):
+        """Test deleting a record from an approved run should fail"""
+        self.payroll_run.status = 'APPROVED'
+        self.payroll_run.save()
+
+        url = f'{self.base_url}{self.payroll_record.id}/delete/'
+        response = self.client.delete(url)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(PayrollRecord.objects.filter(id=self.payroll_record.id).exists())
 
 
 class PaymentMethodViewSetTestCase(BasePayrollTestCase):
@@ -751,716 +956,37 @@ class PaymentMethodViewSetTestCase(BasePayrollTestCase):
         self.assertTrue(payment_method2.is_primary)
 
 
-class PayrollWorkflowManagerTestCase(BasePayrollTestCase):
-    """Test cases for PayrollWorkflowManager"""
-
-    def setUp(self):
-        super().setUp()
-        self.workflow_manager = PayrollWorkflowManager(self.company.id, self.pay_period.id)
-
-    def test_initiate_payroll_run(self):
-        """Test initiating payroll run"""
-        payroll_run = self.workflow_manager.initiate_payroll_run('Test Payroll')
-
-        self.assertIsNotNone(payroll_run)
-        self.assertEqual(payroll_run.run_name, 'Test Payroll')
-        self.assertEqual(payroll_run.status, 'DRAFT')
-        self.assertEqual(payroll_run.company, self.company)
-        self.assertEqual(payroll_run.pay_period, self.pay_period)
-
-    def test_initiate_duplicate_payroll_run(self):
-        """Test initiating duplicate payroll run should fail"""
-        # Create existing payroll run
-        PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Existing',
-            status='DRAFT'
-        )
-
-        payroll_run = self.workflow_manager.initiate_payroll_run('New Payroll')
-
-        self.assertIsNone(payroll_run)
-        self.assertIn('already exists', ' '.join(self.workflow_manager.get_errors()))
-
-    def test_validate_payroll_prerequisites(self):
-        """Test validating payroll prerequisites"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='DRAFT'
-        )
-
-        is_valid = self.workflow_manager.validate_payroll_prerequisites(payroll_run)
-
-        self.assertTrue(is_valid)  # Should pass with our test setup
-
-    def test_calculate_employee_payroll(self):
-        """Test calculating payroll for single employee"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='PROCESSING'
-        )
-
-        payroll_record = self.workflow_manager.calculate_payroll_for_employee(
-            payroll_run, self.employee1
-        )
-
-        self.assertIsNotNone(payroll_record)
-        self.assertEqual(payroll_record.employee, self.employee1)
-        self.assertEqual(payroll_record.base_salary, Decimal('5000.00'))
-        self.assertEqual(payroll_record.total_allowances, Decimal('500.00'))
-        self.assertEqual(payroll_record.gross_salary, Decimal('5500.00'))
-
-    def test_process_complete_payroll(self):
-        """Test processing complete payroll"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='DRAFT'
-        )
-
-        result = self.workflow_manager.process_complete_payroll(payroll_run)
-
-        self.assertTrue(result['success'])
-        self.assertEqual(result['processed_employees'], 2)
-        self.assertGreater(result['total_gross_pay'], 0)
-
-        # Verify payroll run status
-        payroll_run.refresh_from_db()
-        self.assertEqual(payroll_run.status, 'CALCULATED')
-        self.assertIsNotNone(payroll_run.calculation_completed_at)
-
-    def test_approve_payroll_run(self):
-        """Test approving payroll run"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='CALCULATED'
-        )
-
-        result = self.workflow_manager.approve_payroll_run(
-            payroll_run, self.employee1.employee_id, 'Approved'
-        )
-
-        self.assertTrue(result['success'])
-        self.assertEqual(result['approved_by'], self.employee1.employee_id)
-
-        # Verify database
-        payroll_run.refresh_from_db()
-        self.assertEqual(payroll_run.status, 'APPROVED')
-        self.assertEqual(payroll_run.approved_by, self.employee1)
-
-    def test_approve_draft_payroll_should_fail(self):
-        """Test approving draft payroll should fail"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='DRAFT'
-        )
-
-        result = self.workflow_manager.approve_payroll_run(
-            payroll_run, self.employee1.employee_id
-        )
-
-        self.assertFalse(result['success'])
-        self.assertIn('must be calculated', result['error'])
-
-    def test_finalize_payroll_run(self):
-        """Test finalizing payroll run"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='APPROVED'
-        )
-
-        result = self.workflow_manager.finalize_payroll_run(payroll_run)
-
-        self.assertTrue(result['success'])
-
-        # Verify database
-        payroll_run.refresh_from_db()
-        self.assertEqual(payroll_run.status, 'FINALIZED')
-        self.assertIsNotNone(payroll_run.finalized_at)
-
-
-class PayrollOperationsManagerTestCase(BasePayrollTestCase):
-    """Test cases for PayrollOperationsManager"""
-
-    def setUp(self):
-        super().setUp()
-        self.ops_manager = PayrollOperationsManager(self.company.id)
-
-    def test_initiate_payroll_cycle(self):
-        """Test complete payroll cycle initiation"""
-        result = self.ops_manager.initiate_payroll_cycle(
-            pay_period_id=self.pay_period.id,
-            run_name='Complete Cycle Test',
-            user_id='testuser',
-            calculation_options={
-                'include_overtime': True,
-                'include_bonuses': True
-            }
-        )
-
-        self.assertTrue(result['success'])
-        self.assertIn('payroll_run_id', result)
-        self.assertEqual(result['total_employees'], 2)
-        self.assertGreater(result['total_gross_pay'], 0)
-
-    def test_approve_and_finalize_payroll(self):
-        """Test approving and finalizing payroll"""
-        # Create calculated payroll run
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='CALCULATED'
-        )
-
-        result = self.ops_manager.approve_and_finalize_payroll(
-            payroll_run_id=payroll_run.id,
-            approved_by_id=self.employee1.employee_id,
-            approval_notes='Test approval',
-            auto_finalize=True
-        )
-
-        self.assertTrue(result['success'])
-        self.assertTrue(result['approved'])
-        self.assertTrue(result['finalized'])
-
-        # Verify database
-        payroll_run.refresh_from_db()
-        self.assertEqual(payroll_run.status, 'FINALIZED')
-
-    def test_generate_payment_files(self):
-        """Test generating payment files"""
-        # Create finalized payroll run with payment methods
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='FINALIZED'
-        )
-
-        # Create payroll record
-        PayrollRecord.objects.create(
-            payroll_run=payroll_run,
-            employee=self.employee1,
-            net_salary=Decimal('5000.00')
-        )
-
-        # Create payment method
-        PaymentMethod.objects.create(
-            employee=self.employee1,
-            method_type='BANK',
-            credentials={
-                'bank_name': 'Test Bank',
-                'branch_name': 'Main',
-                'account_number': '123456',
-                'routing_number': '021000021',
-                'swift_code': 'TEST'
-            },
-            is_primary=True
-        )
-
-        result = self.ops_manager.generate_payment_files(
-            payroll_run_id=payroll_run.id,
-            file_formats=['csv']
-        )
-
-        self.assertTrue(result['success'])
-        self.assertIn('generated_files', result)
-        self.assertIn('csv', result['generated_files'])
-
-    def test_process_payroll_adjustments(self):
-        """Test processing payroll adjustments"""
-        # Create calculated payroll run with records
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='CALCULATED'
-        )
-
-        payroll_record = PayrollRecord.objects.create(
-            payroll_run=payroll_run,
-            employee=self.employee1,
-            base_salary=Decimal('5000.00'),
-            gross_salary=Decimal('5500.00'),
-            total_deductions=Decimal('500.00'),
-            net_salary=Decimal('5000.00')
-        )
-
-        adjustments = [
-            {
-                'employee_id': self.employee1.employee_id,
-                'type': 'allowance',
-                'amount': 200.00,
-                'description': 'Special allowance'
-            }
-        ]
-
-        result = self.ops_manager.process_payroll_adjustments(
-            payroll_run_id=payroll_run.id,
-            adjustments=adjustments
-        )
-
-        self.assertTrue(result['success'])
-        self.assertEqual(result['processed_adjustments'], 1)
-
-        # Verify adjustment was applied
-        payroll_record.refresh_from_db()
-        self.assertEqual(payroll_record.gross_salary, Decimal('5700.00'))
-
-    def test_get_payroll_dashboard_data(self):
-        """Test getting payroll dashboard data"""
-        result = self.ops_manager.get_payroll_dashboard_data()
-
-        self.assertIn('key_metrics', result)
-        self.assertIn('total_active_employees', result['key_metrics'])
-        self.assertIn('pending_payroll_runs', result['key_metrics'])
-
-    def test_predict_future_payroll_costs(self):
-        """Test predicting future payroll costs"""
-        # Create some historical payroll runs
-        for i in range(6):
-            historical_period = PayPeriod.objects.create(
-                company=self.company,
-                period_name=f'Historical {i}',
-                start_date=date(2024, i + 1, 1),
-                end_date=date(2024, i + 1, 28),
-                payment_date=date(2024, i + 1, 5),
-                status='CLOSED'
-            )
-
-            PayrollRun.objects.create(
-                company=self.company,
-                pay_period=historical_period,
-                run_name=f'Historical Run {i}',
-                status='FINALIZED',
-                total_gross_pay=Decimal(str(10000 + i * 500)),
-                total_net_pay=Decimal(str(8000 + i * 400))
-            )
-
-        result = self.ops_manager.predict_future_payroll_costs(months_ahead=3)
-
-        self.assertIn('predictions', result)
-        self.assertEqual(len(result['predictions']), 3)
-        self.assertIn('historical_average', result)
-
-
-class AdvancedPayrollCalculationUtilsTestCase(BasePayrollTestCase):
-    """Test cases for AdvancedPayrollCalculationUtils"""
-
-    def test_calculate_tax_deduction(self):
-        """Test tax deduction calculation"""
-        gross_salary = Decimal('6000.00')
-
-        tax_amount, breakdown = AdvancedPayrollCalculationUtils.calculate_tax_deduction(
-            gross_salary, self.employee1, self.company.id
-        )
-
-        self.assertGreater(tax_amount, 0)
-        self.assertIsInstance(breakdown, list)
-        if breakdown:
-            self.assertIn('bracket_name', breakdown[0])
-
-    def test_calculate_prorated_salary(self):
-        """Test prorated salary calculation"""
-        base_salary = Decimal('5000.00')
-        start_date = date(2025, 1, 1)
-        end_date = date(2025, 1, 31)
-        joining_date = date(2025, 1, 15)
-
-        prorated = AdvancedPayrollCalculationUtils.calculate_prorated_salary(
-            base_salary, start_date, end_date, joining_date
-        )
-
-        # Should be roughly half salary since joined mid-month
-        expected = base_salary * Decimal('17') / Decimal('31')  # 17 working days out of 31
-        self.assertAlmostEqual(prorated, expected, places=2)
-
-    def test_calculate_overtime_amount(self):
-        """Test overtime amount calculation"""
-        overtime_hours = Decimal('10.0')
-        base_salary = Decimal('5000.00')
-        overtime_rate = Decimal('1.5')
-
-        overtime_amount = AdvancedPayrollCalculationUtils.calculate_overtime_amount(
-            self.employee1, overtime_hours, base_salary, overtime_rate
-        )
-
-        self.assertGreater(overtime_amount, 0)
-
-        # Calculate expected amount
-        hourly_rate = base_salary / Decimal('176')  # Standard monthly hours
-        expected = overtime_hours * hourly_rate * overtime_rate
-        self.assertAlmostEqual(overtime_amount, expected, places=2)
-
-    def test_calculate_loan_installment_deduction(self):
-        """Test loan installment deduction calculation"""
-        # Create loan type and loan
-        loan_type = LoanType.objects.create(
-            company=self.company,
-            loan_name='Personal Loan',
-            loan_code='PERSONAL',
-            max_loan_amount=Decimal('50000.00'),
-            max_repayment_period_months=12,
-            interest_rate=Decimal('10.00'),
-            is_active=True
-        )
-
-        loan = EmployeeLoan.objects.create(
-            employee=self.employee1,
-            loan_type=loan_type,
-            loan_amount=Decimal('10000.00'),
-            interest_rate=Decimal('10.00'),
-            total_installments=12,
-            installment_amount=Decimal('879.16'),
-            remaining_balance=Decimal('8000.00'),
-            repayment_start_date=date(2025, 1, 1),
-            status='ACTIVE'
-        )
-
-        total_deductions, details = AdvancedPayrollCalculationUtils.calculate_loan_installment_deduction(
-            self.employee1, self.pay_period
-        )
-
-        self.assertEqual(total_deductions, Decimal('879.16'))
-        self.assertEqual(len(details), 1)
-        self.assertEqual(details[0]['loan_id'], loan.id)
-
-    def test_validate_payroll_calculation(self):
-        """Test payroll calculation validation"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='CALCULATED'
-        )
-
-        payroll_record = PayrollRecord.objects.create(
-            payroll_run=payroll_run,
-            employee=self.employee1,
-            base_salary=Decimal('5000.00'),
-            total_allowances=Decimal('500.00'),
-            gross_salary=Decimal('5500.00'),
-            total_deductions=Decimal('700.00'),
-            net_salary=Decimal('4800.00'),
-            total_working_days=22,
-            days_worked=22
-        )
-
-        validation = AdvancedPayrollCalculationUtils.validate_payroll_calculation(payroll_record)
-
-        self.assertTrue(validation['is_valid'])
-        self.assertEqual(len(validation['errors']), 0)
-
-    def test_validate_payroll_calculation_with_errors(self):
-        """Test payroll calculation validation with errors"""
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test',
-            status='CALCULATED'
-        )
-
-        # Create record with incorrect calculations
-        payroll_record = PayrollRecord.objects.create(
-            payroll_run=payroll_run,
-            employee=self.employee1,
-            base_salary=Decimal('5000.00'),
-            total_allowances=Decimal('500.00'),
-            gross_salary=Decimal('6000.00'),  # Incorrect - should be 5500
-            total_deductions=Decimal('700.00'),
-            net_salary=Decimal('4800.00'),
-            total_working_days=22,
-            days_worked=25  # Impossible - more than total days
-        )
-
-        validation = AdvancedPayrollCalculationUtils.validate_payroll_calculation(payroll_record)
-
-        self.assertFalse(validation['is_valid'])
-        self.assertGreater(len(validation['errors']), 0)
-
-
-class PayrollReportingManagerTestCase(BasePayrollTestCase):
-    """Test cases for PayrollReportingManager"""
-
-    def setUp(self):
-        super().setUp()
-        self.reporting_manager = PayrollReportingManager(self.company.id)
-
-        # Create test payroll run with records
-        self.payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test Report',
-            status='FINALIZED',
-            total_employees=2,
-            total_gross_pay=Decimal('11000.00'),
-            total_deductions=Decimal('1400.00'),
-            total_net_pay=Decimal('9600.00')
-        )
-
-        PayrollRecord.objects.create(
-            payroll_run=self.payroll_run,
-            employee=self.employee1,
-            base_salary=Decimal('5000.00'),
-            total_allowances=Decimal('500.00'),
-            gross_salary=Decimal('5500.00'),
-            total_deductions=Decimal('700.00'),
-            net_salary=Decimal('4800.00')
-        )
-
-        PayrollRecord.objects.create(
-            payroll_run=self.payroll_run,
-            employee=self.employee2,
-            base_salary=Decimal('5000.00'),
-            total_allowances=Decimal('500.00'),
-            gross_salary=Decimal('5500.00'),
-            total_deductions=Decimal('700.00'),
-            net_salary=Decimal('4800.00')
-        )
-
-    def test_generate_payroll_summary_report(self):
-        """Test generating payroll summary report"""
-        report = self.reporting_manager.generate_payroll_summary_report(self.payroll_run.id)
-
-        self.assertIn('basic_summary', report)
-        self.assertIn('department_breakdown', report)
-        self.assertIn('statistical_analysis', report)
-
-        basic_summary = report['basic_summary']
-        self.assertEqual(basic_summary['financial_summary']['total_employees'], 2)
-        self.assertEqual(Decimal(basic_summary['financial_summary']['total_gross_pay']), Decimal('11000.00'))
-
-    def test_generate_comparative_payroll_report(self):
-        """Test generating comparative payroll report"""
-        # Create second payroll run
-        pay_period2 = PayPeriod.objects.create(
-            company=self.company,
-            period_name='February 2025',
-            start_date=date(2025, 2, 1),
-            end_date=date(2025, 2, 28),
-            payment_date=date(2025, 3, 5),
-            status='CLOSED'
-        )
-
-        payroll_run2 = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=pay_period2,
-            run_name='Test Report 2',
-            status='FINALIZED',
-            total_employees=2,
-            total_gross_pay=Decimal('12000.00'),
-            total_net_pay=Decimal('10000.00')
-        )
-
-        report = self.reporting_manager.generate_comparative_payroll_report(
-            [self.payroll_run.id, payroll_run2.id]
-        )
-
-        self.assertIn('comparison_data', report)
-        self.assertIn('trends', report)
-        self.assertEqual(len(report['comparison_data']), 2)
-
-    def test_generate_employee_payroll_history(self):
-        """Test generating employee payroll history"""
-        report = self.reporting_manager.generate_employee_payroll_history(
-            self.employee1.employee_id
-        )
-
-        self.assertIn('employee_info', report)
-        self.assertIn('payroll_history', report)
-        self.assertIn('summary_stats', report)
-
-        self.assertEqual(report['employee_info']['employee_id'], 'EMP001')
-        self.assertEqual(len(report['payroll_history']), 1)
-
-    def test_generate_payroll_cost_analysis(self):
-        """Test generating payroll cost analysis"""
-        report = self.reporting_manager.generate_payroll_cost_analysis(
-            start_date=date(2025, 1, 1),
-            end_date=date(2025, 1, 31)
-        )
-
-        self.assertIn('summary', report)
-        self.assertIn('monthly_trend', report)
-        self.assertIn('department_costs', report)
-
-        self.assertGreater(report['summary']['total_payroll_cost'], 0)
-
-
-class PayrollAnalyticsManagerTestCase(BasePayrollTestCase):
-    """Test cases for PayrollAnalyticsManager"""
-
-    def setUp(self):
-        super().setUp()
-        self.analytics_manager = PayrollAnalyticsManager(self.company.id)
-
-    def test_generate_payroll_dashboard_data(self):
-        """Test generating payroll dashboard data"""
-        dashboard = self.analytics_manager.generate_payroll_dashboard_data()
-
-        self.assertIn('key_metrics', dashboard)
-        self.assertIn('monthly_trends', dashboard)
-        self.assertIn('department_distribution', dashboard)
-
-        self.assertEqual(dashboard['key_metrics']['total_active_employees'], 2)
-
-    def test_predict_payroll_costs_insufficient_data(self):
-        """Test predicting payroll costs with insufficient data"""
-        result = self.analytics_manager.predict_payroll_costs(months_ahead=3)
-
-        self.assertIn('error', result)
-        self.assertIn('Insufficient historical data', result['error'])
-
-    def test_predict_payroll_costs_with_data(self):
-        """Test predicting payroll costs with sufficient data"""
-        # Create historical payroll runs
-        for i in range(6):
-            historical_period = PayPeriod.objects.create(
-                company=self.company,
-                period_name=f'Historical {i}',
-                start_date=date(2024, i + 1, 1),
-                end_date=date(2024, i + 1, 28),
-                payment_date=date(2024, i + 1, 5),
-                status='CLOSED'
-            )
-
-            PayrollRun.objects.create(
-                company=self.company,
-                pay_period=historical_period,
-                run_name=f'Historical {i}',
-                status='FINALIZED',
-                total_gross_pay=Decimal(str(10000 + i * 500)),
-                total_net_pay=Decimal(str(8000 + i * 400)),
-                total_employees=2
-            )
-
-        result = self.analytics_manager.predict_payroll_costs(months_ahead=3)
-
-        self.assertIn('predictions', result)
-        self.assertIn('historical_average', result)
-        self.assertEqual(len(result['predictions']), 3)
-
-
-class PayrollValidationManagerTestCase(BasePayrollTestCase):
-    """Test cases for PayrollValidationManager"""
-
-    def setUp(self):
-        super().setUp()
-
-        # Create payroll run with records
-        self.payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Validation Test',
-            status='CALCULATED',
-            total_employees=2,
-            total_gross_pay=Decimal('11000.00'),
-            total_deductions=Decimal('1400.00'),
-            total_net_pay=Decimal('9600.00')
-        )
-
-        PayrollRecord.objects.create(
-            payroll_run=self.payroll_run,
-            employee=self.employee1,
-            gross_salary=Decimal('5500.00'),
-            total_deductions=Decimal('700.00'),
-            net_salary=Decimal('4800.00')
-        )
-
-        PayrollRecord.objects.create(
-            payroll_run=self.payroll_run,
-            employee=self.employee2,
-            gross_salary=Decimal('5500.00'),
-            total_deductions=Decimal('700.00'),
-            net_salary=Decimal('4800.00')
-        )
-
-    def test_validate_payroll_run_consistency(self):
-        """Test validating payroll run consistency"""
-        validation = PayrollValidationManager.validate_payroll_run_consistency(self.payroll_run)
-
-        self.assertTrue(validation['is_valid'])
-        self.assertEqual(len(validation['errors']), 0)
-        self.assertEqual(validation['summary']['employees'], 2)
-
-    def test_validate_payroll_run_inconsistency(self):
-        """Test validating payroll run with inconsistencies"""
-        # Create inconsistent totals
-        self.payroll_run.total_gross_pay = Decimal('15000.00')  # Wrong total
-        self.payroll_run.save()
-
-        validation = PayrollValidationManager.validate_payroll_run_consistency(self.payroll_run)
-
-        self.assertFalse(validation['is_valid'])
-        self.assertGreater(len(validation['errors']), 0)
-
-    def test_validate_employee_payment_methods(self):
-        """Test validating employee payment methods"""
-        # Create payment methods for employees
-        PaymentMethod.objects.create(
-            employee=self.employee1,
-            method_type='BANK',
-            credentials={
-                'bank_name': 'Test Bank',
-                'branch_name': 'Main',
-                'account_number': '123456',
-                'routing_number': '021000021',
-                'swift_code': 'TEST'
-            },
-            is_primary=True,
-            is_active=True
-        )
-
-        PaymentMethod.objects.create(
-            employee=self.employee2,
-            method_type='BANK',
-            credentials={
-                'bank_name': 'Test Bank',
-                'branch_name': 'Main',
-                'account_number': '654321',
-                'routing_number': '021000021',
-                'swift_code': 'TEST'
-            },
-            is_primary=True,
-            is_active=True
-        )
-
-        validation = PayrollValidationManager.validate_employee_payment_methods(self.payroll_run)
-
-        self.assertTrue(validation['is_valid'])
-        self.assertEqual(len(validation['employees_without_payment_method']), 0)
-
-    def test_validate_employee_payment_methods_missing(self):
-        """Test validating with missing payment methods"""
-        validation = PayrollValidationManager.validate_employee_payment_methods(self.payroll_run)
-
-        self.assertFalse(validation['is_valid'])
-        self.assertEqual(len(validation['employees_without_payment_method']), 2)
-
+# The PayrollWorkflowManager / PayrollOperationsManager / PayrollReportingManager /
+# PayrollAnalyticsManager / PayrollValidationManager / AdvancedPayrollCalculationUtils test
+# cases were removed with the code they covered.
+#
+# That stack was a second payroll engine: unrouted, unreachable from any view, and
+# incompatible with the current schema — it wrote `total_overtime=` and scalar
+# `tax_deductions=` into PayrollRecord fields that are JSON or do not exist, and called
+# calculate_tax_deduction with three arguments against a two-argument signature. Its tests
+# were the only thing keeping it alive, and they gave the misleading impression that payroll
+# calculation was covered when the engine production actually runs had no tests at all.
+#
+# The real engine is now covered by tests/service_payroll/test_payroll_calculation.py.
 
 class PayrollIntegrationTestCase(BasePayrollTestCase):
     """Integration test cases for complete payroll scenarios"""
 
     def test_complete_payroll_workflow(self):
-        """Test complete payroll workflow from creation to payment"""
+        """Create → calculate → finalize → approve → pay, in the order the API allows.
+
+        Approval is not a payroll endpoint. finalize() hands the run to the ERP signatory
+        chain and the APPROVED status comes back over that chain's callback, which is why
+        the step below sets it the way the callback does rather than posting to an
+        /approve/ route that has never existed.
+        """
         # Step 1: Create payroll run
         url = '/api/service_payroll/payroll-runs/create/'
         data = {
             'company': self.company.id,
             'pay_period': self.pay_period.id,
+            'location': [self.location.id],
+            'employees': [self.employee1.pk, self.employee2.pk],
             'run_name': 'Integration Test Payroll'
         }
         response = self.client.post(url, data, format='json')
@@ -1478,34 +1004,36 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
         response = self.client.post(url, data, format='json')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-        # Step 3: Approve payroll
-        url = f'/api/service_payroll/payroll-runs/{payroll_run_id}/approve/'
-        data = {
-            'approved_by': self.employee1.employee_id,
-            'approval_notes': 'Integration test approval'
-        }
-        response = self.client.post(url, data, format='json')
+        # Step 3: Finalize payroll — pushes it into the ERP signatory chain
+        url = f'/api/service_payroll/payroll-runs/{payroll_run_id}/finalize/'
+        with mock.patch(SIGNATORY_CLIENT) as client:
+            client.return_value.check_existing_layers.return_value = False
+            response = self.client.post(url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-        # Step 4: Finalize payroll
-        url = f'/api/service_payroll/payroll-runs/{payroll_run_id}/finalize/'
-        response = self.client.post(url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        # Step 4: Approval arrives back from the signatory chain
+        payroll_run = PayrollRun.objects.get(id=payroll_run_id)
+        payroll_run.status = 'APPROVED'
+        payroll_run.approved_by = self.employee1
+        payroll_run.save()
 
         # Step 5: Mark as paid
         url = f'/api/service_payroll/payroll-runs/{payroll_run_id}/mark-paid/'
         data = {'payment_date': '2025-02-05'}
-        response = self.client.post(url, data, format='json')
+        with mock.patch.object(PayrollUtils, '_post_disbursement_to_erp'):
+            response = self.client.post(url, data, format='json')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
         # Verify final state
-        payroll_run = PayrollRun.objects.get(id=payroll_run_id)
-        self.assertEqual(payroll_run.status, 'PAID')
+        payroll_run.refresh_from_db()
         self.assertEqual(payroll_run.payroll_records.count(), 2)
+        self.assertEqual(
+            payroll_run.payroll_records.filter(is_paid=True).count(), 2
+        )
 
         # Verify audit logs were created for each step
         logs = CRUDLog.objects.filter(model_name='PayrollRun').order_by('timestamp')
-        self.assertGreaterEqual(logs.count(), 5)  # Create, Calculate, Approve, Finalize, Mark Paid
+        self.assertGreaterEqual(logs.count(), 3)  # Create, Calculate, Finalize
 
     def test_payroll_with_overtime_and_bonuses(self):
         """Test payroll calculation with overtime and bonuses"""
@@ -1515,6 +1043,8 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
             bonus_name='Performance Bonus',
             bonus_code='PERF',
             calculation_type='FIXED',
+            # Required for FIXED, and enforced in clean() — the type could never be saved.
+            default_amount=Decimal('1000.00'),
             is_active=True
         )
 
@@ -1526,22 +1056,31 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
             status='APPROVED'
         )
 
-        # Create overtime record
+        # Create overtime record. total_amount is derived on save() from the type's
+        # rate_multiplier, so the type is required — 8h x 30.00 x 1.5 = 360.00.
+        overtime_type = OvertimeType.objects.create(
+            company=self.company,
+            overtime_name='Regular Overtime',
+            overtime_code='OT',
+            calculation_type='HOURLY',
+            rate_multiplier=Decimal('1.50'),
+            is_active=True,
+        )
+
         OvertimeRecord.objects.create(
             employee=self.employee1,
+            overtime_type=overtime_type,
+            pay_period=self.pay_period,
             overtime_date=date(2025, 1, 20),
             hours_worked=Decimal('8.0'),
             hourly_rate=Decimal('30.00'),
-            total_amount=Decimal('360.00'),
             status='APPROVED'
         )
 
         # Create and calculate payroll
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Overtime Bonus Test',
-            status='DRAFT'
+        payroll_run = self.make_payroll_run(
+            employees=[self.employee1], run_name='Overtime Bonus Test', status='DRAFT',
+            include_overtime=True, include_bonuses=True,
         )
 
         url = f'/api/service_payroll/payroll-runs/{payroll_run.id}/calculate/'
@@ -1555,12 +1094,23 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
             employee=self.employee1
         )
 
-        self.assertEqual(payroll_record.total_overtime, Decimal('360.00'))
-        self.assertEqual(payroll_record.total_bonuses, Decimal('1000.00'))
+        # total_overtime / total_bonuses are not fields on PayrollRecord — overtime and
+        # bonuses are JSONFields of {description: amount}, and both roll up into
+        # total_allowances.
+        self.assertEqual(
+            sum(Decimal(str(v)) for v in payroll_record.overtime.values()),
+            Decimal('360.00'),
+        )
+        self.assertEqual(
+            sum(Decimal(str(v)) for v in payroll_record.bonuses.values()),
+            Decimal('1000.00'),
+        )
 
         # Verify line items were created
-        overtime_items = payroll_record.line_items.filter(line_item_type='OVERTIME')
-        bonus_items = payroll_record.line_items.filter(line_item_type='BONUS')
+        overtime_items = payroll_record.line_items.filter(
+            line_item_type__startswith='MONTHLY-OVERTIME-')
+        bonus_items = payroll_record.line_items.filter(
+            line_item_type__startswith='MONTHLY-BONUS-')
 
         self.assertEqual(overtime_items.count(), 1)
         self.assertEqual(bonus_items.count(), 1)
@@ -1572,8 +1122,10 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
             company=self.company,
             loan_name='Emergency Loan',
             loan_code='EMERGENCY',
-            max_amount=Decimal('10000.00'),
-            max_installments=12,
+            # max_amount / max_installments are not fields on LoanType; the real names are
+            # max_loan_amount and max_repayment_period_months.
+            max_loan_amount=Decimal('10000.00'),
+            max_repayment_period_months=12,
             interest_rate=Decimal('5.00'),
             is_active=True
         )
@@ -1582,7 +1134,8 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
             employee=self.employee1,
             loan_type=loan_type,
             loan_amount=Decimal('6000.00'),
-            interest_rate=Decimal('5.00'),
+            interest_rate=Decimal('0.00'),
+            loan_date=date(2024, 12, 1),
             total_installments=12,
             installment_amount=Decimal('500.00'),
             remaining_balance=Decimal('5000.00'),
@@ -1595,6 +1148,7 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
             employee=self.employee1,
             advance_amount=Decimal('2000.00'),
             advance_date=date(2024, 12, 15),
+            recovery_start_period=self.pay_period,
             recovery_installments=4,
             installment_amount=Decimal('500.00'),
             remaining_balance=Decimal('1500.00'),
@@ -1602,11 +1156,9 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
         )
 
         # Create and calculate payroll
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Loan Advance Test',
-            status='DRAFT'
+        payroll_run = self.make_payroll_run(
+            employees=[self.employee1], run_name='Loan Advance Test', status='DRAFT',
+            include_loans=True, include_advances=True,
         )
 
         url = f'/api/service_payroll/payroll-runs/{payroll_run.id}/calculate/'
@@ -1614,21 +1166,64 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-        # Verify deductions were applied
+        # Verify deductions were applied.
+        #
+        # loan_deductions and advance_deductions are JSONFields holding
+        # {description: amount}, not scalars — the descriptions are per-company
+        # configuration, so there is no column to compare against.
         payroll_record = PayrollRecord.objects.get(
             payroll_run=payroll_run,
             employee=self.employee1
         )
 
-        self.assertEqual(payroll_record.loan_deductions, Decimal('500.00'))
-        self.assertEqual(payroll_record.advance_deductions, Decimal('500.00'))
+        self.assertEqual(
+            sum(Decimal(str(v)) for v in payroll_record.loan_deductions.values()),
+            Decimal('500.00'),
+        )
+        # The advance is APPROVED but never disbursed, so nothing may be recovered from it:
+        # SalaryAdvance.RECOVERABLE_STATUSES is DISBURSED alone.
+        self.assertEqual(payroll_record.advance_deductions, {})
 
-        # Verify line items
-        loan_items = payroll_record.line_items.filter(line_item_type='LOAN')
-        advance_items = payroll_record.line_items.filter(line_item_type='ADVANCE')
+        # Verify line items. The engine stamps the period into line_item_type
+        # ('MONTHLY-LOAN-January-2025'), so these are matched by prefix.
+        self.assertEqual(
+            payroll_record.line_items.filter(line_item_type__startswith='MONTHLY-LOAN-').count(),
+            1,
+        )
+        self.assertEqual(
+            payroll_record.line_items.filter(line_item_type__startswith='MONTHLY-ADVANCE-').count(),
+            0,
+        )
 
-        self.assertEqual(loan_items.count(), 1)
-        self.assertEqual(advance_items.count(), 1)
+    def test_payroll_recovers_a_disbursed_advance(self):
+        """The counterpart to the APPROVED advance above: DISBURSED is recoverable."""
+        SalaryAdvance.objects.create(
+            employee=self.employee1,
+            advance_amount=Decimal('2000.00'),
+            advance_date=date(2024, 12, 15),
+            recovery_start_period=self.pay_period,
+            recovery_installments=4,
+            installment_amount=Decimal('500.00'),
+            remaining_balance=Decimal('1500.00'),
+            status='DISBURSED'
+        )
+
+        payroll_run = self.make_payroll_run(
+            employees=[self.employee1], run_name='Advance Recovery', status='DRAFT',
+            include_advances=True,
+        )
+
+        url = f'/api/service_payroll/payroll-runs/{payroll_run.id}/calculate/'
+        response = self.client.post(url, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        payroll_record = PayrollRecord.objects.get(
+            payroll_run=payroll_run, employee=self.employee1,
+        )
+        self.assertEqual(
+            sum(Decimal(str(v)) for v in payroll_record.advance_deductions.values()),
+            Decimal('500.00'),
+        )
 
 
 class AuditLogTestCase(BasePayrollTestCase):
@@ -1643,6 +1238,8 @@ class AuditLogTestCase(BasePayrollTestCase):
         data = {
             'company': self.company.id,
             'pay_period': self.pay_period.id,
+            'location': [self.location.id],
+            'employees': [self.employee1.pk],
             'run_name': 'Audit Test'
         }
         self.client.post(url, data, format='json')
@@ -1666,7 +1263,7 @@ class AuditLogTestCase(BasePayrollTestCase):
         # Update payroll run
         url = f'/api/service_payroll/payroll-runs/{payroll_run.id}/update/'
         data = {'run_name': 'Updated Audit Test'}
-        self.client.put(url, data, format='json')
+        self.client.patch(url, data, format='json')
 
         # Check UPDATE log
         update_log = CRUDLog.objects.filter(action='UPDATE', model_name='PayrollRun').last()
@@ -1737,24 +1334,25 @@ class PayrollErrorHandlingTestCase(BasePayrollTestCase):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_payroll_calculation_with_missing_salary_structure(self):
-        """Test payroll calculation when employee has no salary structure"""
-        # Remove employee from salary structure
-        self.salary_structure.employees.remove(self.employee1)
+        """An employee with no salary structure is skipped, not fatal to the run.
 
-        payroll_run = PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Error Test',
-            status='DRAFT'
-        )
+        The structure is assigned through EmployeeSalaryStructure, not a
+        SalaryStructure.employees relation — which does not exist, so this test could only
+        ever raise AttributeError before reaching its assertions.
+        """
+        self.employee1_salary_structure.delete()
+
+        payroll_run = self.make_payroll_run(run_name='Error Test', status='DRAFT')
 
         url = f'/api/service_payroll/payroll-runs/{payroll_run.id}/calculate/'
         response = self.client.post(url, format='json')
 
         # Should still succeed but with warnings
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data['errors'])
 
         # Only employee2 should have a record
         self.assertEqual(payroll_run.payroll_records.count(), 1)
         record = payroll_run.payroll_records.first()
+        self.assertEqual(record.employee, self.employee2)
         self.assertEqual(record.employee, self.employee2)

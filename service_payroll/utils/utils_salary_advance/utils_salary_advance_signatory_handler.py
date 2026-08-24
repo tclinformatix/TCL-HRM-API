@@ -81,7 +81,7 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
             )
             notification = notification_service.create_notification(
                 title="Salary Advance Approved",
-                description=f"Salary Advance of Amount {salary_advance.advance_amount} has been Approved for the Employee: {salary_advance.employee.employee_full_name}({salary_advance.employee.employee_id}).",
+                description=f"Salary Advance of Amount {salary_advance.advance_amount} has been Approved for the Employee: {salary_advance.employee.employee_full_name()}({salary_advance.employee.employee_id}).",
                 link=link,
                 company=salary_advance.employee.employee_company,
             )
@@ -115,7 +115,7 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
             )
             notification = notification_service.create_notification(
                 title="Salary Advance Rejected",
-                description=f"Salary Advance of Amount {salary_advance.advance_amount} has been Rejected for the Employee: {salary_advance.employee.employee_full_name}({salary_advance.employee.employee_id}).",
+                description=f"Salary Advance of Amount {salary_advance.advance_amount} has been Rejected for the Employee: {salary_advance.employee.employee_full_name()}({salary_advance.employee.employee_id}).",
                 link=link,
                 company=salary_advance.employee.employee_company,
             )

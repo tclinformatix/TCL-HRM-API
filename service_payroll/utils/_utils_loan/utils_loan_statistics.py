@@ -7,8 +7,12 @@ from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import 
     attach_period_vouchers,
 )
 
-DISBURSED_STATUSES = ['APPROVED', 'ACTIVE', 'COMPLETED']
-ACTIVE_STATUSES = ['APPROVED', 'ACTIVE']
+# Derived, never restated. These were literals from before DISBURSED existed, so every
+# statistic and legacy report built on them stopped seeing a loan between its payout and its
+# first repayment, while counting approved-but-unpaid loans that payroll never touches.
+# See EmployeeLoan.RECOVERABLE_STATUSES and reports/base/recovery.py, which share the fix.
+ACTIVE_STATUSES = list(EmployeeLoan.RECOVERABLE_STATUSES)
+DISBURSED_STATUSES = ACTIVE_STATUSES + ['COMPLETED']
 
 
 class EmployeeLoanStatistics:

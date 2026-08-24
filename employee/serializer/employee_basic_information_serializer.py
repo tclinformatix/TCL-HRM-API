@@ -12,6 +12,7 @@ EXIT_STATUS_DATE_FIELDS = {
     'Resigned': 'employee_resigned_date',
     'Terminated': 'employee_termination_date',
     'Retired': 'employee_retired_date',
+    'Inactive':'employee_inactive_date'
 }
 
 ALL_EXIT_DATE_FIELDS = tuple(EXIT_STATUS_DATE_FIELDS.values())
@@ -107,6 +108,7 @@ class EmployeeBasicInformationDetailSerializer(FileURLMixin, serializers.ModelSe
             'employee_resigned_date',
             'employee_termination_date',
             'employee_retired_date',
+            'employee_inactive_date'
         ]
 
     def get_employee_full_name(self, obj):
@@ -156,6 +158,7 @@ class EmployeeBasicInformationWriteSerializer(WriteValidationMixin, serializers.
             'employee_photo',
             'employee_hiring_date',
             'employee_joining_date',
+            'employee_inactive_date',
             'employee_resigned_date',
             'employee_termination_date',
             'employee_retired_date',

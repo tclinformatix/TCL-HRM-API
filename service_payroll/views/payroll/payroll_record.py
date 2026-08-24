@@ -47,13 +47,31 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 return Response({'error':"Payroll Run ID is required"},status=status.HTTP_400_BAD_REQUEST)
             payroll_run = PayrollRun.objects.select_related('company').get(pk=payroll_run_id)
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
-            queryset = PayrollRecord.objects.filter(payroll_run__id=payroll_run_id).order_by('employee__employee_id')
+            # select_related for the location/department/designation the serializer reads —
+            # without it the sheet costs four extra queries per employee.
+            queryset = (
+                PayrollRecord.objects
+                .filter(payroll_run__id=payroll_run_id)
+                .select_related(
+                    'employee', 'employee__employee_salary_location',
+                    'employee__employee_working_location',
+                    'employee__employee_department', 'employee__employee_designation',
+                )
+                .order_by('employee__employee_id')
+            )
 
             employee_id = request.query_params.get('employee_id')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
 
-            serializer = PayrollRecordSerializer(queryset, many=True)
+            # Resolved once for the whole run and handed to every record, instead of one
+            # query per record. This is the order the deductions were actually applied in —
+            # jsonb does not preserve it, so the sheet cannot derive it from the values.
+            from service_payroll.utils.utils_payroll.deductions import ordering
+            serializer = PayrollRecordSerializer(
+                queryset, many=True,
+                context={'deduction_order': ordering.deduction_column_order(payroll_run)},
+            )
 
             # Log the read action
             self.log_action(
@@ -108,9 +126,19 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 )
 
             payroll_run = payroll_record.payroll_run
+            employee = payroll_record.employee
 
             with transaction.atomic():
                 payroll_record.delete()
+
+                # The employee is no longer part of this run, so drop them from the
+                # run's selected employees - otherwise a recalculation would bring
+                # the deleted record straight back. The per employee overrides are
+                # cleared with it so they cannot silently reapply if the employee is
+                # added back to this run later.
+                payroll_run.employees.remove(employee)
+                payroll_run.apply_rebate_for_employees.remove(employee)
+                payroll_run.skip_loan_for_employees.remove(employee)
 
                 payroll_util = PayrollUtils(request)
                 payroll_util._recalculate_payroll_run_totals(payroll_run)
@@ -279,7 +307,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'successful': 0,
                 'failed': 0,
                 'errors': [],
-                'updated_records': []
+                'updated_records': [],
+                'ignored_fields': []
             }
             
             
@@ -446,13 +475,48 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         }
                         
                         updated_fields = []
-                        
+
+                        # Tax and regular (dynamic) deductions - and the carry forward they
+                        # produce - are recalculated by update_payroll_record_calculation from
+                        # the system figures, so a sheet edit on them is reported and dropped
+                        # instead of silently looking like it was applied.
+                        system_owned_names = (set(current_regular_deductions)
+                                              | set(current_tax_deductions)
+                                              | set(current_remaining_tax))
+                        system_owned_columns = set(system_owned_names)
+                        system_owned_columns.update(f"Outstanding {name}" for name in system_owned_names)
+
                         # Process all columns except ignored ones
                         for column in df.columns:
-                            if (column in ignored_columns or 
+                            if (column in ignored_columns or
                                 column.startswith('Paid Outstanding')):
                                 continue
-                                
+
+                            if column in system_owned_columns:
+                                try:
+                                    sheet_value = float(row[column]) if pd.notna(row[column]) else 0.0
+                                except (ValueError, TypeError):
+                                    sheet_value = None
+                                current_value = float(
+                                    current_regular_deductions.get(
+                                        column,
+                                        current_tax_deductions.get(
+                                            column,
+                                            current_remaining_tax.get(
+                                                column,
+                                                current_outstanding_deductions_for_current_month.get(column, 0)
+                                            )
+                                        )
+                                    ) or 0
+                                )
+                                if sheet_value is not None and sheet_value != current_value:
+                                    results['ignored_fields'].append(
+                                        f"Row {index + 2}: '{column}' is system calculated and cannot be edited - "
+                                        f"the system amount was kept"
+                                    )
+                                continue
+
+
                             try:
                                 new_value = row[column]
                                 old_value = None
@@ -649,7 +713,16 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                     else:
                                         # Use cached category or default to allowances
                                         target_category = column_category_cache.get(column, 'allowances')
-                                        
+
+                                        # System owned categories are never taken from the sheet
+                                        if target_category in ('regular_deductions', 'tax_deductions'):
+                                            results['ignored_fields'].append(
+                                                f"Row {index + 2}: '{column}' is system calculated and cannot be edited - "
+                                                f"the system amount was kept"
+                                            )
+                                            continue
+
+
                                         # Process the column with discovered/default category
                                         old_value = 0.0  # New columns default to 0
                                         try:
@@ -931,7 +1004,11 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             all_deductions = set()
             all_outstanding = set()
             all_attendance_deductions = set()
-            
+            # Tax and regular (dynamic) deductions are system owned: they are always
+            # recalculated on update, so their columns - and the carry forward they
+            # produce - must be locked in the exported sheet.
+            system_owned_deductions = set()
+
             for record in payroll_records:
                 # Collect leave types from each record's frozen leave breakdown
                 if record.leave_breakdown:
@@ -948,8 +1025,10 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Collect deductions
                 if record.regular_deductions:
                     all_deductions.update(record.regular_deductions.keys())
+                    system_owned_deductions.update(record.regular_deductions.keys())
                 if record.tax_deductions and export_settings['tax_calculation_enabled']:
                     all_deductions.update(record.tax_deductions.keys())
+                    system_owned_deductions.update(record.tax_deductions.keys())
                 if record.loan_deductions and export_settings['include_loans']:
                     all_deductions.update(record.loan_deductions.keys())
                 if record.advance_deductions and export_settings['include_advances']:
@@ -1120,7 +1199,18 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             
             if export_format == 'excel':
                 payroll_util = PayrollUtils(request)
-                return payroll_util._export_hierarchical_excel(hierarchical_export_data, filename_base)
+                # Tax and the dynamic deductions are recalculated on upload, so the sheet
+                # must not offer them as editable columns.
+                locked_columns = set(system_owned_deductions)
+                locked_columns.update(f"Outstanding {name}" for name in system_owned_deductions)
+                # The run, when the export is scoped to one, so the deduction columns come
+                # out in the order the engine applied them rather than alphabetically —
+                # matching the record sheet.
+                return payroll_util._export_hierarchical_excel(
+                    hierarchical_export_data, filename_base,
+                    payroll_run=payroll_run if payroll_run_id else None,
+                    extra_non_editable_columns=locked_columns,
+                )
             
             # For other formats, you can adapt the data as needed
             return Response({"message": "Export format not yet implemented for hierarchical structure"})
