@@ -126,18 +126,24 @@ class EmployeeBasicInformation(models.Model):
     employee_termination_date = models.DateField(
         null=True,
         blank=True,
-        verbose_name="Resignation/Termination Date"
+        verbose_name="Termination Date"
     )
     employee_resigned_date = models.DateField(
         null=True,
         blank=True,
-        verbose_name="Resignation/Resigned Date"
+        verbose_name="Resignation Date"
     )
 
     employee_retired_date = models.DateField(
         null=True,
         blank=True,
-        verbose_name="Resignation/Retired Date"
+        verbose_name="Retired Date"
+    )
+
+    employee_inactive_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Inactive Date"
     )
 
     class Meta:
