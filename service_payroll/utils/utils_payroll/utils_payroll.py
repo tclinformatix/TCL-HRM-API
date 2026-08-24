@@ -213,7 +213,8 @@ class PayrollUtils(AuditLogMixin):
                     'Resigned',
                     'On Leave',
                     'Retired',
-                    'Terminated'
+                    'Terminated',
+                    'Inactive'
                 ]
             )
             .filter(employment_overlap_filter(pay_period))

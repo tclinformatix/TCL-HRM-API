@@ -12,6 +12,7 @@ EXIT_STATUS_DATE_FIELDS = {
     'Resigned': 'employee_resigned_date',
     'Terminated': 'employee_termination_date',
     'Retired': 'employee_retired_date',
+    'Inactive':'employee_inactive_date'
 }
 
 ALL_EXIT_DATE_FIELDS = tuple(EXIT_STATUS_DATE_FIELDS.values())

@@ -18,6 +18,7 @@ EXIT_DATE_FIELDS = (
     'employee_termination_date',
     'employee_resigned_date',
     'employee_retired_date',
+    'employee_inactive_date'
 )
 
 
