@@ -4,7 +4,9 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from .models import UserNotification
 from .serializers import UserNotificationSerializer
-
+from django.core.paginator import Paginator
+from django.utils.dateparse import parse_date
+from django.db.models import Q
 
 def _dumps(data):
     return json.dumps(data, cls=DjangoJSONEncoder)
@@ -33,13 +35,34 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         payload = json.loads(text_data)
         action = payload.get("action")
 
-        if action == "fetch_all":
-            data = await self.get_all_notifications(self.scope["user"])
-            await self.send(text_data=_dumps({"type": "all_notifications", "notifications": data}))
+        try:
+            page = max(int(payload.get("page", 1)), 1)
+            page_size = min(max(int(payload.get("page_size", 20)), 1), 100)
+        except (TypeError, ValueError):
+            page = 1
+            page_size = 20
+        start_date = payload.get("start_date")
+        end_date = payload.get("end_date")
+        unread_only = payload.get("unread_only", False)
+        unread_first = payload.get("unread_first", False)
+        search = payload.get("search", "").strip()
 
-        elif action == "fetch_unread":
-            data = await self.get_unread_notifications(self.scope["user"])
-            await self.send(text_data=_dumps({"type": "unread_notifications", "notifications": data}))
+        if action == "fetch-notifications":
+            data = await self.get_notifications(
+                self.scope["user"],
+                unread_only=unread_only,
+                page=page,
+                page_size=page_size,
+                start_date=start_date,
+                end_date=end_date,
+                search=search,
+                unread_first=unread_first,
+            )
+
+            await self.send(text_data=_dumps({
+                "type": "notifications",
+                "notifications": data
+            }))
 
     async def send_notification(self, event):
         await self.send(text_data=_dumps({
@@ -48,11 +71,52 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         }))
 
     @database_sync_to_async
-    def get_unread_notifications(self, user):
-        qs = UserNotification.objects.filter(notification_to=user, read=False).select_related("notification")
-        return UserNotificationSerializer(qs, many=True).data
+    def get_notifications(self,user,unread_only=False,page=1,page_size=20,start_date=None,end_date=None,search=None,unread_first=False):
+        qs = (
+            UserNotification.objects
+            .filter(notification_to=user)
+            .select_related("notification")
+            .order_by("-created_at")
+        )
+        if unread_first:
+            qs = qs.order_by("read", "-created_at")
+        else:
+            qs = qs.order_by("-created_at")
 
-    @database_sync_to_async
-    def get_all_notifications(self, user):
-        qs = UserNotification.objects.filter(notification_to=user).select_related("notification")
-        return UserNotificationSerializer(qs, many=True).data
+        if unread_only:
+            qs = qs.filter(read=False)
+
+        if start_date:
+            start_date = parse_date(start_date)
+            if start_date:
+                qs = qs.filter(created_at__date__gte=start_date)
+
+        if end_date:
+            end_date = parse_date(end_date)
+            if end_date:
+                qs = qs.filter(created_at__date__lte=end_date)
+
+        if search:
+            qs = qs.filter(
+                Q(notification__title__icontains=search) |
+                Q(notification__description__icontains=search) |
+                Q(notification__notification_type__icontains=search)
+            )
+
+        paginator = Paginator(qs, page_size)
+        page_obj = paginator.get_page(page)
+
+        return {
+            "count": paginator.count,
+            "total_pages": paginator.num_pages,
+            "current_page": page_obj.number,
+            "page_size": page_size,
+            "next": page_obj.next_page_number()
+                if page_obj.has_next() else None,
+            "previous": page_obj.previous_page_number()
+                if page_obj.has_previous() else None,
+            "results": UserNotificationSerializer(
+                page_obj.object_list,
+                many=True
+            ).data,
+        }
