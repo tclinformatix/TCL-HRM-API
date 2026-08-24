@@ -230,6 +230,7 @@ external_scripts_routes = [
     path('write-basic-info-in-employee-info/', ExternalOperationsViewSet.as_view({'post': 'write_basic_info_in_Employee_info'}), name='write-basic-info-in-employee-info'),
 ]
 
+# TODO: Remove legacy endpoints and code
 employee_export_data_routes =[
     path('export-formats/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_formats'}), name='employee-export-formats'),
     path('export-preview/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_preview'}), name='employee-export-preview'),

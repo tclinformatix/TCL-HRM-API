@@ -24,7 +24,7 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         await self.channel_layer.group_add(self.group_name, self.channel_name)
         await self.accept()
 
-        data = await self.get_unread_notifications(user)
+        data = await self.get_notifications(user, page=1, page_size=20)
         await self.send(text_data=_dumps({"type": "initial", "notifications": data}))
 
     async def disconnect(self, close_code):
@@ -45,7 +45,7 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         end_date = payload.get("end_date")
         unread_only = payload.get("unread_only", False)
         unread_first = payload.get("unread_first", False)
-        search = payload.get("search", "").strip()
+        search = (payload.get("search") or "").strip()
 
         if action == "fetch-notifications":
             data = await self.get_notifications(
@@ -76,8 +76,8 @@ class NotificationConsumer(AsyncWebsocketConsumer):
             UserNotification.objects
             .filter(notification_to=user)
             .select_related("notification")
-            .order_by("-created_at")
         )
+        unread_count = qs.filter(read=False).count()
         if unread_first:
             qs = qs.order_by("read", "-created_at")
         else:
@@ -108,6 +108,7 @@ class NotificationConsumer(AsyncWebsocketConsumer):
 
         return {
             "count": paginator.count,
+            "unread_count":unread_count,
             "total_pages": paginator.num_pages,
             "current_page": page_obj.number,
             "page_size": page_size,

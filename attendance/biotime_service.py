@@ -330,6 +330,7 @@ class BiotimeService:
                 "employee_termination_date",
                 "employee_resigned_date",
                 "employee_retired_date",
+                "employee_inactive_date"
             )
         ).filter(
             Q(employment_end_date__isnull=True) |
