@@ -43,6 +43,16 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission([permission_name],['export','excel_export'])
+    @action(detail=False, methods=["get"], url_path="export-report")
+    def export(self, request):
+        try:
+            return self.employee_utils.export_report()
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
     @require_permission([permission_name],['create'])
     @action(detail=False, methods=["get"], url_path="auto-generate-id")
     def fetch_next_employee_id(self, request):

@@ -52,6 +52,8 @@ from employee.serializer import (
     EmployeeStatusChangeAuditListSerializer,
 )
 from service_payroll.models import EmployeeSalaryStructure
+from employee.utils.employee_report_export import EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES, EmployeeReportExport
+from employee.utils.employee_report_renderer import EmployeeReportPDFRenderer, EmployeeReportExcelRenderer
 from employee.serializer.employee_basic_information_serializer import (
     EXIT_STATUS_DATE_FIELDS,
 )
@@ -85,6 +87,7 @@ class EmployeeUtils(AuditLogMixin):
         department = self.request.query_params.get("department","false")
         designation = self.request.query_params.get("designation","false")
         location = self.request.query_params.get("location","false")
+        export_type = self.request.query_params.get("export_type","false")
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
@@ -96,7 +99,43 @@ class EmployeeUtils(AuditLogMixin):
             builder.add_designation()
         if location == "true":
             builder.add_location()
+        if export_type == "true":
+            builder.add_choices("export_report_types", EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES)
         return builder.build()
+
+    def export_report(self):
+        report_type = self.request.query_params.get('report_type')
+        if not report_type:
+            raise ValidationError("report_type is required")
+        if report_type not in dict(EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES):
+            raise ValidationError(f"Invalid report_type. Must be one of: {', '.join(dict(EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES))}")
+
+        export_format = self.request.query_params.get('export_format', 'pdf').lower()
+        if export_format not in ('pdf', 'excel'):
+            raise ValidationError("export_format must be 'pdf' or 'excel'")
+
+        report_export = EmployeeReportExport(self.request)
+        report_data = report_export.build_report_data(report_type, export_format)
+        if isinstance(report_data, dict) and 'error' in report_data:
+            raise ValidationError(report_data['error'])
+
+        if export_format == 'excel':
+            response = EmployeeReportExcelRenderer(self.request).build_excel_response(report_data)
+        else:
+            response = EmployeeReportPDFRenderer(self.request).build_pdf_response(report_data)
+
+        self.log_action(
+            request=self.request,
+            action='EXPORT',
+            model_name='EmployeeBasicInformation',
+            record_id=report_type,
+            changes={
+                'format': export_format,
+                'report_type': report_type,
+                'filters': dict(self.request.query_params),
+            }
+        )
+        return response
 
     def fetch_all(self):
         try:
