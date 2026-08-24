@@ -108,6 +108,7 @@ class EmployeeBasicInformationDetailSerializer(FileURLMixin, serializers.ModelSe
             'employee_resigned_date',
             'employee_termination_date',
             'employee_retired_date',
+            'employee_inactive_date'
         ]
 
     def get_employee_full_name(self, obj):
