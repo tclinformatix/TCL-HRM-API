@@ -157,6 +157,7 @@ class EmployeeBasicInformationWriteSerializer(WriteValidationMixin, serializers.
             'employee_photo',
             'employee_hiring_date',
             'employee_joining_date',
+            'employee_inactive_date',
             'employee_resigned_date',
             'employee_termination_date',
             'employee_retired_date',
