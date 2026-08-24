@@ -4709,7 +4709,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 d for d in [
                     emp.employee_termination_date,
                     emp.employee_retired_date,
-                    emp.employee_resigned_date
+                    emp.employee_resigned_date,
+                    emp.employee_inactive_date
                 ] if d
             ]
             if leave_dates and min(leave_dates) < start_date:
@@ -4726,7 +4727,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 d for d in [
                     emp.employee_termination_date,
                     emp.employee_retired_date,
-                    emp.employee_resigned_date
+                    emp.employee_resigned_date,
+                    emp.employee_inactive_date
                 ] if d
             ]
             if leave_dates and target_date > min(leave_dates):
