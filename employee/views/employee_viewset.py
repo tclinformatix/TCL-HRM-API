@@ -53,6 +53,32 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission([permission_name],['bulk_upload'])
+    @action(detail=False, methods=["get"], url_path="bulk-add-template")
+    def download_bulk_employee_template(self, request):
+        try:
+            return self.employee_utils.bulk_employee_template()
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['bulk_upload'])
+    @action(detail=False, methods=["post"], url_path="bulk-add")
+    def bulk_upload_employees(self, request):
+        try:
+            result = self.employee_utils.bulk_upload_employees()
+            response_status = (
+                status.HTTP_207_MULTI_STATUS
+                if result['summary']['failed']
+                else status.HTTP_201_CREATED
+            )
+            return Response(result, status=response_status)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
     @require_permission([permission_name],['create'])
     @action(detail=False, methods=["get"], url_path="auto-generate-id")
     def fetch_next_employee_id(self, request):
