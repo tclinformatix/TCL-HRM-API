@@ -94,7 +94,7 @@ class EmployeeUtils(AuditLogMixin):
             builder.add_serializer("companies",companies,CompanyListSerializer)
             builder.add_choices("status",EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST)
         if department == "true":
-            builder.add_department()
+            builder.add_department_multiple_location()
         if designation == "true":
             builder.add_designation()
         if location == "true":
@@ -332,6 +332,37 @@ class EmployeeUtils(AuditLogMixin):
                 total_used_days=0,
                 leave_balance=policy.leave_days_per_year
             )
+
+    def create_employee(self):
+        try:
+            with transaction.atomic():
+
+                basic_info = self.create_employee_basic_information()
+                personal_info = self.create_employee_personal_information()
+                contact_info = self.create_employee_contact_information()
+                educational_info = self.create_employee_educational_information()
+                work_experience = self.create_employee_work_experience()
+                nationality_info = self.create_employee_nationality_information()
+                medical_history = self.create_employee_medical_history()
+                police_case = self.create_employee_police_case_information()
+                bank_info = self.create_employee_bank_information()
+                work_schedule = self.create_employee_work_schedule()
+                salary_structure = self.create_employee_salary_structure()
+
+                return {
+                    "success": True,
+                    "message": "Employee created successfully",
+                    "employee_id": basic_info["employee_id"],
+                }
+
+        except ValidationError:
+            raise
+
+        except Exception as e:
+            raise ValidationError({
+                "message": "Employee creation failed. All changes have been rolled back.",
+                "error": str(e),
+            })
 
     @transaction.atomic
     def create_employee_basic_information(self):

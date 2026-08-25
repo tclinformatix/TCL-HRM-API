@@ -105,6 +105,28 @@ class MetadataBuilder:
             limit=20
         )
 
+    def add_department_multiple_location(self,key="departments"):
+        from business_company.models import CompanyDepartment
+        self.require_company()
+        queryset = CompanyDepartment.objects.filter(company__id=self.company_id,location__in=self.user_locations).order_by('-created_at')
+        location_ids = self.request.query_params.get("location_id")
+        if location_ids:
+            location_ids = [
+                int(location_id.strip())
+                for location_id in location_ids.split(",")
+                if location_id.strip().isdigit()
+            ]
+
+            queryset = queryset.filter(location__id__in=location_ids)
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=["id","name","department_code"],
+            search=self.request.query_params.get("department_search"),
+            search_fields=["name","department_code"],
+            limit=20
+        )
+
     def add_designation(self,key="designations"):
         from business_company.models import Designation
         self.require_company()
