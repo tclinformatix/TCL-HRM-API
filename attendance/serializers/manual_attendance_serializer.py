@@ -15,6 +15,7 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
     designation = serializers.CharField(source='employee.employee_designation.title', read_only=True)
     status = serializers.SerializerMethodField()
     leave_details = serializers.SerializerMethodField()
+    regularization_details = serializers.SerializerMethodField()
     created_by = serializers.SerializerMethodField()
     updated_by = serializers.SerializerMethodField()
     leave = serializers.SerializerMethodField(read_only=True)
@@ -42,6 +43,7 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
             'manually_attendance_notes',
             'leave',
             'leave_details',
+            'regularization_details',
             'is_locked',
             'locked_at',
             'locked_by',
@@ -87,6 +89,19 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
     def get_status(self,obj):
         return obj.status
     
+    def get_regularization_details(self,obj):
+        regularization_request = AttendanceRegularizationRequest.objects.filter(employee=obj.employee,attendance_record__date=obj.date,status='pending').first()
+        if regularization_request:
+            link = notification_service.generate_link(f'attendance/employee-regularization/{regularization_request.pk}?company={regularization_request.employee.employee_company.pk}')
+            return {
+                'applied_for_regularization':True,
+                'link': link
+            }
+        return {
+            'applied_for_regularization':False,
+            'link':''
+        }
+
     def get_leave_details(self,obj):
         employee_leave = LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte=obj.date,leave_end_date__gte=obj.date,status='Pending').first()
         if employee_leave:
