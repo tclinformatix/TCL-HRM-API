@@ -52,6 +52,14 @@ def format_value(value, fmt='text'):
     return str(value)
 
 
+def is_link_fmt(fmt):
+    return isinstance(fmt, str) and fmt.startswith('link:')
+
+
+def link_display_text(fmt):
+    return fmt.split(':', 1)[1]
+
+
 # ---------------------------------------------------------------------------
 # PDF rendering — header (company logo + company name + NEXORA logo), a
 # summary key/value table, and a styled data table. Footer/page numbering is
@@ -114,6 +122,9 @@ class EmployeeReportPDFRenderer:
         self.table_cell_style_right = ParagraphStyle(
             'NumberCellRight', parent=self.styles['Normal'], fontSize=7,
             fontName='Helvetica', alignment=TA_RIGHT, leading=9
+        )
+        self.table_cell_style_link = ParagraphStyle(
+            'BanglaCellLink', parent=self.table_cell_style, textColor=colors.HexColor('#1a73e8')
         )
 
     def _get_available_width(self):
@@ -239,7 +250,14 @@ class EmployeeReportPDFRenderer:
         for row in rows:
             cells = []
             for value, (_, __, align, fmt) in zip(row, columns):
-                cells.append(Paragraph(format_value(value, fmt), self._cell_style(align)))
+                if is_link_fmt(fmt):
+                    if value:
+                        text = f'<link href="{value}">{link_display_text(fmt)}</link>'
+                        cells.append(Paragraph(text, self.table_cell_style_link))
+                    else:
+                        cells.append(Paragraph('', self._cell_style(align)))
+                else:
+                    cells.append(Paragraph(format_value(value, fmt), self._cell_style(align)))
             data.append(cells)
 
         table = Table(data, colWidths=col_widths, repeatRows=1)
@@ -368,11 +386,19 @@ class EmployeeReportExcelRenderer:
 
         for data_row in rows:
             for col_idx, (value, (_, __, align, fmt)) in enumerate(zip(data_row, columns), start=1):
-                cell = ws.cell(row=row, column=col_idx, value=self._raw_value(value, fmt))
+                if is_link_fmt(fmt):
+                    if value:
+                        cell = ws.cell(row=row, column=col_idx, value=link_display_text(fmt))
+                        cell.hyperlink = value
+                        cell.font = Font(color='1a73e8', underline='single')
+                    else:
+                        cell = ws.cell(row=row, column=col_idx, value='')
+                else:
+                    cell = ws.cell(row=row, column=col_idx, value=self._raw_value(value, fmt))
+                    if fmt in self.NUMBER_FORMATS:
+                        cell.number_format = self.NUMBER_FORMATS[fmt]
                 cell.alignment = Alignment(horizontal=align_map.get(align, 'left'))
                 cell.border = self.THIN_BORDER
-                if fmt in self.NUMBER_FORMATS:
-                    cell.number_format = self.NUMBER_FORMATS[fmt]
             row += 1
 
         for col_idx, (_, width_inches, __, ___) in enumerate(columns, start=1):

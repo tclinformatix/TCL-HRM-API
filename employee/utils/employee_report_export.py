@@ -140,7 +140,7 @@ class EmployeeReportExport:
         ('Working Location', 1.2, 'left', 'text'),
         ('Salary', 0.9, 'right', 'number'),
         ('Bank Name', 1.0, 'left', 'text'),
-        ('Account Number', 1.0, 'center', 'text'),
+        ('Account No.', 1.0, 'center', 'text'),
         ('Status', 0.8, 'center', 'text'),
     ]
 
@@ -163,7 +163,7 @@ class EmployeeReportExport:
         ('Resignation Date', 0.9, 'center', 'date'),
         ('Retired Date', 0.9, 'center', 'date'),
         ('Inactive Date', 0.9, 'center', 'date'),
-        ('Photo URL', 1.5, 'left', 'text'),
+        ('Photo', 1.2, 'center', 'link:Profile Photo'),
     ]
 
     PERSONAL_COLUMNS = [
@@ -196,14 +196,14 @@ class EmployeeReportExport:
         ('Employee ID', 0.8, 'center', 'text'),
         ('Highest Achieved Degree', 1.2, 'center', 'text'),
         ('Highest Achieving Institution', 1.6, 'left', 'text'),
-        ('JSC Certificate URL', 1.3, 'left', 'text'),
-        ('PSC Certificate URL', 1.3, 'left', 'text'),
-        ('SSC Certificate URL', 1.3, 'left', 'text'),
-        ('HSC Certificate URL', 1.3, 'left', 'text'),
-        ('Diploma Certificate URL', 1.3, 'left', 'text'),
-        ('Bachelor Certificate URL', 1.3, 'left', 'text'),
-        ('Master Certificate URL', 1.3, 'left', 'text'),
-        ('PhD Certificate URL', 1.3, 'left', 'text'),
+        ('JSC Certificate', 1.1, 'center', 'link:JSC Certificate'),
+        ('PSC Certificate', 1.1, 'center', 'link:PSC Certificate'),
+        ('SSC Certificate', 1.1, 'center', 'link:SSC Certificate'),
+        ('HSC Certificate', 1.1, 'center', 'link:HSC Certificate'),
+        ('Diploma Certificate', 1.1, 'center', 'link:Diploma Certificate'),
+        ('Bachelor Certificate', 1.1, 'center', 'link:Bachelor Certificate'),
+        ('Master Certificate', 1.1, 'center', 'link:Master Certificate'),
+        ('PhD Certificate', 1.1, 'center', 'link:PhD Certificate'),
     ]
 
     WORK_EXPERIENCE_COLUMNS = [
@@ -213,7 +213,7 @@ class EmployeeReportExport:
         ('Previous Organization Designation', 1.4, 'left', 'text'),
         ('Previous Organization Joining Date', 1.1, 'center', 'date'),
         ('Previous Organization Leaving Date', 1.1, 'center', 'date'),
-        ('Experience Certificate URL', 1.6, 'left', 'text'),
+        ('Experience Certificate', 1.3, 'center', 'link:Experience Certificate'),
     ]
 
     NATIONALITY_COLUMNS = [
@@ -221,11 +221,11 @@ class EmployeeReportExport:
         ('Employee ID', 0.8, 'center', 'text'),
         ('Nationality', 1.0, 'center', 'text'),
         ('National ID', 1.1, 'center', 'text'),
-        ('National ID Scanned Copy URL', 1.6, 'left', 'text'),
+        ('National ID Scanned Copy', 1.3, 'center', 'link:National ID Scanned Copy'),
         ('Passport Number', 1.1, 'center', 'text'),
-        ('Passport Scanned Copy URL', 1.6, 'left', 'text'),
+        ('Passport Scanned Copy', 1.3, 'center', 'link:Passport Scanned Copy'),
         ('SSN', 1.0, 'center', 'text'),
-        ('Other Nationality Document URL', 1.6, 'left', 'text'),
+        ('Other Nationality Document', 1.3, 'center', 'link:Other Nationality Document'),
     ]
 
     MEDICAL_COLUMNS = [
@@ -254,7 +254,7 @@ class EmployeeReportExport:
         ('Branch Name', 1.2, 'left', 'text'),
         ('Bank Address', 1.8, 'left', 'text'),
         ('Account Holder Name', 1.3, 'left', 'text'),
-        ('Account Number', 1.1, 'center', 'text'),
+        ('Account No.', 1.1, 'center', 'text'),
         ('Account Type', 1.0, 'center', 'text'),
     ]
 
@@ -534,5 +534,5 @@ class EmployeeReportExport:
             'sections': [
                 {'type': 'table', 'header': None, 'columns': columns, 'rows': rows},
             ],
-            'filename': f'{report_type}_{timestamp}.{ext}',
+            'filename': f'{company.name}_{report_type.capitalize()}_{timestamp}.{ext}',
         }
