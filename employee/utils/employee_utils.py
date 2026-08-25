@@ -145,15 +145,31 @@ class EmployeeUtils(AuditLogMixin):
         )
         return response
 
+    def _get_list_param(self, name):
+        raw_values = self.request.query_params.getlist(name) or self.request.query_params.getlist(f'{name}[]')
+        if not raw_values:
+            single_val = self.request.query_params.get(name) or self.request.query_params.get(f'{name}[]')
+            if single_val:
+                raw_values = [single_val]
+
+        values = []
+        for val in raw_values:
+            if val:
+                for part in str(val).split(','):
+                    part_stripped = part.strip()
+                    if part_stripped:
+                        values.append(part_stripped)
+        return values
+
     def fetch_all(self):
         try:
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required")
-            _status = self.request.query_params.get('status')
-            location_id = self.request.query_params.get('location_id')
-            department_id = self.request.query_params.get('department_id')
-            designation_id = self.request.query_params.get('designation_id')
+            statuses = self._get_list_param('status')
+            location_ids = self._get_list_param('location_id')
+            department_ids = self._get_list_param('department_id')
+            designation_ids = self._get_list_param('designation_id')
             search = self.request.query_params.get('search')
 
             queryset = EmployeeBasicInformation.objects.filter(
@@ -164,14 +180,14 @@ class EmployeeUtils(AuditLogMixin):
                 'employee_working_location',
                 'employeecontactinformation',
             ).order_by('employee_id')
-            if _status:
-                queryset = queryset.filter(employee_status=_status)
-            if location_id:
-                queryset = queryset.filter(employee_working_location__id=location_id)
-            if department_id:
-                queryset = queryset.filter(employee_department__id=department_id)
-            if designation_id:
-                queryset = queryset.filter(employee_designation__id=designation_id)
+            if statuses:
+                queryset = queryset.filter(employee_status__in=statuses)
+            if location_ids:
+                queryset = queryset.filter(employee_working_location__id__in=location_ids)
+            if department_ids:
+                queryset = queryset.filter(employee_department__id__in=department_ids)
+            if designation_ids:
+                queryset = queryset.filter(employee_designation__id__in=designation_ids)
             fuzzy = None
             if search:
                 queryset = NameSearch.annotate(queryset)
@@ -209,16 +225,14 @@ class EmployeeUtils(AuditLogMixin):
                         ),
                         search,
                     )
-                    if _status:
-                        queryset = queryset.filter(employee_status=_status)
-                    if location_id:
-                        queryset = queryset.filter(employee_working_location__id=location_id)
-                    if department_id:
-                        queryset = queryset.filter(employee_department__id=department_id)
-                    if designation_id:
-                        queryset = queryset.filter(employee_designation__id=designation_id)
-
-            queryset = queryset.order_by('-_relevance') if fuzzy and fuzzy.relevance_applied else queryset.order_by('-employee_id')
+                    if statuses:
+                        queryset = queryset.filter(employee_status__in=statuses)
+                    if location_ids:
+                        queryset = queryset.filter(employee_working_location__id__in=location_ids)
+                    if department_ids:
+                        queryset = queryset.filter(employee_department__id__in=department_ids)
+                    if designation_ids:
+                        queryset = queryset.filter(employee_designation__id__in=designation_ids)
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
