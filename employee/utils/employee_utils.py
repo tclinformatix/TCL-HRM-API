@@ -354,6 +354,23 @@ class EmployeeUtils(AuditLogMixin):
         for instance, file_fields in tracked_instances:
             self._remove_stored_files(instance, *file_fields)
 
+    def _ensure_employee_reference(self, employee):
+        """
+        Work schedule and salary structure name their FK field ``employee``
+        instead of ``employee_id`` (unlike every other block), so the shared
+        request payload doesn't satisfy them automatically. Fill it in from
+        the employee ``create_employee_basic_information`` just created,
+        without touching the serializers themselves.
+        """
+        data = self.request.data
+        if data.get('employee'):
+            return
+        if hasattr(data, '_mutable'):
+            data._mutable = True
+        data['employee'] = employee.employee_id
+        if hasattr(data, '_mutable'):
+            data._mutable = False
+
     def create_employee(self):
         tracked_file_instances = []
         try:
@@ -407,6 +424,7 @@ class EmployeeUtils(AuditLogMixin):
                 self._run_creation_step(
                     "bank_information", self.create_employee_bank_information
                 )
+                self._ensure_employee_reference(employee)
                 self._run_creation_step(
                     "work_schedule", self.create_employee_work_schedule
                 )
