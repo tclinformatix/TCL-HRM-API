@@ -136,8 +136,14 @@ class ApplicationContextBuilder:
         pct = (float(total / to_decimal(gross) * 100)
                if gross and to_decimal(gross) > ZERO else None)
 
+        try:
+            bank_account = self.employee.employeebankinformation.account_number or None
+        except Exception:
+            bank_account = None
+
         return {
             'monthly_gross': to_decimal(gross) if gross else None,
+            'bank_account': bank_account,
             'existing_deduction': existing,
             'this_installment': this_installment,
             'total_deduction': total,
@@ -153,6 +159,7 @@ class ApplicationContextBuilder:
             'monthly_gross': (labels['monthly_gross'],
                               fmt_number(salary['monthly_gross'])
                               if salary['monthly_gross'] is not None else unknown),
+            'bank_account': (labels['bank_account'], salary['bank_account'] or 'N/A'),
             'existing_deduction': (labels['existing_deduction'],
                                    fmt_number(salary['existing_deduction'])),
             'this_installment': (labels['this_installment'],

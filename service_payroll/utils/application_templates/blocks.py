@@ -93,6 +93,7 @@ REQUEST_DETAIL_FIELDS = {
 #: Fields a `salary_context` block may show. Shared by both modules.
 SALARY_CONTEXT_FIELDS = [
     ('monthly_gross', 'Monthly Salary'),
+    ('bank_account', 'Bank A/C'),
     ('existing_deduction', 'Existing Loan/Advance Deduction'),
     ('this_installment', 'This Request\'s Installment'),
     ('total_deduction', 'Total Monthly Deduction'),
@@ -105,6 +106,21 @@ def default_blocks(module):
     """A sensible starting template, so a company is never handed a blank page."""
     module_name = 'Loan' if module == 'LOAN' else 'Salary Advance'
     history_type = MODULE_HISTORY_BLOCK[module]
+    body_text = (
+        'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
+        '{{department}} department, respectfully request a {{module_name_lower}} of '
+        '{{amount}}.\n\n'
+        'Reason: {{reason}}\n\n'
+        'I agree to the recovery of {{installment_amount}} per pay period over '
+        '{{installments}} installments, deducted from my salary.'
+        if module == 'LOAN' else
+        'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
+        '{{department}} department, respectfully request a salary advance of taka '
+        '{{amount}} for the month of **{{advance_month}} {{advance_year}}**.\n\n'
+        'Reason: {{reason}}\n\n'
+        'I agree to the recovery of {{installment_amount}} per pay period over '
+        '{{installments}} installments, deducted from my salary.'
+    )
     return [
         {'type': 'letterhead', 'show_logo': True, 'show_address': True, 'align': 'center'},
         {'type': 'ref_date', 'ref_format': '{{module_short}}/{{record_id}}/{{year}}',
@@ -112,13 +128,7 @@ def default_blocks(module):
         {'type': 'recipient', 'text': 'The Management\n{{company_name}}'},
         {'type': 'subject', 'text': f'Application for {module_name}'},
         {'type': 'salutation', 'text': 'Dear Sir/Madam,'},
-        {'type': 'body', 'text': (
-            'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
-            '{{department}} department, respectfully request a {{module_name_lower}} of '
-            '{{amount}}.\n\n'
-            'Reason: {{reason}}\n\n'
-            'I agree to the recovery of {{installment_amount}} per pay period over '
-            '{{installments}} installments, deducted from my salary.')},
+        {'type': 'body', 'text': body_text},
         {'type': 'request_details',
          'fields': [key for key, _ in REQUEST_DETAIL_FIELDS[module]]},
         {'type': 'salary_context',
