@@ -3894,7 +3894,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     {"detail": "No employees found matching the criteria"},
                     status=status.HTTP_404_NOT_FOUND
                 )
-            
+
+            export_utils = ExportAttendanceRecordUtils(request)
+
             # Create PDF with landscape A4
             buffer = BytesIO()
             doc = SimpleDocTemplate(
@@ -4017,7 +4019,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'day': day_name,
                         'clock_in': clock_in_time,
                         'clock_out': clock_out_time,
-                        'status': att_status
+                        'status': att_status,
+                        'pending_markers': export_utils.get_pending_markers(employee, current_date)
                     })
                     
                     current_date += timedelta(days=1)
@@ -4116,7 +4119,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         Paragraph(record['day'], text_style),
                         Paragraph(record['clock_in'], text_style),
                         Paragraph(record['clock_out'], text_style),
-                        Paragraph(record['status'], text_style)
+                        Paragraph(export_utils.build_status_paragraph_text(record['pending_markers'], record['status']), text_style)
                     ])
                 
                 # Create table
