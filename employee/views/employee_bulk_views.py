@@ -28,55 +28,55 @@ class EmployeeBulkUploadViewSet(BulkJobActionsMixin, viewsets.ViewSet):
 
     # ── Discovery ────────────────────────────────────────────────────────────
 
-    @require_permission([FEATURE], ['bulk_upload'])
+    @require_permission([FEATURE], ['bulk-upload'])
     @action(detail=False, methods=['get'], url_path='options')
     def bulk_options(self, request):
         return self._options(request)
 
     # ── Template download ────────────────────────────────────────────────────
 
-    @require_permission([FEATURE], ['bulk_upload'])
+    @require_permission([FEATURE], ['bulk-upload'])
     @action(detail=False, methods=['get'], url_path='template/excel')
     def template_excel(self, request):
         return self._template(request, UploadFormat.XLSX)
 
     # ── Upload ───────────────────────────────────────────────────────────────
 
-    @require_permission([FEATURE], ['bulk_upload'])
+    @require_permission([FEATURE], ['bulk-upload'])
     @action(detail=False, methods=['post'], url_path='upload/excel')
     def upload_excel(self, request):
         return self._upload(request, UploadFormat.XLSX)
 
     # ── Progress & results ───────────────────────────────────────────────────
 
-    @require_permission([FEATURE], ['bulk_upload'])
+    @require_permission([FEATURE], ['bulk-upload'])
     @action(detail=True, methods=['get'], url_path='status')
     def job_status(self, request, pk=None):
         return self._status(request, pk)
 
-    @require_permission([FEATURE], ['bulk_upload'])
+    @require_permission([FEATURE], ['bulk-upload'])
     @action(detail=True, methods=['get'], url_path='rows')
     def job_rows(self, request, pk=None):
         return self._rows(request, pk)
 
-    @require_permission([FEATURE], ['bulk_upload'])
+    @require_permission([FEATURE], ['bulk-upload'])
     @action(detail=True, methods=['get'], url_path='error-report')
     def job_error_report(self, request, pk=None):
         return self._error_report(request, pk)
 
-    @require_permission([FEATURE], ['bulk_upload'])
+    @require_permission([FEATURE], ['bulk-upload'])
     @action(detail=False, methods=['get'], url_path='history')
     def job_history(self, request):
         return self._history(request)
 
     # ── Commit / cancel ──────────────────────────────────────────────────────
 
-    @require_permission([FEATURE], ['bulk_upload'])
+    @require_permission([FEATURE], ['bulk-upload'])
     @action(detail=True, methods=['post'], url_path='commit')
     def job_commit(self, request, pk=None):
         return self._commit(request, pk)
 
-    @require_permission([FEATURE], ['bulk_upload'])
+    @require_permission([FEATURE], ['bulk-upload'])
     @action(detail=True, methods=['post'], url_path='cancel')
     def job_cancel(self, request, pk=None):
         return self._cancel(request, pk)
