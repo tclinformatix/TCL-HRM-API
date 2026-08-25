@@ -28,6 +28,7 @@ which reaches this shape by subclassing the requisition exporter. HRM has no
 such base, so the pieces are assembled here on :class:`~.pdf_base.BasePDFExportUtil`.
 """
 
+import re
 from io import BytesIO
 
 from django.http import HttpResponse
@@ -42,6 +43,9 @@ from system_manager.utils.numbered_canvas import NumberedCanvas
 
 from .pdf_base import BasePDFExportUtil
 from .text_safety import UNICODE_FONT, pdf_safe
+
+#: ``**word**`` -> bold, for template prose. See `_build_paragraphs`.
+BOLD_MARKER_RE = re.compile(r'\*\*(.+?)\*\*')
 
 GRID_COLOR = colors.HexColor('#bfbfbf')
 BOX_COLOR = colors.HexColor('#8c8c8c')
@@ -472,7 +476,20 @@ class DocumentPDFExportUtil(BasePDFExportUtil):
 
     # ── prose ───────────────────────────────────────────────────────────────
     def _build_paragraphs(self, text, style=None, header_name=None):
-        """Blank-line-separated prose — the letter body, a declaration, a note."""
+        """Blank-line-separated prose — the letter body, a declaration, a note.
+
+        ``**word**`` renders bold, applied after escaping so it can only ever
+        wrap a span in a font tag — never arbitrary markup — regardless of what
+        the surrounding text (including a placeholder's resolved value)
+        contains. The bold span is set in Helvetica-Bold rather than ``<b>``:
+        ``self.body_style`` and friends run on the embedded Kalpurush face
+        (:data:`~.text_safety.UNICODE_FONT`), which has no bold weight
+        registered, so ``<b>`` silently no-ops on them. Helvetica-Bold is a
+        standard PDF font — always available, genuinely bold — which is fine
+        for what gets marked bold in practice (amounts, dates, month names) but
+        means a Bangla span wrapped in ``**`` would not render; keep bold
+        markers to Latin/numeric text.
+        """
         if text in (None, ''):
             return []
         style = style or self.body_style
@@ -483,8 +500,10 @@ class DocumentPDFExportUtil(BasePDFExportUtil):
             chunk = chunk.strip()
             if not chunk:
                 continue
-            elements.append(Paragraph(
-                self._escape(chunk).replace('\n', '<br/>'), style))
+            escaped = self._escape(chunk).replace('\n', '<br/>')
+            escaped = BOLD_MARKER_RE.sub(
+                r'<font face="Helvetica-Bold">\1</font>', escaped)
+            elements.append(Paragraph(escaped, style))
         elements.append(Spacer(1, 0.08 * inch))
         return elements
 
