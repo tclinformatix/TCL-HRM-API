@@ -30,7 +30,8 @@ class EmployeeExport:
             'employeecontactinformation',
             'employeemedicalhistory',
             'employeepolicecaseinformation',
-            'employeebankinformation'
+            'employeebankinformation',
+            'employeeemergencycontactinformation_set'
         )
         return queryset
     
@@ -245,6 +246,23 @@ class EmployeeExport:
                 'account_type': '',
             })
         
+        # Add emergency contact information (an employee may have several)
+        try:
+            emergency_contacts = list(employee.employeeemergencycontactinformation_set.all())
+            record.update({
+                'emergency_contact_name': '; '.join(c.employee_emergency_contact_name for c in emergency_contacts if c.employee_emergency_contact_name),
+                'emergency_contact_relationship': '; '.join(c.employee_emergency_contact_relationship for c in emergency_contacts if c.employee_emergency_contact_relationship),
+                'emergency_contact_no': '; '.join(c.employee_emergency_contact_no for c in emergency_contacts if c.employee_emergency_contact_no),
+                'emergency_contact_address': '; '.join(c.employee_emergency_contact_address for c in emergency_contacts if c.employee_emergency_contact_address),
+            })
+        except:
+            record.update({
+                'emergency_contact_name': '',
+                'emergency_contact_relationship': '',
+                'emergency_contact_no': '',
+                'emergency_contact_address': '',
+            })
+
         # Add work experience
         try:
             work_experience = employee.employeeworkexperience
@@ -437,6 +455,10 @@ class EmployeeExport:
             'office_email': 'Office Email',
             'present_address': 'Present Address',
             'permanent_address': 'Permanent Address',
+            'emergency_contact_name': 'Emergency Contact Name',
+            'emergency_contact_relationship': 'Emergency Contact Relationship',
+            'emergency_contact_no': 'Emergency Contact Number',
+            'emergency_contact_address': 'Emergency Contact Address',
             'highest_degree': 'Highest Degree',
             'institution_name': 'Institution',
             'nationality': 'Nationality',

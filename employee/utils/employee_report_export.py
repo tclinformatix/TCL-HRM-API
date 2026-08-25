@@ -5,7 +5,7 @@ from employee.models import (
     EmployeeBasicInformation, EmployeePersonalInformation, EmployeeContactInformation,
     EmployeeEducationalInformation, EmployeeWorkExperience, EmployeeNationalityInformation,
     EmployeeMedicalHistory, EmployeePoliceCaseInformation, EmployeeBankInformation,
-    EmployeeWorkSchedule,
+    EmployeeWorkSchedule, EmployeeEmergencyContactInformation,
 )
 from service_payroll.models import EmployeeSalaryStructure
 
@@ -14,6 +14,7 @@ EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES = (
     ('employee_basic_information', 'Employee Basic Information'),
     ('employee_personal_information', 'Employee Personal Information'),
     ('employee_contact_information', 'Employee Contact Information'),
+    ('employee_emergency_contact_information', 'Employee Emergency Contact Information'),
     ('employee_educational_information', 'Employee Educational Information'),
     ('employee_work_experience', 'Employee Work Experience'),
     ('employee_nationality_information', 'Employee Nationality Information'),
@@ -58,6 +59,7 @@ class EmployeeReportExport:
             'employee_summary': ['employeenationalityinformation', 'employeecontactinformation', 'employeebankinformation', 'salary_assignments'],
             'employee_personal_information': ['employeepersonalinformation'],
             'employee_contact_information': ['employeecontactinformation'],
+            'employee_emergency_contact_information': ['employeeemergencycontactinformation_set'],
             'employee_educational_information': ['employeeeducationalinformation'],
             'employee_work_experience': ['employeeworkexperience'],
             'employee_nationality_information': ['employeenationalityinformation'],
@@ -191,6 +193,15 @@ class EmployeeReportExport:
         ('Permanent Address', 1.8, 'left', 'text'),
     ]
 
+    EMERGENCY_CONTACT_COLUMNS = [
+        ('S/N', 0.4, 'center', 'text'),
+        ('Employee ID', 0.8, 'center', 'text'),
+        ('Contact Name', 1.4, 'left', 'text'),
+        ('Relationship', 1.0, 'center', 'text'),
+        ('Contact No', 1.1, 'center', 'text'),
+        ('Address', 1.8, 'left', 'text'),
+    ]
+
     EDUCATIONAL_COLUMNS = [
         ('S/N', 0.4, 'center', 'text'),
         ('Employee ID', 0.8, 'center', 'text'),
@@ -285,6 +296,7 @@ class EmployeeReportExport:
         'employee_basic_information': ('BASIC_COLUMNS', '_basic_row'),
         'employee_personal_information': ('PERSONAL_COLUMNS', '_personal_row'),
         'employee_contact_information': ('CONTACT_COLUMNS', '_contact_row'),
+        'employee_emergency_contact_information': ('EMERGENCY_CONTACT_COLUMNS', '_emergency_contact_row'),
         'employee_educational_information': ('EDUCATIONAL_COLUMNS', '_educational_row'),
         'employee_work_experience': ('WORK_EXPERIENCE_COLUMNS', '_work_experience_row'),
         'employee_nationality_information': ('NATIONALITY_COLUMNS', '_nationality_row'),
@@ -371,6 +383,18 @@ class EmployeeReportExport:
             info.employee_office_email,
             info.employee_present_address,
             info.employee_permanent_address,
+        ]
+
+    def _emergency_contact_row(self, employee):
+        contacts = list(employee.employeeemergencycontactinformation_set.all())
+        if not contacts:
+            return None
+        return [
+            employee.employee_id,
+            '; '.join(c.employee_emergency_contact_name for c in contacts),
+            '; '.join(c.employee_emergency_contact_relationship for c in contacts),
+            '; '.join(c.employee_emergency_contact_no for c in contacts),
+            '; '.join(c.employee_emergency_contact_address or '' for c in contacts),
         ]
 
     def _educational_row(self, employee):

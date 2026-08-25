@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from employee.models import (EmployeeBasicInformation,EmployeeEducationalInformation,EmployeeWorkExperience,EmployeeNationalityInformation,
     EmployeePersonalInformation,EmployeeContactInformation,EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,EmployeeBankInformation,EmployeeWorkSchedule,
-    EmployeeStatusChangeAudit)
+    EmployeeStatusChangeAudit,EmployeeEmergencyContactInformation)
 from business_company.models import Company
 from rest_framework import status
 from employee.models import EmployeeBasicInformation
@@ -24,6 +24,10 @@ from employee.serializer import (
     EmployeeContactInformationDetailSerializer,
     EmployeeContactInformationCreateSerializer,
     EmployeeContactInformationUpdateSerializer,
+    EmployeeEmergencyContactInformationListSerializer,
+    EmployeeEmergencyContactInformationDetailSerializer,
+    EmployeeEmergencyContactInformationCreateSerializer,
+    EmployeeEmergencyContactInformationUpdateSerializer,
     EmployeeEducationalInformationDetailSerializer,
     EmployeeEducationalInformationCreateSerializer,
     EmployeeEducationalInformationUpdateSerializer,
@@ -389,6 +393,10 @@ class EmployeeUtils(AuditLogMixin):
                 )
                 self._run_creation_step(
                     "contact_information", self.create_employee_contact_information
+                )
+                self._run_creation_step(
+                    "emergency_contact_information",
+                    self.create_employee_emergency_contact_information,
                 )
 
                 self._run_creation_step(
@@ -972,6 +980,119 @@ class EmployeeUtils(AuditLogMixin):
         return self._block_delete(
             EmployeeContactInformation, EmployeeContactInformationDetailSerializer, pk
         )
+
+    # ----------------------- Emergency Contact Information ---------------------------
+    # An employee may have several emergency contacts, so unlike the blocks
+    # above this one is not keyed one-to-one by employee id: ``list`` is keyed
+    # by the employee id while detail/update/delete are keyed by the
+    # contact's own id (same shape as work schedule below).
+
+    def employee_emergency_contact_information_utils(self):
+        builder = MetadataBuilder(self.request)
+
+        if self.request.query_params.get("static","false") == "true":
+            builder.add_choices(
+                "emergency_contact_relationship_choice",
+                EmployeeEmergencyContactInformation.RELATIONSHIP_CHOICE_LIST,
+            )
+        return builder.build()
+
+    def employee_emergency_contact_information_list(self,employee_id):
+        try:
+            queryset = EmployeeEmergencyContactInformation.objects.filter(
+                employee_id=employee_id
+            ).select_related('employee_id').order_by('id')
+            serializer = EmployeeEmergencyContactInformationListSerializer(
+                queryset, many=True, context={'request': self.request}
+            )
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='EmployeeEmergencyContactInformation',
+                record_id=employee_id
+            )
+            return serializer.data
+        except Exception:
+            raise
+
+    def employee_emergency_contact_information_details(self,pk):
+        try:
+            emergency_contact = get_object_or_404(
+                EmployeeEmergencyContactInformation.objects.select_related('employee_id'),
+                pk=pk
+            )
+            serializer = EmployeeEmergencyContactInformationDetailSerializer(
+                emergency_contact,context={'request': self.request}
+            )
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='EmployeeEmergencyContactInformation',
+                record_id=str(pk)
+            )
+            return serializer.data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def create_employee_emergency_contact_information(self):
+        return self._block_create(
+            EmployeeEmergencyContactInformation,
+            EmployeeEmergencyContactInformationCreateSerializer,
+            EmployeeEmergencyContactInformationDetailSerializer,
+        )
+
+    @transaction.atomic
+    def update_employee_emergency_contact_information(self,pk):
+        try:
+            emergency_contact = get_object_or_404(EmployeeEmergencyContactInformation, pk=pk)
+            old_data = EmployeeEmergencyContactInformationDetailSerializer(
+                emergency_contact,context={'request': self.request}
+            ).data
+
+            serializer = EmployeeEmergencyContactInformationUpdateSerializer(
+                emergency_contact,
+                data=self.request.data,
+                partial=self.request.method == 'PATCH',
+                context={'request': self.request}
+            )
+            serializer.is_valid(raise_exception=True)
+            emergency_contact = serializer.save()
+
+            new_data = EmployeeEmergencyContactInformationDetailSerializer(
+                emergency_contact,context={'request': self.request}
+            ).data
+            changes = self._get_changes(old_data, new_data)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='EmployeeEmergencyContactInformation',
+                record_id=str(pk),
+                changes=changes
+            )
+            return new_data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def delete_employee_emergency_contact_information(self,pk):
+        try:
+            emergency_contact = get_object_or_404(EmployeeEmergencyContactInformation, pk=pk)
+            emergency_contact_data = EmployeeEmergencyContactInformationDetailSerializer(
+                emergency_contact,context={'request': self.request}
+            ).data
+
+            emergency_contact.delete()
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='EmployeeEmergencyContactInformation',
+                record_id=str(pk),
+                changes=emergency_contact_data
+            )
+            return {'successful':"Deleted Successfully"}
+        except Exception:
+            raise
 
     # ---------------------------- Educational Information ---------------------------
 
