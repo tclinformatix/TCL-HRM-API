@@ -137,6 +137,17 @@ class WorkShiftUtils(AuditLogMixin):
             employees = []
             for em in employee_work_schedule:
                 employees.append(em.employee)
+            search  = self.request.query_params.get("search",None)
+            if search:
+                search = search.strip().lower()
+                employees = [
+                    employee
+                    for employee in employees
+                    if search in employee.employee_full_name().lower()
+                    or search in employee.employee_id
+                    or search in employee.employee_department.name.lower()
+                    or search in employee.employee_designation.title.lower()
+                ]
 
             paginator = Pagination()
             page = paginator.paginate_queryset(employees, self.request)
