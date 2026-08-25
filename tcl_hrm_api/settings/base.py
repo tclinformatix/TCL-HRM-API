@@ -65,7 +65,8 @@ INSTALLED_APPS = [
     'sync_provider',
     'microservice_auth',
     'mess_fooding',
-    'channels'
+    'channels',
+    'bulk_operations',
 ]
 
 # Service Authentication
