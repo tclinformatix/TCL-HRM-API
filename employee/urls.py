@@ -13,7 +13,6 @@ from .views.views import (
     EmployeeEmergencyContactInformationViewSet
 )
 from .views import employee_export_data_viewset
-from .views.bulk_employee_add import BulkEmployeeAddViewset
 from employee.views.employee_reporting_hierarchy_viewset import EmployeeReportingHierarchyViewSet
 from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
@@ -239,11 +238,6 @@ employee_export_data_routes =[
     path('export-pdf/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_pdf'}), name='employee-export-pdf'),
 ]
 
-bulk_employee_add_routes=[
-    path('download-bulk-employee-add-template/',BulkEmployeeAddViewset.as_view({'get':'download_template_file'}),name='download-employee-add-template'),
-    path('bulk-add-employee/',BulkEmployeeAddViewset.as_view({'post':'bulk_add_employee'}),name='bulk-add-employee'),
-]
-
 employee_information_download_routes = [
     path('download-employee-all-information/', EmployeeAllInformationDownloadViewSet.as_view({'get': 'download_employee_all_information'}), name='download-employee-all-information'),
 ]
@@ -312,8 +306,10 @@ from .views.employee_viewset import (EmployeeBasicInformationViewSet_,
                                      EmployeeBankInformationViewSet_,
                                      EmployeeWorkScheduleViewSet_,
                                      EmployeeSalaryStructureViewSet_)
+from .views.employee_bulk_views import EmployeeBulkUploadViewSet
 
 router = DefaultRouter()
+router.register('employee/bulk', EmployeeBulkUploadViewSet, basename='employee-bulk')
 router.register('employee', EmployeeBasicInformationViewSet_,basename='employee'),
 router.register('employee/personal-information',EmployeePersonalInformationViewSet_,basename='employee-personal-information')
 router.register('employee/contact-information', EmployeeContactInformationViewSet_,basename='employee-contact-information')
@@ -348,7 +344,6 @@ urlpatterns = [
     path('termination-approval/',include(termination_approval_routes)),
     path('employee-hierarchy/',include(employee_hierarchy_routes)),
     path('employee-export-data/', include(employee_export_data_routes)),
-    path('employee-bulk-operations/',include(arg=bulk_employee_add_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),
     path('employee-information-download/', include(employee_information_download_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),
