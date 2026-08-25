@@ -333,21 +333,104 @@ class EmployeeUtils(AuditLogMixin):
                 leave_balance=policy.leave_days_per_year
             )
 
+    def _run_creation_step(self, section, func, *args):
+        """
+        Run one sub-create of ``create_employee``, tagging any failure with the
+        section it came from so the caller gets a message that says *what*
+        failed, not just a bare DRF error blob.
+        """
+        try:
+            return func(*args)
+        except ValidationError as e:
+            raise ValidationError({"section": section, "errors": e.detail})
+
+    def _cleanup_orphaned_files(self, tracked_instances):
+        """
+        Delete files written to disk by steps that succeeded before a later
+        step failed. DB changes already roll back via ``transaction.atomic``,
+        but ``FileField.save()`` writes to storage outside that transaction,
+        so those files would otherwise be left orphaned on disk.
+        """
+        for instance, file_fields in tracked_instances:
+            self._remove_stored_files(instance, *file_fields)
+
+    def _ensure_employee_reference(self, employee):
+        """
+        Work schedule and salary structure name their FK field ``employee``
+        instead of ``employee_id`` (unlike every other block), so the shared
+        request payload doesn't satisfy them automatically. Fill it in from
+        the employee ``create_employee_basic_information`` just created,
+        without touching the serializers themselves.
+        """
+        data = self.request.data
+        if data.get('employee'):
+            return
+        if hasattr(data, '_mutable'):
+            data._mutable = True
+        data['employee'] = employee.employee_id
+        if hasattr(data, '_mutable'):
+            data._mutable = False
+
     def create_employee(self):
+        tracked_file_instances = []
         try:
             with transaction.atomic():
 
-                basic_info = self.create_employee_basic_information()
-                personal_info = self.create_employee_personal_information()
-                contact_info = self.create_employee_contact_information()
-                educational_info = self.create_employee_educational_information()
-                work_experience = self.create_employee_work_experience()
-                nationality_info = self.create_employee_nationality_information()
-                medical_history = self.create_employee_medical_history()
-                police_case = self.create_employee_police_case_information()
-                bank_info = self.create_employee_bank_information()
-                work_schedule = self.create_employee_work_schedule()
-                salary_structure = self.create_employee_salary_structure()
+                basic_info = self._run_creation_step(
+                    "basic_information", self.create_employee_basic_information
+                )
+                employee = EmployeeBasicInformation.objects.get(
+                    employee_id=basic_info["employee_id"]
+                )
+                tracked_file_instances.append((employee, ('employee_photo',)))
+
+                self._run_creation_step(
+                    "personal_information", self.create_employee_personal_information
+                )
+                self._run_creation_step(
+                    "contact_information", self.create_employee_contact_information
+                )
+
+                self._run_creation_step(
+                    "educational_information", self.create_employee_educational_information
+                )
+                educational_info = EmployeeEducationalInformation.objects.filter(
+                    employee_id=employee
+                ).first()
+                tracked_file_instances.append((educational_info, CERTIFICATE_FIELDS))
+
+                self._run_creation_step(
+                    "work_experience", self.create_employee_work_experience
+                )
+                work_experience = EmployeeWorkExperience.objects.filter(
+                    employee_id=employee
+                ).first()
+                tracked_file_instances.append((work_experience, WORK_EXPERIENCE_FILE_FIELDS))
+
+                self._run_creation_step(
+                    "nationality_information", self.create_employee_nationality_information
+                )
+                nationality_info = EmployeeNationalityInformation.objects.filter(
+                    employee_id=employee
+                ).first()
+                tracked_file_instances.append((nationality_info, NATIONALITY_FILE_FIELDS))
+
+                self._run_creation_step(
+                    "medical_history", self.create_employee_medical_history
+                )
+                self._run_creation_step(
+                    "police_case_information", self.create_employee_police_case_information
+                )
+                self._run_creation_step(
+                    "bank_information", self.create_employee_bank_information
+                )
+                self._ensure_employee_reference(employee)
+                self._run_creation_step(
+                    "work_schedule", self.create_employee_work_schedule
+                )
+                self._run_creation_step(
+                    "salary_structure", self.create_employee_salary_structure
+                )
 
                 return {
                     "success": True,
@@ -355,10 +438,22 @@ class EmployeeUtils(AuditLogMixin):
                     "employee_id": basic_info["employee_id"],
                 }
 
-        except ValidationError:
-            raise
+        except ValidationError as e:
+            self._cleanup_orphaned_files(tracked_file_instances)
+            detail = e.detail
+            if isinstance(detail, dict) and "section" in detail and "errors" in detail:
+                raise ValidationError({
+                    "message": f"Employee creation failed at step '{detail['section']}'. All changes have been rolled back.",
+                    "section": detail["section"],
+                    "errors": detail["errors"],
+                })
+            raise ValidationError({
+                "message": "Employee creation failed. All changes have been rolled back.",
+                "errors": detail,
+            })
 
         except Exception as e:
+            self._cleanup_orphaned_files(tracked_file_instances)
             raise ValidationError({
                 "message": "Employee creation failed. All changes have been rolled back.",
                 "error": str(e),
