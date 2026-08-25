@@ -51,6 +51,8 @@ PLACEHOLDERS = {
     'installment_amount': ('Installment Amount', 'Request'),
     'request_date': ('Request Date', 'Request'),
     'recovery_start': ('Recovery Starts', 'Request'),
+    'advance_month': ('Advance Month (salary advance templates only)', 'Request'),
+    'advance_year': ('Advance Year (salary advance templates only)', 'Request'),
     'status': ('Status', 'Request'),
     'loan_type': ('Loan Type (loan templates only)', 'Request'),
     'interest_rate': ('Interest Rate (loan templates only)', 'Request'),
@@ -68,7 +70,7 @@ PLACEHOLDERS = {
 #: others out, and by `unavailable_for` to warn rather than silently blank.
 MODULE_ONLY = {
     'LOAN': {'loan_type', 'interest_rate'},
-    'SALARY_ADVANCE': set(),
+    'SALARY_ADVANCE': {'advance_month', 'advance_year'},
 }
 
 
@@ -165,6 +167,8 @@ def build_context(record, module, *, employee, company, salary):
         'status': record.get_status_display(),
         'loan_type': record.loan_type.loan_name if is_loan else '',
         'interest_rate': f'{record.interest_rate}%' if is_loan else '',
+        'advance_month': '' if is_loan else record.advance_date.strftime('%B'),
+        'advance_year': '' if is_loan else record.advance_date.year,
 
         'monthly_gross': fmt_number(salary.get('monthly_gross')),
         'existing_deduction': fmt_number(salary.get('existing_deduction')),
