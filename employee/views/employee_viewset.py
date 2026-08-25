@@ -77,7 +77,20 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
             )
 
     @require_permission([permission_name],['create'])
-    @action(detail=False, methods=["post"], url_path="create")
+    @action(detail=False, methods=["post"], url_path="create-employee")
+    def create_employee(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee(),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create-basic-information")
     def create_employee_basic_information(self, request):
         try:
             return Response(
