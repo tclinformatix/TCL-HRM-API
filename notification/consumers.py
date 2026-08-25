@@ -77,6 +77,7 @@ class NotificationConsumer(AsyncWebsocketConsumer):
             .filter(notification_to=user)
             .select_related("notification")
         )
+        unread_count = qs.filter(read=False).count()
         if unread_first:
             qs = qs.order_by("read", "-created_at")
         else:
@@ -107,6 +108,7 @@ class NotificationConsumer(AsyncWebsocketConsumer):
 
         return {
             "count": paginator.count,
+            "unread_count":unread_count,
             "total_pages": paginator.num_pages,
             "current_page": page_obj.number,
             "page_size": page_size,

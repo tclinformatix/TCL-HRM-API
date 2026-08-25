@@ -3,6 +3,7 @@ from datetime import datetime, timedelta,date
 from business_company.models import (Company,CompanyLocation,CompanyDepartment)
 from employee.models import EmployeeBasicInformation
 from ...models import AttendanceSettings,AttendanceRecord,AttendanceRegularizationRequest
+from service_leave_management.models import LeaveRequest
 from django.db.models import Sum,Q
 import pytz,os,io
 from reportlab.lib import colors
@@ -175,17 +176,19 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ['Total Hours:', self.format_hours_minutes(worked_hours) if worked_hours else "0 hrs 0 mints"],
                 ['Overtime Hours:', self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints"],
                 ['Late Hours:', self.format_hours_minutes(total_late_hours) if total_late_hours else "0 hrs 0 mints"],
-                ['Status:', attendance_record.status if attendance_record else 'no record']
+                ['Status:', self.build_status_cell_text(self.get_pending_markers(employee, target_date), attendance_record.status if attendance_record else 'no record')]
             ]
-            
+
             for attendance_row in attendance_data:
                 for col, value in enumerate(attendance_row, 1):
                     cell = ws.cell(row=row, column=col, value=value)
                     cell.border = border
                     if col % 2 == 1:  # Labels
                         cell.font = info_font
+                    elif isinstance(value, str) and '\n' in value:
+                        cell.alignment = Alignment(wrap_text=True, vertical='center')
                 row += 1
-            
+
             # Notes
             if attendance_record and attendance_record.notes:
                 row += 1
@@ -350,7 +353,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ['Total Hours:',  self.format_hours_minutes(worked_hours)],
                 ['Overtime Hours:', self.format_hours_minutes(overtime_hours)],
                 ['Late Hours :', self.format_hours_minutes(total_late_hours)],
-                ['Status:', attendance_record.status if attendance_record else 'no record']
+                ['Status:', Paragraph(self.build_status_paragraph_text(self.get_pending_markers(employee, target_date), attendance_record.status if attendance_record else 'no record'), styles['Normal'])]
             ]
             attendance_table = Table(attendance_data, colWidths=[2*inch, 3*inch])
             attendance_table.setStyle(TableStyle([
@@ -520,6 +523,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     'total_worked_hours': self.format_hours_minutes(daily_hours) if daily_hours else "0 hrs 0 mints",
                     'late_hours':self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
                     'status': attendance_record.status if attendance_record else 'no record',
+                    'pending_markers': self.get_pending_markers(employee, current_date),
                     'remarks': remarks,
                     'is_holiday': True if attendance_record and attendance_record.status == 'holiday' else False,
                 })
@@ -716,7 +720,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     Paragraph(record['clock_in'], text_style),
                     Paragraph(record['clock_out'], text_style),
                     Paragraph(record['total_worked_hours'], text_style),  # Hours column with CJK
-                    Paragraph(record['status'], text_style),
+                    Paragraph(self.build_status_paragraph_text(record['pending_markers'], record['status']), text_style),
                     Paragraph(record['late_hours'], text_style),  # Late Hours column with CJK
                     Paragraph(record['remarks'], remarks_style)
                 ] for record in daily_records
@@ -900,10 +904,10 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     record['clock_out'],
                     record['total_worked_hours'],
                     record['late_hours'],
-                    record['status'].upper(),
+                    self.build_status_cell_text(record['pending_markers'], record['status'].upper()),
                     record.get('remarks', '-')
                 ]
-                
+
                 for col, value in enumerate(data, 1):
                     cell = ws.cell(row=row, column=col, value=value)
                     cell.border = border
@@ -915,6 +919,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         color = STATUS_COLORS_EXCEL.get(status_type)
                         if color:
                             cell.fill = PatternFill(start_color=color, end_color=color, fill_type="solid")
+                        if record['pending_markers']:
+                            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
 
                 row += 1
             
@@ -1097,6 +1103,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         'overtime_hours':self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints",
                         'late_minutes':attendance_record.late_minutes,
                         'status': attendance_record.status,
+                        'pending_markers': self.get_pending_markers(employee, current_date),
                         'is_holiday': is_holiday,
                         'remarks': remarks,
                         'check_in_location':attendance_record.check_in_location if attendance_record.check_in_location else  '',
@@ -1115,6 +1122,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         'overtime_hours':'0 hrs 0 mints',
                         'late_minutes':'0 mints',
                         'status': 'no record',
+                        'pending_markers': self.get_pending_markers(employee, current_date),
                         'is_holiday': is_holiday,
                         'remarks': remarks,
                         'check_in_location':'',
@@ -1301,7 +1309,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     Paragraph(record['clock_out'], text_style),
                     Paragraph(record['total_worked_hours'], text_style),
                     Paragraph(record['late_hours'], text_style),
-                    Paragraph(record['status'].title(), text_style),
+                    Paragraph(self.build_status_paragraph_text(record['pending_markers'], record['status'].title()), text_style),
                 ])
 
             daily_table = Table(daily_data, colWidths=col_widths, repeatRows=1)
@@ -1542,13 +1550,13 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     record['overtime_hours'],
                     record['late_minutes'],
                     record['late_hours'],
-                    record['status'],
+                    self.build_status_cell_text(record['pending_markers'], record['status']),
                     record['check_in_location'],
                     record['check_out_location'],
                     record['notes'],
                     record.get('remarks', '-')
                 ]
-                
+
                 for col, value in enumerate(data, 1):
                     cell = ws.cell(row=row, column=col, value=value)
                     cell.border = border
@@ -1560,6 +1568,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         color = STATUS_COLORS_EXCEL.get(status_type)
                         if color:
                             cell.fill = PatternFill(start_color=color, end_color=color, fill_type="solid")
+                        if record['pending_markers']:
+                            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
                 
                 row += 1
             
@@ -1829,6 +1839,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 
                 # Get status info (using employee-specific holiday status)
                 status_display, status_color = record.status,STATUS_COLORS_EXCEL[record.status]
+                pending_markers = self.get_pending_markers(record.employee, record.date)
                 
                 # Calculate late hours for this employee
                 employee_late_hours = 0.0
@@ -1860,7 +1871,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         self.format_hours_minutes(record.workhours) if record.workhours else "0 hrs 0 mints",
                         self.format_hours_minutes(record.overtime_hours) if record.overtime_hours else "0 hrs 0 mints",
                         self.format_hours_minutes(employee_late_hours) if employee_late_hours else "0 hrs 0 mints",
-                        status_display,  # Status
+                        self.build_status_cell_text(pending_markers, status_display),  # Status
                         record.manually_attendance_notes if record.manually_attendance_notes else '-'
                     ])
                 else:
@@ -1885,6 +1896,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     cell.alignment = center_alignment
                     if col == 12 or col == 8 or col == 7:
                         cell.fill = PatternFill(start_color=STATUS_COLORS_EXCEL[record.status], end_color=STATUS_COLORS_EXCEL[record.status], fill_type="solid")
+                        if col == 12 and pending_markers:
+                            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
                 
                 row += 1
             
@@ -2121,6 +2134,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             total_employees = 0
             status_counters = {s: 0 for s in ['present', 'absent', 'late', 'half_day', 'on_leave', 'exchanged_leave', 'no record']}
             table_data = []
+            row_status_keys = []
 
             for idx, record in enumerate(attendance_records, start=1):
                 if not record:
@@ -2131,6 +2145,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 status_display = (record.status or '').capitalize()
                 status_key = status_display.lower()
                 status_counters[status_key] = status_counters.get(status_key, 0) + 1
+                pending_markers = self.get_pending_markers(record.employee, record.date)
 
                 location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else '-'
 
@@ -2152,7 +2167,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         Paragraph(self.format_hours_minutes(record.workhours) if record.workhours else "0 hrs 0 mints", center_text_style),
                         Paragraph(self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints", center_text_style),
                         Paragraph(self.format_hours_minutes(record.overtime_hours) if record.overtime_hours else "0 hrs 0 mints", center_text_style),
-                        Paragraph(status_display, center_text_style),
+                        Paragraph(self.build_status_paragraph_text(pending_markers, status_display), center_text_style),
                         Paragraph(record.manually_attendance_notes if record.manually_attendance_notes else '-', wrapped_text_style),
                     ])
                 else:
@@ -2167,6 +2182,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     ])
 
                 table_data.append(row_data)
+                row_status_keys.append(status_key)
 
             # Column widths
             col_widths = [
@@ -2225,7 +2241,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             # Status color per row
             for row_idx, row_data in enumerate(table_data, start=1):
                 if len(row_data) > 10:
-                    attendance_status = (row_data[10].text or '').lower()
+                    attendance_status = row_status_keys[row_idx - 1]
                     color = STATUS_COLORS_PDF.get(attendance_status, colors.white)
                     table_style.extend([
                         ('BACKGROUND', (5, row_idx), (5, row_idx), color),
@@ -4212,6 +4228,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         'late_minutes': late_minutes,
                         'late_hours': late_hours,
                         'status': attendance_record.status,
+                        'pending_markers': self.get_pending_markers(employee, current_date),
                         'is_holiday': is_holiday,
                         'notes': attendance_record.notes or '',
                         'check_in_location': attendance_record.check_in_location or '-',
@@ -4231,6 +4248,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         'late_minutes': 0,
                         'late_hours': 0,
                         'status': 'no record',
+                        'pending_markers': self.get_pending_markers(employee, current_date),
                         'is_holiday': is_holiday,
                         'notes':'no record',
                         'check_in_location': '-',
@@ -4394,7 +4412,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     self.format_hours_minutes(record['overtime_hours']) if record['overtime_hours'] else "0 hrs 0 mints",
                     record['late_minutes'],
                     self.format_hours_minutes(record['late_hours']) if record['late_hours'] else "0 hrs 0 mints",
-                    record['status'].upper(),
+                    self.build_status_cell_text(record['pending_markers'], record['status'].upper()),
                     record['check_in_location'],
                     record['check_out_location'],
                     record['notes']
@@ -4411,6 +4429,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
                     elif col == punch_data_col:
                         cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+                    elif col == 11 and record['pending_markers']:
+                        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
                     else:
                         cell.alignment = center_alignment
                 
@@ -4588,7 +4608,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     Paragraph(record['clock_out'], text_style),
                     Paragraph(str(record['worked_hours']), text_style),
                     Paragraph(str(record['late_hours']), text_style),
-                    Paragraph(record['status'], text_style),
+                    Paragraph(self.build_status_paragraph_text(record['pending_markers'], record['status']), text_style),
                     Paragraph(record['notes'], remarks_style)
                 ])
             # Summary Information with formatted hours
@@ -4636,13 +4656,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             # Apply color coding based on status
             for i in range(1, len(attendance_data)):  # Skip header
-                # Extract text from Paragraph object
-                status_para = attendance_data[i][6]
-                if hasattr(status_para, 'text'):
-                    status_text = status_para.text.lower()
-                else:
-                    status_text = str(status_para).lower()
-                
+                # Use the raw status from the source record (display text may carry pending markers)
+                status_text = detailed_records[i - 1]['status'].lower()
+
                 late_hrs_para = attendance_data[i][5]
                 if hasattr(late_hrs_para, 'text'):
                     late_hrs_text = late_hrs_para.text
@@ -5006,7 +5022,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             self.format_hours_minutes(regular_hours) if regular_hours else "0 hrs 0 mints",
                             self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints",
                             self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
-                            attendance_record.status, attendance_record.notes or '',
+                            self.build_status_cell_text(self.get_pending_markers(employee, current_date), attendance_record.status), attendance_record.notes or '',
                             attendance_record.check_in_location or 'N/A',
                             attendance_record.check_out_location or 'N/A',
                         ]
@@ -5015,7 +5031,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             employee.employee_id, employee.employee_full_name(),
                             current_date.strftime('%Y-%m-%d'), weekday,
                             '--:--:--', '--:--:--', '0.00', '0.00', '0.00', '0.00',
-                            'no record', 'no record', 'N/A', 'N/A',
+                            self.build_status_cell_text(self.get_pending_markers(employee, current_date), 'no record'), 'no record', 'N/A', 'N/A',
                         ]
 
                     for col, value in enumerate(detailed_data, 1):
@@ -5023,6 +5039,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         cell.border = border
                         if col in [3, 4, 5, 6]:
                             cell.alignment = center_alignment
+                        elif col == 11 and isinstance(value, str) and '\n' in value:
+                            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
                     detail_row += 1
                     current_date += timedelta(days=1)
 
@@ -5376,6 +5394,39 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gte=start_date),
         )
     
+    def get_pending_markers(self, employee, record_date):
+        """Return '*AFL', '*AFR', '*AFL *AFR', or '' depending on whether the
+        employee has a pending leave request and/or a pending regularization
+        request covering the given date."""
+        if not employee or not record_date:
+            return ''
+
+        markers = []
+        if LeaveRequest.objects.filter(
+            employee=employee,
+            leave_start_date__lte=record_date,
+            leave_end_date__gte=record_date,
+            status='Pending'
+        ).exists():
+            markers.append('*AFL')
+
+        if AttendanceRegularizationRequest.objects.filter(
+            employee=employee,
+            attendance_record__date=record_date,
+            status='pending'
+        ).exists():
+            markers.append('*AFR')
+
+        return ' '.join(markers)
+
+    def build_status_cell_text(self, markers, status_text):
+        """Plain-text status value for Excel cells, with pending markers on their own line above the status."""
+        return f"{markers}\n{status_text}" if markers else status_text
+
+    def build_status_paragraph_text(self, markers, status_text):
+        """Reportlab Paragraph-ready status text, with pending markers on their own line above the status."""
+        return f"{markers}<br/>{status_text}" if markers else status_text
+
     def format_hours_minutes(self, decimal_hours):
 
         if isinstance(decimal_hours, str) and any(x in decimal_hours for x in ["hr", "hrs", "min", "mints"]):
