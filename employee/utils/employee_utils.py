@@ -94,7 +94,7 @@ class EmployeeUtils(AuditLogMixin):
             builder.add_serializer("companies",companies,CompanyListSerializer)
             builder.add_choices("status",EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST)
         if department == "true":
-            builder.add_department()
+            builder.add_department_multiple_location()
         if designation == "true":
             builder.add_designation()
         if location == "true":
