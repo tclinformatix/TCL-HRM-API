@@ -23,10 +23,11 @@ from ....utils._utils_loan.utils_loan_schedule import schedule_payload
 from ....utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingClient, ERPAccountingError,
 )
+from ....utils._utils_erp_accounting.utils_lookup_proxy import ERPDisbursementLookupMixin
 
 
 
-class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
+class LoanViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing loan  with full CRUD operations and audit logging.
     """
@@ -319,6 +320,12 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
                 'outcome': response.get('outcome'),
                 'reversed_by_voucher_no': response.get('voucher_no'),
                 'status': disbursement.status,
+                # What happened to the cheque and the bank movement, and anything a person
+                # still has to deal with at the bank — a presented cheque cannot be
+                # recalled from here, and silence would read as a clean reversal.
+                'cheques_unwound': response.get('cheques_unwound') or [],
+                'bank_transactions_unwound': response.get('bank_transactions_unwound') or [],
+                'needs_attention': response.get('needs_attention') or [],
             }, status=status.HTTP_200_OK)
         except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)

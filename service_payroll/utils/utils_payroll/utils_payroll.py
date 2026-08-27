@@ -432,28 +432,82 @@ class PayrollUtils(AuditLogMixin):
             raise
 
     def fetch_payroll_run_employees(self):
-        try:
-            payroll_run_id = self.request.query_params.get('payroll_run_id')
-            if not payroll_run_id:
-                raise ValidationError("Payroll Run ID is required")
-            
-            payroll_run = PayrollRun.objects.select_related('company').get(pk=payroll_run_id)
-            PrivateUserData.can_action(self.request,payroll_run.company.pk)  
-            payroll_employees = payroll_run.employees.select_related('employee_designation','employee_department').all()
-            payroll_employee_data = {}
-            for _ in payroll_employees:
-                record = PayrollRecord.objects.filter(payroll_run=payroll_run,employee=_).first()
-                payroll_employee_data[_.employee_id] = {
-                    'payroll_run': payroll_run.run_name,
-                    'pay_period':payroll_run.pay_period.period_name,
-                    'employee_full_name': _.employee_full_name(),
-                    'employee_designation':_.employee_designation.title if _.employee_designation else None,
-                    'employee_department':_.employee_department.name if _.employee_department else None,
-                    'is_paid': record.is_paid if record else False
-                    }
-            return payroll_employee_data
-        except Exception:
-            raise
+        """
+        Everyone in a run, keyed by employee id, with what the disbursement modal needs.
+
+        It used to return a name, a designation, a department and ``is_paid`` — enough when
+        disbursement was a checkbox list, because the amount was not shown (it was not
+        chosen) and the location was not shown (everyone was paid the same way). A batch is
+        now selected by location, funded from a named account and reviewed by total before it
+        is confirmed, so the amount and the location *are* the screen.
+
+        ``payment_method`` and ``paid_from_account_id`` say how somebody was actually paid,
+        and are blank for anyone not yet disbursed and for everyone paid before payroll began
+        recording it. Blank is the honest answer there: what the employee's ``PaymentMethod``
+        says is a standing preference, not a record of what happened, and reporting it as one
+        is the bug this replaced.
+
+        Accepts ``payroll_run_id`` or ``id`` — the two endpoints that reach this were written
+        at different times and send different names, and neither is worth a breaking change.
+
+        One query for the records, not one per employee. The old loop ran a filter per person
+        inside the loop, so a 400-employee run opened this modal on 400 queries.
+        """
+        params = self.request.query_params
+        payroll_run_id = params.get('payroll_run_id') or params.get('id')
+        if not payroll_run_id:
+            raise ValidationError("Payroll Run ID is required")
+
+        payroll_run = PayrollRun.objects.select_related(
+            'company', 'pay_period').get(pk=payroll_run_id)
+        PrivateUserData.can_action(self.request, payroll_run.company.pk)
+
+        records = (
+            PayrollRecord.objects
+            .filter(payroll_run=payroll_run)
+            .select_related(
+                'employee',
+                'employee__employee_designation',
+                'employee__employee_department',
+                'employee__employee_salary_location',
+                'employee__employee_working_location',
+            )
+            .order_by('employee__employee_id')
+        )
+
+        payroll_employee_data = {}
+        for record in records:
+            employee = record.employee
+            # Salary location first, working location as the fallback — the rule every
+            # payroll report and the bank advice generator use. Reading the working
+            # location alone put people under a site their own run contradicts, and made
+            # a location filtered here disagree with the advice raised for it.
+            location = (employee.employee_salary_location
+                        or employee.employee_working_location)
+            payroll_employee_data[employee.employee_id] = {
+                'payroll_run': payroll_run.run_name,
+                'pay_period': payroll_run.pay_period.period_name,
+                'employee_full_name': employee.employee_full_name(),
+                'employee_designation': (
+                    employee.employee_designation.title
+                    if employee.employee_designation else None),
+                'employee_department': (
+                    employee.employee_department.name
+                    if employee.employee_department else None),
+                'is_paid': record.is_paid,
+                'net_salary': str(record.net_salary or 0),
+                # The id as well as the name: two employees at differently named sites must
+                # not merge into one row of the review step because both names are blank.
+                'location_id': getattr(location, 'id', None),
+                'location_name': getattr(location, 'name', '') or 'Unassigned',
+                'location_short_name': getattr(location, 'short_name', '') or '',
+                'payment_method': record.payment_method or '',
+                'paid_from_account_id': record.paid_from_account_id or '',
+                'disbursement_batch_seq': record.disbursement_batch_seq or '',
+                'payment_date': (record.payment_date.isoformat()
+                                 if record.payment_date else None),
+            }
+        return payroll_employee_data
 
     @transaction.atomic
     def add_employees_to_run(self, pk):
@@ -999,8 +1053,8 @@ class PayrollUtils(AuditLogMixin):
     
     
     @transaction.atomic
-    def mark_as_paid(self,request,payroll_run,employee_ids,payment_date,send_emails,
-                     erp_bank_account_id=None):
+    def mark_as_paid(self, request, payroll_run, employee_ids, payment_date, send_emails,
+                     disbursement=None):
         """
         Pay some or all of an approved payroll run, and record the money movement in ERP.
 
@@ -1013,6 +1067,14 @@ class PayrollUtils(AuditLogMixin):
         Blocking on purpose. The accrual posts from a Celery task because it runs inside a
         call ERP itself made; this one runs in an ordinary user request, where waiting for
         the answer is exactly what should happen.
+
+        ``disbursement`` is the payment instruction — method, accounts, cheque details,
+        per-employee overrides — as described in
+        :func:`~service_payroll.utils._utils_erp_accounting.utils_disbursement_instruction.build_instruction`.
+        It replaces the lone ``erp_bank_account_id`` this used to take, which was the only
+        choice there was back when an employee with bank details was paid by bank and that
+        was the whole of the decision. Omitting it falls back to the company's disbursement
+        settings, so an old caller still works and pays the way that company configured.
         """
         try:
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
@@ -1038,7 +1100,7 @@ class PayrollUtils(AuditLogMixin):
                 return
 
             self._post_disbursement_to_erp(
-                payroll_run, records_to_pay, payment_date, erp_bank_account_id,
+                payroll_run, records_to_pay, payment_date, disbursement,
             )
 
             # Read once, outside the loop. It used to be bound inside it, so a call where
@@ -1153,6 +1215,8 @@ class PayrollUtils(AuditLogMixin):
                         countdown=chunk_index * CHUNK_STAGGER_SECONDS,
                     )
 
+            self._settle_bank_advice(payroll_run, records_to_pay, disbursement)
+
             payroll_records_paid = PayrollRecord.objects.filter(payroll_run=payroll_run,is_paid=True)
             payroll_employee_counts = payroll_employees.count()
             payroll_records_paid_counts = payroll_records_paid.count()
@@ -1169,8 +1233,20 @@ class PayrollUtils(AuditLogMixin):
         except Exception as e:
             raise Exception(f"Error marking payroll as paid: {str(e)}")
 
+    def _acting_employee_id(self):
+        """
+        The employee id of whoever is making this request.
+
+        ERP records them as the voucher's submitter, and its approval chain notifies them
+        when the voucher is posted. Best-effort: an unresolvable user means ERP falls back
+        to naming someone else, which is a cosmetic problem, not a reason to refuse a
+        payment.
+        """
+        username = getattr(getattr(self.request, 'user', None), 'username', None)
+        return str(username) if username else ''
+
     def _post_disbursement_to_erp(self, payroll_run, records_to_pay, payment_date,
-                                  erp_bank_account_id=None):
+                                  disbursement=None):
         """
         Post the disbursement voucher for this batch, and record what came back.
 
@@ -1189,6 +1265,9 @@ class PayrollUtils(AuditLogMixin):
         the accrual precisely because no one is watching that one.
         """
         from service_payroll.models import ERPVoucherReference
+        from service_payroll.utils._utils_erp_accounting.utils_disbursement_instruction import (
+            build_instruction,
+        )
         from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
             ERPAccountingClient,
         )
@@ -1199,8 +1278,13 @@ class PayrollUtils(AuditLogMixin):
             disbursement_source_id, record_posted,
         )
 
+        instruction = build_instruction(
+            payroll_run, disbursement,
+            employees=[record.employee for record in records_to_pay],
+        )
         payload = build_disbursement_payload(
-            payroll_run, records_to_pay, payment_date, erp_bank_account_id,
+            payroll_run, records_to_pay, instruction, payment_date,
+            submitted_by_employee_id=self._acting_employee_id(),
         )
         response = ERPAccountingClient().post_disbursement(payload)
 
@@ -1209,7 +1293,82 @@ class PayrollUtils(AuditLogMixin):
             source_id=disbursement_source_id(payroll_run.pk, payload['batch_seq']),
             response=response, company=payroll_run.company,
         )
+
+        # Stamp each record with how it was actually paid, keyed to the voucher that paid it.
+        # Done here, after ERP has accepted, so a record never claims a method belonging to a
+        # voucher that was refused — and inside the caller's transaction, so a later failure
+        # takes the stamp with it.
+        self._stamp_payment_method(records_to_pay, payload)
         return response
+
+    @staticmethod
+    def _settle_bank_advice(payroll_run, records_to_pay, disbursement):
+        """
+        Tie the advice this batch was paid against to the batch that paid it.
+
+        Optional and best-effort in the sense that an advice is not required to pay a
+        payroll — a company may pay by cash, or hand the bank a letter it wrote itself.
+        But when one *was* used, the link is what lets the run page show
+        "advice TCL/TBL/SALARY/2025-26/0007 → batch a91f… → voucher JV-00412" as one
+        chain, and what stops the same advice being marked paid twice.
+
+        Raises rather than warns on a mismatch: an advice pointing at a different run
+        means somebody selected the wrong letter, and paying against the wrong advice is
+        precisely the mistake this is here to catch.
+        """
+        from service_payroll.models import BankAdvice
+
+        advice_id = (disbursement or {}).get('bank_advice_id')
+        if not advice_id:
+            return
+
+        advice = BankAdvice.objects.filter(pk=advice_id).first()
+        if advice is None:
+            raise DjangoValidationError(f"Bank advice '{advice_id}' does not exist.")
+        if advice.payroll_run_id != payroll_run.pk:
+            raise DjangoValidationError(
+                f"Bank advice {advice.reference_no} was raised for a different "
+                f"payroll run.")
+        if advice.status == BankAdvice.STATUS_CANCELLED:
+            raise DjangoValidationError(
+                f'Bank advice {advice.reference_no} has been cancelled.')
+
+        # The batch seq is on the records `_stamp_payment_method` has just stamped,
+        # which is the same value ERP keyed the voucher on.
+        batch_seq = next((record.disbursement_batch_seq for record in records_to_pay
+                          if record.disbursement_batch_seq), '')
+        advice.status = BankAdvice.STATUS_DISBURSED
+        advice.disbursement_batch_seq = batch_seq
+        advice.save(update_fields=['status', 'disbursement_batch_seq', 'updated_at'])
+
+    @staticmethod
+    def _stamp_payment_method(records_to_pay, payload):
+        """Record the method, funding account and batch on each record being paid."""
+        from service_payroll.models import PayrollRecord
+
+        batch_seq = payload['batch_seq']
+        batch_bank = payload.get('erp_bank_account_id') or ''
+        batch_cash = payload.get('erp_cash_account_id') or ''
+        by_employee = {row['employee_id']: row for row in payload['employees']}
+
+        for record in records_to_pay:
+            row = by_employee.get(record.employee.employee_id)
+            if not row:
+                # Zero net salary: ERP drops these from the voucher, so there is no funding
+                # account to name. The record is still being marked paid — nothing is owed.
+                continue
+            method = row['payment_method']
+            record.payment_method = method
+            record.paid_from_account_id = (
+                (row.get('erp_cash_account_id') or batch_cash) if method == 'CASH'
+                else (row.get('erp_bank_account_id') or batch_bank)
+            )
+            record.disbursement_batch_seq = batch_seq
+
+        PayrollRecord.objects.bulk_update(
+            records_to_pay,
+            ['payment_method', 'paid_from_account_id', 'disbursement_batch_seq'],
+        )
 
     def _recalculate_payroll_run_totals(self, payroll_run):
 

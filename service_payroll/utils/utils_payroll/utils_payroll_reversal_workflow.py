@@ -1,0 +1,320 @@
+"""
+Undo everything an approved payroll run did — in HRM as well as in the ledger.
+
+Cancelling an approved run used to reverse its vouchers and stop there. Everything
+``PayrollApprovalUtil._process_financial_updates`` had written at approval stayed written:
+loan balances stayed decremented, ``LoanRepayment`` rows stayed, loans that had reached zero
+stayed COMPLETED, overtime and bonus stayed PAID, mess fooding stayed COLLECTED.
+
+The result was two services disagreeing about the same money. ERP said the loan had never
+been repaid this month, because the accrual crediting the receivable had been reversed. HRM
+said it had, because the loan's own balance still carried the deduction. Nobody was told;
+the next month simply recovered from a smaller outstanding, and the difference lived on in
+the sub-ledger forever.
+
+This module is the exact inverse of ``_process_financial_updates``, and is written next to
+it deliberately: the two must be read together, and a change to one that is not mirrored in
+the other reintroduces the same class of drift.
+
+**Order matters, and it is vouchers first.** Reversing the ledger is the step that can fail
+— it crosses the network — and it is the one whose failure must abandon the whole operation.
+Unwinding HRM state first and then failing to reverse ERP would leave the mirror image of
+the bug this fixes.
+"""
+
+import logging
+from decimal import Decimal
+
+from django.db import transaction
+
+from mess_fooding.models import MessFoodingHeader
+from service_payroll.models import (
+    AdvanceRecovery,
+    BankAdvice,
+    BonusRecord,
+    EmployeeLoan,
+    LoanRepayment,
+    OvertimeRecord,
+    PayrollLineItem,
+    PayrollRecord,
+    PayrollRecordSystemGenerated,
+    SalaryAdvance,
+)
+from service_payroll.utils._utils_erp_accounting.utils_payroll_reversal import (
+    reverse_payroll_run_vouchers,
+)
+
+logger = logging.getLogger(__name__)
+
+ZERO = Decimal('0.00')
+
+
+def _month_tag(payroll_run, kind):
+    """
+    The composed ``line_item_type`` the payroll engine writes, e.g. ``MONTHLY-LOAN-July-2026``.
+
+    Built from the same expression as ``_process_financial_updates`` and
+    ``utils_payroll_accounting._month_tag``. Three copies of this string already exist; a
+    fourth that disagreed would silently unwind nothing, so it is spelled the same way here
+    on purpose.
+    """
+    return (
+        f"MONTHLY-{kind}-"
+        f"{payroll_run.pay_period.start_date.strftime('%B')}-"
+        f"{payroll_run.pay_period.end_date.year}"
+    )
+
+
+class PayrollReversalUtils:
+    """Reverse an approved or paid payroll run, in both services, in one transaction."""
+
+    def __init__(self, request=None):
+        self.request = request
+
+    @transaction.atomic
+    def reverse_run(self, payroll_run, *, reason=None, reversal_date=None,
+                    release_key=False, set_status='CANCELLED'):
+        """
+        Reverse ``payroll_run`` completely.
+
+        Returns a summary of what was undone, which the caller surfaces to the user —
+        including anything ERP could not unwind on its own, such as a cheque already
+        presented to a bank.
+
+        ``release_key`` frees ERP's idempotency keys so a corrected run can post again. Off
+        by default: after a plain cancellation the keys should stay occupied so a stray
+        retry finds the reversed voucher rather than posting a fresh one.
+
+        ``set_status=None`` leaves the run's status alone, for the caller that only wants
+        the ledger and the balances unwound.
+        """
+        reason = reason or f"Payroll run {payroll_run.pk} reversed"
+
+        # 1. The ledger first — the step that can fail, and whose failure must abandon
+        #    everything below. See the module docstring.
+        voucher_outcomes = reverse_payroll_run_vouchers(
+            payroll_run, reason=reason, reversal_date=reversal_date,
+            release_key=release_key,
+        )
+
+        # 2. Then HRM's own state, in the reverse order approval wrote it.
+        loans = self._reverse_loan_repayments(payroll_run)
+        advances = self._reverse_advance_recoveries(payroll_run)
+        overtime, bonuses = self._reverse_overtime_bonus(payroll_run)
+        mess_headers = self._reverse_mess_fooding(payroll_run)
+        payments = self._reverse_payments(payroll_run)
+
+        if set_status:
+            payroll_run.status = set_status
+            payroll_run.save(update_fields=['status'])
+
+        summary = {
+            'payroll_run_id': payroll_run.pk,
+            'status': payroll_run.status,
+            'vouchers': voucher_outcomes,
+            'loans_restored': loans,
+            'advances_restored': advances,
+            'overtime_records_reverted': overtime,
+            'bonus_records_reverted': bonuses,
+            'mess_fooding_headers_reverted': mess_headers,
+            'payments_reverted': payments,
+            # Anything ERP handled but a person still has to act on — a cheque already in
+            # someone's hands cannot be un-issued from here.
+            'needs_attention': [
+                note
+                for outcome in voucher_outcomes
+                for note in (outcome.get('needs_attention') or [])
+            ],
+        }
+        logger.info("Reversed payroll run %s: %s", payroll_run.pk, summary)
+        return summary
+
+    # ------------------------------------------------------------------ loans
+
+    def _reverse_loan_repayments(self, payroll_run):
+        """
+        Give back every principal and interest amount this run took off a loan.
+
+        Driven by the ``LoanRepayment`` rows rather than by re-reading the line items:
+        those rows are what ``settle_installment`` actually decided at approval, including
+        the principal/interest split, and recomputing the split now could land differently
+        if the schedule has since been touched. Undo what was done, not what would be done.
+        """
+        repayments = list(
+            LoanRepayment.objects
+            .filter(payroll_record__payroll_run=payroll_run)
+            .select_related('loan')
+        )
+        if not repayments:
+            return 0
+
+        loans = {}
+        for repayment in repayments:
+            loan = loans.setdefault(repayment.loan_id, repayment.loan)
+            principal = Decimal(repayment.principal_amount or ZERO)
+            interest = Decimal(repayment.interest_amount or ZERO)
+
+            loan.remaining_balance = Decimal(loan.remaining_balance or ZERO) + principal
+            loan.total_paid = max(ZERO, Decimal(loan.total_paid or ZERO) - principal)
+            loan.interest_outstanding = (
+                Decimal(loan.interest_outstanding or ZERO) + interest
+            )
+
+        for loan in loans.values():
+            # A loan that had been closed by this run is open again. ACTIVE rather than
+            # APPROVED: the money was paid out and has not been given back, so it is a live
+            # loan being repaid, not one still waiting to be disbursed.
+            if loan.status == 'COMPLETED' and loan.remaining_balance > ZERO:
+                loan.status = 'ACTIVE'
+
+        EmployeeLoan.objects.bulk_update(
+            loans.values(),
+            ['remaining_balance', 'total_paid', 'interest_outstanding', 'status'],
+        )
+        LoanRepayment.objects.filter(
+            pk__in=[r.pk for r in repayments]
+        ).delete()
+        return len(loans)
+
+    # -------------------------------------------------------------- advances
+
+    def _reverse_advance_recoveries(self, payroll_run):
+        """Give back every amount this run recovered against a salary advance."""
+        recoveries = list(
+            AdvanceRecovery.objects
+            .filter(payroll_record__payroll_run=payroll_run)
+            .select_related('advance')
+        )
+        if not recoveries:
+            return 0
+
+        advances = {}
+        for recovery in recoveries:
+            advance = advances.setdefault(recovery.advance_id, recovery.advance)
+            amount = Decimal(recovery.amount_recovered or ZERO)
+            advance.remaining_balance = Decimal(advance.remaining_balance or ZERO) + amount
+            advance.total_recovered = max(
+                ZERO, Decimal(advance.total_recovered or ZERO) - amount
+            )
+
+        for advance in advances.values():
+            # Fully recovered before, outstanding again now. DISBURSED for the same reason
+            # a loan goes back to ACTIVE: the money is still out there.
+            if advance.status == 'RECOVERED' and advance.remaining_balance > ZERO:
+                advance.status = 'DISBURSED'
+
+        SalaryAdvance.objects.bulk_update(
+            advances.values(), ['remaining_balance', 'total_recovered', 'status'],
+        )
+        AdvanceRecovery.objects.filter(
+            pk__in=[r.pk for r in recoveries]
+        ).delete()
+        return len(advances)
+
+    # ------------------------------------------------------- overtime / bonus
+
+    def _reverse_overtime_bonus(self, payroll_run):
+        """
+        Put overtime and bonus records back to APPROVED from PAID.
+
+        The mirror of ``_update_overtime_bonus_status``. Without it, reversing a run leaves
+        the overtime it paid marked PAID, so the corrected run excludes it and the employee
+        is never paid for it at all — a silent loss of someone's money, which is why this is
+        not merely tidiness.
+
+        Only records this run actually touched, found the same way approval found them.
+        """
+        reverted = {}
+        for kind, model, field in (
+            ('OVERTIME', OvertimeRecord, 'overtime_record'),
+            ('BONUS', BonusRecord, 'bonus_record'),
+        ):
+            items = (
+                PayrollLineItem.objects
+                .filter(
+                    payroll_record__payroll_run=payroll_run,
+                    line_item_type=_month_tag(payroll_run, kind),
+                    **{f'{field}__isnull': False},
+                )
+                .select_related(field)
+            )
+            records = [
+                getattr(item, field) for item in items if getattr(item, field, None)
+            ]
+            records = [r for r in records if r.status == 'PAID']
+            for record in records:
+                record.status = 'APPROVED'
+            if records:
+                model.objects.bulk_update(records, ['status'])
+            reverted[kind] = len(records)
+
+        return reverted.get('OVERTIME', 0), reverted.get('BONUS', 0)
+
+    # ---------------------------------------------------------- mess fooding
+
+    def _reverse_mess_fooding(self, payroll_run):
+        """
+        Put mess-fooding headers back to FINALIZED from COLLECTED.
+
+        Matched exactly as approval matched them — same joins, same scoping — so a header
+        belonging to a different run in the same period is left alone, which was the whole
+        point of narrowing that query in the first place.
+        """
+        header_ids = set(
+            MessFoodingHeader.objects.filter(
+                status='COLLECTED',
+                pay_period=payroll_run.pay_period,
+                mess_fooding__company=payroll_run.company,
+                mess_fooding__location__in=payroll_run.location.all(),
+                mess_fooding_debited__employee__in=payroll_run.employees.all(),
+            ).values_list('pk', flat=True)
+        )
+        if not header_ids:
+            return 0
+        MessFoodingHeader.objects.filter(pk__in=header_ids).update(status='FINALIZED')
+        return len(header_ids)
+
+    # -------------------------------------------------------------- payments
+
+    def _reverse_payments(self, payroll_run):
+        """
+        Un-pay the records this run had already disbursed.
+
+        The inverse of ``PayrollUtils.mark_as_paid``, and the reason it belongs here rather
+        than only in the ledger step: the disbursement voucher has just been reversed, so a
+        record still saying "paid by cheque, batch a1b2c3" points at a voucher that no longer
+        moves any money. Left alone it is worse than untidy — ``mark_as_paid`` skips records
+        where ``is_paid`` is true, so a corrected run could never pay these people again.
+
+        Also clears the recorded method and funding account. They describe a payment that has
+        been reversed; keeping them would have the disbursement report show salary leaving a
+        bank account it went back into.
+        """
+        records = PayrollRecord.objects.filter(payroll_run=payroll_run, is_paid=True)
+        count = records.count()
+        if not count:
+            return 0
+
+        cleared = dict(is_paid=False, payment_date=None, payment_method='',
+                       paid_from_account_id='', disbursement_batch_seq='')
+        records.update(**cleared)
+        # The parallel system-generated copy carries is_paid/payment_date too, and a
+        # divergence between the two is exactly the kind of thing that surfaces months later
+        # as a report nobody can reconcile.
+        PayrollRecordSystemGenerated.objects.filter(
+            payroll_run=payroll_run, is_paid=True,
+        ).update(is_paid=False, payment_date=None)
+        self._reopen_bank_advices(payroll_run)
+        return count
+
+    @staticmethod
+    def _reopen_bank_advices(payroll_run):
+        """Roll an advice back to Issued, not to Draft.
+
+        The bank still holds the letter — reversing a payroll run in HRM does not
+        un-send it. Draft would say the opposite, and would let somebody edit figures
+        the branch is working from. Issued is the honest state: sent, not settled.
+        """
+        (BankAdvice.objects
+         .filter(payroll_run=payroll_run, status=BankAdvice.STATUS_DISBURSED)
+         .update(status=BankAdvice.STATUS_ISSUED, disbursement_batch_seq=''))

@@ -540,7 +540,7 @@ class CompanyDepartment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
-    department_code=models.CharField(max_length=20,null=True,blank=True,unique=True)
+    department_code=models.CharField(max_length=40,null=True,blank=True,unique=True)
 
     
     def _generate_unique_department_code(self,max_attempts=10):

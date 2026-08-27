@@ -398,6 +398,12 @@ salary_advance_routes = [
     path('<int:pk>/void-disbursement/', SalaryAdvanceViewSet.as_view({'post': 'void_disbursement'}), name='salary-advance-void-disbursement'),
     path('<int:pk>/disbursements/', SalaryAdvanceViewSet.as_view({'get': 'disbursements'}), name='salary-advance-disbursements'),
     path('erp-bank-accounts/', SalaryAdvanceViewSet.as_view({'get': 'erp_bank_accounts'}), name='salary-advance-erp-bank-accounts'),
+    # The other payment-source pickers, from ERPDisbursementLookupMixin. Cash, cheque and
+    # bank each need a different one — the method is a mechanism, not a label.
+    path('erp-cash-accounts/', SalaryAdvanceViewSet.as_view({'get': 'erp_cash_accounts'}), name='salary-advance-erp-cash-accounts'),
+    path('erp-cheque-books/', SalaryAdvanceViewSet.as_view({'get': 'erp_cheque_books'}), name='salary-advance-erp-cheque-books'),
+    path('erp-cost-centers/', SalaryAdvanceViewSet.as_view({'get': 'erp_cost_centers'}), name='salary-advance-erp-cost-centers'),
+    path('erp-config-status/', SalaryAdvanceViewSet.as_view({'get': 'erp_config_status'}), name='salary-advance-erp-config-status'),
     path('<int:pk>/submit/', SalaryAdvanceViewSet.as_view({'post': 'submit_advance'}), name='submit-advance'),
     path('<int:pk>/history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_history'}),name='get-salary-advance-history'),
     path('history/',SalaryAdvanceViewSet.as_view({'get':'get_salary_advance_model_history'}),name='get-salary-advance-model-history'),
@@ -439,6 +445,19 @@ payroll_run_routes = [
     path('<int:pk>/calculate/', PayrollRunViewSet.as_view({'post': 'calculate_payroll'}), name='payroll-run-calculate'),
     path('<int:pk>/finalize/', PayrollRunViewSet.as_view({'post': 'finalize_payroll'}), name='payroll-run-finalize'),
     path('<int:pk>/mark-paid/', PayrollRunViewSet.as_view({'post': 'mark_as_paid'}), name='payroll-run-mark-paid'),
+    # ERP accounting. All four were implemented on the viewset and never routed, so the
+    # voucher list, the manual reversal lever, the bank-account picker and the readiness
+    # pre-check were unreachable — the payroll frontend had no way to show a voucher or
+    # warn that ERP was unconfigured, which is most of why the integration looked absent.
+    path('<int:pk>/erp-vouchers/', PayrollRunViewSet.as_view({'get': 'erp_vouchers'}), name='payroll-run-erp-vouchers'),
+    path('<int:pk>/reverse-vouchers/', PayrollRunViewSet.as_view({'post': 'reverse_vouchers'}), name='payroll-run-reverse-vouchers'),
+    path('erp-bank-accounts/', PayrollRunViewSet.as_view({'get': 'erp_bank_accounts'}), name='payroll-run-erp-bank-accounts'),
+    path('erp-accounting-status/', PayrollRunViewSet.as_view({'get': 'erp_accounting_status'}), name='payroll-run-erp-accounting-status'),
+    # The rest of the disbursement modal's pickers, from PayrollERPLookupMixin. A payroll
+    # can now be paid in cash or by cheque, and neither is choosable without these.
+    path('erp-cash-accounts/', PayrollRunViewSet.as_view({'get': 'erp_cash_accounts'}), name='payroll-run-erp-cash-accounts'),
+    path('erp-cheque-books/', PayrollRunViewSet.as_view({'get': 'erp_cheque_books'}), name='payroll-run-erp-cheque-books'),
+    path('erp-cost-centers/', PayrollRunViewSet.as_view({'get': 'erp_cost_centers'}), name='payroll-run-erp-cost-centers'),
 
 
     # old apis
@@ -542,6 +561,20 @@ loan = [
     path('model-history/',LoanViewSet.as_view({'get':'get_employee_loan_model_history'}),name='get-employee-loan-model-history'),
     path('<int:pk>/submit/',LoanViewSet.as_view({'post':'submit'}),name='submit'),
 
+    # Disbursement. These existed on the viewset but were never routed — the same defect
+    # the salary-advance block above records, and with the same symptom: the frontend has
+    # a Disburse button that hides itself when `disbursements/` fails, so a 404 here made
+    # the whole feature invisible rather than broken. Routed now, alongside the pickers
+    # each payment method needs.
+    path('<int:pk>/disburse/',LoanViewSet.as_view({'post':'disburse'}),name='loan-disburse'),
+    path('<int:pk>/void-disbursement/',LoanViewSet.as_view({'post':'void_disbursement'}),name='loan-void-disbursement'),
+    path('<int:pk>/disbursements/',LoanViewSet.as_view({'get':'disbursements'}),name='loan-disbursements'),
+    path('erp-bank-accounts/',LoanViewSet.as_view({'get':'erp_bank_accounts'}),name='loan-erp-bank-accounts'),
+    path('erp-cash-accounts/',LoanViewSet.as_view({'get':'erp_cash_accounts'}),name='loan-erp-cash-accounts'),
+    path('erp-cheque-books/',LoanViewSet.as_view({'get':'erp_cheque_books'}),name='loan-erp-cheque-books'),
+    path('erp-cost-centers/',LoanViewSet.as_view({'get':'erp_cost_centers'}),name='loan-erp-cost-centers'),
+    path('erp-config-status/',LoanViewSet.as_view({'get':'erp_config_status'}),name='loan-erp-config-status'),
+
     # export
     path('reports/company/',LoanViewSet.as_view({'get':'company_loan_report'}),name='loan-report-company'),
     path('reports/pay-period/',LoanViewSet.as_view({'get':'pay_period_loan_report'}),name='loan-report-pay-period'),
@@ -579,6 +612,34 @@ application_template_routes = [
     path('<int:pk>/duplicate/', ApplicationTemplateViewSet.as_view({'post': 'duplicate'}), name='application-template-duplicate'),
 ]
 
+from service_payroll.views.payroll.bank_advice import (
+    BankAdviceTemplateViewSet, BankAdviceViewSet,
+)
+
+# Company-authored bank advice layouts. Configured from the payroll settings page,
+# which is also the feature they are gated on.
+bank_advice_template_routes = [
+    path('', BankAdviceTemplateViewSet.as_view({'get': 'fetch_all', 'post': 'create_template'}), name='bank-advice-templates'),
+    path('placeholders/', BankAdviceTemplateViewSet.as_view({'get': 'placeholder_catalogue'}), name='bank-advice-template-placeholders'),
+    path('preview/', BankAdviceTemplateViewSet.as_view({'post': 'preview_draft'}), name='bank-advice-template-preview-draft'),
+    path('<int:pk>/', BankAdviceTemplateViewSet.as_view({'get': 'fetch_one', 'patch': 'update_template', 'delete': 'delete_template'}), name='bank-advice-template-detail'),
+    path('<int:pk>/preview/', BankAdviceTemplateViewSet.as_view({'get': 'preview'}), name='bank-advice-template-preview'),
+    path('<int:pk>/preview/pdf/', BankAdviceTemplateViewSet.as_view({'get': 'preview_pdf'}), name='bank-advice-template-preview-pdf'),
+    path('<int:pk>/set-default/', BankAdviceTemplateViewSet.as_view({'post': 'set_default'}), name='bank-advice-template-set-default'),
+    path('<int:pk>/duplicate/', BankAdviceTemplateViewSet.as_view({'post': 'duplicate'}), name='bank-advice-template-duplicate'),
+]
+
+# The letters themselves.
+bank_advice_routes = [
+    path('', BankAdviceViewSet.as_view({'get': 'fetch_all'}), name='bank-advices'),
+    path('generate/', BankAdviceViewSet.as_view({'post': 'generate'}), name='bank-advice-generate'),
+    path('templates/', BankAdviceViewSet.as_view({'get': 'templates'}), name='bank-advice-template-options'),
+    path('<int:pk>/', BankAdviceViewSet.as_view({'get': 'fetch_one', 'patch': 'update_advice', 'delete': 'delete_advice'}), name='bank-advice-detail'),
+    path('<int:pk>/pdf/', BankAdviceViewSet.as_view({'get': 'download'}), name='bank-advice-pdf'),
+    path('<int:pk>/issue/', BankAdviceViewSet.as_view({'post': 'issue'}), name='bank-advice-issue'),
+    path('<int:pk>/cancel/', BankAdviceViewSet.as_view({'post': 'cancel'}), name='bank-advice-cancel'),
+]
+
 # The Download Application button on each details page.
 loan_application_routes = [
     path('<int:pk>/application/pdf/', LoanApplicationDocumentViewSet.as_view({'get': 'download'}), name='loan-application-pdf'),
@@ -599,7 +660,7 @@ employee_advance_application_routes = [
 
 # Per-company module settings — the General tab of each settings page.
 from service_payroll.views.module_settings_viewset import (
-    AdvanceSettingsViewSet, LoanSettingsViewSet,
+    AdvanceSettingsViewSet, LoanSettingsViewSet, PayrollDisbursementSettingsViewSet,
 )
 
 
@@ -617,6 +678,8 @@ def _module_settings_routes(viewset, prefix):
 
 loan_settings_routes = _module_settings_routes(LoanSettingsViewSet, 'loan')
 advance_settings_routes = _module_settings_routes(AdvanceSettingsViewSet, 'advance')
+disbursement_settings_routes = _module_settings_routes(
+    PayrollDisbursementSettingsViewSet, 'payroll-disbursement')
 
 
 
@@ -672,9 +735,14 @@ urlpatterns = [
     path('loan/dashboard/', include(loan_dashboard_routes)),
     path('salary-advances/dashboard/', include(advance_dashboard_routes)),
 
-    # Per-company module settings (signatory rules + template enforcement).
+    # Per-company module settings (template enforcement, disbursement defaults).
     path('loan/settings/', include(loan_settings_routes)),
     path('salary-advances/settings/', include(advance_settings_routes)),
+    path('payroll/disbursement-settings/', include(disbursement_settings_routes)),
+
+    # Salary advice letters and the layouts they are rendered from.
+    path('payroll/bank-advice-templates/', include(bank_advice_template_routes)),
+    path('payroll/bank-advice/', include(bank_advice_routes)),
 
     # Company-authored application templates, shared by both modules.
     path('application-templates/', include(application_template_routes)),
