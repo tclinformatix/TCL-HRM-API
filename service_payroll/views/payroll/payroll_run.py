@@ -38,6 +38,10 @@ from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import 
 from service_payroll.utils._utils_erp_accounting.utils_payroll_reversal import (
     reverse_payroll_run_vouchers,
 )
+from service_payroll.utils._utils_erp_accounting.utils_lookup_proxy import (
+    PayrollERPLookupMixin,
+)
+from ...utils.utils_payroll.utils_payroll_reversal_workflow import PayrollReversalUtils
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
 from ...utils.utils_payroll import summary
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
@@ -89,7 +93,7 @@ def deduction_category_for(line_item_type, description):
     return None
 
 
-class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
+class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing payroll runs with full CRUD operations and audit logging.
     """
@@ -460,14 +464,26 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
             payment_date = request.data.get('payment_date', timezone.now().date())
             send_emails = request.data.get('send_emails', True)
             send_emails = False
-            # Which bank account the money leaves. Omitted means the company default set on
-            # ERP's Payroll Accounting Config; the picker is fed by erp_bank_accounts below.
-            erp_bank_account_id = request.data.get('erp_bank_account_id')
+
+            # How the money leaves: method, the bank or cash account behind it, cheque
+            # details, and any per-employee overrides. See `build_instruction`. Omitted
+            # entirely means the company's Payroll Disbursement Settings decide, which is
+            # what a caller written before the modal existed will do.
+            #
+            # `erp_bank_account_id` at the top level is the shape this endpoint took when a
+            # bank account was the only choice there was. Still accepted, so an unmigrated
+            # client keeps working rather than silently paying out of the wrong account.
+            disbursement = request.data.get('disbursement')
+            if disbursement is None and request.data.get('erp_bank_account_id'):
+                disbursement = {
+                    'method': 'BANK',
+                    'erp_bank_account_id': request.data.get('erp_bank_account_id'),
+                }
 
             payroll_utils = PayrollUtils(request)
             payroll_utils.mark_as_paid(
                 request, payroll_run, employee_ids, payment_date, send_emails,
-                erp_bank_account_id=erp_bank_account_id,
+                disbursement=disbursement,
             )
 
             return Response({
@@ -622,33 +638,31 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     ######################################################################################################################
 
-    # TODO Remove
     @require_permission(['payroll-run-management'],['view','mark-as-pay'])
     @action(detail=False, methods=['get'])
     def fetch_payroll_employees(self,request):
-        try:
-            
-            payroll_run_id = request.query_params.get('id')
-            if not payroll_run_id:
-                return Response({'error':'Payroll run ID required'},status=status.HTTP_400_BAD_REQUEST)
-            payroll_run = PayrollRun.objects.get(pk=payroll_run_id)
-            
-            payroll_employees = EmployeeBasicInformation.objects.filter(
-                employee_id__in=PayrollRecord.objects.filter(payroll_run=payroll_run).values_list('employee__employee_id', flat=True)
-            )
-            payroll_employee_data = {}
-            for _ in payroll_employees:
-                payroll_employee_data[_.employee_id] = {
-                    'payroll_run': payroll_run.run_name,
-                    'pay_period':payroll_run.pay_period.period_name,
-                    'employee_full_name': _.employee_full_name(),
-                    'is_paid': PayrollRecord.objects.get(payroll_run=payroll_run,employee=_).is_paid
-                }
-            return Response(payroll_employee_data,status=status.HTTP_200_OK)
+        """
+        Everyone in a run, for the disbursement modal. Alias of
+        ``fetch_employees_in_payroll_run``.
 
+        Two endpoints reach the same list because two callers were written against two
+        different URLs. They now share one implementation rather than two loops that drifted:
+        this one had no designation or department, the other had no ``select_related``, and
+        both ran a query per employee. See
+        :meth:`PayrollUtils.fetch_payroll_run_employees`, which takes either query parameter
+        name so neither caller has to change.
+        """
+        try:
+            return Response(self.utils.fetch_payroll_run_employees(),
+                            status=status.HTTP_200_OK)
+        except PayrollRun.DoesNotExist:
+            return Response({'error': 'That payroll run does not exist.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        except (DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response(
-                {"error": f"Failed to fetch payroll runs employees: {str(e)}"},
+                {"error": f"Failed to fetch payroll runs employees: {flatten_error(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     # TODO: REMOVE
@@ -812,18 +826,18 @@ class PayrollRunViewSet(AuditLogMixin, viewsets.ViewSet):
 
                             elif action == 'CANCEL':
                                 if payroll_run.status not in ['FINALIZED', 'PAID']:
-                                    # An APPROVED run already has an accrual voucher in the
-                                    # ledger. Cancelling without reversing it leaves the
-                                    # books saying the company owes a month of salary that
-                                    # no longer exists, and salary payable never clears.
-                                    # Inside the same transaction: if the reversal fails,
-                                    # the cancellation rolls back with it.
-                                    reverse_payroll_run_vouchers(
+                                    # An APPROVED run has both an accrual voucher in the
+                                    # ledger AND loan/advance balances already decremented
+                                    # by approval. Reversing only the voucher leaves HRM
+                                    # and ERP disagreeing about what each employee still
+                                    # owes — so the whole thing is unwound together.
+                                    # Inside the same transaction: if any of it fails, the
+                                    # cancellation rolls back with it.
+                                    summary = PayrollReversalUtils(request).reverse_run(
                                         payroll_run,
                                         reason=notes or f"Payroll run {payroll_run.id} cancelled",
                                     )
-                                    payroll_run.status = 'CANCELLED'
-                                    payroll_run.save()
+                                    errors.extend(summary.get('needs_attention') or [])
                                     updated_count += 1
                                 else:
                                     errors.append(f"Cannot cancel finalized or paid payroll run {payroll_run.id}")

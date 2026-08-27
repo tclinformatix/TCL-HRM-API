@@ -142,6 +142,20 @@ class ERPAccountingClient:
         """Pay out an approved salary advance. Idempotent on ``advance_disbursement_id``."""
         return self._call('post', 'post-advance-disbursement/', data=payload)
 
+    def post_loan_opening_balance(self, payload):
+        """
+        Bring a legacy loan's outstanding principal onto the ledger. Idempotent on ``loan_id``.
+
+        For loans paid out before this integration existed. They carry no disbursement
+        voucher, so their receivable was never raised — while payroll credits that same
+        receivable every month as it recovers them. See ``utils_opening_balance``.
+        """
+        return self._call('post', 'post-loan-opening-balance/', data=payload)
+
+    def post_advance_opening_balance(self, payload):
+        """Same for a legacy advance. Idempotent on ``advance_id``."""
+        return self._call('post', 'post-advance-opening-balance/', data=payload)
+
     def reverse_voucher(self, company_reference_id, source_type, hrm_object_id,
                         batch_seq=None, reversal_date=None, reason=None, release_key=False):
         """
@@ -168,6 +182,42 @@ class ERPAccountingClient:
             'get', 'bank-accounts/',
             params={'company_reference_id': str(company_reference_id)}, read_only=True,
         )
+
+    def cash_accounts(self, company_reference_id):
+        """
+        Cash-on-hand accounts salary may be paid out of.
+
+        The cash counterpart to ``bank_accounts``. A company with several floats has to say
+        which one a payment came from, or neither can be counted against what it holds.
+        """
+        return self._call(
+            'get', 'cash-accounts/',
+            params={'company_reference_id': str(company_reference_id)}, read_only=True,
+        )
+
+    def cheque_books(self, company_reference_id, bank_account_id=None):
+        """
+        Cheque books with leaves left, for the cheque flow's book picker.
+
+        Books with nothing free are not returned at all: offering a book that cannot yield a
+        cheque number is a worse answer than a shorter list.
+        """
+        params = {'company_reference_id': str(company_reference_id)}
+        if bank_account_id:
+            params['bank_account_id'] = str(bank_account_id)
+        return self._call('get', 'cheque-books/', params=params, read_only=True)
+
+    def cost_centers(self, company_reference_id, location_reference_id=None):
+        """
+        Cost centers and the projects behind them.
+
+        Needed twice over: to override where a payment is booked, and because ERP's Cheque
+        requires a project, which is derived from the cost center.
+        """
+        params = {'company_reference_id': str(company_reference_id)}
+        if location_reference_id:
+            params['location_reference_id'] = str(location_reference_id)
+        return self._call('get', 'cost-centers/', params=params, read_only=True)
 
     def config_status(self, company_reference_id):
         """

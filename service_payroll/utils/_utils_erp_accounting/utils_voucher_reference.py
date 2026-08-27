@@ -26,12 +26,21 @@ def disbursement_source_id(payroll_run_id, batch_seq):
 
 def record_posted(*, source_type, source_id, response, company=None):
     """
-    Store a successful post.
+    Store a voucher ERP raised for us.
 
     ``update_or_create`` rather than ``create``: a retry that follows a FAILED attempt has
     to overwrite that row, and ERP's idempotency means a retry can also succeed against a
     voucher it posted on the attempt that timed out.
+
+    The status is taken from ERP's answer rather than assumed to be POSTED. Payroll
+    vouchers are raised SUBMITTED and posted by hand later, so recording POSTED here would
+    tell every HRM screen that money had moved when none had. An older ERP that does not
+    send a status is treated as POSTED, which is what it used to do.
     """
+    status = str(response.get('status') or '').upper()
+    if status not in dict(ERPVoucherReference.STATUS_CHOICES):
+        status = ERPVoucherReference.STATUS_POSTED
+
     reference, _ = ERPVoucherReference.objects.update_or_create(
         source_type=source_type,
         source_id=str(source_id),
@@ -41,7 +50,7 @@ def record_posted(*, source_type, source_id, response, company=None):
             'journal_entry_id': response.get('journal_entry_id') or '',
             'amount': response.get('amount') or 0,
             'posted_at': response.get('posted_at') or timezone.now(),
-            'status': ERPVoucherReference.STATUS_POSTED,
+            'status': status,
             'last_error': '',
         },
     )
@@ -86,18 +95,35 @@ def record_failed(*, source_type, source_id, error, company=None, attempts=None)
 
 def record_reversed(*, source_type, source_id, response, reason=''):
     """
-    Mark a reference reversed.
+    Mark a reference undone, as either REVERSED or CANCELLED.
 
-    A DELETED outcome means the voucher never reached the GL and has been removed, so the
-    row is deleted too rather than left pointing at a voucher that no longer exists.
+    The two are different facts and are kept apart. REVERSED means a mirror voucher was
+    posted against a live one, and ``reversed_by_voucher_no`` names it. CANCELLED means the
+    voucher had never been posted, so ERP archived it and there is no mirror to name — the
+    row stays, without a reversing voucher number, because "this run raised a voucher and
+    it was cancelled before posting" is a thing someone will ask about later.
+
+    A DELETED outcome is the pre-archive behaviour of older ERP builds: the voucher really
+    is gone, so the row goes with it rather than pointing at nothing.
     """
     reference = get_reference(source_type, source_id)
     if not reference:
         return None
 
-    if response.get('outcome') == 'DELETED':
+    outcome = response.get('outcome')
+
+    if outcome == 'DELETED':
         reference.delete()
         return None
+
+    if outcome == 'CANCELLED':
+        reference.status = ERPVoucherReference.STATUS_CANCELLED
+        reference.reversal_reason = reason or ''
+        reference.reversed_at = timezone.now()
+        reference.save(update_fields=[
+            'status', 'reversal_reason', 'reversed_at', 'updated_at',
+        ])
+        return reference
 
     reference.status = ERPVoucherReference.STATUS_REVERSED
     reference.reversed_by_voucher_no = response.get('voucher_no') or ''
@@ -122,9 +148,17 @@ def as_link(reference):
     ``journal_entry_id`` is what the link needs — ERP's voucher page is addressed by the
     journal entry, not by the human-readable document number — so a row with a number but no
     id renders as text rather than a dead link.
+
+    ``batch_seq`` is the payment batch a disbursement voucher settled, lifted out of the
+    composite ``source_id``. It is what lets the run page draw the chain from a bank advice
+    through the batch that paid it to the voucher that recorded it — the advice and the
+    ``PayrollRecord`` both carry the same value, and without it the frontend would have to
+    re-derive it by string-splitting a key it is not supposed to know the shape of. Blank
+    for an accrual, which settles no batch.
     """
     if not reference:
         return None
+    _, _, batch_seq = (reference.source_id or '').partition(':')
     return {
         'voucher_no': reference.voucher_no or None,
         'journal_entry_id': reference.journal_entry_id or None,
@@ -132,6 +166,7 @@ def as_link(reference):
         'amount': str(reference.amount),
         'posted_at': reference.posted_at.isoformat() if reference.posted_at else None,
         'source_type': reference.source_type,
+        'batch_seq': batch_seq or None,
         'last_error': reference.last_error or None,
     }
 
@@ -222,13 +257,19 @@ def vouchers_for_payroll_run(payroll_run_id):
         key=lambda r: (r.posted_at or r.created_at),
     )
 
+    live = [r for r in references if r.status in ERPVoucherReference.LIVE_STATUSES]
+    awaiting = [r for r in live if r.status == ERPVoucherReference.STATUS_SUBMITTED]
+
     return {
         'accrual': as_link(accrual[0]) if accrual else None,
         'disbursements': [as_link(r) for r in batches],
-        'total_posted': str(sum(
-            (r.amount for r in references if r.status == ERPVoucherReference.STATUS_POSTED),
-            Decimal('0.00'),
-        )),
+        # Everything raised and not undone. Named `total_posted` still, because that is
+        # what every caller and template already reads.
+        'total_posted': str(sum((r.amount for r in live), Decimal('0.00'))),
+        # Raised but not yet in anyone's balance. The run page shows this so an unposted
+        # month is visibly unposted rather than looking like a month that never accrued.
+        'total_awaiting_posting': str(sum((r.amount for r in awaiting), Decimal('0.00'))),
+        'awaiting_posting_count': len(awaiting),
         'has_failure': any(
             r.status == ERPVoucherReference.STATUS_FAILED for r in references
         ),
@@ -237,12 +278,17 @@ def vouchers_for_payroll_run(payroll_run_id):
 
 def is_already_posted(source_type, source_id):
     """
-    Whether this object already has a posted voucher.
+    Whether this object already has a voucher standing in ERP.
 
     A cheap local check before making a network call. It is not the safety net — ERP's
     ``external_id`` is — but it keeps an ordinary retry from crossing the wire at all.
+
+    SUBMITTED counts as standing. A payroll voucher waits at SUBMITTED until finance posts
+    it, so treating only POSTED as "already there" would have every retry raise a second
+    voucher for the same run — and ERP would then refuse it on the idempotency key, turning
+    a no-op into an error.
     """
     return ERPVoucherReference.objects.filter(
         source_type=source_type, source_id=str(source_id),
-        status=ERPVoucherReference.STATUS_POSTED,
+        status__in=ERPVoucherReference.LIVE_STATUSES,
     ).exists()

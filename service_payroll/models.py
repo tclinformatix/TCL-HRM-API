@@ -1367,6 +1367,35 @@ class DisbursementBase(models.Model):
     reference_no = models.CharField(max_length=100, blank=True, default='')
     remarks = models.TextField(blank=True, default='')
 
+    # ── What each method actually needs ──────────────────────────────────────
+    # The method used to be a label that chose between two GL accounts; CHEQUE quietly
+    # posted as a bank transfer and left no cheque behind. These carry what it takes to
+    # actually perform each one, which is why they are per-disbursement rather than settings:
+    # the same loan can be paid out twice, from different places, by different means.
+
+    # ERP Account uuid for CASH. Blank means the company's default cash account. Named
+    # because a company can hold several floats — a site office's cash is not head office's,
+    # and posting both to one account makes neither countable.
+    erp_cash_account_id = models.CharField(max_length=64, blank=True, default='')
+    # ERP CostCenter uuid. Blank means "derive it from the employee", which is what payroll
+    # does everywhere else. Named when the cost belongs somewhere the employee record does
+    # not say — a loan to someone on secondment.
+    erp_cost_center_id = models.CharField(max_length=64, blank=True, default='')
+    # ERP Project uuid. Cheques require one; blank derives it from the cost center.
+    erp_project_id = models.CharField(max_length=64, blank=True, default='')
+
+    # ── Cheque ───────────────────────────────────────────────────────────────
+    cheque_book_id = models.CharField(max_length=64, blank=True, default='')
+    # Blank means the next free leaf of the book, which is what a cheque number normally is.
+    cheque_number = models.CharField(max_length=32, blank=True, default='')
+    cheque_date = models.DateField(null=True, blank=True)
+    payee_name = models.CharField(max_length=255, blank=True, default='')
+    is_post_dated = models.BooleanField(default=False)
+
+    # ── What ERP created, so HRM can link straight to it ─────────────────────
+    erp_cheque_id = models.CharField(max_length=64, blank=True, default='')
+    erp_bank_transaction_id = models.CharField(max_length=64, blank=True, default='')
+
     disbursed_by = models.ForeignKey(
         EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='+',
@@ -1385,6 +1414,45 @@ class DisbursementBase(models.Model):
     class Meta:
         abstract = True
         ordering = ['-disbursement_date', '-created_at']
+
+    def clean(self):
+        """
+        Refuse a disbursement that names a method it has not been given the means to carry
+        out.
+
+        Checked here rather than in the view because it is a fact about the record, not
+        about one request: a CHEQUE row with no cheque book cannot become a cheque no matter
+        who saved it. ERP would refuse it too, but a paisa later and over the wire — and by
+        then the user has left the modal.
+
+        Legacy backfills are exempt. They record money handed over before any of this
+        existed, with no account behind it by definition, and demanding one would make the
+        history unrepresentable.
+        """
+        super().clean()
+        if self.is_legacy_backfill:
+            return
+
+        method = (self.payment_method or '').upper()
+        errors = {}
+
+        if method == 'CASH':
+            # Blank is fine — it means the company's default cash account.
+            pass
+        elif method == 'CHEQUE':
+            if not self.cheque_book_id:
+                errors['cheque_book_id'] = (
+                    "A cheque needs a cheque book — the cheque number comes off its next "
+                    "free leaf."
+                )
+            if not self.cheque_date:
+                errors['cheque_date'] = "A cheque needs a date written on it."
+
+        if self.is_post_dated and method != 'CHEQUE':
+            errors['is_post_dated'] = "Only a cheque can be post-dated."
+
+        if errors:
+            raise ValidationError(errors)
 
 
 class LoanDisbursement(DisbursementBase):
@@ -1865,6 +1933,23 @@ class PayrollRecord(models.Model):
     is_paid = models.BooleanField(default=False)
     payment_date = models.DateField(null=True, blank=True)
 
+    # ── How this person was actually paid ────────────────────────────────────
+    # Written by mark_as_paid at the moment of disbursement. Every report that wanted to say
+    # how salary was paid read the employee's PaymentMethod instead — a standing preference,
+    # not a record of an event. It says what the employee would like; it does not know that
+    # this month's batch went out by cheque because the account was frozen, and it changes
+    # retroactively when somebody edits the employee. These fields are what happened.
+    #
+    # Blank on every record paid before this existed, which is honest: nothing recorded it.
+    payment_method = models.CharField(
+        max_length=20, blank=True, default='',
+        help_text='How this salary was actually disbursed. Blank for records paid before '
+                  'the method was recorded.')
+    # ERP BankAccount / Account uuid the money actually left from.
+    paid_from_account_id = models.CharField(max_length=64, blank=True, default='')
+    # Ties the record to its ERPVoucherReference, and so to the disbursement voucher.
+    disbursement_batch_seq = models.CharField(max_length=32, blank=True, default='')
+
     remarks = models.TextField(blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1875,6 +1960,10 @@ class PayrollRecord(models.Model):
         verbose_name_plural = "Payroll Records"
         unique_together = ('payroll_run', 'employee')
         ordering = ['employee']
+        indexes = [
+            # The disbursement report groups by batch, and the run page counts by method.
+            models.Index(fields=['payroll_run', 'disbursement_batch_seq']),
+        ]
 
     def calculate_total_allowances(self):
 
@@ -2916,29 +3005,53 @@ class ERPVoucherReference(models.Model):
     Celery task, so nobody is watching when it fails — without a row recording the attempt
     and ERP's own message, an approved payroll run would simply never reach the ledger and
     the first anyone knew of it would be a month-end that did not reconcile.
+
+    ``status`` mirrors what ERP says about the voucher, and SUBMITTED is now the normal
+    resting state rather than a transient one: payroll vouchers are raised for finance to
+    post deliberately, and a SUBMITTED voucher moves no GL balance. HRM has to be able to
+    show that difference — "raised, awaiting posting" and "posted" look identical if the
+    only thing recorded is that a voucher exists.
     """
 
     SOURCE_PAYROLL_ACCRUAL = 'PAYROLL_ACCRUAL'
     SOURCE_PAYROLL_DISB = 'PAYROLL_DISB'
     SOURCE_EMP_LOAN_DISB = 'EMP_LOAN_DISB'
     SOURCE_EMP_ADV_DISB = 'EMP_ADV_DISB'
+    # Legacy debt brought onto the ledger by ``backfill_employee_opening_balances``. Keyed on
+    # the loan or advance itself rather than a disbursement, because a legacy row's whole
+    # point is that no disbursement was ever recorded for it.
+    SOURCE_EMP_LOAN_OPENING = 'EMP_LOAN_OPENING'
+    SOURCE_EMP_ADV_OPENING = 'EMP_ADV_OPENING'
 
     SOURCE_TYPE_CHOICES = [
         (SOURCE_PAYROLL_ACCRUAL, 'Payroll Accrual'),
         (SOURCE_PAYROLL_DISB, 'Payroll Disbursement'),
         (SOURCE_EMP_LOAN_DISB, 'Employee Loan Disbursement'),
         (SOURCE_EMP_ADV_DISB, 'Employee Advance Disbursement'),
+        (SOURCE_EMP_LOAN_OPENING, 'Employee Loan Opening Balance'),
+        (SOURCE_EMP_ADV_OPENING, 'Employee Advance Opening Balance'),
     ]
 
+    # Raised in ERP and balanced, but outside ERP's BALANCE_STATUSES until a human posts
+    # it. This is where a payroll voucher sits for most of its life.
+    STATUS_SUBMITTED = 'SUBMITTED'
     STATUS_POSTED = 'POSTED'
     STATUS_REVERSED = 'REVERSED'
+    # Undone before it was ever posted: archived in ERP, no mirror voucher, no GL effect.
+    STATUS_CANCELLED = 'CANCELLED'
     STATUS_FAILED = 'FAILED'
 
     STATUS_CHOICES = [
+        (STATUS_SUBMITTED, 'Submitted'),
         (STATUS_POSTED, 'Posted'),
         (STATUS_REVERSED, 'Reversed'),
+        (STATUS_CANCELLED, 'Cancelled'),
         (STATUS_FAILED, 'Failed'),
     ]
+
+    #: Statuses meaning "this voucher stands in ERP" — it exists and has not been undone,
+    #: whether or not finance has posted it yet. What a re-post guard must check.
+    LIVE_STATUSES = (STATUS_SUBMITTED, STATUS_POSTED)
 
     source_type = models.CharField(max_length=30, choices=SOURCE_TYPE_CHOICES)
     # The HRM object this voucher was posted for. Composite for disbursements
@@ -2980,3 +3093,375 @@ class ERPVoucherReference(models.Model):
 
     def __str__(self):
         return f"{self.source_type}:{self.source_id} -> {self.voucher_no or self.status}"
+
+
+class PayrollDisbursementSettings(models.Model):
+    """
+    How a company pays its people, by default.
+
+    Disbursement used to have no settings because it had no choices: an employee with
+    bank details was paid by bank and that was the whole of it. Now that the method is a
+    real decision made per batch — with a bank account, a cash float or a cheque book
+    behind it — somebody has to say what the modal opens on. This is that, and only that.
+
+    **These are defaults, not rules.** Every field here is overridable in the disbursement
+    modal, with the single exception of ``allow_method_override``, which is the company
+    saying whether the override is offered at all. A company that pays everyone from one
+    account sets it once and never looks again; a company that pays each site from its own
+    account leaves the override on and chooses per batch.
+
+    Absent row means the model defaults, exactly as with :class:`LoanSettings` — every
+    reader falls back to these values, so a company that has never opened the page behaves
+    identically to one that saved the form untouched.
+    """
+
+    METHOD_BANK = 'BANK'
+    METHOD_CASH = 'CASH'
+    METHOD_CHEQUE = 'CHEQUE'
+    # Not a payment method — the absence of a batch-wide one. Each employee is paid by
+    # whatever their own PaymentMethod records, which is exactly what payroll did before
+    # this model existed. It is the default for that reason: a company that never opens
+    # this page must keep paying people the way it pays them today, and anything else here
+    # would mean deploying a settings screen quietly re-routed everyone's salary.
+    METHOD_PER_EMPLOYEE = 'PER_EMPLOYEE'
+    PAYMENT_METHOD_CHOICES = [
+        (METHOD_PER_EMPLOYEE, "Each employee's recorded method"),
+        (METHOD_BANK, 'Bank Transfer'),
+        (METHOD_CASH, 'Cash'),
+        (METHOD_CHEQUE, 'Cheque'),
+    ]
+
+    # The pattern a bank advice reference number is built from. Deliberately a stored
+    # string rather than code: every company writes these differently, and the one thing
+    # the bank matches on is the format it has been receiving for years.
+    DEFAULT_REF_PATTERN = '{company_short}/{bank_short}/SALARY/{fiscal_year}/{serial:04d}'
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+
+    default_payment_method = models.CharField(
+        max_length=20, choices=PAYMENT_METHOD_CHOICES, default=METHOD_PER_EMPLOYEE,
+        help_text='What the disbursement modal opens on. Always changeable there.')
+
+    # ERP BankAccount / Account uuids. Blank means ERP's payroll accounting config decides,
+    # which is where the accounts were configured before this page existed — so blank is
+    # not "unset", it is "whatever accounting already says".
+    default_erp_bank_account_id = models.CharField(
+        max_length=64, blank=True, default='',
+        help_text='Blank uses the bank account on the ERP payroll accounting config.')
+    default_cash_account_id = models.CharField(
+        max_length=64, blank=True, default='',
+        help_text='Blank uses the default cash account on the ERP payroll accounting config.')
+
+    allow_method_override = models.BooleanField(
+        default=True,
+        help_text=(
+            'Let a disburser change the method and account for a batch, or for individual '
+            'employees within it. Turn off to force every payment through the defaults above.'
+        ))
+
+    bank_advice_ref_pattern = models.CharField(
+        max_length=200, blank=True, default=DEFAULT_REF_PATTERN,
+        help_text=(
+            'Placeholders: {company_short} {bank_short} {fiscal_year} {year} {month} '
+            '{serial}. Blank falls back to the standard pattern.'
+        ))
+    # Which layout a generated advice starts from. Null means "the company's default
+    # template", resolved at generation time — pinning one here is for a company that
+    # keeps several layouts and wants payroll to use a specific one.
+    default_advice_template = models.ForeignKey(
+        'BankAdviceTemplate', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='disbursement_settings',
+        help_text='Blank uses the company default bank advice template.')
+    # Last number issued, not the next one — so a fresh row starting at 0 issues 1, and the
+    # column reads as a count of advices ever raised.
+    bank_advice_serial = models.PositiveIntegerField(
+        default=0,
+        help_text='Last bank advice serial issued. Editing this changes where numbering resumes.')
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Payroll Disbursement Settings'
+        verbose_name_plural = 'Payroll Disbursement Settings'
+
+    def __str__(self):
+        return f"Disbursement settings — {self.company}"
+
+    @classmethod
+    def for_company(cls, company):
+        """
+        The company's settings, or an unsaved row carrying the model defaults.
+
+        Returning an unsaved instance rather than ``None`` is what lets every caller read
+        ``settings.default_payment_method`` without first asking whether a row exists. The
+        instance has no pk, so nothing can accidentally persist it.
+        """
+        if company is None:
+            return cls()
+        company_id = getattr(company, 'pk', company)
+        return cls.objects.filter(company_id=company_id).first() or cls()
+
+    @classmethod
+    def allocate_advice_serial(cls, company):
+        """
+        Reserve the next bank advice serial for ``company``, atomically.
+
+        Two people generating an advice at the same moment must not be handed the same
+        reference number — the bank would see one letter twice. ``select_for_update`` holds
+        the row for the rest of the transaction, so the second caller waits and gets the
+        next number. A company with no settings row gets one created here: the counter has
+        to live somewhere before it can be incremented.
+
+        Must be called inside a transaction; the caller is generating an advice, so it
+        already is.
+        """
+        company_id = getattr(company, 'pk', company)
+        row = cls.objects.select_for_update().filter(company_id=company_id).first()
+        if row is None:
+            row = cls.objects.create(company_id=company_id)
+            row = cls.objects.select_for_update().get(pk=row.pk)
+        row.bank_advice_serial = (row.bank_advice_serial or 0) + 1
+        row.save(update_fields=['bank_advice_serial', 'updated_at'])
+        return row.bank_advice_serial
+
+
+class BankAdviceTemplate(models.Model):
+    """
+    A company's chosen layout for the salary advice letter it sends its bank.
+
+    The letter is a standing arrangement between one company and one bank: the wording,
+    the columns, the way the schedule is broken up and the person it is addressed to are
+    all things the bank has been receiving unchanged for years, and a change to any of
+    them is the company's decision rather than ours. So the layout is data — an ordered
+    list of validated blocks — exactly as :class:`ApplicationTemplate` is, and for the
+    same reasons. See ``service_payroll.utils.bank_advice_templates`` for the block
+    schema and the strict closed-key placeholder pass that renders it.
+
+    ``show_letterhead`` defaults **False**, which is the one deliberate difference from
+    ``ApplicationTemplate``. An advice is printed on the company's own letterhead paper
+    and hand-delivered to the branch; drawing a letterhead would print a second one on
+    top of the pre-printed stationery.
+    """
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE,
+                                related_name='bank_advice_templates')
+    name = models.CharField(max_length=150)
+    description = models.TextField(blank=True)
+
+    is_default = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+
+    # Presentation that applies to the whole letter rather than to one block.
+    show_letterhead = models.BooleanField(
+        default=False,
+        help_text='Off by default: these letters print on company letterhead paper.')
+    accent_color = models.CharField(max_length=7, default='#1f4e79')
+    body_font_size = models.DecimalField(max_digits=3, decimal_places=1, default=10.0)
+    number_format = models.CharField(
+        max_length=20, choices=[('SOUTH_ASIAN', 'Lakh / Crore (20,83,301)'),
+                                ('INTERNATIONAL', 'Thousands (2,083,301)')],
+        default='SOUTH_ASIAN',
+        help_text='How figures are grouped. The bank checks the shape it is used to.')
+
+    #: Ordered list of ``{'type': ..., ...}``, validated on save against
+    #: ``bank_advice_templates.blocks.BLOCK_SCHEMA``.
+    blocks = models.JSONField(default=list, blank=True)
+
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='bank_advice_templates_created')
+    updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='bank_advice_templates_updated')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Bank Advice Template'
+        verbose_name_plural = 'Bank Advice Templates'
+        unique_together = ('company', 'name')
+        ordering = ['-is_default', 'name']
+
+    def __str__(self):
+        return f'{self.company.name} - Bank Advice - {self.name}'
+
+    def clean(self):
+        super().clean()
+        if self.is_default:
+            clash = BankAdviceTemplate.objects.filter(
+                company=self.company, is_default=True).exclude(pk=self.pk)
+            if clash.exists():
+                raise ValidationError(
+                    'This company already has a default bank advice template. '
+                    'Unset the existing default first.')
+
+    def save(self, *args, **kwargs):
+        # An inactive template can never be the default — it would pin generation to a
+        # layout nobody is allowed to select.
+        if not self.is_active:
+            self.is_default = False
+        super().save(*args, **kwargs)
+
+
+class BankAdvice(models.Model):
+    """
+    One salary advice letter: the instruction a company gives its bank to credit a
+    named list of employee accounts from the company's own.
+
+    **This stores the data, never the PDF.** The letter is regenerated from these rows
+    and the template every time it is opened, which is what lets a company fix a typo in
+    its template and have every advice reprint correctly — and what keeps a payroll
+    run's storage from growing by a megabyte per location per month. It also means the
+    figures on a reprinted advice are the figures HRM holds, so an advice can never
+    quietly disagree with the payroll record it was raised from.
+
+    An advice is scoped to a payroll run and a *selection* within it — usually one
+    location, because that is how a bank wants them broken up, but a free selection of
+    employees is equally valid. ``locations`` records which locations the selection
+    covered, so the cover page can name them; the authoritative list of who is paid is
+    :class:`BankAdviceLine`.
+    """
+
+    STATUS_DRAFT = 'DRAFT'
+    STATUS_ISSUED = 'ISSUED'
+    STATUS_DISBURSED = 'DISBURSED'
+    STATUS_CANCELLED = 'CANCELLED'
+    STATUS_CHOICES = [
+        # Raised and editable. Nothing has been sent to the bank.
+        (STATUS_DRAFT, 'Draft'),
+        # Printed and handed to the bank; the figures are now on somebody's desk and
+        # must not change underneath them.
+        (STATUS_ISSUED, 'Issued'),
+        # The payroll batch this advice covers has been marked paid.
+        (STATUS_DISBURSED, 'Disbursed'),
+        (STATUS_CANCELLED, 'Cancelled'),
+    ]
+    #: Statuses whose figures are fixed: the bank has seen them.
+    LOCKED_STATUSES = (STATUS_ISSUED, STATUS_DISBURSED)
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE,
+                                related_name='bank_advices')
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE,
+                                    related_name='bank_advices')
+    template = models.ForeignKey(BankAdviceTemplate, on_delete=models.SET_NULL,
+                                 null=True, blank=True, related_name='advices')
+
+    # Allocated from PayrollDisbursementSettings.bank_advice_ref_pattern, then
+    # overridable — a company that has been numbering these by hand for years needs to
+    # be able to keep its own sequence.
+    reference_no = models.CharField(max_length=120)
+    advice_date = models.DateField()
+
+    # The bank as the letter addresses it. Captured onto the advice rather than read
+    # from the ERP bank account at print time: the account can be renamed or retired,
+    # and a reprint of a letter the bank already holds must still match it word for word.
+    bank_name = models.CharField(max_length=200)
+    #: Used by the reference-number pattern — 'TBL' for Trust Bank Ltd. Derived from
+    #: the bank name when the generator is not told otherwise.
+    bank_short = models.CharField(max_length=20, blank=True, default='')
+    branch_name = models.CharField(max_length=200, blank=True)
+    branch_city = models.CharField(max_length=100, blank=True)
+    recipient_designation = models.CharField(
+        max_length=200, blank=True, default='The Manager')
+    company_account_no = models.CharField(max_length=64, blank=True)
+    #: The ERP BankAccount the salary is debited from, when one was chosen.
+    erp_bank_account_id = models.CharField(max_length=64, blank=True, default='')
+
+    # Who signs the letter. Captured on the advice rather than looked up: the
+    # authorised signatory on a bank mandate is a specific named person, is not an HRM
+    # concept, and changes without anything in payroll changing.
+    signatory_name = models.CharField(max_length=200, blank=True)
+    signatory_designation = models.CharField(max_length=200, blank=True)
+    #: What the money is for. 'Salary' almost always, but the same letter carries
+    #: festival bonus and arrears payments, and the bank files them separately.
+    purpose = models.CharField(max_length=120, blank=True, default='Salary')
+
+    locations = models.ManyToManyField(CompanyLocation, blank=True,
+                                       related_name='bank_advices')
+
+    total_amount = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    #: Rendered at generation and stored, because this is what the bank pays against
+    #: when the digits are disputed. Recomputing it at print time would let a change to
+    #: the words helper alter a letter the bank already holds.
+    amount_in_words = models.TextField(blank=True)
+
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    notes = models.TextField(blank=True)
+
+    #: Set when the payroll batch this advice covers is disbursed, so the advice and the
+    #: payment batch can be shown against each other on the run page.
+    disbursement_batch_seq = models.CharField(max_length=32, blank=True, default='')
+
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='bank_advices_created')
+    issued_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Bank Advice'
+        verbose_name_plural = 'Bank Advices'
+        unique_together = ('company', 'reference_no')
+        ordering = ['-advice_date', '-pk']
+        indexes = [
+            models.Index(fields=['payroll_run', 'status']),
+            models.Index(fields=['company', 'advice_date']),
+        ]
+
+    def __str__(self):
+        return f'{self.reference_no} — {self.bank_name} ({self.total_amount})'
+
+    @property
+    def employee_count(self):
+        return self.lines.count()
+
+    @property
+    def is_locked(self):
+        """Whether the bank has already seen these figures."""
+        return self.status in self.LOCKED_STATUSES
+
+    def location_names(self):
+        """Full location names for the cover page — 'Head Office', not 'HO'.
+
+        The schedule's Project column uses the short name; the letter's subject and
+        body use this. A bank clerk filing the letter needs the name the account
+        mandate carries, which is never the three-letter internal code.
+        """
+        return [location.name for location in self.locations.all()]
+
+
+class BankAdviceLine(models.Model):
+    """
+    One employee's row in the schedule attached to a bank advice.
+
+    Snapshotted rather than joined at print time. The account number in particular is
+    the number the bank was told to credit — if the employee later updates their bank
+    details, a reprint of an advice that has already been actioned must still show what
+    the bank acted on, or the two records cannot be reconciled against each other.
+    """
+
+    advice = models.ForeignKey(BankAdvice, on_delete=models.CASCADE, related_name='lines')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                 related_name='bank_advice_lines')
+
+    serial = models.PositiveIntegerField(default=0)
+    employee_name = models.CharField(max_length=255, blank=True)
+    employee_code = models.CharField(max_length=64, blank=True)
+    designation = models.CharField(max_length=255, blank=True)
+    account_number = models.CharField(max_length=64, blank=True)
+    #: The location's short name — the schedule's Project column.
+    project_code = models.CharField(max_length=32, blank=True)
+    amount = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    purpose = models.CharField(max_length=120, blank=True, default='Salary')
+    remarks = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        verbose_name = 'Bank Advice Line'
+        verbose_name_plural = 'Bank Advice Lines'
+        ordering = ['serial', 'pk']
+        unique_together = ('advice', 'employee')
+
+    def __str__(self):
+        return f'{self.advice.reference_no} #{self.serial} — {self.employee_name}'

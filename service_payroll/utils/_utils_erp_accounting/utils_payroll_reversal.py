@@ -56,7 +56,7 @@ def reverse_payroll_run_vouchers(payroll_run, reason=None, reversal_date=None,
     for reference in ERPVoucherReference.objects.filter(
         source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
         source_id__startswith=f"{payroll_run.pk}:",
-        status=ERPVoucherReference.STATUS_POSTED,
+        status__in=ERPVoucherReference.LIVE_STATUSES,
     ):
         batch_seq = reference.source_id.split(':', 1)[1]
         response = client.reverse_voucher(
@@ -77,6 +77,12 @@ def reverse_payroll_run_vouchers(payroll_run, reason=None, reversal_date=None,
             'batch_seq': batch_seq,
             'outcome': response.get('outcome'),
             'reversed_by_voucher_no': response.get('voucher_no'),
+            # Cheques and bank transactions ERP unwound, and anything it could not: a
+            # cheque already presented cannot be recalled from here, and the person
+            # cancelling the run is the one who needs to know that.
+            'cheques_unwound': response.get('cheques_unwound') or [],
+            'bank_transactions_unwound': response.get('bank_transactions_unwound') or [],
+            'needs_attention': response.get('needs_attention') or [],
         })
 
     if existing.get('accrual') and existing['accrual'].get('journal_entry_id'):
@@ -96,6 +102,9 @@ def reverse_payroll_run_vouchers(payroll_run, reason=None, reversal_date=None,
             'source_type': ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
             'outcome': response.get('outcome'),
             'reversed_by_voucher_no': response.get('voucher_no'),
+            'cheques_unwound': response.get('cheques_unwound') or [],
+            'bank_transactions_unwound': response.get('bank_transactions_unwound') or [],
+            'needs_attention': response.get('needs_attention') or [],
         })
 
     if outcomes:
@@ -107,15 +116,21 @@ def reverse_payroll_run_vouchers(payroll_run, reason=None, reversal_date=None,
 
 
 def has_live_vouchers(payroll_run):
-    """Whether anything this run posted is still standing in the ledger."""
+    """
+    Whether anything this run raised is still standing in ERP.
+
+    SUBMITTED counts. A voucher awaiting posting is not in any balance yet, but it is very
+    much still there — cancelling the run without unwinding it would leave ERP holding a
+    voucher for a payroll that no longer exists, waiting for someone to post it.
+    """
     return ERPVoucherReference.objects.filter(
         source_type__in=[ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
                          ERPVoucherReference.SOURCE_PAYROLL_DISB],
-        status=ERPVoucherReference.STATUS_POSTED,
+        status__in=ERPVoucherReference.LIVE_STATUSES,
     ).filter(
         source_id__in=[str(payroll_run.pk)]
     ).exists() or ERPVoucherReference.objects.filter(
         source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
         source_id__startswith=f"{payroll_run.pk}:",
-        status=ERPVoucherReference.STATUS_POSTED,
+        status__in=ERPVoucherReference.LIVE_STATUSES,
     ).exists()

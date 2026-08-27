@@ -116,21 +116,44 @@ class DisbursementUtilsBase:
 
         amount = self._clean_amount(data.get('disbursed_amount'), parent)
         disbursement_date = data.get('disbursement_date') or timezone.localdate()
+        method = str(data.get('payment_method') or 'BANK').upper()
+        cheque = data.get('cheque') or {}
 
         disbursement = self.model(
             **{self.parent_field: parent},
             disbursed_amount=amount,
             disbursement_date=disbursement_date,
-            erp_bank_account_id=str(data.get('erp_bank_account_id') or ''),
-            payment_method=str(data.get('payment_method') or 'BANK').upper(),
+            payment_method=method,
             reference_no=data.get('reference_no') or '',
             remarks=data.get('remarks') or '',
             disbursed_by=self._acting_employee(),
+
+            # Where the money comes from. Which of these matters depends on the method, and
+            # the model's clean() is what enforces that — see DisbursementBase.clean.
+            erp_bank_account_id=str(data.get('erp_bank_account_id') or ''),
+            erp_cash_account_id=str(data.get('erp_cash_account_id') or ''),
+            erp_cost_center_id=str(data.get('erp_cost_center_id') or ''),
+            erp_project_id=str(data.get('erp_project_id') or ''),
+
+            cheque_book_id=str(cheque.get('cheque_book_id') or ''),
+            cheque_number=str(cheque.get('cheque_number') or ''),
+            # Falls back to the disbursement date: a cheque written today for today is the
+            # ordinary case, and asking for the same date twice is friction, not precision.
+            cheque_date=(
+                cheque.get('cheque_date') or disbursement_date if method == 'CHEQUE'
+                else None
+            ),
+            payee_name=str(cheque.get('payee_name') or ''),
+            is_post_dated=bool(cheque.get('is_post_dated')) if method == 'CHEQUE' else False,
         )
         disbursement.full_clean(exclude=[self.parent_field])
         disbursement.save()
 
         response = self._post_to_erp(parent, disbursement)
+
+        # What ERP created for us, so the UI can link to the cheque itself rather than only
+        # to the voucher that says one was written.
+        self._record_erp_instruments(disbursement, response)
 
         # Only after ERP has the voucher. A failure above leaves this untouched, and the
         # rollback takes the disbursement row with it.
@@ -146,10 +169,35 @@ class DisbursementUtilsBase:
                 'employee_id': parent.employee_id,
                 'disbursed_amount': str(amount),
                 'disbursement_date': str(disbursement_date),
+                'payment_method': method,
                 'voucher_no': response.get('voucher_no'),
+                'voucher_status': response.get('status'),
+                'cheque_number': response.get('cheque_number'),
+                'bank_transaction_no': response.get('bank_transaction_no'),
             },
         )
         return disbursement, response
+
+    def _record_erp_instruments(self, disbursement, response):
+        """Store the ids of whatever ERP created for this method, if anything."""
+        fields = []
+        cheque_id = response.get('cheque_id')
+        if cheque_id:
+            disbursement.erp_cheque_id = str(cheque_id)
+            fields.append('erp_cheque_id')
+            # ERP takes the number off the next free leaf when none was named, so what came
+            # back is the authority on what the cheque is actually numbered.
+            if response.get('cheque_number'):
+                disbursement.cheque_number = str(response['cheque_number'])
+                fields.append('cheque_number')
+
+        bank_txn_id = response.get('bank_transaction_id')
+        if bank_txn_id:
+            disbursement.erp_bank_transaction_id = str(bank_txn_id)
+            fields.append('erp_bank_transaction_id')
+
+        if fields:
+            disbursement.save(update_fields=fields + ['updated_at'])
 
     @transaction.atomic
     def void_disbursement(self, pk, data):
@@ -213,13 +261,26 @@ class DisbursementUtilsBase:
                 'action': 'VOID_DISBURSEMENT',
                 'outcome': response.get('outcome'),
                 'reversed_by_voucher_no': response.get('voucher_no'),
+                # What became of the instrument. A voided cheque disbursement whose cheque
+                # is still live is the case worth being loud about, so it goes in the audit
+                # trail as well as back to the caller.
+                'cheques_unwound': response.get('cheques_unwound') or [],
+                'bank_transactions_unwound': response.get('bank_transactions_unwound') or [],
+                'needs_attention': response.get('needs_attention') or [],
                 'reason': reason,
             },
         )
         return disbursement, response
 
     def fetch_disbursements(self, pk):
-        """Every disbursement against one loan or advance, with its voucher."""
+        """
+        Every disbursement against one loan or advance, with its voucher and its instrument.
+
+        The instrument fields are what let the UI say *how* the money went rather than only
+        that it did — a cheque number someone can look up, a bank transaction the treasury
+        module can be opened at. A row showing only an amount and a voucher cannot answer
+        "which cheque was that?", which is the question actually asked.
+        """
         parent = self._get_parent(pk)
         rows = []
         for disbursement in self.model.objects.filter(**{self.parent_field: parent}):
@@ -239,6 +300,18 @@ class DisbursementUtilsBase:
                 # What the frontend links on: ERP addresses a voucher by its journal entry,
                 # not by the document number a human reads.
                 'voucher': as_link(reference),
+
+                # How it was paid, and what that produced in ERP.
+                'erp_bank_account_id': disbursement.erp_bank_account_id or None,
+                'erp_cash_account_id': disbursement.erp_cash_account_id or None,
+                'cheque_number': disbursement.cheque_number or None,
+                'cheque_date': (
+                    str(disbursement.cheque_date) if disbursement.cheque_date else None
+                ),
+                'is_post_dated': disbursement.is_post_dated,
+                'payee_name': disbursement.payee_name or None,
+                'erp_cheque_id': disbursement.erp_cheque_id or None,
+                'erp_bank_transaction_id': disbursement.erp_bank_transaction_id or None,
             })
         return {
             'id': parent.pk,
@@ -287,12 +360,35 @@ class DisbursementUtilsBase:
         payload = {
             'company_reference_id': str(self.parent_company(parent).pk),
             self.id_key: str(disbursement.pk),
+            # The loan or advance itself. The disbursement is what the voucher keys on, but
+            # it has no page of its own — this is what ERP's source link sends a reader to.
+            'hrm_parent_id': str(parent.pk),
             'employee_id': parent.employee_id,
             'amount': str(disbursement.disbursed_amount),
             'disbursement_date': str(disbursement.disbursement_date),
+            'reference': disbursement.reference_no or str(disbursement.pk),
+            # Who disbursed it — ERP's voucher submitter, and who its approval chain
+            # notifies once the voucher is posted.
+            'submitted_by_employee_id': getattr(
+                disbursement.disbursed_by, 'employee_id', '') or '',
+
+            # The mechanism. ERP reads whichever of these its method needs and ignores the
+            # rest, so sending them all keeps the branching in one place — ERP's — rather
+            # than duplicated here.
             'payment_method': disbursement.payment_method,
             'erp_bank_account_id': disbursement.erp_bank_account_id or None,
-            'reference': disbursement.reference_no or str(disbursement.pk),
+            'erp_cash_account_id': disbursement.erp_cash_account_id or None,
+            'erp_cost_center_id': disbursement.erp_cost_center_id or None,
+            'erp_project_id': disbursement.erp_project_id or None,
+            'cheque': {
+                'cheque_book_id': disbursement.cheque_book_id or None,
+                'cheque_number': disbursement.cheque_number or None,
+                'cheque_date': (
+                    str(disbursement.cheque_date) if disbursement.cheque_date else None
+                ),
+                'payee_name': disbursement.payee_name or '',
+                'is_post_dated': disbursement.is_post_dated,
+            },
         }
         response = self.erp_post(ERPAccountingClient(), payload)
         record_posted(

@@ -318,6 +318,9 @@ class PayrollReportTestCase(APITestCase):
             'payroll-deduction-summary': f'payroll_run_id={self.run.pk}',
             'payroll-tax-summary': f'payroll_run_id={self.run.pk}',
             'payroll-disbursement': f'payroll_run_id={self.run.pk}',
+            # Company-scoped rather than run-scoped: the register is one row per
+            # letter, and a company's letters span every run it has ever paid.
+            'bank-advice-register': f'company_id={self.company.pk}',
         }
         for slug in PAYROLL_REPORT_VIEWSETS:
             with self.subTest(slug=slug):
@@ -326,3 +329,203 @@ class PayrollReportTestCase(APITestCase):
                 self.assertEqual(response.status_code, status.HTTP_200_OK,
                                  msg=f'{slug}: {response.data}')
                 self.assertTrue(response.data['sections'])
+
+
+class PaymentReportingTestCase(PayrollReportTestCase):
+    """
+    What the reports say about *how* money left, not just whether it did.
+
+    The regression these guard: every payroll report used to read the employee's
+    ``PaymentMethod`` — a standing preference that can be edited at any time — and print
+    it as the method a completed payment used. Reprinting last March's disbursement report
+    after somebody switched an employee from cash to bank silently rewrote history. The
+    method, the funding account and the batch are now stamped onto the ``PayrollRecord``
+    when it is paid, and the reports read those.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from service_payroll.models import (
+            BankAdvice, BankAdviceLine, ERPVoucherReference, PaymentMethod,
+        )
+
+        # EMP-A was paid by cheque in batch `batch-1`. Their standing preference says
+        # BANK, so a report reading the preference would get this wrong.
+        PaymentMethod.objects.create(
+            employee=self.employee_a, method_type=PaymentMethod.MethodType.BANK,
+            is_primary=True)
+        self.record_a.payment_method = 'CHEQUE'
+        self.record_a.paid_from_account_id = 'acct-123'
+        self.record_a.disbursement_batch_seq = 'batch-1'
+        self.record_a.save()
+
+        self.voucher = ERPVoucherReference.objects.create(
+            company=self.company,
+            source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
+            source_id=f'{self.run.pk}:batch-1',
+            voucher_no='JV-00412', journal_entry_id='je-1',
+            status=ERPVoucherReference.STATUS_SUBMITTED,
+            amount=Decimal('27000.00'))
+
+        self.advice = BankAdvice.objects.create(
+            company=self.company, payroll_run=self.run,
+            reference_no='RC/TBL/SALARY/2024-25/0001',
+            advice_date=date(2025, 1, 31), bank_name='Trust Bank Ltd',
+            branch_name='Gulshan', total_amount=Decimal('27000.00'),
+            status=BankAdvice.STATUS_DISBURSED, disbursement_batch_seq='batch-1')
+        self.advice.locations.set([self.location_a])
+        BankAdviceLine.objects.create(
+            advice=self.advice, employee=self.employee_a, serial=1,
+            employee_name='EMP-A Tester', employee_code='EMP-A',
+            account_number='001122334455', amount=Decimal('27000.00'))
+
+    def _disbursement_rows(self):
+        response = self.client.get(
+            f'/api/service_payroll/payroll/reports/payroll-disbursement/preview/'
+            f'?payroll_run_id={self.run.pk}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        table = next(s for s in response.data['sections'] if s['kind'] == 'table')
+        return {row['employee_code']: row for row in table['rows']}, response.data
+
+    # ── disbursement report ─────────────────────────────────────────────────
+    def test_the_method_column_reports_what_happened_not_what_was_preferred(self):
+        rows, _ = self._disbursement_rows()
+
+        self.assertEqual(rows['EMP-A']['payment_method'], 'CHEQUE',
+                         'the recorded method must win over the standing preference')
+
+    def test_an_unpaid_record_falls_back_to_the_standing_preference(self):
+        """There is nothing else to report for someone not yet paid, and the
+        preference is genuinely what they *would* be paid by."""
+        rows, _ = self._disbursement_rows()
+
+        self.assertEqual(rows['EMP-B']['status'], 'Unpaid')
+        self.assertEqual(rows['EMP-B']['payment_method'], 'Not set')
+
+    def test_a_record_paid_before_stamping_reads_as_unrecorded(self):
+        """Not as the preference — claiming a guess as fact is the bug being fixed."""
+        from service_payroll.reports.payroll_disbursement.utils import UNRECORDED
+
+        self.record_a.payment_method = ''
+        self.record_a.save()
+        rows, _ = self._disbursement_rows()
+
+        self.assertEqual(rows['EMP-A']['payment_method'], UNRECORDED)
+
+    def test_the_disbursement_report_names_the_voucher_and_the_advice(self):
+        rows, _ = self._disbursement_rows()
+
+        self.assertEqual(rows['EMP-A']['voucher_no'], 'JV-00412')
+        self.assertEqual(rows['EMP-A']['advice_ref'], 'RC/TBL/SALARY/2024-25/0001')
+        self.assertEqual(rows['EMP-A']['batch'], 'batch-1')
+
+    def test_an_unposted_voucher_is_called_out(self):
+        """
+        A SUBMITTED voucher is balanced but moves no GL balance, so the money has left
+        the business and the trial balance does not know. That has to be visible.
+        """
+        _, data = self._disbursement_rows()
+        notes = ' '.join(s.get('text', '') for s in data['sections']
+                         if s['kind'] == 'note')
+
+        self.assertIn('not been posted', notes)
+
+    def test_a_posted_voucher_raises_no_warning(self):
+        from service_payroll.models import ERPVoucherReference
+
+        self.voucher.status = ERPVoucherReference.STATUS_POSTED
+        self.voucher.save()
+        _, data = self._disbursement_rows()
+        notes = ' '.join(s.get('text', '') for s in data['sections']
+                         if s['kind'] == 'note')
+
+        self.assertNotIn('not been posted', notes)
+
+    # ── pay period split ────────────────────────────────────────────────────
+    def test_the_pay_period_report_splits_disbursement_by_rail(self):
+        """Bank, cash and cheque reconcile against three different things."""
+        response = self.client.get(
+            f'/api/service_payroll/payroll/reports/payroll-pay-period/preview/'
+            f'?pay_period_id={self.period.pk}')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        section = next(s for s in response.data['sections']
+                       if s.get('header') == 'By Payment Method')
+        methods = {row['method']: row for row in section['rows']}
+        self.assertEqual(list(methods), ['CHEQUE'])
+        self.assertEqual(methods['CHEQUE']['headcount'], 1)
+
+    def test_the_split_covers_disbursed_records_only(self):
+        """An unpaid record has not left by any rail, so it belongs in no bucket."""
+        response = self.client.get(
+            f'/api/service_payroll/payroll/reports/payroll-pay-period/preview/'
+            f'?pay_period_id={self.period.pk}')
+        section = next(s for s in response.data['sections']
+                       if s.get('header') == 'By Payment Method')
+
+        self.assertEqual(sum(row['headcount'] for row in section['rows']), 1)
+
+    # ── bank advice register ────────────────────────────────────────────────
+    def _register(self, query=''):
+        response = self.client.get(
+            f'/api/service_payroll/payroll/reports/bank-advice-register/preview/'
+            f'?company_id={self.company.pk}{query}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return response.data
+
+    def test_the_register_lists_the_advice_with_its_batch(self):
+        data = self._register()
+        table = next(s for s in data['sections'] if s['kind'] == 'table')
+        row = table['rows'][0]
+
+        self.assertEqual(row['reference_no'], 'RC/TBL/SALARY/2024-25/0001')
+        self.assertEqual(row['bank'], 'Trust Bank Ltd')
+        self.assertEqual(row['employees'], 1)
+        self.assertEqual(row['batch'], 'batch-1')
+
+    def test_the_register_names_the_locations_in_full(self):
+        """'Site A', never 'SA' — the bank files by the name on the mandate."""
+        table = next(s for s in self._register()['sections'] if s['kind'] == 'table')
+
+        self.assertEqual(table['rows'][0]['locations'], 'Site A')
+
+    def test_an_unsettled_advice_is_called_out(self):
+        from service_payroll.models import BankAdvice
+
+        self.advice.status = BankAdvice.STATUS_ISSUED
+        self.advice.disbursement_batch_seq = ''
+        self.advice.save()
+        notes = ' '.join(s.get('text', '') for s in self._register()['sections']
+                         if s['kind'] == 'note')
+
+        self.assertIn('raised but not paid against', notes)
+
+    def test_a_settled_advice_raises_no_warning(self):
+        notes = ' '.join(s.get('text', '') for s in self._register()['sections']
+                         if s['kind'] == 'note')
+
+        self.assertNotIn('raised but not paid against', notes)
+
+    def test_the_register_filters_by_status(self):
+        rows = next(s for s in self._register('&status=ISSUED')['sections']
+                    if s['kind'] == 'table')['rows']
+
+        self.assertEqual(rows, [])
+
+    def test_the_register_is_scoped_to_the_company(self):
+        """A report is a bulk export; another company's letters must never appear."""
+        from business_company.models import Company
+        from service_payroll.models import BankAdvice
+
+        other = Company.objects.create(
+            name='Other Co', short_name='OC', company_type='LLC',
+            email='other@co.com', status='ACTIVE')
+        BankAdvice.objects.create(
+            company=other, payroll_run=self.run, reference_no='OC/0001',
+            advice_date=date(2025, 1, 31), bank_name='Some Other Bank',
+            total_amount=Decimal('5000.00'))
+
+        table = next(s for s in self._register()['sections'] if s['kind'] == 'table')
+        references = [row['reference_no'] for row in table['rows']]
+
+        self.assertEqual(references, ['RC/TBL/SALARY/2024-25/0001'])

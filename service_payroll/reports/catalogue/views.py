@@ -22,7 +22,9 @@ from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
-from ...models import EmployeeLoan, LoanType, PayPeriod, PayrollRun, SalaryAdvance
+from ...models import (
+    BankAdvice, EmployeeLoan, LoanType, PayPeriod, PayrollRun, SalaryAdvance,
+)
 from ..base.recovery import AGEING_BUCKETS, AGEING_OVERFLOW
 from ..base.views import (
     ADVANCE_REPORT_FEATURE, LOAN_REPORT_FEATURE, PAYROLL_REPORT_FEATURE,
@@ -72,6 +74,7 @@ class PayrollReportCatalogueViewSet(viewsets.ViewSet):
                 'purposes': _choices(getattr(EmployeeLoan, 'PURPOSE_CHOICES', [])),
                 'payment_statuses': [{'id': 'PAID', 'name': 'Paid'},
                                      {'id': 'UNPAID', 'name': 'Unpaid'}],
+                'advice_statuses': _choices(BankAdvice.STATUS_CHOICES),
                 'departments': [], 'designations': [], 'loan_types': [],
                 'pay_periods': [], 'employees': [], 'loans': [], 'advances': [],
                 'payroll_runs': [],

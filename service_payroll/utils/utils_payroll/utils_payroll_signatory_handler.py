@@ -56,12 +56,17 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
             payroll_util = PayrollApprovalUtil()
             payroll_util._process_financial_updates(payroll)
 
+            # Whoever signed the last layer. Carried to ERP so the voucher it raises has a
+            # submitter: ERP's approval chain notifies the submitter when the voucher is
+            # posted, and dereferences that row without checking it exists.
+            approver = str(payload.get('actor') or '') if payload else ''
+
             # Queued rather than called: this handler runs inside a blocking HTTP call ERP
             # made to HRM, so posting from here would re-enter ERP and need a second free
             # ERP worker to answer. See post_payroll_accrual for the full reasoning.
             # on_commit, so nothing is posted for an approval that then rolls back.
             transaction.on_commit(
-                lambda: post_payroll_accrual.delay(str(payroll.pk))
+                lambda: post_payroll_accrual.delay(str(payroll.pk), approver)
             )
 
         link = notification_service.generate_link(

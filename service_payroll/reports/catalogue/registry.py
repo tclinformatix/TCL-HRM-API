@@ -101,6 +101,11 @@ FILTER_DEFINITIONS = {
     'payment_status': {'key': 'payment_status', 'label': 'Payment Status',
                        'type': 'select', 'source': 'payment_statuses',
                        'placeholder': 'Paid and unpaid'},
+    'advice_status': {'key': 'status', 'label': 'Advice Status', 'type': 'select',
+                      'source': 'advice_statuses', 'placeholder': 'All statuses'},
+    'pay_period_optional': {'key': 'pay_period_id', 'label': 'Pay Period',
+                            'type': 'select', 'source': 'pay_periods',
+                            'placeholder': 'All pay periods'},
 }
 
 PERIOD = ['date_from', 'date_to']
@@ -371,6 +376,20 @@ PAYROLL_REPORTS = [
         'icon': 'solar:dollar-minimalistic-broken',
         'orientation': 'landscape',
         'filters': ['payroll_run_optional', 'pay_period_id', 'payment_status'] + _WORKFORCE,
+    },
+    {
+        'slug': 'bank-advice-register',
+        'group': 'payroll_money',
+        'title': 'Bank Advice Register',
+        'subtitle': 'Instructions',
+        'description': ('Every salary instruction given to a bank, by bank and by status — '
+                        'and which of them the bank is still waiting to be paid against.'),
+        'icon': 'solar:letter-broken',
+        'orientation': 'landscape',
+        # No workforce filters: the register is one row per *letter*, not per
+        # employee, so filtering by department would silently drop whole advices
+        # rather than narrowing them.
+        'filters': ['advice_status', 'pay_period_optional'] + PERIOD,
     },
 ]
 

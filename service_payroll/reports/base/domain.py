@@ -21,8 +21,9 @@ from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.db.models import Q
 
 from ...models import (
-    AdvanceRecovery, EmployeeLoan, LoanRepayment, LoanSignatoryApprovalLayer,
-    LoanType, PayPeriod, PayrollRecord, PayrollRun, SalaryAdvance,
+    AdvanceRecovery, BankAdvice, EmployeeLoan, LoanRepayment,
+    LoanSignatoryApprovalLayer, LoanType, PayPeriod, PayrollRecord, PayrollRun,
+    SalaryAdvance,
 )
 
 #: A model whose own ``company`` FK is the answer.
@@ -53,6 +54,10 @@ COMPANY_LOOKUPS = {
     PayPeriod: DIRECT,
     PayrollRun: DIRECT,
     PayrollRecord: via('payroll_run', DIRECT),
+    # An advice is raised for a company's own payroll run and carries the company
+    # directly, so there is no ambiguity to resolve here — unlike a loan, whose type
+    # and whose borrower can belong to different companies.
+    BankAdvice: DIRECT,
 }
 
 
