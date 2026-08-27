@@ -178,7 +178,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
 class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-personal-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -285,7 +285,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
 class EmployeeContactInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-contact-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -379,7 +379,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
 class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-educational-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -486,7 +486,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
 class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-work-experience"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -580,7 +580,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
 class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-nationality-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -687,7 +687,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
 class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-medical-history"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -781,7 +781,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
 class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-police-case-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -875,7 +875,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
 class EmployeeBankInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-bank-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -987,7 +987,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
     """
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-work-schedule"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -1099,7 +1099,7 @@ class EmployeeEmergencyContactInformationViewSet_(viewsets.ViewSet):
     """
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-emergency-contact-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -1224,7 +1224,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
     """
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-salary-structure"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
