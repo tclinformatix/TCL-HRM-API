@@ -1039,7 +1039,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             headers = [
                 'S/N','Employee ID*','Date (DD/MM/YYYY)*',
                 'Check In (HH:MM:SS)','Check Out (HH:MM:SS)',
-                'Status*','Leave Type'
+                'Status*','Leave Type','Remarks'
             ]
             ws.append(headers)
 
@@ -1052,7 +1052,7 @@ class ManualAttendanceUtils(AuditLogMixin):
 
             ws.append([
                 None,'TCL0001', timezone.localdate().strftime('%d/%m/%Y'),
-                '09:00:00','18:00:00', status_choices[0][1] if status_choices else '', ''
+                '09:00:00','18:00:00', status_choices[0][1] if status_choices else '', '',''
             ])
 
             total_rows = 500
@@ -1127,8 +1127,9 @@ class ManualAttendanceUtils(AuditLogMixin):
             ws_info.append(['If a row date already has an attendance record, it will be updated. Locked records are skipped and reported as errors'])
             ws_info.append(['Uploaded records are marked as regularized, same as the manual bulk update'])
             ws_info.append(['Dates that are holidays for the employee (company/location holidays or the employee weekly off days) are always saved as "Holiday", whatever status the row carries'])
+            ws_info.append(['Remarks: optional. If an attendance record already has remarks, the uploaded remark will be appended to the existing remarks.'])
 
-            column_widths = {'A': 6, 'B': 16, 'C': 20, 'D': 20, 'E': 20, 'F': 16, 'G': 22}
+            column_widths = {'A': 6, 'B': 16, 'C': 20, 'D': 20, 'E': 20, 'F': 16, 'G': 22,'H': 40,}
             for col, width in column_widths.items():
                 ws.column_dimensions[col].width = width
 
@@ -1193,6 +1194,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                     check_out_value = row[4] if len(row) > 4 else None
                     status_value = str(row[5]).strip() if len(row) > 5 and row[5] not in (None, '') else None
                     leave_value = str(row[6]).strip() if len(row) > 6 and row[6] not in (None, '') else None
+                    remarks_value = str(row[7]).strip() if len(row) > 7 and row[7] not in (None, '') else ''
 
                     if not employee_id:
                         errors.append(self._row_error(index, "Employee ID is required"))
@@ -1344,10 +1346,23 @@ class ManualAttendanceUtils(AuditLogMixin):
                     attendance_record.check_out_location = 'Manual Entry'
                     attendance_record.workhours = work_hours
                     attendance_record.overtime_hours = overtime_hours
-                    attendance_record.manually_attendance_notes = 'Bulk Excel Upload'
+
                     if created:
+                        attendance_record.manually_attendance_notes = remarks_value or 'Bulk Excel Upload'
                         attendance_record.created_by = self.request.user
                     else:
+                        existing_remarks = attendance_record.manually_attendance_notes or ''
+                        if remarks_value:
+                            timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+                            if existing_remarks:
+                                attendance_record.manually_attendance_notes = (
+                                    f"{existing_remarks}\n"
+                                    f"[{timestamp}] Bulk Excel Upload: {remarks_value}"
+                                )
+                            else:
+                                attendance_record.manually_attendance_notes = (
+                                    f"[{timestamp}] Bulk Excel Upload: {remarks_value}"
+                                )
                         attendance_record.updated_by = self.request.user
                     attendance_record.is_regularized = True
                     attendance_record.save()

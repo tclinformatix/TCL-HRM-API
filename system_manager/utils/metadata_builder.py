@@ -76,6 +76,11 @@ class MetadataBuilder:
         if str(self.location_id) not in {str(loc_id) for loc_id in self.location_ids}:
             raise ValidationError("You do not have access to this location.")
         return self.location_id
+
+    def get_employee(self):
+        from employee.models import EmployeeBasicInformation
+        username = self.request.user.username
+        employee = EmployeeBasicInformation.objects.get(employee_id=username)
     
     def add_location(self,key='locations'):
         from business_company.models import CompanyLocation
@@ -258,5 +263,19 @@ class MetadataBuilder:
             values=["id","structure_name","base_salary","hourly_rate"],
             search=self.request.query_params.get("salary_structure_search"),
             search_fields=["structure_name"],
+            limit=20
+        )
+
+    def add_employee_payperiods(self,key="pay_period"):
+        from service_payroll.models import PayrollRun
+        self.require_company()
+        employee = self.get_employee()
+        pay_periods = [run.pay_period.period_name for run in PayrollRun.objects.filter(employees__in=employee).select_related('pay_period').order_by('-created_at').distinct()]
+        self.add_queryset(
+            key="pay_period",
+            queryset=pay_periods,
+            values=["id","period_name","start_date","end_date"],
+            search=self.request.query_params.get("pay_period_search"),
+            search_fields=["period_name"],
             limit=20
         )
