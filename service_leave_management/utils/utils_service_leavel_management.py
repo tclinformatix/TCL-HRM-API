@@ -795,9 +795,14 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             return ({'error':f'Error in editing leave: {str(e)}'},status.HTTP_400_BAD_REQUEST)
 
     @staticmethod
-    def get_employee_eligible_leave_policies(employee):
+    def get_employee_eligible_leave_policies(employee,year=None):
         from ..models import EmployeeLeaveBalance,CompanyLeavePolicy
-        current_year = timezone.now().year
+
+        if not year:
+            current_year = timezone.now().year 
+        else:
+            current_year = year
+            
         policies = CompanyLeavePolicy.objects.filter(company=employee.company,is_active=True)
         balances = EmployeeLeaveBalance.objects.filter(employee=employee,year=current_year,leave_policy__is_active=True).select_related('leave_policy')
 

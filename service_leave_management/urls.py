@@ -78,6 +78,7 @@ leave_balance_routes = [
 ]
 
 # Employee Leave Self-Service routes
+#TODO: Remove legacy endpoints
 employee_leave_routes = [
     path('my-requests/', EmployeeLeaveViewSet.as_view({'get': 'my_leave_requests'}), name='employee-leave-my-requests'),
     path('fetch-special-leave-eligiblity/',EmployeeLeaveViewSet.as_view({'get':'fetch_employee_special_leave_eligiblity'}),name='fetch-employee-special-leave-eligiblity'),
@@ -133,6 +134,13 @@ encashment_hr_routes = [
     path('<int:pk>/delete/',HREncashmentViewset.as_view({'delete':'delete_encashment'}))
 ]
 
+from .view.employee_leave_request_viewset import EmployeeLeaveRequestViewset
+
+router = DefaultRouter()
+router.register('my-leave-request', EmployeeLeaveRequestViewset, basename='my-leave-request')
+
+
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('policies/', include(policy_routes)),
@@ -145,5 +153,8 @@ urlpatterns = [
     path('encashment/',include(encashment_routes)),
     path('encashment/hr/',include(encashment_hr_routes)),
     path('encashment-signatory/',include(encashment_signatory_routes)),
-    path('encashment-approve/',include(encashment_approve_routes))
+    path('encashment-approve/',include(encashment_approve_routes)),
+
+
+    path('', include(router.urls)),
 ]

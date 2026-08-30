@@ -43,7 +43,8 @@ class CompanyLeaveSignatoryLayerSerializer(serializers.ModelSerializer):
         if obj.signatory_location:
             return obj.signatory_location.name
         return None
-    
+
+#TODO: Remove from here
 class LeaveRequestDocumentSerializer(serializers.ModelSerializer):
     document = serializers.SerializerMethodField()
     class Meta:
@@ -57,6 +58,7 @@ class LeaveRequestDocumentSerializer(serializers.ModelSerializer):
         else:
             return None
 
+#TODO: Remove from here
 class LeaveRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     employee_working_location = serializers.SerializerMethodField()
@@ -171,6 +173,7 @@ class LeaveRequestApprovalSerializer(serializers.ModelSerializer):
         
         return highest_layer
 
+# TODO: Remove from here
 class LeaveRequestDetailSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     employee_id = serializers.CharField(source='employee.employee_id',read_only=True)
