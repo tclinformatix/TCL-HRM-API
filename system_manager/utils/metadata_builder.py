@@ -81,6 +81,7 @@ class MetadataBuilder:
         from employee.models import EmployeeBasicInformation
         username = self.request.user.username
         employee = EmployeeBasicInformation.objects.get(employee_id=username)
+        return employee
     
     def add_location(self,key='locations'):
         from business_company.models import CompanyLocation
@@ -266,16 +267,27 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_employee_payperiods(self,key="employee_pay_period"):
-        from service_payroll.models import PayrollRun
-        self.require_company()
+    def add_employee_payperiods(self, key="employee_pay_period"):
+        from service_payroll.models import PayrollRun, PayPeriod
+
         employee = self.get_employee()
-        pay_periods = [run.pay_period.period_name for run in PayrollRun.objects.filter(employees__in=employee).select_related('pay_period').order_by('-created_at').distinct()]
+
+        pay_period_ids = (
+            PayrollRun.objects
+            .filter(employees=employee)
+            .values_list("pay_period_id", flat=True)
+            .distinct()
+        )
+
+        queryset = PayPeriod.objects.filter(
+            id__in=pay_period_ids
+        ).order_by("-start_date")
+
         self.add_queryset(
             key=key,
-            queryset=pay_periods,
-            values=["id","period_name","start_date","end_date"],
+            queryset=queryset,
+            values=["id", "period_name", "start_date", "end_date"],
             search=self.request.query_params.get("employee_pay_period_search"),
             search_fields=["period_name"],
-            limit=20
+            limit=20,
         )
