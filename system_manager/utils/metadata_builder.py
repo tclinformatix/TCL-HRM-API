@@ -256,7 +256,7 @@ class MetadataBuilder:
         from service_payroll.models import SalaryStructure
         self.require_company()
         self.add_queryset(
-            key="salary_structures",
+            key=key,
             queryset=SalaryStructure.objects.filter(
                 company__id=self.company_id, is_active=True
             ),
@@ -266,16 +266,16 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_employee_payperiods(self,key="pay_period"):
+    def add_employee_payperiods(self,key="employee_pay_period"):
         from service_payroll.models import PayrollRun
         self.require_company()
         employee = self.get_employee()
         pay_periods = [run.pay_period.period_name for run in PayrollRun.objects.filter(employees__in=employee).select_related('pay_period').order_by('-created_at').distinct()]
         self.add_queryset(
-            key="pay_period",
+            key=key,
             queryset=pay_periods,
             values=["id","period_name","start_date","end_date"],
-            search=self.request.query_params.get("pay_period_search"),
+            search=self.request.query_params.get("employee_pay_period_search"),
             search_fields=["period_name"],
             limit=20
         )
