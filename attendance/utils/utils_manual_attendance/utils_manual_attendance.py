@@ -20,6 +20,7 @@ from attendance.audit_snapshot import attendance_snapshot
 import io
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Protection
+from django.utils.timezone import localtime, now as n
 from openpyxl.worksheet.datavalidation import DataValidation
 
 class ManualAttendanceUtils(AuditLogMixin):
@@ -1353,7 +1354,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                     else:
                         existing_remarks = attendance_record.manually_attendance_notes or ''
                         if remarks_value:
-                            timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+                            timestamp = localtime(n()).strftime('%Y-%m-%d %H:%M:%S')
                             if existing_remarks:
                                 attendance_record.manually_attendance_notes = (
                                     f"{existing_remarks}\n"
