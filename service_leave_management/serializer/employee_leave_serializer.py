@@ -86,10 +86,10 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
             'created_by',
             'documents',
             'approvals',
-            'can_delete'
+            'can_cancel'
         ]
 
-    def get_can_delete(self,obj):
+    def get_can_cancel(self,obj):
         if obj.status == 'Pending':
             return True
         return False

@@ -317,7 +317,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 record_id=str(leave_request.id),
                 changes=serializer.data
             )
-            return serializer.data
+            return EmployeeLeaveRequestDetailSerializer(leave_request).data
         except Exception:
             raise
 
@@ -365,8 +365,8 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             
             serializer = EmployeeLeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': self.request})
             serializer.is_valid(raise_exception=True)
-            serializer.save()
-            removed_docs = self.request.data.getlist('removed_docs',[])
+            leave_request = serializer.save()
+            removed_docs = self.request.data.get('removed_docs', [])
             for doc in removed_docs:
                 file = LeaveRequestDocuments.objects.get(pk=doc)
                 path = file.document.path
@@ -388,7 +388,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 record_id=pk,
                 changes=changes
             )
-            return serializer.data
+            return EmployeeLeaveRequestDetailSerializer(leave_request).data
         except Exception:
             raise
 
@@ -397,6 +397,8 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
         try:
             employee = self.request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
+            if leave_request.status == 'Cancelled':
+                raise ValidationError("Already Cancelled")
 
             now = timezone.now()
             cutoff_date = leave_request.leave_start_date - timedelta(days=1)
@@ -418,7 +420,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 record_id=pk,
                 changes=changes
             )
-            return EmployeeLeaveRequestDetailSerializer(leave_request.refresh_from_db()).data
+            return EmployeeLeaveRequestDetailSerializer(leave_request).data
         except Exception:
             raise
 

@@ -803,7 +803,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         else:
             current_year = year
             
-        policies = CompanyLeavePolicy.objects.filter(company=employee.company,is_active=True)
+        policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True)
         balances = EmployeeLeaveBalance.objects.filter(employee=employee,year=current_year,leave_policy__is_active=True).select_related('leave_policy')
 
         balance_map = {
