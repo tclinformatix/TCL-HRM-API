@@ -221,8 +221,18 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         )
         if not balances.exists():
             return True
+
+        for balance in balances:
+            if balance.leave_policy.include_earned_leave:
+                if not ServiceLeaveManagementUtils.can_take_earned_leave(
+                    employee,
+                    balance.leave_policy
+                ):
+                    continue
+            if balance.leave_balance > 0:
+                return False
         
-        return all(balance.leave_balance == 0 for balance in balances)
+        return True
     
     @staticmethod
     def can_take_earned_leave(employee,leave_policy):
