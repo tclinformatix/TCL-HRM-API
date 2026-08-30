@@ -56,6 +56,8 @@ class TaxSummaryUtils(AuditLogMixin):
                 PrivateUserData.can_action(self.request,company_id,location_id)
             else:
                 PrivateUserData.can_action(self.request,company_id)
+
+            search = self.request.query_params.get("search",None)
             
             queryset = PayrollRun.objects.filter(company__id=company_id)
             if location_id:
@@ -83,6 +85,12 @@ class TaxSummaryUtils(AuditLogMixin):
                 queryset = queryset.filter(
                     Q(fiscal_start_year__lte=end_date) & Q(fiscal_end_year__gte=start_date)
                 ).distinct()
+
+            if search:
+                queryset = queryset.filter(
+                    Q(run_name__icontains=search)|
+                    Q(pay_period__period_name__icontains=search)
+                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
