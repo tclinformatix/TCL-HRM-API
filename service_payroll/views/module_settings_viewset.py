@@ -1,25 +1,32 @@
 """
-Per-company Loan and Salary Advance document settings.
+Per-company settings for the loan, salary advance and payroll disbursement modules.
 
-``LoanSettings`` and ``SalaryAdvanceSettings`` have existed as models since the
+Each of these is one row per company, absent until somebody saves the form, with
+the model's own field defaults standing in until then. That is enough shape in
+common for one base viewset to serve all three — bound to a model by a subclass
+rather than the file being copied, which is how the loan and advance report
+modules came to be two byte-identical thousand-line files in the first place.
+
+``LoanSettings`` and ``SalaryAdvanceSettings`` existed as models since the
 modules were written but never had an API, so ``enforce_default_template`` —
 which decides whether a user may pick a non-default application template when
 downloading — was reachable only through Django admin.
+``PayrollDisbursementSettings`` is new, and says which method and account the
+disbursement modal opens on.
 
 **Approval routing is deliberately not here.** Who signs a loan or an advance,
 and in what order, belongs to ERP's signatory engine; these endpoints have no
 say in it and must not grow one, or a company would have two places claiming to
 configure the same chain.
 
-The two settings models are field-for-field identical, so one base viewset is
-bound to each model by a subclass rather than the pair being copied — which is
-how the loan and advance report modules came to be two byte-identical
-thousand-line files in the first place.
-
     GET    loan/settings/?company_id=      the row, or defaults with configured=false
     POST   loan/settings/create/
     PATCH  loan/settings/<pk>/update/
     DELETE loan/settings/<pk>/delete/      reverts the company to the defaults
+
+and the same six routes under ``salary-advances/settings/`` and
+``payroll/disbursement-settings/``, built by ``_module_settings_routes`` in
+``service_payroll/urls.py``.
 """
 
 import logging
@@ -36,8 +43,10 @@ from system_manager.utils.audit_history_utils import get_instance_history, get_m
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
-from ..models import LoanSettings, SalaryAdvanceSettings
-from ..serializers import LoanSettingsSerializer, SalaryAdvanceSettingsSerializer
+from ..models import LoanSettings, PayrollDisbursementSettings, SalaryAdvanceSettings
+from ..serializers import (LoanSettingsSerializer,
+                           PayrollDisbursementSettingsSerializer,
+                           SalaryAdvanceSettingsSerializer)
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +60,14 @@ class BaseModuleSettingsViewSet(viewsets.ViewSet):
     serializer_class = None
     feature = None
     label = 'Settings'
+
+    #: Fields returned in the defaults payload. None derives them from the model, which is
+    #: what every subclass wants — a hardcoded list silently stops reporting any field added
+    #: afterwards, so a new setting would read as absent until someone remembered this file.
+    settings_fields = None
+
+    #: Never part of the settings themselves.
+    _META_FIELDS = frozenset({'id', 'company', 'created_at', 'updated_at'})
 
     # ── helpers ─────────────────────────────────────────────────────────────
     def _handle(self, fn, label):
@@ -82,7 +99,10 @@ class BaseModuleSettingsViewSet(viewsets.ViewSet):
         means "no decision recorded", and every reader falls back to exactly
         these values.
         """
-        fields = ['enforce_default_template']
+        fields = self.settings_fields or [
+            field.name for field in self.model._meta.concrete_fields
+            if field.name not in self._META_FIELDS
+        ]
         blank = self.model()
         return {
             'id': None,
@@ -250,5 +270,49 @@ class AdvanceSettingsViewSet(BaseModuleSettingsViewSet):
         return super().record_history(request, pk)
 
     @require_permission(['salary-advance-settings'], ['audit-view-model'])
+    def model_history(self, request):
+        return super().model_history(request)
+
+
+class PayrollDisbursementSettingsViewSet(BaseModuleSettingsViewSet):
+    """
+    The defaults the payroll disbursement modal opens on.
+
+    Gated on ``payroll-settings`` rather than a feature of its own: this is the
+    Disbursement tab of the payroll settings page, and whoever may configure how
+    payroll is calculated is the same person who says which account it is paid
+    from. A separate key would mean granting two permissions to open one page.
+    """
+
+    model = PayrollDisbursementSettings
+    serializer_class = PayrollDisbursementSettingsSerializer
+    feature = 'payroll-settings'
+    label = 'Payroll Disbursement Settings'
+
+    @require_permission(['payroll-settings'], ['view'])
+    def utils(self, request):
+        return super().utils(request)
+
+    @require_permission(['payroll-settings'], ['view'])
+    def fetch_company_settings(self, request):
+        return super().fetch_company_settings(request)
+
+    @require_permission(['payroll-settings'], ['create'])
+    def create_settings(self, request):
+        return super().create_settings(request)
+
+    @require_permission(['payroll-settings'], ['update'])
+    def update_settings(self, request, pk=None):
+        return super().update_settings(request, pk)
+
+    @require_permission(['payroll-settings'], ['delete'])
+    def delete_settings(self, request, pk=None):
+        return super().delete_settings(request, pk)
+
+    @require_permission(['payroll-settings'], ['audit-view'])
+    def record_history(self, request, pk=None):
+        return super().record_history(request, pk)
+
+    @require_permission(['payroll-settings'], ['audit-view-model'])
     def model_history(self, request):
         return super().model_history(request)

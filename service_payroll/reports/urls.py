@@ -37,6 +37,7 @@ from .loan_statement.views import LoanStatementReportViewSet
 from .loan_register.views import LoanRegisterReportViewSet
 from .payroll_comparison.views import PayrollComparisonReportViewSet
 from .payroll_deduction_summary.views import PayrollDeductionSummaryReportViewSet
+from .bank_advice_register.views import BankAdviceRegisterReportViewSet
 from .payroll_disbursement.views import PayrollDisbursementReportViewSet
 from .payroll_location_summary.views import PayrollLocationSummaryReportViewSet
 from .payroll_pay_period.views import PayrollPayPeriodReportViewSet
@@ -79,6 +80,7 @@ PAYROLL_REPORT_VIEWSETS = {
     'payroll-deduction-summary': PayrollDeductionSummaryReportViewSet,
     'payroll-tax-summary': PayrollTaxSummaryReportViewSet,
     'payroll-disbursement': PayrollDisbursementReportViewSet,
+    'bank-advice-register': BankAdviceRegisterReportViewSet,
 }
 
 

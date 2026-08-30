@@ -37,7 +37,7 @@ _ACCRUAL_BACKOFF = [30, 120, 300, 900, 3600]
 
 
 @shared_task(bind=True, max_retries=5)
-def post_payroll_accrual(self, payroll_run_id):
+def post_payroll_accrual(self, payroll_run_id, submitted_by_employee_id=None):
     """
     Post the salary accrual voucher for an approved payroll run.
 
@@ -92,7 +92,9 @@ def post_payroll_accrual(self, payroll_run_id):
         return
 
     try:
-        payload = build_accrual_payload(payroll_run)
+        payload = build_accrual_payload(
+            payroll_run, submitted_by_employee_id=submitted_by_employee_id,
+        )
         response = ERPAccountingClient().post_accrual(payload)
     except (ERPAccountingError, ValidationError) as e:
         message = getattr(e, 'message', None) or getattr(e, 'messages', [None])[0] or str(e)
@@ -118,8 +120,9 @@ def post_payroll_accrual(self, payroll_run_id):
         company=payroll_run.company,
     )
     logger.info(
-        "Payroll accrual posted for run %s: voucher %s for %s",
+        "Payroll accrual posted for run %s: voucher %s for %s (%s) — %s",
         payroll_run_id, response.get('voucher_no'), response.get('amount'),
+        response.get('status'), response.get('approval_detail') or 'no approval routing',
     )
     return response.get('voucher_no')
 

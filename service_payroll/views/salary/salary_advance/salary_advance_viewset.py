@@ -25,6 +25,7 @@ from ....utils.utils_salary_advance.utils_salary_advance_disbursement import (
 from ....utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingClient, ERPAccountingError,
 )
+from ....utils._utils_erp_accounting.utils_lookup_proxy import ERPDisbursementLookupMixin
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import inch
 from reportlab.lib import colors
@@ -37,7 +38,7 @@ from system_manager.utils.numbered_canvas import NumberedCanvas
 from django.utils.timezone import localtime, now
 from django.http import HttpResponse
 
-class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
+class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing salary advances with full CRUD operations and audit logging.
     """
@@ -261,6 +262,12 @@ class SalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 'outcome': response.get('outcome'),
                 'reversed_by_voucher_no': response.get('voucher_no'),
                 'status': disbursement.status,
+                # What happened to the cheque and the bank movement, and anything a person
+                # still has to deal with at the bank — a presented cheque cannot be
+                # recalled from here, and silence would read as a clean reversal.
+                'cheques_unwound': response.get('cheques_unwound') or [],
+                'bank_transactions_unwound': response.get('bank_transactions_unwound') or [],
+                'needs_attention': response.get('needs_attention') or [],
             }, status=status.HTTP_200_OK)
         except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)

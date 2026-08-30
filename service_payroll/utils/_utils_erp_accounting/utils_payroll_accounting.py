@@ -92,6 +92,18 @@ def _loan_repayments_for(record):
     return list(LoanRepayment.objects.filter(payroll_record=record))
 
 
+def _advance_recoveries_for(record):
+    """
+    AdvanceRecovery rows written for this payroll record, if approval has already run.
+
+    The advance counterpart of ``_loan_repayments_for``. Empty before approval, and empty for
+    a record with no advance to recover.
+    """
+    from service_payroll.models import AdvanceRecovery
+
+    return list(AdvanceRecovery.objects.filter(payroll_record=record))
+
+
 def _month_tag(payroll_run, kind):
     """
     The composed ``line_item_type`` the payroll code writes, e.g. ``MONTHLY-LOAN-July-2026``.
@@ -190,6 +202,20 @@ def _employee_accrual_row(record, payroll_run, line_items_by_type):
     if advance_items:
         advance_recovery = sum((money(i.amount) for i in advance_items), ZERO)
 
+    # AdvanceRecovery rows are the authority once approval has written them, for the same
+    # reason LoanRepayment rows are above. `utils_payroll_approval` writes each row from the
+    # same figure that decrements `SalaryAdvance.total_recovered`, in one loop — so crediting
+    # the receivable from these rows is what guarantees the ledger reduces it by exactly what
+    # HRM reduced the advance by, and no later edit to the record's JSON or its line items can
+    # put the two out of step.
+    #
+    # If they ever do disagree, the balance check below refuses the run naming the employee
+    # rather than posting either figure. That is the point of preferring an authoritative
+    # source: a divergence becomes visible instead of quietly misstating the receivable.
+    recoveries = _advance_recoveries_for(record)
+    if recoveries:
+        advance_recovery = sum((money(r.amount_recovered) for r in recoveries), ZERO)
+
     # Everything else withheld. Loan, advance and tax are already accounted for above and
     # post to their own accounts, so they must not appear here as well.
     other_deductions = (
@@ -251,13 +277,16 @@ def _employee_accrual_row(record, payroll_run, line_items_by_type):
     }
 
 
-def build_accrual_payload(payroll_run):
+def build_accrual_payload(payroll_run, submitted_by_employee_id=None):
     """
     The full accrual payload for one payroll run.
 
     Raises ``ValidationError`` naming the employee if any record's own figures do not add
     up — better here, in HRM's terms and before the network call, than as an ERP error
     round-tripped back through a Celery retry.
+
+    ``submitted_by_employee_id`` is the approver whose signature produced this accrual. It
+    becomes the voucher's submitter in ERP, which is who its approval chain notifies.
     """
     records = (
         payroll_run.payroll_records
@@ -283,13 +312,26 @@ def build_accrual_payload(payroll_run):
             "post to the ledger."
         )
 
+    pay_period = payroll_run.pay_period
+
     return {
         'company_reference_id': str(payroll_run.company_id),
         'payroll_run_id': str(payroll_run.pk),
         'run_label': payroll_run.run_name,
-        # The liability is recognised for the period that earned it, not the day the run
-        # happened to be approved — which may be in the following month.
-        'accrual_date': payroll_run.pay_period.end_date.isoformat(),
+        # Who signed the payroll off. ERP records them as the voucher's submitter and
+        # notifies them when it is finally posted — and its approval chain dereferences
+        # that row without checking, so sending nobody is not a neutral choice.
+        'submitted_by_employee_id': submitted_by_employee_id or '',
+        # The voucher is dated the LAST DAY OF THE PAY PERIOD, always — never the day the
+        # run was approved or the day this payload was built. The liability belongs to the
+        # month that earned it, and approval routinely lands in the following one; dating it
+        # on approval would push a whole month's salary expense into the wrong period and
+        # misstate both. ERP takes this date verbatim.
+        'accrual_date': pay_period.end_date.isoformat(),
+        # The period itself, for the voucher narration. Display only — `accrual_date` above
+        # is what the entry is dated by.
+        'period_start': pay_period.start_date.isoformat(),
+        'period_end': pay_period.end_date.isoformat(),
         'reference': payroll_run.run_name,
         'employees': employees,
     }
@@ -305,17 +347,34 @@ def build_batch_seq(payment_date, employee_ids):
     employees, and ERP would idempotently return the earlier voucher covering people this
     batch is not paying. Hashing the contents makes an identical retry idempotent and a
     different subset a different batch, which is what both words are supposed to mean.
+
+    **The payment method and accounts are deliberately not in the hash**, tempting though it
+    is now that a batch carries them. They describe how the same money is moved, not which
+    money — and the case this key exists to survive is "ERP committed, HRM rolled back". A
+    retry there is a retry of *this* payment; if the disburser corrects the bank account
+    before pressing again, hashing the account would make ERP see a new batch and post a
+    second voucher for people it has already paid.
     """
     material = f"{payment_date}|{','.join(sorted(str(e) for e in employee_ids))}"
     return hashlib.sha256(material.encode()).hexdigest()[:12]
 
 
-def build_disbursement_payload(payroll_run, records, payment_date, erp_bank_account_id=None):
+def build_disbursement_payload(payroll_run, records, instruction, payment_date,
+                               submitted_by_employee_id=None):
     """
     The payload for one payment batch: who is being paid, how much, and out of what.
 
     ``records`` are the PayrollRecords being paid now — a partial run is normal, and each
     call produces its own voucher.
+
+    ``instruction`` is a
+    :class:`~service_payroll.utils._utils_erp_accounting.utils_disbursement_instruction.DisbursementInstruction`
+    — the batch's method, the accounts behind it, and any per-employee overrides, already
+    validated. It carries every "how is this paid" decision, so this function does no
+    deriving of its own: it asks the instruction once per employee and writes the answer
+    down. That split is the point. The precedence between an override, the batch, the
+    company default and the employee's standing preference is fiddly enough to deserve one
+    home, and this is not it.
     """
     records = list(records)
     if not records:
@@ -325,45 +384,28 @@ def build_disbursement_payload(payroll_run, records, payment_date, erp_bank_acco
 
     employees = []
     for record in records:
+        method, bank_id, cash_id = instruction.for_employee(record.employee)
         employees.append({
             'employee_id': record.employee.employee_id,
             'net_salary': str(money(record.net_salary)),
-            'payment_method': resolve_payment_method(record.employee),
+            'payment_method': method,
+            # Only sent when this employee is funded from somewhere other than the batch
+            # default; ERP reads absent as "use the batch's, then the company's".
+            'erp_bank_account_id': bank_id if bank_id != instruction.erp_bank_account_id else None,
+            'erp_cash_account_id': cash_id if cash_id != instruction.erp_cash_account_id else None,
         })
 
     employee_ids = [e['employee_id'] for e in employees]
-    return {
+    payload = {
         'company_reference_id': str(payroll_run.company_id),
         'payroll_run_id': str(payroll_run.pk),
         'batch_seq': build_batch_seq(payment_date, employee_ids),
         'run_label': payroll_run.run_name,
         'payment_date': str(payment_date),
         'reference': payroll_run.run_name,
-        'erp_bank_account_id': str(erp_bank_account_id) if erp_bank_account_id else None,
+        # The user who pressed disburse — ERP's voucher submitter. See build_accrual_payload.
+        'submitted_by_employee_id': submitted_by_employee_id or '',
         'employees': employees,
     }
-
-
-def resolve_payment_method(employee):
-    """
-    How this employee is paid, as one of ERP's BANK / CASH / CHEQUE.
-
-    Cash and bank are different assets — one is reconciled against a statement, the other
-    against a count — so the credit side of the voucher splits on this. Anything that is not
-    explicitly cash settles through the bank, including a cheque: a cheque is drawn on a bank
-    account and credits the same GL account, and whether it has cleared is a bank
-    reconciliation question rather than a payroll one.
-
-    An employee with no payment method recorded is treated as BANK, matching what
-    ``mark_as_paid`` itself creates for anyone holding bank details.
-    """
-    from service_payroll.models import PaymentMethod
-
-    method = (
-        PaymentMethod.objects
-        .filter(employee=employee, is_active=True)
-        .order_by('-is_primary')
-        .values_list('method_type', flat=True)
-        .first()
-    )
-    return 'CASH' if method == PaymentMethod.MethodType.CASH else 'BANK'
+    payload.update(instruction.as_payload())
+    return payload

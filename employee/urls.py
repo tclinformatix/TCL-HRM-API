@@ -305,6 +305,7 @@ from .views.employee_viewset import (EmployeeBasicInformationViewSet_,
                                      EmployeePoliceCaseInformationViewSet_,
                                      EmployeeBankInformationViewSet_,
                                      EmployeeWorkScheduleViewSet_,
+                                     EmployeeEmergencyContactInformationViewSet_,
                                      EmployeeSalaryStructureViewSet_)
 from .views.employee_bulk_views import EmployeeBulkUploadViewSet
 
@@ -320,6 +321,7 @@ router.register('employee/medical-history-information', EmployeeMedicalHistoryVi
 router.register('employee/police-case-information', EmployeePoliceCaseInformationViewSet_,basename='employee-police-case-information')
 router.register('employee/bank-information', EmployeeBankInformationViewSet_,basename='employee-bank-information')
 router.register('employee/work-schedule', EmployeeWorkScheduleViewSet_,basename='employee-work-schedule-information')
+router.register('employee/emergency-contact-information', EmployeeEmergencyContactInformationViewSet_,basename='employee-emergency-contact-information')
 router.register('employee/salary-structure', EmployeeSalaryStructureViewSet_,basename='employee-salary-structure-information')
 
 

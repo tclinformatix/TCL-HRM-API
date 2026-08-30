@@ -5,7 +5,7 @@ from employee.models import (
     EmployeeBasicInformation, EmployeePersonalInformation, EmployeeContactInformation,
     EmployeeEducationalInformation, EmployeeWorkExperience, EmployeeNationalityInformation,
     EmployeeMedicalHistory, EmployeePoliceCaseInformation, EmployeeBankInformation,
-    EmployeeWorkSchedule,
+    EmployeeWorkSchedule, EmployeeEmergencyContactInformation,
 )
 from service_payroll.models import EmployeeSalaryStructure
 
@@ -14,6 +14,7 @@ EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES = (
     ('employee_basic_information', 'Employee Basic Information'),
     ('employee_personal_information', 'Employee Personal Information'),
     ('employee_contact_information', 'Employee Contact Information'),
+    ('employee_emergency_contact_information', 'Employee Emergency Contact Information'),
     ('employee_educational_information', 'Employee Educational Information'),
     ('employee_work_experience', 'Employee Work Experience'),
     ('employee_nationality_information', 'Employee Nationality Information'),
@@ -58,6 +59,7 @@ class EmployeeReportExport:
             'employee_summary': ['employeenationalityinformation', 'employeecontactinformation', 'employeebankinformation', 'salary_assignments'],
             'employee_personal_information': ['employeepersonalinformation'],
             'employee_contact_information': ['employeecontactinformation'],
+            'employee_emergency_contact_information': ['employeeemergencycontactinformation_set'],
             'employee_educational_information': ['employeeeducationalinformation'],
             'employee_work_experience': ['employeeworkexperience'],
             'employee_nationality_information': ['employeenationalityinformation'],
@@ -140,7 +142,7 @@ class EmployeeReportExport:
         ('Working Location', 1.2, 'left', 'text'),
         ('Salary', 0.9, 'right', 'number'),
         ('Bank Name', 1.0, 'left', 'text'),
-        ('Account Number', 1.0, 'center', 'text'),
+        ('Account No.', 1.0, 'center', 'text'),
         ('Status', 0.8, 'center', 'text'),
     ]
 
@@ -163,7 +165,7 @@ class EmployeeReportExport:
         ('Resignation Date', 0.9, 'center', 'date'),
         ('Retired Date', 0.9, 'center', 'date'),
         ('Inactive Date', 0.9, 'center', 'date'),
-        ('Photo URL', 1.5, 'left', 'text'),
+        ('Photo', 1.2, 'center', 'link:Profile Photo'),
     ]
 
     PERSONAL_COLUMNS = [
@@ -191,19 +193,28 @@ class EmployeeReportExport:
         ('Permanent Address', 1.8, 'left', 'text'),
     ]
 
+    EMERGENCY_CONTACT_COLUMNS = [
+        ('S/N', 0.4, 'center', 'text'),
+        ('Employee ID', 0.8, 'center', 'text'),
+        ('Contact Name', 1.4, 'left', 'text'),
+        ('Relationship', 1.0, 'center', 'text'),
+        ('Contact No', 1.1, 'center', 'text'),
+        ('Address', 1.8, 'left', 'text'),
+    ]
+
     EDUCATIONAL_COLUMNS = [
         ('S/N', 0.4, 'center', 'text'),
         ('Employee ID', 0.8, 'center', 'text'),
         ('Highest Achieved Degree', 1.2, 'center', 'text'),
         ('Highest Achieving Institution', 1.6, 'left', 'text'),
-        ('JSC Certificate URL', 1.3, 'left', 'text'),
-        ('PSC Certificate URL', 1.3, 'left', 'text'),
-        ('SSC Certificate URL', 1.3, 'left', 'text'),
-        ('HSC Certificate URL', 1.3, 'left', 'text'),
-        ('Diploma Certificate URL', 1.3, 'left', 'text'),
-        ('Bachelor Certificate URL', 1.3, 'left', 'text'),
-        ('Master Certificate URL', 1.3, 'left', 'text'),
-        ('PhD Certificate URL', 1.3, 'left', 'text'),
+        ('JSC Certificate', 1.1, 'center', 'link:JSC Certificate'),
+        ('PSC Certificate', 1.1, 'center', 'link:PSC Certificate'),
+        ('SSC Certificate', 1.1, 'center', 'link:SSC Certificate'),
+        ('HSC Certificate', 1.1, 'center', 'link:HSC Certificate'),
+        ('Diploma Certificate', 1.1, 'center', 'link:Diploma Certificate'),
+        ('Bachelor Certificate', 1.1, 'center', 'link:Bachelor Certificate'),
+        ('Master Certificate', 1.1, 'center', 'link:Master Certificate'),
+        ('PhD Certificate', 1.1, 'center', 'link:PhD Certificate'),
     ]
 
     WORK_EXPERIENCE_COLUMNS = [
@@ -213,7 +224,7 @@ class EmployeeReportExport:
         ('Previous Organization Designation', 1.4, 'left', 'text'),
         ('Previous Organization Joining Date', 1.1, 'center', 'date'),
         ('Previous Organization Leaving Date', 1.1, 'center', 'date'),
-        ('Experience Certificate URL', 1.6, 'left', 'text'),
+        ('Experience Certificate', 1.3, 'center', 'link:Experience Certificate'),
     ]
 
     NATIONALITY_COLUMNS = [
@@ -221,11 +232,11 @@ class EmployeeReportExport:
         ('Employee ID', 0.8, 'center', 'text'),
         ('Nationality', 1.0, 'center', 'text'),
         ('National ID', 1.1, 'center', 'text'),
-        ('National ID Scanned Copy URL', 1.6, 'left', 'text'),
+        ('National ID Scanned Copy', 1.3, 'center', 'link:National ID Scanned Copy'),
         ('Passport Number', 1.1, 'center', 'text'),
-        ('Passport Scanned Copy URL', 1.6, 'left', 'text'),
+        ('Passport Scanned Copy', 1.3, 'center', 'link:Passport Scanned Copy'),
         ('SSN', 1.0, 'center', 'text'),
-        ('Other Nationality Document URL', 1.6, 'left', 'text'),
+        ('Other Nationality Document', 1.3, 'center', 'link:Other Nationality Document'),
     ]
 
     MEDICAL_COLUMNS = [
@@ -254,7 +265,7 @@ class EmployeeReportExport:
         ('Branch Name', 1.2, 'left', 'text'),
         ('Bank Address', 1.8, 'left', 'text'),
         ('Account Holder Name', 1.3, 'left', 'text'),
-        ('Account Number', 1.1, 'center', 'text'),
+        ('Account No.', 1.1, 'center', 'text'),
         ('Account Type', 1.0, 'center', 'text'),
     ]
 
@@ -285,6 +296,7 @@ class EmployeeReportExport:
         'employee_basic_information': ('BASIC_COLUMNS', '_basic_row'),
         'employee_personal_information': ('PERSONAL_COLUMNS', '_personal_row'),
         'employee_contact_information': ('CONTACT_COLUMNS', '_contact_row'),
+        'employee_emergency_contact_information': ('EMERGENCY_CONTACT_COLUMNS', '_emergency_contact_row'),
         'employee_educational_information': ('EDUCATIONAL_COLUMNS', '_educational_row'),
         'employee_work_experience': ('WORK_EXPERIENCE_COLUMNS', '_work_experience_row'),
         'employee_nationality_information': ('NATIONALITY_COLUMNS', '_nationality_row'),
@@ -371,6 +383,18 @@ class EmployeeReportExport:
             info.employee_office_email,
             info.employee_present_address,
             info.employee_permanent_address,
+        ]
+
+    def _emergency_contact_row(self, employee):
+        contacts = list(employee.employeeemergencycontactinformation_set.all())
+        if not contacts:
+            return None
+        return [
+            employee.employee_id,
+            '; '.join(c.employee_emergency_contact_name for c in contacts),
+            '; '.join(c.employee_emergency_contact_relationship for c in contacts),
+            '; '.join(c.employee_emergency_contact_no for c in contacts),
+            '; '.join(c.employee_emergency_contact_address or '' for c in contacts),
         ]
 
     def _educational_row(self, employee):
@@ -534,5 +558,5 @@ class EmployeeReportExport:
             'sections': [
                 {'type': 'table', 'header': None, 'columns': columns, 'rows': rows},
             ],
-            'filename': f'{report_type}_{timestamp}.{ext}',
+            'filename': f'{company.name}_{report_type.capitalize()}_{timestamp}.{ext}',
         }

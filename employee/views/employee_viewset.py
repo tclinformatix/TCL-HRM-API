@@ -178,7 +178,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
 class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-personal-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -285,7 +285,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
 class EmployeeContactInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-contact-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -379,7 +379,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
 class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-educational-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -486,7 +486,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
 class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-work-experience"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -580,7 +580,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
 class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-nationality-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -687,7 +687,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
 class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-medical-history"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -781,7 +781,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
 class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-police-case-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -875,7 +875,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
 class EmployeeBankInformationViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-bank-information"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -987,7 +987,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
     """
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-work-schedule"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):
@@ -1091,6 +1091,131 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
             )
 
 
+class EmployeeEmergencyContactInformationViewSet_(viewsets.ViewSet):
+    """
+    An employee can have several emergency contacts, so ``list`` is keyed by
+    the employee id while detail/update/delete are keyed by the contact's
+    own id.
+    """
+
+    permission_classes = [IsAuthenticated]
+    permission_name = "employee"
+
+    @property
+    def employee_utils(self):
+        return EmployeeUtils(self.request)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="utils")
+    def utils(self, request):
+        try:
+            return Response(
+                self.employee_utils.employee_emergency_contact_information_utils(),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["get"], url_path="list")
+    def employee_emergency_contact_information_list(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_emergency_contact_information_list(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=['get'], url_path='detail')
+    def employee_emergency_contact_information_details(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.employee_emergency_contact_information_details(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["post"], url_path="create")
+    def create_employee_emergency_contact_information(self, request):
+        try:
+            return Response(
+                self.employee_utils.create_employee_emergency_contact_information(),
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["patch"], url_path="update")
+    def update_employee_emergency_contact_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.update_employee_emergency_contact_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["delete"], url_path="delete")
+    def delete_employee_emergency_contact_information(self, request, pk=None):
+        try:
+            return Response(
+                self.employee_utils.delete_employee_emergency_contact_information(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="EmployeeEmergencyContactInformation",
+                record_id=pk,
+                label="Employee Emergency Contact Information",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from employee.models import EmployeeEmergencyContactInformation
+
+            history = get_model_history(EmployeeEmergencyContactInformation, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching employee emergency contact information model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
 class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
     """
     One salary structure assignment per employee (enforced in
@@ -1099,7 +1224,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
     """
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-salary-structure"
+    permission_name = "employee"
 
     @property
     def employee_utils(self):

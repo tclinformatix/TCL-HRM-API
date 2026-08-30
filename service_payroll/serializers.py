@@ -3908,25 +3908,36 @@ class EmployeeTaxCreateUpdateSerializer(serializers.ModelSerializer):
         
         return data
 
+#: Present on every settings payload; never part of the settings themselves.
+_SETTINGS_WRAPPER_FIELDS = ['id', 'company', 'company_name', 'configured']
+_SETTINGS_TIMESTAMPS = ['created_at', 'updated_at']
+
+
+def _settings_fields(*names):
+    """Wrapper fields, then this model's own settings, then the timestamps."""
+    return _SETTINGS_WRAPPER_FIELDS + list(names) + _SETTINGS_TIMESTAMPS
+
+
 class BaseModuleSettingsSerializer(serializers.ModelSerializer):
     """
-    Shared shape for the two one-row-per-company module settings models.
+    Shared shape for the one-row-per-company module settings models.
 
     ``configured`` lets the page distinguish "the company chose these values"
     from "nothing is saved and these are the model defaults" — the read
     endpoint returns the defaults either way, because every other reader of
     these settings already falls back to exactly them when the row is absent.
+
+    The base contributes only the wrapper fields; each subclass names its own
+    settings through :func:`_settings_fields`. It used to hardcode
+    ``enforce_default_template`` here, which was fine while the only two models
+    were field-for-field identical and wrong the moment a third one wasn't.
     """
 
     company_name = serializers.CharField(source='company.name', read_only=True)
     configured = serializers.SerializerMethodField()
 
     class Meta:
-        fields = [
-            'id', 'company', 'company_name', 'configured',
-            'enforce_default_template',
-            'created_at', 'updated_at',
-        ]
+        fields = _SETTINGS_WRAPPER_FIELDS + _SETTINGS_TIMESTAMPS
         read_only_fields = ['id', 'created_at', 'updated_at']
 
     def get_configured(self, obj):
@@ -3934,13 +3945,75 @@ class BaseModuleSettingsSerializer(serializers.ModelSerializer):
 
 
 class LoanSettingsSerializer(BaseModuleSettingsSerializer):
-    # `enable_interest` is loan-only — the advance module has no interest — so it
-    # is added here rather than to the shared base.
+    # `enable_interest` is loan-only — the advance module has no interest.
     class Meta(BaseModuleSettingsSerializer.Meta):
         model = LoanSettings
-        fields = BaseModuleSettingsSerializer.Meta.fields + ['enable_interest']
+        fields = _settings_fields('enforce_default_template', 'enable_interest')
 
 
 class SalaryAdvanceSettingsSerializer(BaseModuleSettingsSerializer):
     class Meta(BaseModuleSettingsSerializer.Meta):
         model = SalaryAdvanceSettings
+        fields = _settings_fields('enforce_default_template')
+
+
+class PayrollDisbursementSettingsSerializer(BaseModuleSettingsSerializer):
+    """
+    The defaults the disbursement modal opens on. See
+    :class:`~service_payroll.models.PayrollDisbursementSettings`.
+    """
+
+    default_advice_template_name = serializers.CharField(
+        source='default_advice_template.name', read_only=True, default='')
+
+    class Meta(BaseModuleSettingsSerializer.Meta):
+        model = PayrollDisbursementSettings
+        fields = _settings_fields(
+            'default_payment_method', 'default_erp_bank_account_id',
+            'default_cash_account_id', 'allow_method_override',
+            'bank_advice_ref_pattern', 'bank_advice_serial',
+            'default_advice_template', 'default_advice_template_name',
+        )
+
+    def validate_default_advice_template(self, value):
+        """A pinned layout has to belong to the company that pinned it.
+
+        The field is a plain FK, so nothing else stops one company's settings
+        pointing at another's template — which would print its letters under a
+        layout its own settings page cannot even list.
+        """
+        if value is None:
+            return value
+        company = (self.initial_data.get('company')
+                   or getattr(self.instance, 'company_id', None))
+        if company and str(value.company_id) != str(company):
+            raise serializers.ValidationError(
+                'That bank advice template belongs to another company.')
+        return value
+
+    def validate_bank_advice_ref_pattern(self, value):
+        """
+        Refuse a pattern that will explode at generation time.
+
+        A reference pattern is entered once and used months later, by which point the
+        person who typed ``{compnay_short}`` is not in the room. Formatting it here against
+        the real placeholder set turns a runtime KeyError deep inside advice generation
+        into a field error under the input box.
+        """
+        from .utils.bank_advice_templates.generation import REF_PROBE
+
+        pattern = (value or '').strip()
+        if not pattern:
+            return ''
+        # The probe lives beside `render_reference`, so a placeholder added there
+        # cannot be rejected by the validator that is supposed to guard it.
+        probe = REF_PROBE
+        try:
+            pattern.format(**probe)
+        except KeyError as exc:
+            raise serializers.ValidationError(
+                f"Unknown placeholder {exc} — available: "
+                f"{', '.join('{%s}' % k for k in probe)}.")
+        except (IndexError, ValueError) as exc:
+            raise serializers.ValidationError(f'Malformed pattern: {exc}')
+        return pattern

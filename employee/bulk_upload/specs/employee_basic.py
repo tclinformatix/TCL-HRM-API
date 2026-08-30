@@ -362,56 +362,48 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
         if not basic_serializer.is_valid():
             errors.extend_from_serializer(basic_serializer.errors)
 
-        personal_payload = self._personal_payload(employee_id, row, resolved)
-        if personal_payload:
-            existing_personal = (
-                EmployeePersonalInformation.objects.filter(employee_id=existing_employee).first()
-                if existing_employee else None
-            )
-            if existing_personal is None:
-                personal_serializer = EmployeePersonalInformationCreateSerializer(data=personal_payload)
-            else:
-                personal_serializer = EmployeePersonalInformationUpdateSerializer(
-                    existing_personal, data=personal_payload, partial=True,
-                )
-            if not personal_serializer.is_valid():
-                errors.extend_from_serializer(personal_serializer.errors)
-
-        contact_payload = self._contact_payload(employee_id, row)
-        if contact_payload:
-            existing_contact = (
-                EmployeeContactInformation.objects.filter(employee_id=existing_employee).first()
-                if existing_employee else None
-            )
-            if existing_contact is None:
-                contact_serializer = EmployeeContactInformationCreateSerializer(data=contact_payload)
-            else:
-                contact_serializer = EmployeeContactInformationUpdateSerializer(
-                    existing_contact, data=contact_payload, partial=True,
-                )
-            if not contact_serializer.is_valid():
-                errors.extend_from_serializer(contact_serializer.errors)
-
-        bank_payload = self._bank_payload(employee_id, row, resolved)
-        if bank_payload:
-            existing_bank = (
-                EmployeeBankInformation.objects.filter(employee_id=existing_employee).first()
-                if existing_employee else None
-            )
-            if existing_bank is None:
-                bank_serializer = EmployeeBankInformationCreateSerializer(data=bank_payload)
-            else:
-                bank_serializer = EmployeeBankInformationUpdateSerializer(
-                    existing_bank, data=bank_payload, partial=True,
-                )
-            if not bank_serializer.is_valid():
-                errors.extend_from_serializer(bank_serializer.errors)
-
-        # The salary structure's FK to the employee can't be checked properly
-        # until the employee actually exists (on create), so only re-check it
-        # here when updating an existing employee — commit_row re-validates
-        # regardless, so a create-time problem still surfaces, just later.
+        # Personal/Contact/Bank's `employee_id` is a FK to EmployeeBasicInformation,
+        # which doesn't exist yet on create until commit_row saves it — so, like
+        # the salary block below, only re-validate these here when updating an
+        # existing employee. commit_row re-validates regardless, so a create-time
+        # problem still surfaces, just later.
         if existing_employee:
+            personal_payload = self._personal_payload(employee_id, row, resolved)
+            if personal_payload:
+                existing_personal = EmployeePersonalInformation.objects.filter(employee_id=existing_employee).first()
+                if existing_personal is None:
+                    personal_serializer = EmployeePersonalInformationCreateSerializer(data=personal_payload)
+                else:
+                    personal_serializer = EmployeePersonalInformationUpdateSerializer(
+                        existing_personal, data=personal_payload, partial=True,
+                    )
+                if not personal_serializer.is_valid():
+                    errors.extend_from_serializer(personal_serializer.errors)
+
+            contact_payload = self._contact_payload(employee_id, row)
+            if contact_payload:
+                existing_contact = EmployeeContactInformation.objects.filter(employee_id=existing_employee).first()
+                if existing_contact is None:
+                    contact_serializer = EmployeeContactInformationCreateSerializer(data=contact_payload)
+                else:
+                    contact_serializer = EmployeeContactInformationUpdateSerializer(
+                        existing_contact, data=contact_payload, partial=True,
+                    )
+                if not contact_serializer.is_valid():
+                    errors.extend_from_serializer(contact_serializer.errors)
+
+            bank_payload = self._bank_payload(employee_id, row, resolved)
+            if bank_payload:
+                existing_bank = EmployeeBankInformation.objects.filter(employee_id=existing_employee).first()
+                if existing_bank is None:
+                    bank_serializer = EmployeeBankInformationCreateSerializer(data=bank_payload)
+                else:
+                    bank_serializer = EmployeeBankInformationUpdateSerializer(
+                        existing_bank, data=bank_payload, partial=True,
+                    )
+                if not bank_serializer.is_valid():
+                    errors.extend_from_serializer(bank_serializer.errors)
+
             salary_payload = self._salary_payload(existing_employee.pk, row, resolved)
             if salary_payload:
                 existing_salary = EmployeeSalaryStructure.objects.filter(employee=existing_employee).first()

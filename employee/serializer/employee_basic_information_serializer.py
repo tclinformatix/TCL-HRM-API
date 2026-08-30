@@ -3,8 +3,9 @@ import os
 from rest_framework import serializers
 from django.utils.translation import gettext_lazy as _
 
-from ..models import EmployeeBasicInformation, EmployeeContactInformation
+from ..models import EmployeeBasicInformation, EmployeeContactInformation, EmployeeEmergencyContactInformation
 from .base_serializer import FileURLMixin, WriteValidationMixin
+from .employee_emergency_contact_information_serializer import EmployeeEmergencyContactInformationListSerializer
 
 
 # Exit statuses and the date field each one requires.
@@ -63,6 +64,7 @@ class EmployeeBasicInformationDetailSerializer(FileURLMixin, serializers.ModelSe
     employee_photo_url = serializers.SerializerMethodField()
     employee_contact_number = serializers.SerializerMethodField()
     employee_email = serializers.SerializerMethodField()
+    employee_emergency_contacts = serializers.SerializerMethodField()
 
     employee_company_name = serializers.CharField(source='employee_company.name', read_only=True)
     employee_department_name = serializers.CharField(source='employee_department.name', read_only=True)
@@ -103,6 +105,7 @@ class EmployeeBasicInformationDetailSerializer(FileURLMixin, serializers.ModelSe
             'employee_photo_url',
             'employee_contact_number',
             'employee_email',
+            'employee_emergency_contacts',
             'employee_hiring_date',
             'employee_joining_date',
             'employee_resigned_date',
@@ -136,6 +139,12 @@ class EmployeeBasicInformationDetailSerializer(FileURLMixin, serializers.ModelSe
     def get_employee_email(self, obj):
         contact = self._contact_information(obj)
         return contact.employee_office_email if contact else None
+
+    def get_employee_emergency_contacts(self, obj):
+        contacts = EmployeeEmergencyContactInformation.objects.filter(employee_id=obj)
+        return EmployeeEmergencyContactInformationListSerializer(
+            contacts, many=True, context=self.context
+        ).data
 
 
 class EmployeeBasicInformationWriteSerializer(WriteValidationMixin, serializers.ModelSerializer):

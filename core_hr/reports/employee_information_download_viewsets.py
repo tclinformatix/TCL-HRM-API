@@ -141,8 +141,13 @@ class EmployeeAllInformationDownloadViewSet(AuditLogMixin, viewsets.ViewSet):
         employee_bank_account_informations = EmployeeBankInformation.objects.filter(
             employee_id__in=employees
         ).select_related('employee_id')
-        
-        
+
+        # Get employee emergency contact informations
+        employee_emergency_contact_informations = EmployeeEmergencyContactInformation.objects.filter(
+            employee_id__in=employees
+        ).select_related('employee_id')
+
+
         # Create workbook
         wb= Workbook()
         
@@ -274,8 +279,25 @@ class EmployeeAllInformationDownloadViewSet(AuditLogMixin, viewsets.ViewSet):
                     employee_bank_account_info.account_type if employee_bank_account_info.account_type else ''
                 ])
         
+        if employee_emergency_contact_informations.exists():
+            # 6) Employee Emergency Contact Information sheet
+            ws_employee_emergency_contact_information = wb.create_sheet(title='Employee Emergency Contact Information')
+            ws_employee_emergency_contact_information.append(
+                [
+                    'Employee ID', 'Contact Name', 'Relationship', 'Contact Number', 'Address'
+                ]
+            )
+            for employee_emergency_contact_info in employee_emergency_contact_informations:
+                ws_employee_emergency_contact_information.append([
+                    employee_emergency_contact_info.employee_id.employee_id,
+                    employee_emergency_contact_info.employee_emergency_contact_name if employee_emergency_contact_info.employee_emergency_contact_name else '',
+                    employee_emergency_contact_info.employee_emergency_contact_relationship if employee_emergency_contact_info.employee_emergency_contact_relationship else '',
+                    employee_emergency_contact_info.employee_emergency_contact_no if employee_emergency_contact_info.employee_emergency_contact_no else '',
+                    employee_emergency_contact_info.employee_emergency_contact_address if employee_emergency_contact_info.employee_emergency_contact_address else ''
+                ])
+
         if employee_bank_account_informations.exists():
-            # 6) Employee Nationality Information sheet
+            # 7) Employee Nationality Information sheet
             ws_employee_nationality_information = wb.create_sheet(title='Employee Nationality Information')
             ws_employee_nationality_information.append(
                 [

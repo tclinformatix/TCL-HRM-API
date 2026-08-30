@@ -8,6 +8,11 @@ also how a run got missed.
 
 Cancelled runs are listed but excluded from every total: their records are not money that
 moved, and counting them overstates the period.
+
+The period's only notion of payment used to be the ``is_paid`` boolean, which answers
+"has this been paid" and not "out of what". A period paid partly by bank transfer, partly
+in cash at the sites and partly by cheque reconciles against three different things, and
+the split is now reported so a treasurer can see which of the three they are chasing.
 """
 
 from ..base import (
@@ -18,6 +23,12 @@ from ..base import (
 from ..base import payroll_records as pr
 from ...models import PayrollRun
 from ...utils.utils_payroll import summary
+
+#: What a disbursed record says when it was paid before payroll recorded the method.
+#: Its own bucket rather than folded into Bank — the whole point of the split is that
+#: each rail reconciles against something different, and a guess in one of them is
+#: worse than an honest gap.
+UNRECORDED_METHOD = 'Not recorded'
 
 RUN_COLUMNS = [
     column('run_name', 'Payroll Run', width=1.8),
@@ -80,6 +91,8 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
         if records:
             sections.append(self._by_family(records))
             sections.append(self._by_location(records))
+        if paid:
+            sections.append(self._by_method(paid))
 
         sections.append(table_section(
             'Runs in This Pay Period', RUN_COLUMNS, rows,
@@ -91,7 +104,10 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
             'A pay period may legitimately hold several payroll runs — typically one per '
             'location or employee group — and no employee may appear in more than one of '
             'them. Cancelled runs are listed for completeness but excluded from every '
-            'total, because their records are not money that moved.',
+            'total, because their records are not money that moved. '
+            'The payment split covers disbursed records only, and reports the method the '
+            'batch actually paid by rather than the employee\'s standing preference; '
+            'records paid before payroll recorded that are grouped as unrecorded.',
             header='Notes'))
 
         return {
@@ -119,6 +135,31 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
             'paid': ZERO if cancelled else pr.money(
                 sum((record.net_salary for record in own if record.is_paid), ZERO)),
         }
+
+    @staticmethod
+    def _by_method(paid_records):
+        """How the period's money actually left, by rail.
+
+        Bank, cash and cheque reconcile against three different things — a bank
+        statement, a cash count and a cheque register — so a period reported as one
+        number leaves whoever is doing the reconciliation to split it by hand.
+        """
+        buckets = {}
+        for record in paid_records:
+            method = record.payment_method or UNRECORDED_METHOD
+            bucket = buckets.setdefault(
+                method, {'method': method, 'headcount': 0, 'amount': ZERO})
+            bucket['headcount'] += 1
+            bucket['amount'] += pr.money(record.net_salary)
+
+        return breakdown_section(
+            'By Payment Method', sorted(buckets.values(), key=lambda b: -b['amount']),
+            [column('method', 'Method', width=1.4),
+             column('headcount', 'Employees', FMT_INT, width=0.8),
+             column('amount', 'Disbursed', FMT_MONEY, width=1.2)],
+            chart=chart('donut', 'method', 'amount', title='Disbursed by Method'),
+            share_column='amount',
+            totals={'headcount': 'sum', 'amount': 'sum'})
 
     @staticmethod
     def _by_family(records):
