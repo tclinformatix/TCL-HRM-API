@@ -794,6 +794,64 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         except Exception as e:
             return ({'error':f'Error in editing leave: {str(e)}'},status.HTTP_400_BAD_REQUEST)
 
+    @staticmethod
+    def get_employee_eligible_leave_policies(employee):
+        from ..models import EmployeeLeaveBalance,CompanyLeavePolicy
+        current_year = timezone.now().year
+        policies = CompanyLeavePolicy.objects.filter(company=employee.company,is_active=True)
+        balances = EmployeeLeaveBalance.objects.filter(employee=employee,year=current_year,leave_policy__is_active=True).select_related('leave_policy')
+
+        balance_map = {
+            balance.leave_policy_id: balance
+            for balance in balances
+        }
+        eligible_policies = []
+        has_usable_regular_leave = False
+
+        for balance in balances:
+            policy = balance.leave_policy
+            if policy.is_special_leave:
+                continue
+            if policy.include_earned_leave:
+                if not ServiceLeaveManagementUtils.can_take_earned_leave(
+                    employee,
+                    policy
+                ):
+                    continue
+
+            if balance.leave_balance > 0:
+                has_usable_regular_leave = True
+                break
+
+        for policy in policies:
+            policy_detail = {
+                'id':policy.id,
+                'leave_type':policy.leave_type,
+                'leave_days_per_year':policy.leave_days_per_year,
+                'terms_and_conditions':policy.terms_and_conditions,
+                'number_of_days':policy.number_of_days,
+                'allow_document_upload':policy.allow_document_upload,
+                'allow_previous_date':policy.allow_previous_date
+            }
+            if policy.include_earned_leave:
+                if not ServiceLeaveManagementUtils.can_take_earned_leave(
+                    employee,
+                    policy
+                ):
+                    continue
+            if policy.is_special_leave:
+                if has_usable_regular_leave:
+                    continue
+
+                eligible_policies.append(policy_detail)
+                continue
+            balance = balance_map.get(policy.id)
+
+            if balance and balance.leave_balance > 0:
+                eligible_policies.append(policy_detail)
+
+        return eligible_policies
+
 
 
 
