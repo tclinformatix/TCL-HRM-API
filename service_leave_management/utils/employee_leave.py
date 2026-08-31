@@ -319,18 +319,11 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
         try:
             employee = self.request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
-            try:
-                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
-                logged_in_user  = None
-                
-            leave_request.created_by = logged_in_user
-            leave_request.save()
             
             if leave_request.status != 'Pending':
-                raise ValidationError(f"Cannot update leave request with status '{leave_request.status}'. You may delete the request and apply for new one.")
+                raise ValidationError(f"Cannot update leave request with status '{leave_request.status}'.")
             if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
-                raise ValidationError(f"Cannot update leave request now, as already approved by signatory layers. You may delete the request and apply for new one.")
+                raise ValidationError(f"Cannot update leave request now, as already approved by signatory layers. You may cancel the request and apply for new one.")
             
             old_data = EmployeeLeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
             data = self.request.data.copy()
@@ -391,8 +384,8 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
         try:
             employee = self.request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
-            if leave_request.status == 'Cancelled':
-                raise ValidationError("Already Cancelled")
+            if leave_request.status in ['Cancelled','Rejected','Approved']:
+                raise ValidationError(f"Already {leave_request.status}")
 
             now = timezone.now()
             cutoff_date = leave_request.leave_start_date - timedelta(days=1)
@@ -424,6 +417,12 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             leave_request=LeaveRequest.objects.get(id=pk)
             pdf_generator = LeaveRequestPDFGenerator(request=self.request)
             response=pdf_generator.generate_pdf(leave_request=leave_request)
+            self.log_action(
+                request=self.request,
+                action='EXPORT',
+                model_name='LeaveRequest',
+                record_id=pk
+            )
             return response
         except Exception:
             raise
