@@ -181,6 +181,59 @@ class MetadataBuilder:
             limit=20
         )
 
+    def add_employee_eligible_leave_policies(self,key="leave",limit=20,logged_in_employee=False,requested_employee=None):
+        from service_leave_management.utils.utils_service_leavel_management import ServiceLeaveManagementUtils
+        if logged_in_employee:
+            employee = self.get_employee()
+        else:
+            employee = requested_employee
+        policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(
+            employee
+        )
+        search = self.request.query_params.get("leave_search")
+        if search:
+            search = search.strip().lower()
+
+            policies = [
+                policy for policy in policies
+                if any(
+                    search in str(policy.get(field, "")).lower()
+                    for field in [
+                        "leave_type",
+                        "terms_and_conditions",
+                    ]
+                )
+            ]
+        page_param = f"{key}_page"
+        try:
+            page = int(self.request.query_params.get(page_param, 1))
+        except (TypeError, ValueError):
+            page = 1
+
+        page = max(page, 1)
+
+        count = len(policies)
+
+        offset = (page - 1) * limit
+        results = policies[offset:offset + limit]
+
+        next_url = None
+
+        if offset + limit < count:
+            params = self.request.query_params.copy()
+            params[page_param] = page + 1
+
+            next_url = (
+                f"{self.request.build_absolute_uri(self.request.path)}"
+                f"?{params.urlencode()}"
+            )
+
+        self.data[key] = {
+            "count": count,
+            "next": next_url,
+            "results": results,
+        }
+
     def add_pay_period(self,key="payperiods",all=True):
         from service_payroll.models import PayPeriod
         from django.utils import timezone
