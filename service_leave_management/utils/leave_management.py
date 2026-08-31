@@ -2,7 +2,7 @@ from system_manager.utils.audit_log import AuditLogMixin
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer
-from ..models import LeaveRequest,CompanyLeavePolicy,LeaveRequestDocuments,LeaveRequestApproval,CompanyLeaveSignatoryLayer
+from ..models import LeaveRequest,CompanyLeavePolicy,LeaveRequestDocuments,LeaveRequestApproval,CompanyLeaveSignatoryLayer,EmployeeLeaveBalance
 from employee.models import EmployeeBasicInformation
 from rest_framework.exceptions import ValidationError
 from system_manager.utils.name_search import NameSearch
@@ -14,7 +14,8 @@ from ..serializer.leave_management_serializer import LeaveRequestListSerializer,
 from .utils_service_leavel_management import ServiceLeaveManagementUtils
 from notification.utils.service import notification_service
 from django.shortcuts import get_object_or_404
-
+from django.utils import timezone
+from django.db.models import Sum
 
 class LeaveManagement(AuditLogMixin):
 
@@ -49,6 +50,33 @@ class LeaveManagement(AuditLogMixin):
             requested_employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             builder.add_employee_eligible_leave_policies(key="leave",limit=20,logged_in_employee=False,requested_employee=requested_employee)
             return builder.build()
+        except Exception:
+            raise
+
+    def get_employee_leave_policy_breakdown(self):
+        try:
+            leave_policy_id = self.request.query_params.get("leave_policy_id")
+            employee_id = self.request.query_params.get("employee_id")
+            if not leave_policy_id:
+                raise ValidationError("Leave Policy ID is required")
+            if not employee_id:
+                raise ValidationError("Employee ID is required")
+            current_year = timezone.now().year
+            leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
+            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=employee,year=current_year,leave_policy=leave_policy)
+            pending_leave_days = LeaveRequest.objects.filter(employee=employee,leave_policy=leave_policy,status='Pending').aggregate(total=Sum('leave_days'))['total'] or 0
+
+            leave_breakdown = {
+                'annual_leave_entitlement': leave_policy.leave_days_per_year,
+                'current_leave_balance': employee_leave_balance.leave_balance,
+                'pending_leave_days': pending_leave_days,
+                'usable_leave_days': max(
+                    0,
+                    employee_leave_balance.leave_balance - pending_leave_days
+                )
+            }
+            return leave_breakdown
         except Exception:
             raise
 
