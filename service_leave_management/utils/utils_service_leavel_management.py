@@ -211,7 +211,8 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
     
     @staticmethod
     def has_no_regular_leave_balance(employee):
-        from service_leave_management.models import EmployeeLeaveBalance
+        from django.db.models import Sum
+        from service_leave_management.models import EmployeeLeaveBalance, LeaveRequest
 
         current_year = timezone.now().year
         balances = EmployeeLeaveBalance.objects.filter(
@@ -229,9 +230,23 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     balance.leave_policy
                 ):
                     continue
-            if balance.leave_balance > 0:
+
+            if balance.leave_balance <= 0:
+                continue
+
+            # Days already locked in still-pending requests for this policy.
+            pending_days = LeaveRequest.objects.filter(
+                employee=employee,
+                leave_policy=balance.leave_policy,
+                status='Pending',
+                leave_start_date__year=current_year,
+            ).aggregate(total=Sum('leave_days'))['total'] or 0
+
+            # Any effective balance left after accounting for pending requests
+            # means the employee still has regular leave available.
+            if balance.leave_balance - pending_days > 0:
                 return False
-        
+
         return True
     
     @staticmethod
