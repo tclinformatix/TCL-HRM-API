@@ -9,7 +9,7 @@ from ..utils.employee_leave import EmployeeLeaveRequestUtils
 class EmployeeLeaveRequestViewset(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee-leave-request"
+    permission_name = "my-leave-requests"
 
     @property
     def employee_leave_request_utils(self):
