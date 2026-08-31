@@ -56,6 +56,7 @@ class LeaveRequestDocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model = LeaveRequestDocuments
         fields = [
+            'id',
             'document',
             'uploaded_at'
         ]
@@ -89,7 +90,8 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
             'created_by',
             'documents',
             'approvals',
-            'can_cancel'
+            'can_cancel',
+            'created_at'
         ]
 
     def get_can_cancel(self,obj):
