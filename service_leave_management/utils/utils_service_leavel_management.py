@@ -834,7 +834,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 'leave_type':policy.leave_type,
                 'leave_days_per_year':policy.leave_days_per_year,
                 'terms_and_conditions':policy.terms_and_conditions,
-                'number_of_days':policy.number_of_days,
                 'allow_document_upload':policy.allow_document_upload,
                 'allow_previous_date':policy.allow_previous_date
             }
