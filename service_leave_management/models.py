@@ -191,9 +191,10 @@ class LeaveRequest(models.Model):
             Q(leave_start_date__lte=self.leave_end_date) &
             Q(leave_end_date__gte=self.leave_start_date)
         )
+        first_request = overlapping_requests.first()
         
         if overlapping_requests.exists():
-            raise ValidationError("This leave request overlaps with an existing leave request.")
+            raise ValidationError(f"This leave request overlaps with an existing leave request with id: {first_request.pk}")
         
         # Check if employee has sufficient leave balance
         if hasattr(self, 'employee') and hasattr(self, 'leave_policy'):
