@@ -13,7 +13,7 @@ from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBala
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule,EmployeeSpecificHoliday
 from django.utils import timezone
 import pytz
-from django.db.models import Q, OuterRef, Subquery, Case, When
+from django.db.models import Q, OuterRef, Subquery
 from datetime import timedelta,datetime,date,time as dtime
 from audit.models import CRUDLog
 from attendance.audit_snapshot import attendance_snapshot
@@ -21,6 +21,7 @@ import io
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Protection
 from openpyxl.worksheet.datavalidation import DataValidation
+from service_leave_management.utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 
 class ManualAttendanceUtils(AuditLogMixin):
 
@@ -39,6 +40,41 @@ class ManualAttendanceUtils(AuditLogMixin):
         existing pending leave requests of the same leave type must also
         be considered.
         """
+        if not leave_policy.is_active:
+            raise ValidationError("Leave Policy no longer active")
+        if leave_policy.include_earned_leave:
+            if not ServiceLeaveManagementUtils.can_take_earned_leave(
+                employee,
+                leave_policy
+            ):
+                raise ValidationError(
+                    "Not eligible for this leave policy"
+                )
+        elif leave_policy.is_special_leave:
+            if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(
+                employee
+            ):
+                raise ValidationError(
+                    "Cannot take special leave, as other leave is available"
+                )
+            
+        if LeaveRequest.objects.filter(
+            employee=employee,
+            leave_start_date__lte=target_date,
+            leave_end_date__gte=target_date,
+            status='Approved'
+        ).exists():
+            raise ValidationError(
+                "Employee already has an approved leave request on this date."
+            )
+        
+        service_leave_management = ServiceLeaveManagementUtils()
+        service_leave_management.create_leave_balance(
+            employee,
+            target_date,
+            leave_policy
+        )
+        
         current_year = target_date.year
         employee_leave_balance, created = EmployeeLeaveBalance.objects.get_or_create(
             employee=employee,
@@ -591,15 +627,6 @@ class ManualAttendanceUtils(AuditLogMixin):
 
                     if new_status == 'on_leave':
                         leave_type = CompanyLeavePolicy.objects.get(pk=new_leave_id)
-                        if LeaveRequest.objects.filter(
-                            employee=employee,
-                            leave_start_date__lte=target_date,
-                            leave_end_date__gte=target_date,
-                            status='Approved'
-                        ).exists():
-                            raise ValidationError(
-                                f"Employee {employee.employee_id} already has an approved leave request on this date"
-                            )
                         employee_leave_balance = self._validate_manual_leave_balance(
                             employee=employee,
                             leave_policy=leave_type,
@@ -1352,12 +1379,6 @@ class ManualAttendanceUtils(AuditLogMixin):
                             released_leave_request.delete()
 
                     if status_code == 'on_leave' and not (existing_record and existing_record.status == 'on_leave'):
-                        if LeaveRequest.objects.filter(
-                            employee=employee, leave_start_date__lte=target_date, leave_end_date__gte=target_date, status='Approved'
-                        ).exists():
-                            errors.append(self._row_error(index, "Employee already has an approved leave request on this date", employee_id))
-                            continue
-
                         employee_leave_balance = self._validate_manual_leave_balance(
                             employee=employee,
                             leave_policy=leave_policy,
