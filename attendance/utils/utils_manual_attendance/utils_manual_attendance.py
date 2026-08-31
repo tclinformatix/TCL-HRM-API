@@ -63,10 +63,10 @@ class ManualAttendanceUtils(AuditLogMixin):
             employee=employee,
             leave_start_date__lte=target_date,
             leave_end_date__gte=target_date,
-            status='Approved'
+            status__in=['Approved','Pending']
         ).exists():
             raise ValidationError(
-                "Employee already has an approved leave request on this date."
+                "Employee already has approved/pending leave request on this date."
             )
         
         current_year = target_date.year
