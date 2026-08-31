@@ -25,16 +25,6 @@ class EmployeeLeaveRequestViewset(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['create','update']) 
-    @action(detail=False, methods=["GET"], url_path="eligible-leave-policy")
-    def employee_eligible_leave_policy(self, request):
-        try:
-            return Response(self.employee_leave_request_utils.get_employee_eligible_leave_policies(),status=status.HTTP_200_OK,)
-        except Exception as e:
-            return Response(
-                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
-            )
-
     @require_permission([permission_name],['create','update'])
     @action(detail=False, methods=["GET"], url_path="leave-policy-breakdown")
     def employee_leave_policy_breakdown(self, request):

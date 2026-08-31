@@ -33,16 +33,9 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             builder.add_serializer("companies",companies,CompanyListSerializer)
             builder.add_choices("status",LeaveRequest.STATUS_CHOICES)
         if leave == "true":
-            builder.add_leave()
+            builder.add_employee_eligible_leave_policies()
 
         return builder.build()
-
-    def get_employee_eligible_leave_policies(self):
-        try:
-            employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            return ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee)
-        except Exception:
-            raise
 
     def get_employee_leave_policy_breakdown(self):
         try:
