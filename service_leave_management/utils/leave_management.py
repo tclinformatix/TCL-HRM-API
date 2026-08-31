@@ -88,6 +88,13 @@ class LeaveManagement(AuditLogMixin):
             queryset = LeaveRequest.objects.filter(employee__employee_company__id=company_id).order_by('-created_at')
 
             leave_policy_id = self.request.query_params.get('leave_policy_id')
+            location_ids = self.request.query_params.get('location_ids')
+            if location_ids:
+                location_ids = [
+                    int(location_id.strip())
+                    for location_id in location_ids.split(",")
+                    if location_id.strip().isdigit()
+                ]
             status_ = self.request.query_params.get("status")
             start_date = self.request.query_params.get("start_date")
             end_date = self.request.query_params.get("end_date")
@@ -96,6 +103,8 @@ class LeaveManagement(AuditLogMixin):
 
             if leave_policy_id:
                 queryset = queryset.filter(leave_policy__id=leave_policy_id)
+            if location_ids:
+                queryset = queryset.filter(employee__employee_working_location__in=location_ids)
             if status_:
                 queryset = queryset.filter(status=status_)
             if start_date:

@@ -165,7 +165,15 @@ class LeaveManagementViewset(viewsets.ViewSet):
             end_date = self.request.query_params.get('end_date')
             company_id = self.request.query_params.get('company_id')
             leave_status = self.request.query_params.get('leave_status',[])
-            location_ids = self.request.query_params.get('location_ids',[])
+            location_ids = self.request.query_params.get('location_ids')
+            if location_ids:
+                location_ids = [
+                    int(location_id.strip())
+                    for location_id in location_ids.split(",")
+                    if location_id.strip().isdigit()
+                ]
+            else:
+                location_ids = []
 
             if not leave_status:
                 leave_status = ['Pending','Approved','Rejected','Cancelled']
