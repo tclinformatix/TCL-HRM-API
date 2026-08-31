@@ -70,6 +70,7 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
     approvals = serializers.SerializerMethodField()
     documents = EmployeeLeaveRequestDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
     created_by = serializers.SerializerMethodField()
+    can_update = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
     
     class Meta:
@@ -86,8 +87,14 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
             'created_by',
             'documents',
             'approvals',
+            'can_update',
             'can_cancel'
         ]
+        
+    def get_can_cancel(self,obj):
+        if obj.status == 'Pending':
+            return True
+        return False
 
     def get_can_cancel(self,obj):
         if obj.status == 'Pending':

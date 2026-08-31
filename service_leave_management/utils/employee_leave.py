@@ -33,7 +33,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             builder.add_serializer("companies",companies,CompanyListSerializer)
             builder.add_choices("status",LeaveRequest.STATUS_CHOICES)
         if leave == "true":
-            builder.add_employee_eligible_leave_policies()
+            builder.add_employee_eligible_leave_policies(key="leave",limit=20,logged_in_employee=True,requested_employee=None)
 
         return builder.build()
 

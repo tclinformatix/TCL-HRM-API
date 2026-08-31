@@ -181,9 +181,12 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_employee_eligible_leave_policies(self,key="leave",limit=20):
+    def add_employee_eligible_leave_policies(self,key="leave",limit=20,logged_in_employee=False,requested_employee=None):
         from service_leave_management.utils.utils_service_leavel_management import ServiceLeaveManagementUtils
-        employee = self.get_employee()
+        if logged_in_employee:
+            employee = self.get_employee()
+        else:
+            employee = requested_employee
         policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(
             employee
         )
