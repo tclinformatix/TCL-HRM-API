@@ -27,8 +27,8 @@ DATABASES = {
 
 # JWT configuration for development
 SIMPLE_JWT = {
-        'ACCESS_TOKEN_LIFETIME': timedelta(days=60),
-        'REFRESH_TOKEN_LIFETIME': timedelta(days=90),
+        'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
+        'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
         'ROTATE_REFRESH_TOKENS': True,
         'BLACKLIST_AFTER_ROTATION': True,
         'UPDATE_LAST_LOGIN': True,
@@ -50,8 +50,8 @@ SIMPLE_JWT = {
         'JTI_CLAIM': 'jti',
         
         'SLIDING_TOKEN_REFRESH_EXP_CLAIM': 'refresh_exp',
-        'SLIDING_TOKEN_LIFETIME': timedelta(days=30),
-        'SLIDING_TOKEN_REFRESH_LIFETIME': timedelta(days=60),
+        'SLIDING_TOKEN_LIFETIME': timedelta(days=7),
+        'SLIDING_TOKEN_REFRESH_LIFETIME': timedelta(days=14),
     }
 
 # CSRF Trusted origins for development

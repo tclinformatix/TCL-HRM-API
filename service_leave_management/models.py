@@ -473,10 +473,13 @@ class LeaveRequest(models.Model):
         ).prefetch_related('signatories')
         
         if not layers.exists():
-            layers = CompanyLeaveSignatoryLayer.objects.filter(
-                company_leave_policy=self.leave_policy,
-                signatory_location__isnull=True
-            ).prefetch_related('signatories')
+            raise ValidationError(
+                "No signatory layer is configured for this leave policy."
+            )
+            # layers = CompanyLeaveSignatoryLayer.objects.filter(
+            #     company_leave_policy=self.leave_policy,
+            #     signatory_location__isnull=True
+            # ).prefetch_related('signatories')
         
         signatory_employee_ids = set()
         for layer in layers:
@@ -545,8 +548,9 @@ class LeaveRequest(models.Model):
         
         # Auto-approve if no approvals were created
         if not LeaveRequestApproval.objects.filter(leave_request=self).exists():
-            self.status = 'Approved'
-            self.save(update_fields=['status'])
+            raise ValidationError(
+                "No approval workflow is configured for this leave request."
+            )
 
     def _calculate_working_days(self,include_holidays):
         """Calculate working days excluding company holidays and non-working days"""

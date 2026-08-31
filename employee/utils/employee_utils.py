@@ -92,6 +92,7 @@ class EmployeeUtils(AuditLogMixin):
         designation = self.request.query_params.get("designation","false")
         location = self.request.query_params.get("location","false")
         export_type = self.request.query_params.get("export_type","false")
+        employee_pay_period = self.request.query_params.get("employee_pay_period","false")
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
@@ -105,6 +106,8 @@ class EmployeeUtils(AuditLogMixin):
             builder.add_location()
         if export_type == "true":
             builder.add_choices("export_report_types", EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES)
+        if employee_pay_period == "true":
+            builder.add_employee_payperiods()
         return builder.build()
 
     def export_report(self):
