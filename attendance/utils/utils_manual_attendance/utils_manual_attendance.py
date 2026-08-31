@@ -68,13 +68,6 @@ class ManualAttendanceUtils(AuditLogMixin):
                 "Employee already has an approved leave request on this date."
             )
         
-        service_leave_management = ServiceLeaveManagementUtils()
-        service_leave_management.create_leave_balance(
-            employee,
-            target_date,
-            leave_policy
-        )
-        
         current_year = target_date.year
         employee_leave_balance, created = EmployeeLeaveBalance.objects.get_or_create(
             employee=employee,
