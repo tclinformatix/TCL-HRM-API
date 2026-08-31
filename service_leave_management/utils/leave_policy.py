@@ -11,12 +11,24 @@ from ..serializer.leave_policy_serializer import (
     CompanyLeavePolicyUpdateSerializer,
 )
 from rest_framework.exceptions import ValidationError
+from system_manager.utils.metadata_builder import MetadataBuilder
+from business_company.serializers import CompanyListSerializer
+from system_manager.utils.pagination import Pagination
+
 
 class CompanyLeavePolicyUtils(AuditLogMixin):
 
     def __init__(self, request):
         self.request = request
 
+    def utils(self):
+        builder = MetadataBuilder(self.request)
+        static = self.request.query_params.get("static","true")
+        if static == "true":
+            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
+            builder.add_serializer("companies",companies,CompanyListSerializer)
+
+        return builder.build()
 
     def fetch(self):
         try:
@@ -33,15 +45,17 @@ class CompanyLeavePolicyUtils(AuditLogMixin):
                 queryset = queryset.filter(
                     Q(leave_type__icontains=search) | Q(company__name__icontains=search)
                 )
-
-            serializer = CompanyLeavePolicyListSerializer(queryset, many=True)
+            paginator = Pagination()
+            page = paginator.paginate_queryset(queryset, self.request)
+            serializer = CompanyLeavePolicyListSerializer(page, many=True)
+            data = paginator.get_paginated_response(serializer.data)
             self.log_action(
                 request=self.request,
                 action='READ',
                 model_name='CompanyLeavePolicy',
-                record_id='all',
+                record_id='all'
             )
-            return serializer.data
+            return data
         except Exception:
             raise
 
