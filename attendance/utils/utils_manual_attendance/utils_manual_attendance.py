@@ -5,7 +5,7 @@ from rest_framework.exceptions import ValidationError
 from ...models import AttendanceRecord,AttendanceSettings
 from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
-from django.db import transaction
+from django.db import transaction,models
 from attendance.serializers.attendance_record_serializer import AttendanceRecordSerializer
 from ...serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
 from business_company.models import Company,Holiday
@@ -30,6 +30,54 @@ class ManualAttendanceUtils(AuditLogMixin):
         # flows, so a long date range doesn't re-query the same holidays.
         self._date_off_cache = {}
         self._employee_holiday_days_cache = {}
+
+    def _validate_manual_leave_balance(self, employee, leave_policy, target_date, requested_days=1):
+        """
+        Validate leave balance for manual attendance leave creation.
+
+        Available balance must be enough for the requested leave AND
+        existing pending leave requests of the same leave type must also
+        be considered.
+        """
+        current_year = target_date.year
+        employee_leave_balance, created = EmployeeLeaveBalance.objects.get_or_create(
+            employee=employee,
+            leave_policy=leave_policy,
+            year=current_year,
+            defaults={
+                'total_used_days': 0,
+                'leave_balance': leave_policy.leave_days_per_year
+            }
+        )
+
+        available_balance = employee_leave_balance.get_available_balance()
+        pending_days_total = LeaveRequest.objects.filter(
+            employee=employee,
+            leave_policy=leave_policy,
+            status='Pending',
+            leave_start_date__year=current_year
+        ).aggregate(
+            total=models.Sum('leave_days')
+        )['total'] or 0
+
+        # Basic balance check
+        if requested_days > available_balance:
+            raise ValidationError(
+                f"Insufficient leave balance for '{leave_policy.leave_type}'. "
+                f"Available: {available_balance}, Requested: {requested_days}"
+            )
+
+        # Consider other pending leave requests
+        if requested_days + pending_days_total > available_balance:
+            raise ValidationError(
+                f"Insufficient leave balance considering pending requests for "
+                f"'{leave_policy.leave_type}'. "
+                f"Available: {available_balance}, "
+                f"Already Pending: {pending_days_total}, "
+                f"Requested: {requested_days}"
+            )
+
+        return employee_leave_balance
 
     def _is_holiday_for_employee(self,employee,target_date):
         """True when the date is a company/location holiday or one of the
@@ -286,28 +334,24 @@ class ManualAttendanceUtils(AuditLogMixin):
                     raise ValidationError("No leave type provided")
 
                 leave_type = CompanyLeavePolicy.objects.get(id=leave_type_id)
-                current_year = timezone.now().year
-                employee_leave_balance, created = EmployeeLeaveBalance.objects.get_or_create(employee=employee, leave_policy=leave_type, year=current_year)
-                if employee_leave_balance.get_available_balance() > 0:
-
-                    if LeaveRequest.objects.filter(employee=employee, leave_start_date__lte=target_date, leave_end_date__gte=target_date, status='Approved').exists():
-                        raise ValidationError("Employee Already has a leave request approved on this date. Cannot add new leave request.")
-
-                    leave_request = LeaveRequest(
-                        employee=employee,
-                        leave_policy=leave_type,
-                        leave_start_date=target_date,
-                        leave_end_date=target_date,
-                        leave_days=1,
-                        status='Approved',
-                        balance_already_updated=True
-
-                    )
-                    leave_request.save(skip_custom_logic=True)
-                    employee_leave_balance.total_used_days += 1
-                    employee_leave_balance.save()
-                else:
-                    raise ValidationError(f"No more leave days available for this type - {leave_type.leave_type}.")
+                employee_leave_balance = self._validate_manual_leave_balance(
+                    employee=employee,
+                    leave_policy=leave_type,
+                    target_date=target_date,
+                    requested_days=1
+                )
+                leave_request = LeaveRequest(
+                    employee=employee,
+                    leave_policy=leave_type,
+                    leave_start_date=target_date,
+                    leave_end_date=target_date,
+                    leave_days=1,
+                    status='Approved',
+                    balance_already_updated=True
+                )
+                leave_request.save(skip_custom_logic=True)
+                employee_leave_balance.total_used_days += 1
+                employee_leave_balance.save()
 
             # Create attendance record
             attendance_record  = AttendanceRecord.objects.create(
@@ -547,26 +591,36 @@ class ManualAttendanceUtils(AuditLogMixin):
 
                     if new_status == 'on_leave':
                         leave_type = CompanyLeavePolicy.objects.get(pk=new_leave_id)
-                        current_year = timezone.now().year
-                        employee_leave_balance,created = EmployeeLeaveBalance.objects.get_or_create(employee=employee,leave_policy=leave_type,year=current_year)
-                        if employee_leave_balance.get_available_balance() > 0:
-                            if LeaveRequest.objects.filter(employee=employee,leave_start_date__lte = target_date,leave_end_date__gte = target_date,status='Approved').exists():
-                                raise ValidationError(f"Employee {employee.employee_id} already has a leave request on this date")
-
-                            leave_request = LeaveRequest(
-                                employee=employee,
-                                leave_policy=leave_type,
-                                leave_start_date = target_date,
-                                leave_end_date = target_date,
-                                leave_days = 1,
-                                status = 'Approved',
-                                balance_already_updated = True
+                        if LeaveRequest.objects.filter(
+                            employee=employee,
+                            leave_start_date__lte=target_date,
+                            leave_end_date__gte=target_date,
+                            status='Approved'
+                        ).exists():
+                            raise ValidationError(
+                                f"Employee {employee.employee_id} already has an approved leave request on this date"
                             )
-                            leave_request.save(skip_custom_logic=True)
-                            employee_leave_balance.total_used_days += leave_request.leave_days
-                            employee_leave_balance.save()
-                        else:
-                            raise ValidationError(f"No more leave days available for this type -{leave_type.leave_type} for the employee - {employee.employee_id}")
+                        employee_leave_balance = self._validate_manual_leave_balance(
+                            employee=employee,
+                            leave_policy=leave_type,
+                            target_date=target_date,
+                            requested_days=1
+                        )
+
+                        leave_request = LeaveRequest(
+                            employee=employee,
+                            leave_policy=leave_type,
+                            leave_start_date=target_date,
+                            leave_end_date=target_date,
+                            leave_days=1,
+                            status='Approved',
+                            balance_already_updated=True
+                        )
+
+                        leave_request.save(skip_custom_logic=True)
+
+                        employee_leave_balance.total_used_days += 1
+                        employee_leave_balance.save()
 
                     attendance_record.status = new_status
                     updated_fields.append('status')
@@ -1304,14 +1358,12 @@ class ManualAttendanceUtils(AuditLogMixin):
                             errors.append(self._row_error(index, "Employee already has an approved leave request on this date", employee_id))
                             continue
 
-                        employee_leave_balance, _created = EmployeeLeaveBalance.objects.get_or_create(
-                            employee=employee, leave_policy=leave_policy, year=current_year
+                        employee_leave_balance = self._validate_manual_leave_balance(
+                            employee=employee,
+                            leave_policy=leave_policy,
+                            target_date=target_date,
+                            requested_days=1
                         )
-                        if employee_leave_balance.get_available_balance() <= 0:
-                            errors.append(self._row_error(
-                                index, f"No more leave days available for leave type '{leave_policy.leave_type}'", employee_id
-                            ))
-                            continue
 
                         leave_request = LeaveRequest(
                             employee=employee,
