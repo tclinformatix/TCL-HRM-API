@@ -3910,6 +3910,15 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def export_payroll_doc(self, request):
         """Export individual payroll statements as PDF or Excel files"""
+        return self._export_payroll_doc(request)
+
+    def _export_payroll_doc(self, request):
+        """Inner logic for exporting individual payroll statements as PDF or Excel files.
+
+        Kept as a standalone method so it can be reused from other viewsets
+        (e.g. the employee viewset via ``EmployeeUtils``) without changing the
+        business logic or the response.
+        """
         try:
             # Get parameters
             month = request.query_params.get('month')

@@ -1,3 +1,4 @@
+from django.http import HttpResponse
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -173,6 +174,124 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+    # ------------------------------------------------------------------
+    # Payroll / attendance export endpoints (reused inner logic)
+    # ------------------------------------------------------------------
+
+    def _tuple_response(self, result):
+        """Normalise a ``(payload, status)`` result into an HTTP response.
+
+        ``payload`` is returned as-is when it is already an ``HttpResponse``
+        (file / zip download), otherwise wrapped in a DRF ``Response``.
+        """
+        if isinstance(result, HttpResponse):
+            return result
+        payload, status_code = result
+        if isinstance(payload, HttpResponse):
+            return payload
+        return Response(payload, status=status_code)
+
+    @require_permission([permission_name],['export','excel_export'])
+    @action(detail=False, methods=["get"], url_path="export-payroll-doc")
+    def export_payroll_doc(self, request):
+        try:
+            result = self.employee_utils.export_payroll_doc()
+            if isinstance(result, HttpResponse):
+                return result
+            if isinstance(result, tuple):
+                return self._tuple_response(result)
+            return result
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="employee-daily-report")
+    def employee_daily_report(self, request):
+        try:
+            return self.employee_utils.employee_daily_report()
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="employee-weekly-report")
+    def employee_weekly_report(self, request):
+        try:
+            return self.employee_utils.employee_weekly_report()
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["get"], url_path="employee-monthly-report")
+    def employee_monthly_report(self, request):
+        try:
+            return self.employee_utils.employee_monthly_report()
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['export'])
+    @action(detail=False, methods=["get"], url_path="employee-daily-pdf")
+    def employee_daily_pdf(self, request):
+        try:
+            return self._tuple_response(self.employee_utils.employee_daily_pdf())
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['excel_export'])
+    @action(detail=False, methods=["get"], url_path="employee-daily-excel")
+    def employee_daily_excel(self, request):
+        try:
+            return self._tuple_response(self.employee_utils.employee_daily_excel())
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['export'])
+    @action(detail=False, methods=["get"], url_path="employee-weekly-pdf")
+    def employee_weekly_pdf(self, request):
+        try:
+            return self._tuple_response(self.employee_utils.employee_weekly_pdf())
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['excel_export'])
+    @action(detail=False, methods=["get"], url_path="employee-weekly-excel")
+    def employee_weekly_excel(self, request):
+        try:
+            return self._tuple_response(self.employee_utils.employee_weekly_excel())
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['export'])
+    @action(detail=False, methods=["get"], url_path="employee-monthly-pdf")
+    def employee_monthly_pdf(self, request):
+        try:
+            return self._tuple_response(self.employee_utils.employee_monthly_pdf())
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['excel_export'])
+    @action(detail=False, methods=["get"], url_path="employee-monthly-excel")
+    def employee_monthly_excel(self, request):
+        try:
+            return self._tuple_response(self.employee_utils.employee_monthly_excel())
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['export'])
+    @action(detail=False, methods=["get"], url_path="employee-custom-range-pdf")
+    def employee_custom_range_pdf(self, request):
+        try:
+            return self._tuple_response(self.employee_utils.employee_custom_range_pdf())
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name],['excel_export'])
+    @action(detail=False, methods=["get"], url_path="employee-custom-range-excel")
+    def employee_custom_range_excel(self, request):
+        try:
+            return self._tuple_response(self.employee_utils.employee_custom_range_excel())
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class EmployeePersonalInformationViewSet_(viewsets.ViewSet):

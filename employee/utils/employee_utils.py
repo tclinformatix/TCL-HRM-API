@@ -107,7 +107,10 @@ class EmployeeUtils(AuditLogMixin):
         if export_type == "true":
             builder.add_choices("export_report_types", EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES)
         if employee_pay_period == "true":
-            builder.add_employee_payperiods()
+            employee_id = self.request.query_params.get("employee_id")
+            if not employee_id:
+                raise ValidationError("Employee ID is required")
+            builder.add_employee_payperiods(key="employee_pay_period",employee_id=employee_id)
         return builder.build()
 
     def export_report(self):
@@ -1607,6 +1610,65 @@ class EmployeeUtils(AuditLogMixin):
                 message = f"Created new user for employee: {username}"
 
             return {'success':message},status.HTTP_201_CREATED
-            
+
         except Exception as e:
             return {'error':f'Error creating user account for employee id: {employee_id}'}
+
+    # ------------------------------------------------------------------
+    # Reused payroll / attendance export endpoints
+    #
+    # These delegate to the existing inner logic that already backs the payroll
+    # and attendance viewset endpoints, so the behaviour and response are
+    # identical. They are exposed again on the employee viewset for a given
+    # query param.
+    # ------------------------------------------------------------------
+
+    def export_payroll_doc(self):
+        """Export an employee's payroll statement(s) - see PayrollRunViewSet.export_payroll_doc."""
+        from service_payroll.views.payroll.payroll_run import PayrollRunViewSet
+        viewset = PayrollRunViewSet()
+        viewset.request = self.request
+        return viewset._export_payroll_doc(self.request)
+
+    def _attendance_viewset(self):
+        from attendance.viewset.attendance_record_viewset import AttendanceRecordViewSet
+        viewset = AttendanceRecordViewSet()
+        viewset.request = self.request
+        return viewset
+
+    def employee_daily_report(self):
+        return self._attendance_viewset()._employee_daily_report(self.request)
+
+    def employee_weekly_report(self):
+        return self._attendance_viewset()._employee_weekly_report(self.request)
+
+    def employee_monthly_report(self):
+        return self._attendance_viewset()._employee_monthly_report(self.request)
+
+    def _attendance_export_utils(self):
+        from attendance.utils.utils_attendance_record_export.utils_export_attendance_record import ExportAttendanceRecordUtils
+        return ExportAttendanceRecordUtils(self.request)
+
+    def employee_daily_pdf(self):
+        return self._attendance_export_utils().export_employee_daily_attendance_pdf()
+
+    def employee_daily_excel(self):
+        return self._attendance_export_utils().export_employee_daily_attendance_excel()
+
+    def employee_weekly_pdf(self):
+        return self._attendance_export_utils().export_employee_weekly_attendance_pdf()
+
+    def employee_weekly_excel(self):
+        return self._attendance_export_utils().export_employee_weekly_attendance_excel()
+
+    def employee_monthly_pdf(self):
+        return self._attendance_export_utils().export_employee_monthly_attendance_pdf()
+
+    def employee_monthly_excel(self):
+        return self._attendance_export_utils().export_employee_monthly_attendance_excel()
+
+    def employee_custom_range_pdf(self):
+        return self._attendance_export_utils().export_employee_custom_range_attendance_pdf()
+
+    def employee_custom_range_excel(self):
+        return self._attendance_export_utils().export_employee_custom_range_attendance_excel()

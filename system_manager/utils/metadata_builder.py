@@ -320,11 +320,11 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_employee_payperiods(self, key="employee_pay_period"):
+    def add_employee_payperiods(self, key="employee_pay_period",employee_id=None):
         from service_payroll.models import PayrollRun, PayPeriod
+        from employee.models import EmployeeBasicInformation
 
-        employee = self.get_employee()
-
+        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
         pay_period_ids = (
             PayrollRun.objects
             .filter(employees=employee)

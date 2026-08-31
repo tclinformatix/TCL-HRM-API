@@ -432,27 +432,6 @@ class PayrollUtils(AuditLogMixin):
             raise
 
     def fetch_payroll_run_employees(self):
-        """
-        Everyone in a run, keyed by employee id, with what the disbursement modal needs.
-
-        It used to return a name, a designation, a department and ``is_paid`` — enough when
-        disbursement was a checkbox list, because the amount was not shown (it was not
-        chosen) and the location was not shown (everyone was paid the same way). A batch is
-        now selected by location, funded from a named account and reviewed by total before it
-        is confirmed, so the amount and the location *are* the screen.
-
-        ``payment_method`` and ``paid_from_account_id`` say how somebody was actually paid,
-        and are blank for anyone not yet disbursed and for everyone paid before payroll began
-        recording it. Blank is the honest answer there: what the employee's ``PaymentMethod``
-        says is a standing preference, not a record of what happened, and reporting it as one
-        is the bug this replaced.
-
-        Accepts ``payroll_run_id`` or ``id`` — the two endpoints that reach this were written
-        at different times and send different names, and neither is worth a breaking change.
-
-        One query for the records, not one per employee. The old loop ran a filter per person
-        inside the loop, so a 400-employee run opened this modal on 400 queries.
-        """
         params = self.request.query_params
         payroll_run_id = params.get('payroll_run_id') or params.get('id')
         if not payroll_run_id:
@@ -462,26 +441,9 @@ class PayrollUtils(AuditLogMixin):
             'company', 'pay_period').get(pk=payroll_run_id)
         PrivateUserData.can_action(self.request, payroll_run.company.pk)
 
-        records = (
-            PayrollRecord.objects
-            .filter(payroll_run=payroll_run)
-            .select_related(
-                'employee',
-                'employee__employee_designation',
-                'employee__employee_department',
-                'employee__employee_salary_location',
-                'employee__employee_working_location',
-            )
-            .order_by('employee__employee_id')
-        )
-
+        employees = payroll_run.employees.all()
         payroll_employee_data = {}
-        for record in records:
-            employee = record.employee
-            # Salary location first, working location as the fallback — the rule every
-            # payroll report and the bank advice generator use. Reading the working
-            # location alone put people under a site their own run contradicts, and made
-            # a location filtered here disagree with the advice raised for it.
+        for employee in employees:
             location = (employee.employee_salary_location
                         or employee.employee_working_location)
             payroll_employee_data[employee.employee_id] = {
@@ -494,18 +456,9 @@ class PayrollUtils(AuditLogMixin):
                 'employee_department': (
                     employee.employee_department.name
                     if employee.employee_department else None),
-                'is_paid': record.is_paid,
-                'net_salary': str(record.net_salary or 0),
-                # The id as well as the name: two employees at differently named sites must
-                # not merge into one row of the review step because both names are blank.
                 'location_id': getattr(location, 'id', None),
                 'location_name': getattr(location, 'name', '') or 'Unassigned',
-                'location_short_name': getattr(location, 'short_name', '') or '',
-                'payment_method': record.payment_method or '',
-                'paid_from_account_id': record.paid_from_account_id or '',
-                'disbursement_batch_seq': record.disbursement_batch_seq or '',
-                'payment_date': (record.payment_date.isoformat()
-                                 if record.payment_date else None),
+                'location_short_name': getattr(location, 'short_name', '') or ''
             }
         return payroll_employee_data
 
