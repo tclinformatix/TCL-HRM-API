@@ -64,6 +64,7 @@ class LeaveManagement(AuditLogMixin):
             start_date = self.request.query_params.get("start_date")
             end_date = self.request.query_params.get("end_date")
             search = self.request.query_params.get("search")
+            employee_id = self.request.query_params.get("employee_id")
 
             if leave_policy_id:
                 queryset = queryset.filter(leave_policy__id=leave_policy_id)
@@ -73,6 +74,8 @@ class LeaveManagement(AuditLogMixin):
                 queryset = queryset.filter(leave_start_date__gte=start_date)
             if end_date:
                 queryset = queryset.filter(leave_start_date__lte=end_date)
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
             if search:
                 name_fields = (
                     'employee__employee_first_name',
