@@ -53,6 +53,7 @@ class EmployeeLeaveRequestDocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model = LeaveRequestDocuments
         fields = [
+            'id',
             'document',
             'uploaded_at'
         ]
@@ -88,7 +89,8 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
             'documents',
             'approvals',
             'can_update',
-            'can_cancel'
+            'can_cancel',
+            'created_at'
         ]
 
     def get_can_update(self,obj):
