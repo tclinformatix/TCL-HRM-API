@@ -10,7 +10,7 @@ from django.db.models import Q
 import os
 from django.db import transaction
 from system_manager.utils.pagination import Pagination
-from ..serializer.leave_management_serializer import LeaveRequestListSerializer,LeaveRequestDetailSerializer,LeaveRequestSerializer
+from ..serializer.leave_management_serializer import LeaveRequestListSerializer,LeaveRequestDetailSerializer,LeaveRequestSerializer,get_current_turn_approval
 from .utils_service_leavel_management import ServiceLeaveManagementUtils
 from notification.utils.service import notification_service
 from django.shortcuts import get_object_or_404
@@ -74,13 +74,18 @@ class LeaveManagement(AuditLogMixin):
             if end_date:
                 queryset = queryset.filter(leave_start_date__lte=end_date)
             if search:
-                queryset = NameSearch.annotate(queryset)
+                name_fields = (
+                    'employee__employee_first_name',
+                    'employee__employee_middle_name',
+                    'employee__employee_last_name',
+                )
+                queryset = NameSearch.annotate(queryset, name_fields=name_fields)
                 queryset = queryset.filter(NameSearch.build_q(search)|
-                            Q(employee_id__icontains = search)|
-                            Q(employee_working_location__name__icontains = search)|
-                            Q(employee_department__name__icontains = search)|
-                            Q(employee_designation__title__icontains = search)|
-                            Q(employee_status__icontains=search))
+                            Q(employee__employee_id__icontains = search)|
+                            Q(employee__employee_working_location__name__icontains = search)|
+                            Q(employee__employee_department__name__icontains = search)|
+                            Q(employee__employee_designation__title__icontains = search)|
+                            Q(employee__employee_status__icontains=search))
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
@@ -107,9 +112,12 @@ class LeaveManagement(AuditLogMixin):
                 model_name='LeaveRequest',
                 record_id=f'{pk}'
             )
-            return LeaveRequestDetailSerializer(leave_request).data
+            return LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
         except Exception:
             raise
+
+    def _current_employee(self):
+        return EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
 
     @transaction.atomic
     def create_request(self):
@@ -228,8 +236,8 @@ class LeaveManagement(AuditLogMixin):
                 record_id=str(leave_request.id),
                 changes=serializer.data
             )
-            leave_request = leave_request.refresh_from_db()
-            return LeaveRequestDetailSerializer(leave_request).data
+            leave_request.refresh_from_db()
+            return LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
         except Exception:
             raise
 
@@ -237,13 +245,13 @@ class LeaveManagement(AuditLogMixin):
     def update_request(self,pk):
         try:
             leave_request = get_object_or_404(LeaveRequest, pk=pk)
-            try:
-                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
-                logged_in_user  = None
-                
-            leave_request.created_by = logged_in_user
-            leave_request.save()
+
+            if leave_request.status != 'Pending':
+                raise ValidationError(f"Cannot update leave request with status '{leave_request.status}'")
+
+            current_employee = self._current_employee()
+            if not get_current_turn_approval(leave_request, current_employee):
+                raise ValidationError("Only the current approver whose turn it is now can update this request.")
 
             leave_policy_id = self.request.data.get('leave_policy')
             leave_policy = CompanyLeavePolicy.objects.get(pk=leave_policy_id)
@@ -257,12 +265,6 @@ class LeaveManagement(AuditLogMixin):
                 elif leave_policy.is_special_leave:
                     if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee):
                         raise ValidationError("Cannot take special leave, as other leave is available.")
-            
-            if leave_request.status != 'Pending':
-                raise ValidationError(f"Cannot update leave request with status '{leave_request.status}'")
-            #TODO: Allow highest layer or current turns layer to edit
-            if LeaveRequestApproval.objects.filter(leave_request=leave_request,status__in=['Approved','Rejected']).exists():
-                raise ValidationError(f"Cannot update leave request now, as already approved/rejected by signatory layers")
             
             old_data = LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
             serializer = LeaveRequestSerializer(leave_request, data=self.request.data,context={'request': self.request})
@@ -290,8 +292,8 @@ class LeaveManagement(AuditLogMixin):
                 record_id=pk,
                 changes=changes
             )
-            leave_request = leave_request.refresh_from_db()
-            return LeaveRequestDetailSerializer(leave_request).data
+            leave_request.refresh_from_db()
+            return LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
         except Exception:
             raise
 
@@ -301,9 +303,11 @@ class LeaveManagement(AuditLogMixin):
             leave_request = get_object_or_404(LeaveRequest, pk=pk)
             if leave_request.status in ['Cancelled','Rejected','Approved']:
                 raise ValidationError(f"Already {leave_request.status}")
-            
-            #TODO: Allow highest layer or current layer to cancel
-            
+
+            current_employee = self._current_employee()
+            if not get_current_turn_approval(leave_request, current_employee):
+                raise ValidationError("Only the current approver whose turn it is now can cancel this request.")
+
             old_data = LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
             leave_request.status = 'Cancelled'
             leave_request.save(update_fields=['status'])
@@ -316,9 +320,31 @@ class LeaveManagement(AuditLogMixin):
                 record_id=pk,
                 changes=changes
             )
-            leave_request = leave_request.refresh_from_db()
-            return LeaveRequestDetailSerializer(leave_request).data
+            leave_request.refresh_from_db()
+            return LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
         except Exception:
             raise
+
+    def approve(self, pk):
+        current_employee = self._current_employee()
+        service = ServiceLeaveManagementUtils()
+        return service.approve_leave(self.request, current_employee, pk)
+
+    def reject(self, pk):
+        current_employee = self._current_employee()
+        service = ServiceLeaveManagementUtils()
+        return service.reject_leave(self.request, current_employee, pk)
+
+    def override_approve(self, pk):
+        current_employee = self._current_employee()
+        service = ServiceLeaveManagementUtils()
+        return service.override_approve_leave(self.request, current_employee, pk)
+
+    def override_reject(self, pk):
+        current_employee = self._current_employee()
+        service = ServiceLeaveManagementUtils()
+        return service.override_reject_leave(self.request, current_employee, pk)
+
+    
 
     

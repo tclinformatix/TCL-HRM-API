@@ -655,7 +655,60 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             
         except Exception as e:
             return ({'error':f'Error in rejecting leave approval: {str(e)}',"leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
-        
+
+    def _validate_override(self, current_employee, pk, required_leave_status):
+        """Shared guard for override actions. Returns (approval, None) on success or
+        (None, (payload, http_status)) on failure."""
+        from ..models import LeaveRequestApproval
+        approval = get_object_or_404(LeaveRequestApproval, pk=pk)
+        leave_request_data = {
+            'leave_request_id': approval.leave_request.pk,
+            'employee_name': approval.leave_request.employee.employee_full_name(),
+            'employee_id': approval.leave_request.employee.employee_id,
+            'start_date': approval.leave_request.leave_start_date,
+            'end_date': approval.leave_request.leave_end_date,
+        }
+        if not approval.signatory_layer or not approval.signatory_layer.is_highest_layer():
+            return None, ({"error": "Only the highest signatory layer can override a decision.",
+                           "leave_request_data": leave_request_data}, status.HTTP_403_FORBIDDEN)
+        if approval.signatory_employee != current_employee:
+            return None, ({"error": "You are not authorized to override this request.",
+                           "leave_request_data": leave_request_data}, status.HTTP_403_FORBIDDEN)
+        if approval.leave_request.status != required_leave_status:
+            return None, ({"error": f"Nothing to override. Leave request is '{approval.leave_request.status}', "
+                                    f"expected '{required_leave_status}'.",
+                           "leave_request_data": leave_request_data}, status.HTTP_400_BAD_REQUEST)
+        return approval, None
+
+    def override_approve_leave(self, request, current_employee, pk):
+        """Highest layer approves a leave request that was already Rejected by a lower layer."""
+        approval, error = self._validate_override(current_employee, pk, 'Rejected')
+        if error:
+            return error
+        # Reset this row to Pending so the highest-layer approval cascade
+        # (_highest_layer_approve_override) runs through the normal approve_leave path.
+        approval.status = 'Pending'
+        approval.save()
+        return self.approve_leave(request, current_employee, pk)
+
+    def override_reject_leave(self, request, current_employee, pk):
+        """Highest layer rejects a leave request that was already fully Approved."""
+        approval, error = self._validate_override(current_employee, pk, 'Approved')
+        if error:
+            return error
+        if not request.data.get('comments'):
+            return ({"error": "Rejection reason is required",
+                     "leave_request_data": {
+                         'leave_request_id': approval.leave_request.pk,
+                         'employee_name': approval.leave_request.employee.employee_full_name(),
+                         'employee_id': approval.leave_request.employee.employee_id,
+                         'start_date': approval.leave_request.leave_start_date,
+                         'end_date': approval.leave_request.leave_end_date,
+                     }}, status.HTTP_400_BAD_REQUEST)
+        approval.status = 'Pending'
+        approval.save()
+        return self.reject_leave(request, current_employee, pk)
+
     def bypass_leave_approvals(self,leave_approval_requests):
         """Utility function to change status to bypass"""
         try:

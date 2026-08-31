@@ -135,9 +135,11 @@ encashment_hr_routes = [
 ]
 
 from .view.employee_leave_request_viewset import EmployeeLeaveRequestViewset
+from .view.leave_management_viewset import LeaveManagementViewset
 
 router = DefaultRouter()
 router.register('employee-leave-request', EmployeeLeaveRequestViewset, basename='employee-leave-request')
+router.register('leave-management', LeaveManagementViewset, basename='leave-management')
 
 
 

@@ -1,6 +1,25 @@
 from rest_framework import serializers
+from django.db.models import Q
 from ..models import LeaveRequest,LeaveRequestDocuments,CompanyLeaveSignatoryLayer
 from employee.models import EmployeeBasicInformation
+
+
+def get_current_turn_approval(leave_request, employee):
+    """Return the pending LeaveRequestApproval row that `employee` is allowed to act on
+    right now (their turn in the signatory sequence), or None."""
+    if employee is None:
+        return None
+    approvals = leave_request.approvals.filter(
+        Q(signatory_employee=employee) | Q(department_lead=employee) | Q(line_manager=employee),
+        status='Pending',
+    )
+    for approval in approvals:
+        try:
+            if approval._can_user_act_now():
+                return approval
+        except Exception:
+            continue
+    return None
 
 class LeaveRequestListSerializer(serializers.ModelSerializer):
     employee = serializers.SerializerMethodField()
@@ -74,8 +93,9 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
     approvals = serializers.SerializerMethodField()
     documents = LeaveRequestDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
     created_by = serializers.SerializerMethodField()
+    can_update = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = LeaveRequest
         fields = [
@@ -90,14 +110,31 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
             'created_by',
             'documents',
             'approvals',
+            'can_update',
             'can_cancel',
             'created_at'
         ]
 
+    def _logged_in_employee(self):
+        if not hasattr(self, '_cached_logged_in_employee'):
+            request = self.context.get('request')
+            username = getattr(getattr(request, 'user', None), 'username', None)
+            try:
+                self._cached_logged_in_employee = EmployeeBasicInformation.objects.get(employee_id=username)
+            except EmployeeBasicInformation.DoesNotExist:
+                self._cached_logged_in_employee = None
+        return self._cached_logged_in_employee
+
+    def _is_current_turn_approver(self, obj):
+        if obj.status != 'Pending':
+            return False
+        return get_current_turn_approval(obj, self._logged_in_employee()) is not None
+
+    def get_can_update(self,obj):
+        return self._is_current_turn_approver(obj)
+
     def get_can_cancel(self,obj):
-        if obj.status == 'Pending':
-            return True
-        return False
+        return self._is_current_turn_approver(obj)
 
     def get_employee(self,obj):
         if obj.employee:
@@ -135,45 +172,48 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         return {}
 
     def get_approvals(self, obj):
-        request = self.context.get('request')
         all_approvals = obj.approvals.all()
         approval_layers = []
         employee_location = obj.employee.employee_working_location
 
-        try:
-            logged_in_employee = EmployeeBasicInformation.objects.get(
-                employee_id=request.user.username
-            )
-        except EmployeeBasicInformation.DoesNotExist:
-            logged_in_employee = None
+        logged_in_employee = self._logged_in_employee()
+        leave_status = obj.status
 
         # ---------------------------------------------------------
-        # Helper: build permission fields
+        # Helper: build permission fields for a single signatory row
         # ---------------------------------------------------------
-        def get_action_permissions(signatory_employee,status,is_last_layer=False):
+        def get_action_permissions(signatory_employee, approval_record, is_last_layer=False):
             is_current_user = (
                 logged_in_employee is not None
+                and signatory_employee is not None
                 and signatory_employee.employee_id == logged_in_employee.employee_id
             )
-            can_approve = (
-                is_current_user
-                and status == 'Pending'
-            )
+            row_status = approval_record.status if approval_record else None
 
-            can_reject = (
-                is_current_user
-                and status == 'Pending'
-            )
+            can_act_now = False
+            if is_current_user and approval_record is not None and row_status == 'Pending':
+                try:
+                    can_act_now = approval_record._can_user_act_now()
+                except Exception:
+                    can_act_now = False
+
+            can_approve = can_act_now and leave_status == 'Pending'
+            can_reject = can_act_now and leave_status == 'Pending'
+
             can_override_approve = (
                 is_current_user
                 and is_last_layer
-                and status == 'Rejected'
+                and approval_record is not None
+                and leave_status == 'Rejected'
+                and row_status in ('Pending', 'Rejected')
             )
 
             can_override_reject = (
                 is_current_user
                 and is_last_layer
-                and status == 'Approved'
+                and approval_record is not None
+                and leave_status == 'Approved'
+                and row_status in ('Pending', 'Approved')
             )
 
             return {
@@ -303,7 +343,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                         permissions = get_action_permissions(
                             signatory_employee=line_manager,
-                            status=status,
+                            approval_record=approval_record,
                             is_last_layer=is_last_layer
                         )
 
@@ -346,7 +386,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                         permissions = get_action_permissions(
                             signatory_employee=line_manager,
-                            status='Pending',
+                            approval_record=None,
                             is_last_layer=is_last_layer
                         )
 
@@ -428,7 +468,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                         permissions = get_action_permissions(
                             signatory_employee=dept_head,
-                            status=status,
+                            approval_record=approval_record,
                             is_last_layer=is_last_layer
                         )
 
@@ -471,7 +511,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                         permissions = get_action_permissions(
                             signatory_employee=dept_head,
-                            status='Pending',
+                            approval_record=None,
                             is_last_layer=is_last_layer
                         )
 
@@ -554,7 +594,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                         permissions = get_action_permissions(
                             signatory_employee=signatory_employee,
-                            status=status,
+                            approval_record=approval_record,
                             is_last_layer=is_last_layer
                         )
 
@@ -601,7 +641,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                         permissions = get_action_permissions(
                             signatory_employee=signatory_employee,
-                            status='Pending',
+                            approval_record=None,
                             is_last_layer=is_last_layer
                         )
 
