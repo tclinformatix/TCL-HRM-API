@@ -381,6 +381,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 record_id=pk,
                 changes=changes
             )
+            leave_request = leave_request.refresh_from_db()
             return EmployeeLeaveRequestDetailSerializer(leave_request).data
         except Exception:
             raise
@@ -413,6 +414,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 record_id=pk,
                 changes=changes
             )
+            leave_request = leave_request.refresh_from_db()
             return EmployeeLeaveRequestDetailSerializer(leave_request).data
         except Exception:
             raise
