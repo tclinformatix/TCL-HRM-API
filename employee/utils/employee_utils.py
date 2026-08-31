@@ -107,7 +107,10 @@ class EmployeeUtils(AuditLogMixin):
         if export_type == "true":
             builder.add_choices("export_report_types", EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES)
         if employee_pay_period == "true":
-            builder.add_employee_payperiods()
+            employee_id = self.request.query_params.get("employee_id")
+            if not employee_id:
+                raise ValidationError("Employee ID is required")
+            builder.add_employee_payperiods(key="employee_pay_period",employee_id=employee_id)
         return builder.build()
 
     def export_report(self):
