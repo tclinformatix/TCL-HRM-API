@@ -111,6 +111,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
         try:
 
             result = self.export_employee_daily_attendance()
+            if isinstance(result, tuple):
+                return result
             company = result['company']
             employee = result['employee']
             attendance_record = result['attendance_record']
@@ -261,6 +263,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     def export_employee_daily_attendance_pdf(self):
         try:
             result = self.export_employee_daily_attendance()
+            if isinstance(result, tuple):
+                return result
             company = result['company']
             employee = result['employee']
             attendance_record = result['attendance_record']
@@ -492,7 +496,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     if attendance_record.manually_attendance_notes and attendance_record.created_by:
                         approver_name = ""
                         if attendance_record.created_by:
-                            approver_name = attendance_record.created_by.employee_profile.employee_full_name() or attendance_record.created_by.username
+                            _profile = getattr(attendance_record.created_by, 'employee_profile', None)
+                            approver_name = (_profile.employee_full_name() if _profile else None) or attendance_record.created_by.username
                         reason = attendance_record.manually_attendance_notes.strip()
                         if approver_name:
                             remarks_parts.append(f"Manually updated by {approver_name}: {reason}")
@@ -564,6 +569,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     def export_employee_weekly_attendance_pdf(self):
         try:
             result = self.export_employee_weekly_attendance()
+            if isinstance(result, tuple):
+                return result
             company = result['company']
             location = result['location']
             employee = result['employee']
@@ -788,6 +795,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     def export_employee_weekly_attendance_excel(self):
         try:
             result = self.export_employee_weekly_attendance()
+            if isinstance(result, tuple):
+                return result
             company = result['company']
             location = result['location']
             employee = result['employee']
@@ -1072,7 +1081,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     if attendance_record.manually_attendance_notes and attendance_record.created_by:
                         approver_name = ""
                         if attendance_record.created_by:
-                            approver_name = attendance_record.created_by.employee_profile.employee_full_name() or attendance_record.created_by.username
+                            _profile = getattr(attendance_record.created_by, 'employee_profile', None)
+                            approver_name = (_profile.employee_full_name() if _profile else None) or attendance_record.created_by.username
                         reason = attendance_record.manually_attendance_notes
                         if approver_name:
                             remarks_parts.append(f"Manually updated by {approver_name} {reason}".strip())
@@ -1170,6 +1180,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
         try:
             result = self.export_employee_monthly_attendance()
+            if isinstance(result, tuple):
+                return result
             detailed_records = result['detailed_records']
             employee = result['employee']
             company = result['company']
@@ -1441,6 +1453,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     def export_employee_monthly_attendance_excel(self):
         try:
             result = self.export_employee_monthly_attendance()
+            if isinstance(result, tuple):
+                return result
             detailed_records = result['detailed_records']
             employee = result['employee']
             company = result['company']
@@ -4299,6 +4313,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     def export_employee_custom_range_attendance_excel(self):
         try:
             result = self.export_employee_custom_range_attendance()
+            if isinstance(result, tuple):
+                return result
             employee = result['employee']
             company = result['company']
             total_days = result['total_days']
@@ -4473,6 +4489,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     def export_employee_custom_range_attendance_pdf(self):
         try:
             result = self.export_employee_custom_range_attendance()
+            if isinstance(result, tuple):
+                return result
             employee = result['employee']
             company = result['company']
             total_days = result['total_days']

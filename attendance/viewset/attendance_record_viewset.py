@@ -497,6 +497,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['GET'], url_path='employee-monthly-report')
     def employee_monthly_report(self, request):
         """Get detailed monthly attendance report for an employee."""
+        return self._employee_monthly_report(request)
+
+    def _employee_monthly_report(self, request):
+        """Inner logic for the employee monthly attendance report (reusable)."""
         try:
             employee_id = request.query_params.get('employee_id')
             month = request.query_params.get('month')  # Format: YYYY-MM
@@ -830,15 +834,18 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A'
                     }
-                    
+
                     if strict_attendance:
                         base_record.update({
                             'all_punches': [],
                             'total_punches': 0
                         })
-                    
+
                     record_data = base_record
-                
+
+                record_data['leave_details'] = self.get_leave_details_for(employee, current_date)
+                record_data['regularization_details'] = self.get_regularization_details_for(employee, current_date)
+
                 detailed_records.append(record_data)
                 current_date += timedelta(days=1)
             
@@ -1392,6 +1399,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['GET'], url_path='employee-weekly-report')
     def employee_weekly_report(self, request):
         """Get weekly attendance report for an employee."""
+        return self._employee_weekly_report(request)
+
+    def _employee_weekly_report(self, request):
+        """Inner logic for the employee weekly attendance report (reusable)."""
         try:
             employee_id = request.query_params.get('employee_id')
             week_start = request.query_params.get('date')  # Format: YYYY-MM-DD
@@ -1680,7 +1691,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'check_in_location': 'N/A',
                         'check_out_location': 'N/A'
                     }
-                    
+
                     # Add punch data if strict_attendance is enabled
                     if strict_attendance:
                         daily_record.update({
@@ -1688,7 +1699,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'total_punches': 0,
                             'punch_fetch_error': None
                         })
-                
+
+                daily_record['leave_details'] = self.get_leave_details_for(employee, current_date)
+                daily_record['regularization_details'] = self.get_regularization_details_for(employee, current_date)
+
                 daily_records.append(daily_record)
                 current_date += timedelta(days=1)
             
@@ -2186,6 +2200,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['GET'], url_path='employee-daily-report')
     def employee_daily_report(self, request):
         """Get daily attendance report with all punch times for an employee."""
+        return self._employee_daily_report(request)
+
+    def _employee_daily_report(self, request):
+        """Inner logic for the employee daily attendance report.
+
+        Standalone method so it can be reused from other viewsets (e.g. the
+        employee viewset via ``EmployeeUtils``) without changing the business
+        logic or the response.
+        """
         try:
             employee_id = request.query_params.get('employee_id')
             report_date = request.query_params.get('date')  # Format: YYYY-MM-DD
@@ -2345,7 +2368,10 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'check_out_location': attendance_record.check_out_location if attendance_record else 'N/A'
                 }
             }
-            
+
+            response_data['attendance_data']['leave_details'] = self.get_leave_details_for(employee, target_date)
+            response_data['attendance_data']['regularization_details'] = self.get_regularization_details_for(employee, target_date)
+
             # Add punch data only if strict_attendance is enabled
             if strict_attendance:
                 response_data['punch_details'] = {
@@ -2353,7 +2379,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'total_punches': len(all_punches),
                     'punch_fetch_error': punch_fetch_error
                 }
-            
+
             return Response(response_data)
             
         except Exception as e:
@@ -3740,7 +3766,48 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         else:
             return f"{hours} {hour_text} {minutes} {minute_text}"
 
-    @staticmethod   
+    @staticmethod
+    def get_leave_details_for(employee, report_date):
+        """Pending leave request (if any) for an employee on a given date.
+
+        Same lookup as ``AttendanceRecordSerializer.get_leave_details`` but keyed
+        on the employee/date directly so it works for days without an
+        ``AttendanceRecord``.
+        """
+        from service_leave_management.models import LeaveRequest
+        employee_leave = LeaveRequest.objects.filter(
+            employee=employee,
+            leave_start_date__lte=report_date,
+            leave_end_date__gte=report_date,
+            status='Pending',
+        ).first()
+        if employee_leave:
+            link = notification_service.generate_link(
+                f'leave-management/hr-leave-requests?id={employee_leave.pk}'
+            )
+            return {'applied_for_leave': True, 'link': link}
+        return {'applied_for_leave': False, 'link': ''}
+
+    @staticmethod
+    def get_regularization_details_for(employee, report_date):
+        """Pending regularization request (if any) for an employee on a given date.
+
+        Same lookup as ``AttendanceRecordSerializer.get_regularization_details``.
+        """
+        regularization_request = AttendanceRegularizationRequest.objects.filter(
+            employee=employee,
+            attendance_record__date=report_date,
+            status='pending',
+        ).first()
+        if regularization_request:
+            link = notification_service.generate_link(
+                f'attendance/employee-regularization/{regularization_request.pk}'
+                f'?company={regularization_request.employee.employee_company.pk}'
+            )
+            return {'applied_for_regularization': True, 'link': link}
+        return {'applied_for_regularization': False, 'link': ''}
+
+    @staticmethod
     def format_attendance_notes(obj):
 
         if not obj:

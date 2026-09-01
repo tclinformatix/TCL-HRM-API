@@ -3910,6 +3910,15 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def export_payroll_doc(self, request):
         """Export individual payroll statements as PDF or Excel files"""
+        return self._export_payroll_doc(request)
+
+    def _export_payroll_doc(self, request):
+        """Inner logic for exporting individual payroll statements as PDF or Excel files.
+
+        Kept as a standalone method so it can be reused from other viewsets
+        (e.g. the employee viewset via ``EmployeeUtils``) without changing the
+        business logic or the response.
+        """
         try:
             # Get parameters
             month = request.query_params.get('month')
@@ -4615,10 +4624,12 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 return wb
             
             # Get HR designation
+            # Designation has no direct department link, so resolve the HR
+            # designation via employees assigned to the "HR & Admin" department.
             hr_designation = Designation.objects.filter(
-                department__name='HR & Admin', 
-                company=company
-            ).order_by('-designation_weight').first()
+                company=company,
+                employeebasicinformation__employee_department__name='HR & Admin',
+            ).order_by('-designation_weight').distinct().first()
             
             # Process records
             if len(payroll_records) == 1:
@@ -5520,10 +5531,12 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 return wb
             
             # Get HR designation
+            # Designation has no direct department link, so resolve the HR
+            # designation via employees assigned to the "HR & Admin" department.
             hr_designation = Designation.objects.filter(
-                department__name='HR & Admin', 
-                company=company
-            ).order_by('-designation_weight').first()
+                company=company,
+                employeebasicinformation__employee_department__name='HR & Admin',
+            ).order_by('-designation_weight').distinct().first()
             
             # Process records
             if len(payroll_records) == 1:
@@ -6098,10 +6111,12 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             elements = []
             
             # Get HR designation once
+            # Designation has no direct department link, so resolve the HR
+            # designation via employees assigned to the "HR & Admin" department.
             hr_designation = Designation.objects.filter(
-                department__name='HR & Admin', 
-                company=company
-            ).order_by('-designation_weight').first()
+                company=company,
+                employeebasicinformation__employee_department__name='HR & Admin',
+            ).order_by('-designation_weight').distinct().first()
             
             hr_name = ""
             if hr_designation:
