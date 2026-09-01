@@ -46,6 +46,7 @@ class EmployeeLeaveBalanceListSerializer(serializers.ModelSerializer):
 
 
 class EmployeeLeaveBalanceDetailSerializer(serializers.ModelSerializer):
+    company_id = serializers.IntegerField(source='leave_policy.company.id', read_only=True)
     employee = serializers.SerializerMethodField()
     leave_policy = serializers.SerializerMethodField()
     available_balance = serializers.SerializerMethodField()
