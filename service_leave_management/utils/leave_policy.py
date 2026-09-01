@@ -117,7 +117,7 @@ class CompanyLeavePolicyUtils(AuditLogMixin):
         try:
             policy = get_object_or_404(CompanyLeavePolicy, pk=pk)
             policy_data = CompanyLeavePolicyDetailSerializer(policy).data
-            if LeaveRequest.objects.filter(company_leave_policy=policy).exists():
+            if LeaveRequest.objects.filter(leave_policy=policy).exists():
                 raise ValidationError("Cannot delete leave policy as it is associated with existing leave requests.")
             policy.delete()
             self.log_action(
