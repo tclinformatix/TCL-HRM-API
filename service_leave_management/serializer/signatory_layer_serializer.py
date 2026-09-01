@@ -39,6 +39,7 @@ class SignatoryLayerListSerializer(serializers.ModelSerializer):
 
 
 class SignatoryLayerDetailSerializer(serializers.ModelSerializer):
+    company_id = serializers.IntegerField(source='company_leave_policy.company.id', read_only=True)
     company_leave_policy = serializers.SerializerMethodField()
     signatory_location = serializers.SerializerMethodField()
     signatory_department = serializers.SerializerMethodField()
@@ -48,6 +49,7 @@ class SignatoryLayerDetailSerializer(serializers.ModelSerializer):
         model = CompanyLeaveSignatoryLayer
         fields = [
             'id',
+            'company_id',
             'company_leave_policy',
             'signatory_layer',
             'signatory_location',
