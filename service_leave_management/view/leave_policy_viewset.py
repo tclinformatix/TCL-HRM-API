@@ -8,7 +8,7 @@ from ..utils.leave_policy import CompanyLeavePolicyUtils
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
 
 
-class CompanyLeavePolicyViewSet(viewsets.ViewSet):
+class LeavePolicyViewSet(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
     permission_name = "leave-policy"
@@ -50,7 +50,7 @@ class CompanyLeavePolicyViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission([permission_name],['update'])
-    @action(detail=True, methods=['PUT'], url_path='update')
+    @action(detail=True, methods=['PATCH'], url_path='update')
     def update_policy(self, request, pk=None):
         try:
             return Response(self.leave_policy.update_policy(pk), status=status.HTTP_200_OK)
