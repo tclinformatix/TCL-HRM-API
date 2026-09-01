@@ -17,7 +17,7 @@ class EmployeeLeaveBalanceViewSet(viewsets.ViewSet):
     def leave_balance(self):
         return LeaveBalanceUtils(self.request)
 
-    # @require_permission([permission_name], ['view'])
+    @require_permission([permission_name], ['view'])
     @action(detail=False, methods=['GET'], url_path='utils')
     def utils(self, request):
         try:
@@ -25,7 +25,7 @@ class EmployeeLeaveBalanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name], ['view'])
+    @require_permission([permission_name], ['view'])
     @action(detail=False, methods=['GET'], url_path='fetch')
     def fetch(self, request):
         try:
@@ -33,7 +33,7 @@ class EmployeeLeaveBalanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name], ['view'])
+    @require_permission([permission_name], ['view'])
     @action(detail=True, methods=['GET'], url_path='detail')
     def get_details(self, request, pk=None):
         try:
@@ -41,7 +41,7 @@ class EmployeeLeaveBalanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name], ['create'])
+    @require_permission([permission_name], ['create'])
     @action(detail=False, methods=['POST'], url_path='create')
     def create_balance(self, request):
         try:
@@ -49,7 +49,7 @@ class EmployeeLeaveBalanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name], ['update'])
+    @require_permission([permission_name], ['update'])
     @action(detail=True, methods=['PATCH'], url_path='update')
     def update_balance(self, request, pk=None):
         try:
@@ -57,7 +57,7 @@ class EmployeeLeaveBalanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name], ['update'])
+    @require_permission([permission_name], ['update'])
     @action(detail=True, methods=['POST'], url_path='carry-forward')
     def carry_forward(self, request, pk=None):
         try:
@@ -65,7 +65,7 @@ class EmployeeLeaveBalanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name], ['update'])
+    @require_permission([permission_name], ['update'])
     @action(detail=False, methods=['POST'], url_path='bulk-carry-forward')
     def bulk_carry_forward(self, request):
         try:
@@ -73,7 +73,7 @@ class EmployeeLeaveBalanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # @require_permission([permission_name], ['audit-view'])
+    @require_permission([permission_name], ['audit-view'])
     @action(detail=True, methods=['GET'], url_path='history')
     def get_history(self, request, pk=None):
         try:
@@ -86,7 +86,7 @@ class EmployeeLeaveBalanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # @require_permission([permission_name], ['audit-view-model'])
+    @require_permission([permission_name], ['audit-view-model'])
     @action(detail=False, methods=['GET'], url_path='model-history')
     def get_model_history(self, request):
         try:
