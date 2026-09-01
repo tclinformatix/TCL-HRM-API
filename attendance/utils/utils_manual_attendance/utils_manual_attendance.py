@@ -23,6 +23,13 @@ from openpyxl.styles import Font, PatternFill, Protection
 from django.utils.timezone import localtime, now as n
 from openpyxl.worksheet.datavalidation import DataValidation
 from service_leave_management.utils.utils_service_leavel_management import ServiceLeaveManagementUtils
+from attendance.shift_resolver import (
+    FALLBACK_BREAK_MINUTES,
+    FALLBACK_STANDARD_HOURS,
+    resolve_windows,
+    shift_metrics,
+    standard_hours_for,
+)
 
 class ManualAttendanceUtils(AuditLogMixin):
 
@@ -324,30 +331,10 @@ class ManualAttendanceUtils(AuditLogMixin):
                 time_diff = check_out_time - check_in_time
                 total_minutes = int(time_diff.total_seconds() / 60)
 
-                # Get break duration from employee's work schedule
-                work_schedule = EmployeeWorkSchedule.objects.filter(
-                    employee=employee,
-                    is_current=True,
-                    effective_from__lte=target_date,
-                    effective_to__gte=target_date
-                ).first()
-
-                break_minutes = 60  # Default break time
-                standard_hours = 8.0  # Default standard hours
-
-                if work_schedule and work_schedule.workshift:
-                    break_minutes = work_schedule.workshift.break_duration_minutes
-
-                    # Calculate standard hours from work schedule
-                    shift = work_schedule.workshift
-                    shift_start = datetime.combine(target_date, shift.start_time)
-                    shift_end = datetime.combine(target_date, shift.end_time)
-
-                    if shift.is_night_shift and shift.end_time <= shift.start_time:
-                        shift_end = shift_end + timedelta(days=1)
-
-                    standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
-                    standard_hours = max(0, standard_minutes / 60)
+                # Shared with the BioTime sync, so a manually entered day and a synced
+                # day are measured against the same shift. See shift_resolver.shift_metrics
+                # for the two defects the inline version had.
+                standard_hours, break_minutes = shift_metrics(employee, target_date)
 
                 # Calculate net working hours
                 net_working_minutes = max(0, total_minutes - break_minutes)
@@ -672,31 +659,10 @@ class ManualAttendanceUtils(AuditLogMixin):
                 time_diff = attendance_record.check_out_time - attendance_record.check_in_time
                 total_minutes = int(time_diff.total_seconds() / 60)
                 
-                # Get break duration from employee's work schedule
-                work_schedule = EmployeeWorkSchedule.objects.filter(
-                    employee=attendance_record.employee,
-                    is_current=True,
-                    effective_from__lte=attendance_record.date,
-                    effective_to__gte=attendance_record.date
-                ).first()
-                
-                break_minutes = 60  # Default break time
-                standard_hours = 8.0  # Default standard hours
-                
-                if work_schedule and work_schedule.workshift:
-                    break_minutes = work_schedule.workshift.break_duration_minutes
-                    
-                    # Calculate standard hours from work schedule
-                    shift = work_schedule.workshift
-                    shift_start = datetime.combine(attendance_record.date, shift.start_time)
-                    shift_end = datetime.combine(attendance_record.date, shift.end_time)
-                    
-                    if shift.is_night_shift and shift.end_time <= shift.start_time:
-                        shift_end = shift_end + timedelta(days=1)
-                    
-                    standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
-                    standard_hours = max(0, standard_minutes / 60)
-                
+                standard_hours, break_minutes = shift_metrics(
+                    attendance_record.employee, attendance_record.date
+                )
+
                 # Calculate net working hours
                 net_working_minutes = max(0, total_minutes - break_minutes)
                 work_hours = round(net_working_minutes / 60, 2)
@@ -806,20 +772,15 @@ class ManualAttendanceUtils(AuditLogMixin):
                         employee=employee, date__range=(start_date, end_date)
                     )
                 }
-                work_schedules = list(
-                    EmployeeWorkSchedule.objects.filter(
-                        employee=employee,
-                        is_current=True,
-                        effective_from__lte=end_date,
-                        effective_to__gte=start_date
-                    ).select_related('workshift')
-                )
-
-                def get_work_schedule_for_date(target_date):
-                    for schedule in work_schedules:
-                        if schedule.effective_from <= target_date <= schedule.effective_to:
-                            return schedule
-                    return None
+                # Resolve the whole range up front, in one query, through the shared
+                # resolver. The previous local helper compared
+                # ``schedule.effective_from <= target_date <= schedule.effective_to``
+                # on fields that are both nullable, so an open-ended schedule raised
+                # TypeError - and the query that fed it excluded those schedules
+                # anyway.
+                bulk_dates = [start_date + timedelta(days=offset)
+                              for offset in range((end_date - start_date).days + 1)]
+                bulk_windows = resolve_windows([employee], bulk_dates)
 
                 current_date = start_date
                 while current_date <= end_date:
@@ -885,23 +846,13 @@ class ManualAttendanceUtils(AuditLogMixin):
                             time_diff = check_out_time - check_in_time
                             total_minutes = int(time_diff.total_seconds() / 60)
 
-                            work_schedule = get_work_schedule_for_date(current_date)
-
-                            break_minutes = 60  # Default break time
-                            standard_hours = 8.0  # Default standard hours
-
-                            if work_schedule and work_schedule.workshift:
-                                break_minutes = work_schedule.workshift.break_duration_minutes
-
-                                shift = work_schedule.workshift
-                                shift_start = datetime.combine(current_date, shift.start_time)
-                                shift_end = datetime.combine(current_date, shift.end_time)
-
-                                if shift.is_night_shift and shift.end_time <= shift.start_time:
-                                    shift_end = shift_end + timedelta(days=1)
-
-                                standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
-                                standard_hours = max(0, standard_minutes / 60)
+                            shift_window = bulk_windows.get((employee.pk, current_date))
+                            if shift_window is not None and shift_window.workshift is not None:
+                                break_minutes = shift_window.break_minutes
+                                standard_hours = standard_hours_for(shift_window)
+                            else:
+                                break_minutes = FALLBACK_BREAK_MINUTES
+                                standard_hours = FALLBACK_STANDARD_HOURS
 
                             net_working_minutes = max(0, total_minutes - break_minutes)
                             work_hours = round(net_working_minutes / 60, 2)
@@ -1062,28 +1013,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             time_diff = check_out_time - check_in_time
             total_minutes = int(time_diff.total_seconds() / 60)
 
-            work_schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee,
-                is_current=True,
-                effective_from__lte=target_date,
-                effective_to__gte=target_date
-            ).select_related('workshift').first()
-
-            break_minutes = 60  # Default break time
-            standard_hours = 8.0  # Default standard hours
-
-            if work_schedule and work_schedule.workshift:
-                break_minutes = work_schedule.workshift.break_duration_minutes
-
-                shift = work_schedule.workshift
-                shift_start = datetime.combine(target_date, shift.start_time)
-                shift_end = datetime.combine(target_date, shift.end_time)
-
-                if shift.is_night_shift and shift.end_time <= shift.start_time:
-                    shift_end = shift_end + timedelta(days=1)
-
-                standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
-                standard_hours = max(0, standard_minutes / 60)
+            standard_hours, break_minutes = shift_metrics(employee, target_date)
 
             net_working_minutes = max(0, total_minutes - break_minutes)
             work_hours = round(net_working_minutes / 60, 2)

@@ -196,68 +196,45 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
         return work_hours
     
     def get_break_minutes(self, employee, date, total_minutes):
-        """Get break minutes from work schedule or use default logic."""
-        
+        """
+        Break minutes for this employee's shift on this date.
+
+        Shares the resolver with the BioTime sync so a manually entered day and a
+        synced day are measured against the same shift. See the twin of this method
+        on ``AttendanceRecordSerializer`` for the two defects this replaces.
+        """
         if not employee or not date:
-            # Default logic
-            total_hours = total_minutes / 60
-            return 60 if total_hours > 6 else 0
-        
-        try:
-            work_schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee,
-                is_current=True,
-                effective_from__lte=date,
-                effective_to__gte=date
-            ).first()
-            
-            if work_schedule and work_schedule.workshift:
-                return getattr(work_schedule.workshift, 'break_duration_minutes', 60)
-            else:
-                # Default logic
-                total_hours = total_minutes / 60
-                return 60 if total_hours > 6 else 0
-                
-        except Exception:
-            # Fallback to default
             total_hours = total_minutes / 60
             return 60 if total_hours > 6 else 0
 
+        try:
+            from attendance.shift_resolver import resolve_window
+
+            window = resolve_window(employee, date)
+            if window.workshift is not None:
+                return window.break_minutes
+        except Exception as e:
+            print(f"Error resolving break minutes: {e}")
+
+        total_hours = total_minutes / 60
+        return 60 if total_hours > 6 else 0
 
     def get_standard_work_hours(self, employee, date):
-        """Get standard work hours for the employee's schedule based on the date."""
+        """
+        Contracted hours for this employee's shift on this date, net of the break.
+
+        Correct for day, overnight and 24-hour shifts. The previous version returned
+        0 for a 24-hour shift, which turned every worked hour into overtime.
+        """
         try:
-            work_schedule = EmployeeWorkSchedule.objects.filter(
-                employee=employee,
-                effective_from__lte=date,
-                effective_to__gte=date,
-                is_current=True
-            ).first()
-            
-            if work_schedule and work_schedule.workshift:
-                workshift = work_schedule.workshift
-                
-                start_time = workshift.start_time
-                end_time = workshift.end_time
-                
-                # Calculate hours between start and end times
-                start_minutes = start_time.hour * 60 + start_time.minute
-                end_minutes = end_time.hour * 60 + end_time.minute
-                
-                # Handle overnight shifts
-                if end_minutes < start_minutes:
-                    end_minutes += 24 * 60
-                
-                total_minutes = end_minutes - start_minutes
-                
-                # Subtract break duration to get standard work hours
-                standard_work_minutes = total_minutes - getattr(workshift, 'break_duration_minutes', 60)
-                standard_hours = max(0, standard_work_minutes / 60)
-                
-                return standard_hours
+            from attendance.shift_resolver import resolve_window
+
+            window = resolve_window(employee, date)
+            if window.workshift is not None:
+                return max(0.0, window.duration_hours - (window.break_minutes / 60))
         except Exception as e:
             print(f"Error calculating standard hours: {e}")
-        
+
         # Fallback to 8 hours
         return 8.0
     

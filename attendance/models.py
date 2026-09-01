@@ -229,73 +229,38 @@ class AttendanceRecord(models.Model):
         return bool(self.is_locked or self.is_regularized)
 
     def save(self, *args, **kwargs):
-        # Only calculate if we have check_in_time and it's not already calculated
-        if self.check_in_time and not hasattr(self, '_late_minutes_calculated'):
-            self.late_minutes = self._calculate_late_minutes()
-            self._late_minutes_calculated = True
+        # Late minutes are computed by attendance.attendance_calculator, which is the
+        # single owner of shift maths, and written by whoever sets check_in_time.
+        #
+        # This used to recompute them here on *every* save, with a second, separate
+        # implementation that resolved the workshift differently (and got night shifts
+        # wrong). It cost two extra queries per save - so ~2N queries on a sync that
+        # touches N records - and it silently overwrote the value the caller had just
+        # computed correctly. Callers that legitimately need a recompute go through
+        # ``recompute_late_minutes()`` explicitly.
         super().save(*args, **kwargs)
-    
-    def _calculate_late_minutes(self):
-        """Calculate late minutes for this attendance record."""
-        if not self.check_in_time:
-            return 0
-        
-        try:
-            from employee.models import EmployeeWorkSchedule
-            from django.utils import timezone
-            from datetime import datetime, timedelta
-            import pytz
-            
-            # Get attendance settings for timezone
-            attendance_settings = AttendanceSettings.objects.filter(
-                company=self.employee.employee_company
-            ).first()
-            if not attendance_settings:
-                return 0
-            
-            # Get work schedule
-            work_schedule = EmployeeWorkSchedule.objects.filter(
-                employee=self.employee,
-                is_current=True,
-                effective_from__lte=self.date,
-                effective_to__gte=self.date
-            ).first()
-            
-            if not work_schedule or not work_schedule.workshift:
-                return 0
-            
-            workshift = work_schedule.workshift
-            
-            # Get expected start time
-            expected_start_time = datetime.combine(self.date, workshift.start_time)
-            expected_start_time = timezone.make_aware(
-                expected_start_time, 
-                pytz.timezone(attendance_settings.time_zone)
-            )
 
-            if workshift.is_24_hour_shift:
-                grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
-                
-                if self.check_in_time > grace_end_time:
-                    # Check if it's within 24 hours
-                    hours_diff = (self.check_in_time - expected_start_time).total_seconds() / 3600
-                    if 0 <= hours_diff <= 24:
-                        late_duration = self.check_in_time - grace_end_time
-                        return max(0, int(late_duration.total_seconds() / 60))
-                return 0
-            
-            # Add grace period
-            grace_end_time = expected_start_time + timedelta(minutes=workshift.grace_period_minutes)
-            
-            # Calculate late minutes
-            if self.check_in_time > grace_end_time:
-                late_duration = self.check_in_time - grace_end_time
-                return max(0, int(late_duration.total_seconds() / 60))
-            
-            return 0
-            
-        except Exception as e:
-            return 0
+    def recompute_late_minutes(self, window=None, save=True):
+        """
+        Recompute ``late_minutes`` for this record from its work shift.
+
+        Only for callers that change ``check_in_time`` outside the sync engine
+        (manual entry, regularization approval). The bulk engine computes this
+        in-memory for the whole batch and never calls this.
+
+        ``window`` may be a pre-resolved
+        :class:`attendance.shift_resolver.ShiftWindow` to avoid the lookup.
+        """
+        from attendance.attendance_calculator import late_minutes_for
+        from attendance.shift_resolver import resolve_window
+
+        if window is None:
+            window = resolve_window(self.employee, self.date)
+
+        self.late_minutes = late_minutes_for(self.check_in_time, window)
+        if save:
+            super().save(update_fields=['late_minutes', 'updated_at'])
+        return self.late_minutes
 
     @property
     def late_hours(self):
@@ -311,6 +276,16 @@ class AttendanceRecord(models.Model):
                 fields=['employee', 'date'],
                 name='unique_employee_date_attendance'
             )
+        ]
+
+        # Migration 0047 added these and 0048 removed them again the same day, with no
+        # stated reason. They are needed: every listing, report and sync scopes by date
+        # (usually without an employee, so the unique constraint's index does not help),
+        # and the auto-lock sweep scopes by (is_locked, date). Re-added concurrently.
+        indexes = [
+            models.Index(fields=['date'], name='attendance_date_idx'),
+            models.Index(fields=['date', 'status'], name='attendance_date_status_idx'),
+            models.Index(fields=['is_locked', 'date'], name='attendance_locked_date_idx'),
         ]
 
 class AttendanceRegularizationRequest(models.Model):
@@ -412,6 +387,196 @@ class BioTime(models.Model):
     bio_time_password = models.CharField(max_length=100, null=True, blank=True)
     bio_time_auth_url = models.CharField(max_length=1000,null=True,blank=True)
     bio_time_transaction_url = models.CharField(max_length=1000,null=True,blank=True)
+
+    # The BioTime host in front of us serves an untrusted certificate over https and
+    # emits plain-http links of its own. Rather than have the client guess, the
+    # operator states it here; the default matches the historical `requests` behaviour.
+    bio_time_verify_tls = models.BooleanField(
+        default=True,
+        help_text="Verify the BioTime server's TLS certificate. Turn off only for a "
+                  "self-signed certificate on a trusted network.",
+    )
+
+
+class PunchState(models.IntegerChoices):
+    """
+    BioTime's ``punch_state``.
+
+    All four of these occur in real traffic. A sampled production day was
+    1251 CHECK_IN / 214 CHECK_OUT / 292 UNKNOWN / 15 BREAK_OUT - so roughly one
+    punch in six is *not* a plain in/out, and some days contain no CHECK_OUT at
+    all. Any logic that reads only 0 and 1 silently discards that sixth, which is
+    exactly what the old strict-mode branch did.
+    """
+    CHECK_IN = 0, 'Check In'
+    CHECK_OUT = 1, 'Check Out'
+    BREAK_IN = 3, 'Break In'
+    BREAK_OUT = 2, 'Break Out'
+    OVERTIME_IN = 4, 'Overtime In'
+    OVERTIME_OUT = 5, 'Overtime Out'
+    UNKNOWN = 255, 'Unknown'
+
+
+class BiotimePunch(models.Model):
+    """
+    A single raw punch as reported by BioTime, stored verbatim and permanently.
+
+    This table is the reason the system can be both real-time and fast. Before it
+    existed, ``AttendanceRecord`` was the only storage, so *every* recomputation -
+    a resync, a report, a shift correction - had to re-crawl the BioTime HTTP API.
+    Punches are immutable facts; derived attendance is not. Keeping the facts means
+    a recompute is a pure database operation.
+
+    Ingest is idempotent through the uniqueness constraint below, which is what
+    lets the poller re-read overlapping time windows without deduplicating in
+    Python. That overlap is not an optimisation detail - it is load-bearing. See
+    ``attendance.biotime_client`` for why a high-water-mark cursor cannot work
+    against this API.
+    """
+
+    SOURCE_POLL = 'poll'
+    SOURCE_RECONCILE = 'reconcile'
+    SOURCE_BACKFILL = 'backfill'
+    SOURCE_MANUAL = 'manual'
+    SOURCE_CHOICES = (
+        (SOURCE_POLL, 'Real-time poll'),
+        (SOURCE_RECONCILE, 'Reconciliation sweep'),
+        (SOURCE_BACKFILL, 'Historical backfill'),
+        (SOURCE_MANUAL, 'Manual import'),
+    )
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='biotime_punches')
+
+    # emp_code is BioTime's identifier and is *not* necessarily our employee_id -
+    # it may be missing the company prefix. `employee` is resolved at ingest where
+    # possible and left null when the code matches nobody (a device registered to a
+    # person we have not onboarded yet), so the punch survives to be claimed later.
+    emp_code = models.CharField(max_length=50)
+    employee = models.ForeignKey(
+        'employee.EmployeeBasicInformation',
+        on_delete=models.SET_NULL,
+        related_name='biotime_punches',
+        null=True,
+        blank=True,
+    )
+
+    punch_time = models.DateTimeField()
+    punch_state = models.IntegerField(default=PunchState.UNKNOWN, choices=PunchState.choices)
+
+    area_alias = models.CharField(max_length=255, blank=True, default='')
+    terminal_alias = models.CharField(max_length=255, blank=True, default='')
+    terminal_sn = models.CharField(max_length=255, blank=True, default='')
+
+    # BioTime's own row id. This build ignores `id__gte` and `ordering` as query
+    # parameters, so it cannot be used as a server-side cursor - but it is still the
+    # right tiebreak for two punches on the same second, and it makes a duplicate
+    # traceable back to the source row.
+    biotime_id = models.BigIntegerField(null=True, blank=True)
+
+    # When BioTime received the punch, as opposed to when it happened. The gap
+    # reaches ~13 hours in practice and is the reason reconciliation exists.
+    upload_time = models.DateTimeField(null=True, blank=True)
+
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default=SOURCE_POLL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'BioTime Punch'
+        verbose_name_plural = 'BioTime Punches'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'emp_code', 'punch_time', 'punch_state'],
+                name='unique_biotime_punch',
+            )
+        ]
+        indexes = [
+            models.Index(fields=['company', 'punch_time'], name='biotime_punch_co_time_idx'),
+            models.Index(fields=['employee', 'punch_time'], name='biotime_punch_emp_time_idx'),
+            models.Index(fields=['company', 'emp_code', 'punch_time'], name='biotime_punch_code_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.emp_code} @ {self.punch_time:%Y-%m-%d %H:%M:%S} ({self.get_punch_state_display()})"
+
+
+class BiotimeSyncState(models.Model):
+    """
+    Per-company health and progress of BioTime ingestion.
+
+    Deliberately *not* a correctness cursor. Because the only server-side filter
+    BioTime offers is a ``punch_time`` range, and punches can be uploaded up to
+    ~13 hours after they happened, a high-water mark on punch_time would advance
+    past late arrivals and lose them permanently. The poller therefore re-reads
+    overlapping windows and relies on ``BiotimePunch``'s unique constraint. These
+    fields exist for observability, alerting, and backoff.
+    """
+
+    company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='biotime_sync_state')
+
+    enabled = models.BooleanField(default=True)
+
+    last_poll_at = models.DateTimeField(null=True, blank=True)
+    last_reconcile_at = models.DateTimeField(null=True, blank=True)
+    last_sweep_at = models.DateTimeField(null=True, blank=True)
+
+    #: Latest ``punch_time`` ever ingested. Diagnostic only - never used to bound a fetch.
+    last_punch_time_seen = models.DateTimeField(null=True, blank=True)
+    punches_ingested_total = models.BigIntegerField(default=0)
+
+    last_error = models.TextField(null=True, blank=True)
+    last_error_at = models.DateTimeField(null=True, blank=True)
+    consecutive_failures = models.IntegerField(default=0)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'BioTime Sync State'
+        verbose_name_plural = 'BioTime Sync States'
+
+    def __str__(self):
+        return f"BioTime sync state for {self.company.name}"
+
+
+class AttendanceRecomputeQueue(models.Model):
+    """
+    Durable dirty-set of ``(employee, date)`` pairs whose attendance needs rebuilding.
+
+    Ingest decides *what* changed; this table remembers it until the recompute
+    actually succeeds. Modelled on the existing ``sync_provider.SyncOutbox``: a row
+    that fails to process stays put and is retried, rather than being lost with the
+    task that was holding it.
+    """
+
+    employee = models.ForeignKey(
+        'employee.EmployeeBasicInformation',
+        on_delete=models.CASCADE,
+        related_name='attendance_recompute_requests',
+    )
+    date = models.DateField()
+    reason = models.CharField(max_length=100, blank=True, default='')
+
+    attempts = models.IntegerField(default=0)
+    last_error = models.TextField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Attendance Recompute Request'
+        verbose_name_plural = 'Attendance Recompute Queue'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['employee', 'date'],
+                name='unique_attendance_recompute_pair',
+            )
+        ]
+        indexes = [
+            models.Index(fields=['created_at'], name='att_recompute_created_idx'),
+        ]
+
+    def __str__(self):
+        return f"recompute {self.employee_id} on {self.date}"
 
 
 

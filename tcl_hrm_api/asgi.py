@@ -8,8 +8,13 @@ from django.core.asgi import get_asgi_application
 django_asgi_app = get_asgi_application()
 
 from channels.routing import ProtocolTypeRouter, URLRouter
-from notification.urls import websocket_urlpatterns
+from notification.urls import websocket_urlpatterns as notification_websocket_urlpatterns
+from attendance.urls import websocket_urlpatterns as attendance_websocket_urlpatterns
 from notification.middleware import JWTAuthMiddleware
+
+websocket_urlpatterns = (
+    notification_websocket_urlpatterns + attendance_websocket_urlpatterns
+)
 
 application = ProtocolTypeRouter({
     "http": django_asgi_app,

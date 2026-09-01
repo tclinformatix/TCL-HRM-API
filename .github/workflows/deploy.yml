@@ -42,6 +42,12 @@ jobs:
               # unreachable, so its decorators were never seen and the run was
               # incomplete.
               python3 manage.py reconcile_permissions --check
+              # Periodic tasks are django_celery_beat rows, not a static beat_schedule,
+              # so they only exist if something creates them. Neither of these had ever
+              # run here, which means the outbox drain/cleanup schedules were absent in
+              # production. Both commands are update_or_create and safe to repeat.
+              python3 manage.py register_sync_schedules
+              python3 manage.py register_attendance_schedules
               sudo systemctl restart hrm-api.tclinformatix.socket hrm-api.tclinformatix.service nginx
               supervisorctl restart hrm-celery-worker hrm-celery-beat
               echo "Deployment complete!"

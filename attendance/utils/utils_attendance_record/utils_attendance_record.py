@@ -74,16 +74,21 @@ class AttendanceRecordUtil:
                 )
             queryset = queryset.order_by('employee__employee_id')
 
-            # Summary stats computed on full queryset before pagination
-            total_records = queryset.count()
+            # One grouped aggregate instead of eight separate COUNT round-trips over
+            # the same filtered queryset. This endpoint backs the main attendance page,
+            # so it runs on every load.
+            counts_by_status = dict(
+                queryset.values_list('status').annotate(n=Count('status')).values_list('status', 'n')
+            )
+            total_records = sum(counts_by_status.values())
             attendance_stats = {
-                'present_count':queryset.filter(status='present').count(),
-                'late_count':queryset.filter(status='late').count(),
-                'half_day_count':queryset.filter(status='half_day').count(),
-                'on_leave_count':queryset.filter(status='on_leave').count(),
-                'holiday_count':queryset.filter(status='holiday').count(),
-                'exchanged_leave_count':queryset.filter(status='exchanged_leave').count(),
-                'absent_count':queryset.filter(status='absent').count()
+                'present_count': counts_by_status.get('present', 0),
+                'late_count': counts_by_status.get('late', 0),
+                'half_day_count': counts_by_status.get('half_day', 0),
+                'on_leave_count': counts_by_status.get('on_leave', 0),
+                'holiday_count': counts_by_status.get('holiday', 0),
+                'exchanged_leave_count': counts_by_status.get('exchanged_leave', 0),
+                'absent_count': counts_by_status.get('absent', 0),
             }
 
             # Paginate

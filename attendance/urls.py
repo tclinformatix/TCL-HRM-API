@@ -1,5 +1,6 @@
-from django.urls import path, include
+from django.urls import path, include, re_path
 from rest_framework.routers import DefaultRouter
+from . import consumers
 from .viewset.attendance_settings_viewset import AttendanceSettingsViewSet
 from .viewset.workshift_views import WorkShiftViewSet
 from .viewset.attendance_record_viewset import AttendanceRecordViewSet
@@ -26,4 +27,11 @@ router.register('my-regularization-request',MyRegularizationRequestViewSet,basen
 
 urlpatterns = [
     path('', include(router.urls)),
+]
+
+
+# attendance websocket routing - live punch updates. Wired into the same
+# JWTAuthMiddleware(URLRouter(...)) stack as notifications, in tcl_hrm_api/asgi.py.
+websocket_urlpatterns = [
+    re_path(r"^ws/attendance/$", consumers.AttendanceConsumer.as_asgi()),
 ]
