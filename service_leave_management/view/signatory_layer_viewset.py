@@ -11,7 +11,7 @@ from ..utils.signatory_layers import LeaveSignatoryLayerUtils
 class LeaveSignatoryLayerViewSet(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "signatory-layers"
+    permission_name = "leave-signatory-layers"
 
     @property
     def signatory_layers(self):
