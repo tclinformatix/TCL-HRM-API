@@ -482,6 +482,17 @@ class LeaveRequest(models.Model):
             #     signatory_location__isnull=True
             # ).prefetch_related('signatories')
         
+        # Every signatory in the workflow must be an Active employee. If any of
+        # them is not, abort before creating a single approval record so the
+        # whole leave request creation rolls back.
+        for layer in layers:
+            for signatory in layer.signatories.all():
+                if signatory.employee_status != 'Active':
+                    raise ValidationError(
+                        f"Employee {signatory.employee_full_name()} ({signatory.employee_id}) "
+                        f"is not active, please contact Administrator for modification."
+                    )
+
         signatory_employee_ids = set()
         for layer in layers:
             signatory_employee_ids.update(layer.signatories.values_list('pk', flat=True))

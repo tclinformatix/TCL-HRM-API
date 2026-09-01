@@ -170,8 +170,13 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             service_leave_management.create_leave_balance(employee,data['leave_start_date'],leave_policy)
             service_leave_management.create_leave_balance(employee,data['leave_end_date'],leave_policy)
 
+            try:
+                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                logged_in_user  = None
+
             serializer.is_valid(raise_exception=True)
-            leave_request = serializer.save()                    
+            leave_request = serializer.save(created_by=logged_in_user)
             documents = self.request.FILES.getlist('documents')
 
             for doc in documents:
@@ -179,13 +184,6 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                     leave_request = leave_request,
                     document = doc
                 )
-            try:
-                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except EmployeeBasicInformation.DoesNotExist:
-                logged_in_user  = None
-
-            leave_request.created_by = logged_in_user
-            leave_request.save()
             link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
             
             employee_title = "Leave Request Submitted"
