@@ -63,7 +63,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
 
     def get_employee_leave_balances(self):
         try:
-            year = self.request.query_params.get('year',None)
+            year = self.request.query_params.get('year') or timezone.now().year
             employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
             leave_policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee,year)
             data = []
@@ -123,7 +123,8 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
 
     def get_leave_details(self,pk):
         try:
-            leave_request = LeaveRequest.objects.get(pk=pk)
+            employee = self.request.user.employee_profile
+            leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
             self.log_action(
                 request=self.request,
                 action='READ',
@@ -180,9 +181,9 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 )
             try:
                 logged_in_user = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
+            except EmployeeBasicInformation.DoesNotExist:
                 logged_in_user  = None
-                
+
             leave_request.created_by = logged_in_user
             leave_request.save()
             link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
@@ -310,7 +311,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 record_id=str(leave_request.id),
                 changes=serializer.data
             )
-            return EmployeeLeaveRequestDetailSerializer(leave_request).data
+            return EmployeeLeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
         except Exception:
             raise
 
@@ -352,7 +353,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             serializer = EmployeeLeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': self.request})
             serializer.is_valid(raise_exception=True)
             leave_request = serializer.save()
-            removed_docs = self.request.data.get('removed_docs', [])
+            removed_docs = self.request.data.getlist('removed_docs', []) if hasattr(self.request.data, 'getlist') else self.request.data.get('removed_docs', [])
             for doc in removed_docs:
                 file = LeaveRequestDocuments.objects.get(pk=doc)
                 path = file.document.path
@@ -374,8 +375,8 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 record_id=pk,
                 changes=changes
             )
-            leave_request = leave_request.refresh_from_db()
-            return EmployeeLeaveRequestDetailSerializer(leave_request).data
+            leave_request.refresh_from_db()
+            return EmployeeLeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
         except Exception:
             raise
 
@@ -407,8 +408,8 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 record_id=pk,
                 changes=changes
             )
-            leave_request = leave_request.refresh_from_db()
-            return EmployeeLeaveRequestDetailSerializer(leave_request).data
+            leave_request.refresh_from_db()
+            return EmployeeLeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
         except Exception:
             raise
 
