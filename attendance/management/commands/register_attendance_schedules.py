@@ -8,6 +8,7 @@ live as ``django_celery_beat`` rows and are declared here rather than in a stati
 Run after deploying:
 
     python manage.py register_attendance_schedules
+    celery -A tcl_hrm_api beat -l info 
 
 Note that ``.github/workflows/deploy.yml`` does not currently run
 ``register_sync_schedules`` either, so neither set of schedules exists in production
