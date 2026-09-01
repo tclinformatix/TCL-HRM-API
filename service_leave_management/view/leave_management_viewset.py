@@ -123,6 +123,14 @@ class LeaveManagementViewset(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission([permission_name], ['bulk-approve','bulk-reject'])
+    @action(detail=False, methods=["POST"], url_path="bulk-action")
+    def bulk_action(self, request):
+        try:
+            return Response(self.leave_management.bulk_approve_reject(), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):

@@ -3,7 +3,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from system_manager.utils.audit_log import AuditLogMixin
 from system_manager.utils.private_user_data import PrivateUserData
-from ..models import CompanyLeavePolicy
+from ..models import CompanyLeavePolicy, LeaveRequest
 from ..serializer.leave_policy_serializer import (
     CompanyLeavePolicyListSerializer,
     CompanyLeavePolicyDetailSerializer,
@@ -117,6 +117,8 @@ class CompanyLeavePolicyUtils(AuditLogMixin):
         try:
             policy = get_object_or_404(CompanyLeavePolicy, pk=pk)
             policy_data = CompanyLeavePolicyDetailSerializer(policy).data
+            if LeaveRequest.objects.filter(company_leave_policy=policy).exists():
+                raise ValidationError("Cannot delete leave policy as it is associated with existing leave requests.")
             policy.delete()
             self.log_action(
                 request=self.request,

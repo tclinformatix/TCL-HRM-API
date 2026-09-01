@@ -197,23 +197,40 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                 except Exception:
                     can_act_now = False
 
-            can_approve = can_act_now and leave_status == 'Pending'
-            can_reject = can_act_now and leave_status == 'Pending'
+            # Last layer jumping the queue: request still Pending but the lower
+            # layers haven't all approved yet. Surface this as an override rather
+            # than a normal approve/reject so the frontend can flag it.
+            is_partial_pending = (
+                is_last_layer
+                and leave_status == 'Pending'
+                and not last_layer_turn_reached
+            )
+
+            can_approve = (
+                can_act_now and leave_status == 'Pending' and not is_partial_pending
+            )
+            can_reject = (
+                can_act_now and leave_status == 'Pending' and not is_partial_pending
+            )
 
             can_override_approve = (
                 is_current_user
                 and is_last_layer
                 and approval_record is not None
-                and leave_status == 'Rejected'
-                and row_status in ('Pending', 'Rejected')
+                and (
+                    (leave_status == 'Rejected' and row_status in ('Pending', 'Rejected'))
+                    or is_partial_pending
+                )
             )
 
             can_override_reject = (
                 is_current_user
                 and is_last_layer
                 and approval_record is not None
-                and leave_status == 'Approved'
-                and row_status in ('Pending', 'Approved')
+                and (
+                    (leave_status == 'Approved' and row_status in ('Pending', 'Approved'))
+                    or is_partial_pending
+                )
             )
 
             return {
@@ -295,6 +312,17 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         # Last layer = last actual workflow layer
         # ---------------------------------------------------------
         last_layer_index = len(workflow_layers) - 1
+
+        # Has the workflow actually reached the last layer's turn? True when no
+        # approval row outside the last layer is still Pending. When False and
+        # the request is still Pending, the last layer can only act via override.
+        last_layer_turn_reached = True
+        if 0 <= last_layer_index < len(workflow_layers):
+            last_layer_obj = workflow_layers[last_layer_index].get('layer')
+            if last_layer_obj is not None:
+                last_layer_turn_reached = not all_approvals.filter(
+                    status='Pending'
+                ).exclude(signatory_layer=last_layer_obj).exists()
 
         # ---------------------------------------------------------
         # Process Line Manager / Department Head / Signatory layers

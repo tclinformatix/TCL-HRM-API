@@ -673,8 +673,14 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
     def _validate_override(self, current_employee, pk, required_leave_status):
         """Shared guard for override actions. Returns (approval, None) on success or
-        (None, (payload, http_status)) on failure."""
+        (None, (payload, http_status)) on failure.
+
+        `required_leave_status` may be a single status or a list of accepted
+        statuses (e.g. a partially-approved request is still 'Pending' when the
+        last layer decides to jump the queue)."""
         from ..models import LeaveRequestApproval
+        if isinstance(required_leave_status, str):
+            required_leave_status = [required_leave_status]
         approval = get_object_or_404(LeaveRequestApproval, pk=pk)
         leave_request_data = {
             'leave_request_id': approval.leave_request.pk,
@@ -689,15 +695,17 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         if approval.signatory_employee != current_employee:
             return None, ({"error": "You are not authorized to override this request.",
                            "leave_request_data": leave_request_data}, status.HTTP_403_FORBIDDEN)
-        if approval.leave_request.status != required_leave_status:
+        if approval.leave_request.status not in required_leave_status:
             return None, ({"error": f"Nothing to override. Leave request is '{approval.leave_request.status}', "
-                                    f"expected '{required_leave_status}'.",
+                                    f"expected one of {required_leave_status}.",
                            "leave_request_data": leave_request_data}, status.HTTP_400_BAD_REQUEST)
         return approval, None
 
     def override_approve_leave(self, request, current_employee, pk):
-        """Highest layer approves a leave request that was already Rejected by a lower layer."""
-        approval, error = self._validate_override(current_employee, pk, 'Rejected')
+        """Highest layer approves a leave request that was already Rejected by a lower
+        layer, or jumps the queue on a still-Pending request that lower layers
+        haven't finished approving."""
+        approval, error = self._validate_override(current_employee, pk, ['Rejected', 'Pending'])
         if error:
             return error
         # Reset this row to Pending so the highest-layer approval cascade
@@ -707,8 +715,10 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         return self.approve_leave(request, current_employee, pk)
 
     def override_reject_leave(self, request, current_employee, pk):
-        """Highest layer rejects a leave request that was already fully Approved."""
-        approval, error = self._validate_override(current_employee, pk, 'Approved')
+        """Highest layer rejects a leave request that was already fully Approved, or
+        jumps the queue on a still-Pending request that lower layers haven't
+        finished approving."""
+        approval, error = self._validate_override(current_employee, pk, ['Approved', 'Pending'])
         if error:
             return error
         if not request.data.get('comments'):
