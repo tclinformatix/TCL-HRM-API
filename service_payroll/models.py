@@ -1795,6 +1795,9 @@ class PayrollRecordSystemGenerated(models.Model):
     days_late = models.IntegerField(default=0)
     days_half_day = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
+    # Working days in the period the employee was not employed for - before joining or
+    # after exit. Prorated off the salary, deliberately NOT counted as absence.
+    unpaid_days = models.IntegerField(default=0)
     leave_breakdown = models.JSONField(default=dict, null=True, blank=True)
 
     # Overtime information
@@ -1924,6 +1927,9 @@ class PayrollRecord(models.Model):
     days_late = models.IntegerField(default=0)
     days_half_day = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
+    # Working days in the period the employee was not employed for - before joining or
+    # after exit. Prorated off the salary, deliberately NOT counted as absence.
+    unpaid_days = models.IntegerField(default=0)
     leave_breakdown = models.JSONField(default=dict, null=True, blank=True)
 
     # Overtime information
