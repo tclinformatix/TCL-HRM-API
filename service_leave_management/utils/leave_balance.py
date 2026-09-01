@@ -76,7 +76,7 @@ class LeaveBalanceUtils(AuditLogMixin):
         if search:
             queryset = NameSearch.annotate(
                 queryset,
-                name_fields=('employee__first_name', 'employee__middle_name', 'employee__last_name'),
+                name_fields=('employee__employee_first_name', 'employee__employee_middle_name', 'employee__employee_last_name'),
             )
             queryset = queryset.filter(
                 NameSearch.build_q(search)
