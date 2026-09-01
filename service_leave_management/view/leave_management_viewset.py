@@ -123,7 +123,7 @@ class LeaveManagementViewset(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission([permission_name], ['bulk-approve','bulk-reject'])
+    @require_permission([permission_name], ['bulk'])
     @action(detail=False, methods=["POST"], url_path="bulk-action")
     def bulk_action(self, request):
         try:
