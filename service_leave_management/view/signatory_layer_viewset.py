@@ -73,6 +73,14 @@ class LeaveSignatoryLayerViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission([permission_name], ['create'])
+    @action(detail=False, methods=['POST'], url_path='bulk-create')
+    def bulk_create_layers(self, request):
+        try:
+            return Response(self.signatory_layers.bulk_create_layers(), status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission([permission_name], ['update'])
     @action(detail=True, methods=['PATCH'], url_path='update')
     def update_layer(self, request, pk=None):

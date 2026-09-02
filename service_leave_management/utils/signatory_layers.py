@@ -15,6 +15,7 @@ from ..serializer.signatory_layer_serializer import (
     SignatoryLayerDetailSerializer,
     SignatoryLayerCreateSerializer,
     SignatoryLayerUpdateSerializer,
+    SignatoryLayerBulkCreateSerializer,
 )
 
 MODEL_NAME = 'CompanyLeaveSignatoryLayer'
@@ -202,6 +203,29 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
             record_id=str(layer.id),
             changes=data,
         )
+        return data
+
+    @transaction.atomic
+    def bulk_create_layers(self):
+        """Create the same signatory layers (same location/department and the same
+        people per layer) for multiple leave policies in one shot.
+
+        If a signatory layer already exists for any (leave policy, location) pair
+        the whole batch is rejected and rolled back.
+        """
+        serializer = SignatoryLayerBulkCreateSerializer(data=self.request.data)
+        serializer.is_valid(raise_exception=True)
+        layers = serializer.save()
+
+        data = SignatoryLayerDetailSerializer(layers, many=True).data
+        for layer in layers:
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name=MODEL_NAME,
+                record_id=str(layer.id),
+                changes=SignatoryLayerDetailSerializer(layer).data,
+            )
         return data
 
     @transaction.atomic

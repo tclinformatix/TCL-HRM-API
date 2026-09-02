@@ -2,7 +2,8 @@ from rest_framework import serializers
 from django.db.models import Max
 
 from employee.models import EmployeeBasicInformation
-from ..models import CompanyLeaveSignatoryLayer
+from business_company.models import CompanyDepartment, CompanyLocation
+from ..models import CompanyLeaveSignatoryLayer, CompanyLeavePolicy
 
 NOT_ACTIVE_MESSAGE = "Employee {name} ({id}) is not active, please contact Administrator for modification."
 
@@ -196,3 +197,119 @@ class SignatoryLayerUpdateSerializer(_SignatoryLayerWriteSerializer):
         if signatories is not None:
             instance.signatories.set(signatories)
         return instance
+
+
+class _BulkLayerSerializer(serializers.Serializer):
+    """A single layer definition inside the bulk-create payload. The layer number
+    is derived from the position in the ``layers`` list (first entry -> layer 1)."""
+
+    signatory_department = serializers.PrimaryKeyRelatedField(
+        queryset=CompanyDepartment.objects.all(), required=False, allow_null=True
+    )
+    signatories = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=EmployeeBasicInformation.objects.all()
+    )
+
+
+class SignatoryLayerBulkCreateSerializer(serializers.Serializer):
+    """Create the *same* set of signatory layers for many leave policies at once.
+
+    Payload::
+
+        {
+            "leave_policies": [1, 2, 3],
+            "signatory_location": 10,
+            "signatory_department": 4,          # optional, applied to every layer
+            "layers": [
+                {"signatories": [11, 12]},      # layer 1
+                {"signatories": [13],           # layer 2
+                 "signatory_department": 7}     # optional per-layer override
+            ]
+        }
+
+    If a signatory layer already exists for any (leave policy, location) pair the
+    whole operation is rejected and nothing is written.
+    """
+
+    leave_policies = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=CompanyLeavePolicy.objects.filter(is_active=True)
+    )
+    signatory_location = serializers.PrimaryKeyRelatedField(
+        queryset=CompanyLocation.objects.all(), required=False, allow_null=True
+    )
+    signatory_department = serializers.PrimaryKeyRelatedField(
+        queryset=CompanyDepartment.objects.all(), required=False, allow_null=True
+    )
+    layers = _BulkLayerSerializer(many=True)
+
+    def validate_leave_policies(self, value):
+        if not value:
+            raise serializers.ValidationError('At least one leave policy is required.')
+        # de-duplicate while preserving order
+        seen, unique = set(), []
+        for policy in value:
+            if policy.id not in seen:
+                seen.add(policy.id)
+                unique.append(policy)
+        return unique
+
+    def validate_layers(self, value):
+        if not value:
+            raise serializers.ValidationError('At least one layer is required.')
+        return value
+
+    def validate(self, attrs):
+        location = attrs.get('signatory_location')
+
+        # 1. no signatory layer may already exist for any (policy, location) pair
+        clashing = CompanyLeaveSignatoryLayer.objects.filter(
+            company_leave_policy__in=attrs['leave_policies'],
+            signatory_location=location,
+        ).values_list('company_leave_policy__leave_type', flat=True).distinct()
+        clashing = list(clashing)
+        if clashing:
+            raise serializers.ValidationError({
+                'leave_policies': (
+                    'Signatory layers already exist for this location and the following '
+                    f"leave type(s): {', '.join(sorted(set(clashing)))}. "
+                    'Remove them first or choose different leave policies.'
+                )
+            })
+
+        # 2. every signatory must be active and unique within a layer
+        for index, layer in enumerate(attrs['layers'], start=1):
+            seen = set()
+            for emp in layer['signatories']:
+                if emp.employee_id in seen:
+                    raise serializers.ValidationError({
+                        'layers': f"Layer {index}: employee {emp.employee_full_name()} "
+                                  f"({emp.employee_id}) is listed more than once."
+                    })
+                seen.add(emp.employee_id)
+                if emp.employee_status != 'Active':
+                    raise serializers.ValidationError({
+                        'layers': f"Layer {index}: " + NOT_ACTIVE_MESSAGE.format(
+                            name=emp.employee_full_name(), id=emp.employee_id
+                        )
+                    })
+        return attrs
+
+    def create(self, validated_data):
+        location = validated_data.get('signatory_location')
+        default_department = validated_data.get('signatory_department')
+        policies = validated_data['leave_policies']
+        layers = validated_data['layers']
+
+        created = []
+        for policy in policies:
+            for index, layer in enumerate(layers, start=1):
+                department = layer.get('signatory_department', default_department)
+                obj = CompanyLeaveSignatoryLayer.objects.create(
+                    company_leave_policy=policy,
+                    signatory_layer=index,
+                    signatory_location=location,
+                    signatory_department=department,
+                )
+                obj.signatories.set(layer['signatories'])
+                created.append(obj)
+        return created
