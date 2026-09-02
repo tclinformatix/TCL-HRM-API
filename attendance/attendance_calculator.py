@@ -97,6 +97,11 @@ class DayResult:
     sessions: list = field(default_factory=list)
     #: True while the person is still on shift and we are showing a live figure.
     still_working: bool = False
+    #: The day's first punch is typed as a departure with no arrival before it, so
+    #: either the reader mislabelled it or earlier punches are missing. The engine
+    #: uses this to mark the record provisional rather than let a floor read as a
+    #: measurement.
+    leading_checkout: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -383,6 +388,7 @@ def compute_day(punches: Sequence[Punch], window: ShiftWindow, ctx: DayContext) 
                     window, ctx, still_working, has_real_checkout, leading_checkout),
         sessions=sessions,
         still_working=still_working,
+        leading_checkout=leading_checkout,
     )
 
 

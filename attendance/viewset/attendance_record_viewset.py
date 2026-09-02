@@ -3824,3 +3824,29 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response(response, status=status_code)
         except Exception as e:
             return Response({'error': f'{str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=['GET'], url_path='ingest-health')
+    def ingest_health(self, request):
+        """
+        Is attendance ingestion actually running?
+
+        Deliberately answered by the **web** process, from stored state, with no
+        dependency on Celery. Beat died at 04:15 one morning and nothing reported it -
+        it could not, because anything scheduled to notice would have died with it.
+        A check that runs when a person opens the page has no such blind spot.
+
+        Scoped to the companies the caller can already see, through the same helper the
+        rest of this viewset scopes by.
+        """
+        try:
+            from attendance.ingest_health import health_for_companies
+
+            companies, _locations = PrivateUserData._get_user_company_and_location(request)
+            if not companies:
+                return Response({'severity': 'ok', 'healthy': True, 'companies': []},
+                                status=status.HTTP_200_OK)
+
+            return Response(health_for_companies(companies), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': f'{flatten_error(e)}'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)

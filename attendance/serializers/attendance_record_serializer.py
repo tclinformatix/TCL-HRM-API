@@ -42,6 +42,13 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'workhours',
             'overtime_hours',
             'is_regularized',
+            # Whether the raw punch data behind this row is known to be complete. A
+            # record computed from a day that was never fetched still gets shown - a
+            # missing row is worse than a hedged one - but it must not present itself
+            # as certain, so the client can mark it.
+            'data_confidence',
+            'provisional_reason',
+            'source_punch_count',
             'notes',
             'display_notes',
             'manually_attendance_notes',

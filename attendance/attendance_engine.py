@@ -24,6 +24,9 @@ that writes it, exactly as the original did after the incident that motivated it
 from __future__ import annotations
 
 import datetime as dt
+import os
+import subprocess
+from functools import lru_cache
 import logging
 from collections import defaultdict
 from decimal import Decimal
@@ -40,9 +43,12 @@ from service_payroll.models import OvertimeRecord, OvertimeType, PayPeriod
 
 from .attendance_calculator import DayContext, Punch, compute_day
 from .holiday_calendar import HolidayCalendar
+from .ingest_coverage import CoverageIndex
 from .models import (
     AttendanceRecomputeQueue,
     AttendanceRecord,
+    AttendanceRecordRevision,
+    AttendanceRecomputeRun,
     AttendanceSettings,
     AttendanceStatus,
     BiotimePunch,
@@ -60,6 +66,20 @@ SYNC_WRITABLE_FIELDS = (
     'check_in_method', 'check_out_method',
     'check_in_location', 'check_out_location',
     'workhours', 'overtime_hours', 'late_minutes', 'notes',
+    'data_confidence', 'provisional_reason', 'source_punch_count',
+)
+
+#: Why a rebuilt day could not be confirmed. Written onto the record and shown to the
+#: user, so the wording is the explanation an HR user reads, not a code.
+REASON_NOT_FETCHED = (
+    'Raw punch data for this day was never fetched from BioTime, so an absence here '
+    'is unproven'
+)
+REASON_PARTIAL_FETCH = (
+    'Part of this shift was never fetched from BioTime, so punches may be missing'
+)
+REASON_LEADING_CHECKOUT = (
+    'The first punch of this day is a check-out, so earlier punches are probably missing'
 )
 
 OVERTIME_TYPE_NAME = 'Non-Paid Overtime'
@@ -76,6 +96,8 @@ class RecomputeResult:
         self.skipped_protected = 0
         self.errors: list[dict] = []
         self.touched_pairs: set[tuple] = set()
+        #: Set by recompute_range - the handle an operator needs to roll this back.
+        self.run_id: str = ''
 
     def as_dict(self) -> dict:
         return {
@@ -85,6 +107,7 @@ class RecomputeResult:
             'skipped_protected': self.skipped_protected,
             'error_count': len(self.errors),
             'errors': self.errors[:100],
+            'run_id': self.run_id,
         }
 
     def merge(self, other: 'RecomputeResult') -> 'RecomputeResult':
@@ -142,7 +165,8 @@ def _employed_on(employee, date: dt.date) -> bool:
 # ---------------------------------------------------------------------------
 
 @transaction.atomic
-def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True) -> RecomputeResult:
+def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
+                   run: 'AttendanceRecomputeRun' = None) -> RecomputeResult:
     """
     Rebuild attendance for a set of ``(employee, date)`` pairs.
 
@@ -197,10 +221,16 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True)
     leave_days = _load_leave_days(employees, start, end)
     existing = _load_existing_records(employee_ids, start, end)
 
+    # One coverage read for the whole batch. Looking this up per record would reintroduce
+    # exactly the per-employee-day query pattern the engine was built to remove, so the
+    # windows are loaded once and answered from memory.
+    coverage = _coverage_for(company, windows.values())
+
     # --- compute ----------------------------------------------------------
     to_create: list[AttendanceRecord] = []
     to_update: list[AttendanceRecord] = []
     overtime_rows: list[tuple] = []
+    pending_deltas: dict = {}
 
     for employee_id, date in sorted(normalised):
         employee = employees_by_id.get(employee_id)
@@ -254,21 +284,32 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True)
         if overtime_enabled and day.overtime_hours > 0:
             overtime_rows.append((employee, date, day.overtime_hours))
 
+        confidence, reason = _confidence_for(window, day, coverage)
+
         if record is None:
-            to_create.append(_build_record(employee, date, day, punches))
+            to_create.append(
+                _build_record(employee, date, day, punches, confidence, reason)
+            )
             result.created += 1
             result.touched_pairs.add((employee_id, date))
-        elif _apply(record, day, punches):
-            to_update.append(record)
-            result.updated += 1
-            result.touched_pairs.add((employee_id, date))
         else:
-            result.unchanged += 1
+            deltas = _apply(record, day, punches, confidence, reason)
+            if deltas:
+                to_update.append(record)
+                pending_deltas[record.pk] = deltas
+                result.updated += 1
+                result.touched_pairs.add((employee_id, date))
+            else:
+                result.unchanged += 1
 
     # --- write ------------------------------------------------------------
+    created_records: list[AttendanceRecord] = []
     if to_create:
-        AttendanceRecord.objects.bulk_create(to_create, batch_size=500, ignore_conflicts=True)
+        created_records = AttendanceRecord.objects.bulk_create(
+            to_create, batch_size=500, ignore_conflicts=True,
+        )
 
+    safe: list[AttendanceRecord] = []
     if to_update:
         # .mutable() is the second line of defence. Even if the branch above regressed,
         # the SQL itself cannot reach a locked or regularized row - and because
@@ -284,6 +325,12 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True)
         if safe:
             AttendanceRecord.objects.bulk_update(safe, list(SYNC_WRITABLE_FIELDS), batch_size=500)
 
+    # Attendance drives pay, and until this existed an automated rebuild could change a
+    # day's hours and status leaving no evidence the old values had ever been different:
+    # bulk_update fires no signals and reaches no audit trail. One bulk insert per batch
+    # buys "what did that run do, and can we undo it".
+    _write_revisions(run, created_records, safe, pending_deltas)
+
     if overtime_rows:
         _sync_overtime(company, overtime_rows)
 
@@ -291,7 +338,9 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True)
 
 
 def recompute_range(company, start: dt.date, end: dt.date, location=None,
-                    employees=None, *, mark_absent: bool = True) -> RecomputeResult:
+                    employees=None, *, mark_absent: bool = True,
+                    trigger: str = AttendanceRecomputeRun.TRIGGER_SYNC,
+                    reason: str = '', actor=None) -> RecomputeResult:
     """
     Rebuild every employee/day in ``[start, end]``, in weekly chunks.
 
@@ -323,16 +372,71 @@ def recompute_range(company, start: dt.date, end: dt.date, location=None,
     if not employee_list:
         return result
 
+    # One run row for the whole range, not one per weekly chunk: the operator ran a
+    # single command and needs a single thing to point at - and to roll back.
+    run = start_run(
+        company, trigger=trigger, reason=reason, actor=actor,
+        range_start=start, range_end=end, mark_absent=mark_absent,
+    )
+
     chunk_start = start
     while chunk_start <= end:
         chunk_end = min(chunk_start + dt.timedelta(days=6), end)
         chunk_dates = [chunk_start + dt.timedelta(days=i)
                        for i in range((chunk_end - chunk_start).days + 1)]
         pairs = [(e.pk, d) for e in employee_list for d in chunk_dates]
-        result.merge(recompute_days(company, pairs, mark_absent=mark_absent))
+        result.merge(recompute_days(company, pairs, mark_absent=mark_absent, run=run))
         chunk_start = chunk_end + dt.timedelta(days=1)
 
+    finish_run(run, result)
+    result.run_id = str(run.run_id)
     return result
+
+
+def start_run(company, *, trigger, reason='', actor=None,
+              range_start=None, range_end=None, mark_absent=True) -> AttendanceRecomputeRun:
+    """Open a run so everything it writes is attributable to one reviewable operation."""
+    return AttendanceRecomputeRun.objects.create(
+        company=company,
+        trigger=trigger,
+        reason=reason[:255],
+        actor=actor,
+        range_start=range_start,
+        range_end=range_end,
+        mark_absent=mark_absent,
+        code_version=code_version(),
+    )
+
+
+def finish_run(run: AttendanceRecomputeRun, result: 'RecomputeResult') -> None:
+    run.created_count = result.created
+    run.updated_count = result.updated
+    run.unchanged_count = result.unchanged
+    run.skipped_protected_count = result.skipped_protected
+    run.finished_at = timezone.now()
+    run.save(update_fields=['created_count', 'updated_count', 'unchanged_count',
+                            'skipped_protected_count', 'finished_at'])
+
+
+@lru_cache(maxsize=1)
+def code_version() -> str:
+    """
+    Short identifier of the build that is running.
+
+    Recorded on every run because Celery workers do not reload code: a worker started
+    before a fix keeps writing records with the old logic indefinitely, and there was
+    previously no way to tell those records apart from correct ones. Observed in
+    practice - a worker held a pre-fix calculator for two hours while the fix looked
+    deployed.
+    """
+    try:
+        return subprocess.check_output(
+            ['git', 'rev-parse', '--short', 'HEAD'],
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            stderr=subprocess.DEVNULL, text=True,
+        ).strip()[:64]
+    except Exception:
+        return ''
 
 
 # ---------------------------------------------------------------------------
@@ -433,7 +537,42 @@ def _method_for(punches) -> str:
     return 'biometric' if punches else ''
 
 
-def _build_record(employee, date, day, punches) -> AttendanceRecord:
+def _coverage_for(company, windows) -> CoverageIndex:
+    """Coverage across every ownership window in this batch, in one query."""
+    bounds = [ownership_window(w) for w in windows]
+    if not bounds:
+        return CoverageIndex(company, timezone.now(), timezone.now())
+    return CoverageIndex(company, min(b[0] for b in bounds), max(b[1] for b in bounds))
+
+
+def _confidence_for(window, day, coverage: CoverageIndex):
+    """
+    How far this rebuilt day can be trusted, and why.
+
+    The distinction that matters is between "nobody punched" and "we never asked". They
+    are identical in the punch table and lead to opposite conclusions - the second is how
+    a whole company was recorded as arriving after lunch on 31 Aug 2026, when a rolling
+    48-hour reconcile was the deepest ingest that had ever run.
+    """
+    lower, upper = ownership_window(window)
+
+    if coverage.predates_tracking(lower, upper):
+        # Entirely older than the first fetch this company ever recorded, so its
+        # completeness is unknown rather than known-bad. Flagging every pre-tracking
+        # record as suspect would drown the flag that matters.
+        return AttendanceRecord.CONFIDENCE_UNVERIFIED, ''
+
+    if not coverage.covers(lower, upper):
+        reason = REASON_NOT_FETCHED if not day.check_in_time else REASON_PARTIAL_FETCH
+        return AttendanceRecord.CONFIDENCE_PROVISIONAL, reason
+
+    if day.leading_checkout:
+        return AttendanceRecord.CONFIDENCE_PROVISIONAL, REASON_LEADING_CHECKOUT
+
+    return AttendanceRecord.CONFIDENCE_CONFIRMED, ''
+
+
+def _build_record(employee, date, day, punches, confidence, reason) -> AttendanceRecord:
     return AttendanceRecord(
         employee=employee,
         date=date,
@@ -449,18 +588,45 @@ def _build_record(employee, date, day, punches) -> AttendanceRecord:
         late_minutes=day.late_minutes,
         is_regularized=False,
         notes=day.notes,
+        data_confidence=confidence,
+        provisional_reason=reason,
+        source_punch_count=len(punches),
     )
 
 
-def _apply(record: AttendanceRecord, day, punches) -> bool:
-    """
-    Copy the computed day onto an existing record; return whether anything changed.
+def _write_revisions(run, created, updated, deltas_by_pk) -> None:
+    """Append one revision row per record this run actually changed."""
+    if run is None:
+        return
 
-    The return value matters beyond saving a write. Every ``AttendanceRecord`` save
-    fires a ``sync_provider`` signal that writes a SyncOutbox row, queues a Celery task
-    and opens an individual HTTPS POST to the ERP. A thousand-employee sync that
-    rewrote unchanged rows produced a thousand of each, on the same queue the sync
-    itself was running on.
+    rows = [
+        AttendanceRecordRevision(record=record, run=run, created_record=True, deltas={})
+        for record in created if record.pk is not None
+    ]
+    rows.extend(
+        AttendanceRecordRevision(
+            record=record, run=run, created_record=False,
+            deltas=deltas_by_pk.get(record.pk, {}),
+        )
+        for record in updated
+    )
+
+    if rows:
+        AttendanceRecordRevision.objects.bulk_create(rows, batch_size=500)
+
+
+def _apply(record: AttendanceRecord, day, punches, confidence, reason) -> dict:
+    """
+    Copy the computed day onto an existing record; return the fields that moved.
+
+    Returning the diff rather than a bool serves two purposes. Emptiness still means
+    "do not write" - every ``AttendanceRecord`` save fires a ``sync_provider`` signal
+    that writes a SyncOutbox row, queues a Celery task and opens an individual HTTPS
+    POST to the ERP, so a thousand-employee sync that rewrote unchanged rows produced a
+    thousand of each on the same queue the sync was running on. And the diff itself is
+    what gets stored as the revision, so the audit trail costs no extra comparison.
+
+    Values are rendered with ``_jsonable`` because the diff is persisted as JSON.
     """
     desired = {
         'check_in_time': day.check_in_time,
@@ -474,23 +640,37 @@ def _apply(record: AttendanceRecord, day, punches) -> bool:
         'overtime_hours': day.overtime_hours,
         'late_minutes': day.late_minutes,
         'notes': day.notes,
+        'data_confidence': confidence,
+        'provisional_reason': reason,
+        'source_punch_count': len(punches),
     }
 
-    changed = False
+    deltas: dict = {}
     for field, value in desired.items():
         current = getattr(record, field)
         if field in ('workhours', 'overtime_hours'):
             # Stored as Decimal, computed as float - compare numerically or every
             # record looks changed on every run.
             if current is None or abs(Decimal(str(value)) - current) > Decimal('0.005'):
+                deltas[field] = [_jsonable(current), _jsonable(value)]
                 setattr(record, field, value)
-                changed = True
             continue
         if current != value:
+            deltas[field] = [_jsonable(current), _jsonable(value)]
             setattr(record, field, value)
-            changed = True
 
-    return changed
+    return deltas
+
+
+def _jsonable(value):
+    """Render a field value for storage in the revision's JSON diff."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (dt.datetime, dt.date)):
+        return value.isoformat()
+    return str(value)
 
 
 def _sync_overtime(company, rows: Sequence[tuple]) -> None:
