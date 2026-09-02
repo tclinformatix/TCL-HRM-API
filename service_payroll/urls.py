@@ -496,6 +496,7 @@ payroll_record_routes = [
     path('fetch-all/', PayrollRecordViewSet.as_view({'get': 'fetch_all'}), name='payroll-record-fetch-all'),
     path('<int:pk>/fetch-payroll-record/', PayrollRecordViewSet.as_view({'get': 'fetch_payroll_record'}),name='payroll-record-fetch'),
     path('update/', PayrollRecordViewSet.as_view({'patch': 'update_payroll_record'}),name='payroll-record-update'),
+    path('recalculate/', PayrollRecordViewSet.as_view({'post': 'recalculate_payroll_record'}),name='payroll-record-recalculate'),
     path('<int:pk>/delete/', PayrollRecordViewSet.as_view({'delete': 'delete_payroll_record'}),name='payroll-record-delete'),
     path('export-template/', PayrollRecordViewSet.as_view({'get': 'export_template'}), name='export-template'),
     path('bulk-update/', PayrollRecordViewSet.as_view({'post': 'bulk_update_from_excel'}), name='bulk-update-from-excel'),

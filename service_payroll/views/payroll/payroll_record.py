@@ -255,6 +255,157 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
+    @require_permission(['payroll-run-management'],['update'])
+    @action(detail=False, methods=['post'])
+    def recalculate_payroll_record(self, request):
+        """
+        Rebuild selected payroll records from source data, leaving the rest of the run alone.
+
+        This is the full Calculate applied to a few rows instead of all of them: the named
+        records, their system-generated mirrors, their line items, their tax details and the
+        arrears they collected are torn down and recomputed from attendance, salary
+        structure, loans, advances and tax — then the run totals are re-derived.
+
+        What it deliberately does NOT touch is the run-wide state the whole-run Calculate
+        rewrites: the ``include_*`` flags, the fiscal year, the status, and the rebate /
+        skip-loan override lists all stay as they are, so recalculating one employee cannot
+        silently change how everyone else was paid.
+
+        Manual edits made through update_payroll_record for these employees are discarded —
+        that is what a recalculation means.
+
+        Body: ``payroll_record_ids`` (list) or ``payroll_record_id`` (single). All records
+        must belong to the same payroll run.
+        """
+        try:
+            record_ids = request.data.get('payroll_record_ids') or []
+            if not record_ids:
+                single = request.data.get('payroll_record_id')
+                record_ids = [single] if single else []
+
+            if not record_ids:
+                return Response(
+                    {"error": "Provide payroll_record_id or payroll_record_ids to recalculate."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            try:
+                record_ids = {int(record_id) for record_id in record_ids}
+            except (TypeError, ValueError):
+                return Response(
+                    {"error": "payroll_record_ids must be numeric payroll record ids."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            records = list(
+                PayrollRecord.objects
+                .filter(pk__in=record_ids)
+                .select_related('payroll_run', 'payroll_run__company', 'employee')
+            )
+
+            missing = record_ids - {record.pk for record in records}
+            if missing:
+                return Response(
+                    {"error": f"No payroll record found for id(s): {sorted(missing)}"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # One run only: the status guard and the totals refresh below are both
+            # per-run, and silently spanning two runs would apply one run's guard to the
+            # other's records.
+            run_ids = {record.payroll_run_id for record in records}
+            if len(run_ids) > 1:
+                return Response(
+                    {"error": "All payroll records must belong to the same payroll run."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            payroll_run = records[0].payroll_run
+            PrivateUserData.can_action(self.request, payroll_run.company.pk)
+
+            if payroll_run.status != 'CALCULATED':
+                return Response(
+                    {"error": f"Payroll records can only be recalculated while the run is in "
+                              f"CALCULATED status; this run is {payroll_run.status}."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Belt and braces on top of the status check. Nothing is posted to ERP at
+            # calculation time and a voucher only exists once the run is APPROVED or PAID,
+            # so this should never fire — but the accrual voucher is raised for the run as a
+            # whole, not per employee, and there is no way to re-post one employee's share
+            # of it. If one is somehow standing, rebuilding a row underneath it would
+            # diverge the ledger from the sheet it was posted from.
+            from service_payroll.utils._utils_erp_accounting.utils_payroll_reversal import (
+                has_live_vouchers,
+            )
+            if has_live_vouchers(payroll_run):
+                return Response(
+                    {"error": "This payroll run has live ERP vouchers. Reverse them before "
+                              "recalculating any record."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            employees = [record.employee for record in records]
+
+            with transaction.atomic():
+                recalculated, errors = PayrollUtils.recalculate_employees_on_run(
+                    payroll_run, employees
+                )
+
+                if errors:
+                    # All or nothing. calculate_employees_on_run collects per-employee
+                    # failures instead of raising, which is right for a whole-run pass but
+                    # not here: the old record is already deleted by the time an employee
+                    # fails, so committing would silently drop them off the sheet.
+                    transaction.set_rollback(True)
+                    return Response(
+                        {'error': 'Some payroll records could not be recalculated. '
+                                  'No record was changed.',
+                         'errors': errors},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+            payroll_run.refresh_from_db()
+
+            from service_payroll.utils.utils_payroll.deductions import ordering
+            serializer = PayrollRecordSerializer(
+                recalculated, many=True,
+                context={'deduction_order': ordering.deduction_column_order(payroll_run)},
+            )
+
+            self.log_action(
+                request=request,
+                action='UPDATE',
+                model_name='PayrollRecord',
+                record_id=','.join(str(record_id) for record_id in sorted(record_ids)),
+                changes={'action': 'RECALCULATE',
+                         'recalculated': [record.employee.employee_id for record in recalculated],
+                         'errors': errors},
+            )
+
+            return Response({
+                'payroll_records': serializer.data,
+                'errors': errors,
+                'payroll_run_totals': {
+                    'total_employees': payroll_run.total_employees,
+                    'total_gross_pay': payroll_run.total_gross_pay,
+                    'total_deductions': payroll_run.total_deductions,
+                    'total_net_pay': payroll_run.total_net_pay,
+                },
+            }, status=status.HTTP_200_OK)
+
+        except serializers.ValidationError as ve:
+            return Response({"error": str(ve)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            print(f"Exception occurred: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": f"Failed to recalculate payroll records: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     @require_permission(['payroll-run-management'],['bulk-upload'])
     @action(detail=False, methods=['post'])
     def bulk_update_from_excel(self, request):

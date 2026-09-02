@@ -262,55 +262,5 @@ class ManualAttendanceRecordSerializer(serializers.ModelSerializer):
         return 8.0
     
     def get_display_notes(self, obj):
-        if not obj:
-            return ""
-        
-        notes_parts = []
-        
-        if obj.manually_attendance_notes:        
-            from employee.models import EmployeeBasicInformation
-            try:
-                created_by = obj.created_by.username
-                created_by = EmployeeBasicInformation.objects.get(employee_id=created_by)
-                created_by_id = created_by.employee_id
-                name = created_by.employee_full_name()
-            except:
-                name = 'Admin'
-                created_by_id = 'Super User'
-            
-            reason = obj.manually_attendance_notes
-    
-            notes_parts.append(f"Manually created by {name}({created_by_id}): {reason}")
-        
-        if obj.is_regularized:
-            try:
-                from employee.models import EmployeeBasicInformation
-                regularization = AttendanceRegularizationRequest.objects.filter(
-                    attendance_record=obj,
-                    status='approved'
-                ).first()
-                
-                if regularization:
-                    reviewer_name = "Admin"
-                    try:
-                        if regularization.reviewed_by and hasattr(regularization.reviewed_by, 'employee_profile'):
-                            employee = regularization.reviewed_by.employee_profile
-                            reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
-                        elif regularization.reviewed_by:
-                            employee = EmployeeBasicInformation.objects.filter(
-                                employee_id=regularization.reviewed_by.username
-                            ).first()
-                            if employee:
-                                reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
-                    except Exception as e:
-                        pass
-                    remarks = regularization.reviewer_comments or "Approved"
-                    notes_parts.append(f"Regularized by {reviewer_name}: {remarks}")
-            except Exception as e:
-                pass
-    
-        notes_parts.append("Punches:")
-        if obj.notes:
-            cleaned_notes = obj.notes.replace(" +06", "")
-            notes_parts.append(cleaned_notes)
-        return "\n\n".join(notes_parts)
+        from ..utils.utils_attendance_record.utils_attendance_record import AttendanceRecordUtil
+        return AttendanceRecordUtil.get_display_notes(obj)

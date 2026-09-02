@@ -1,13 +1,14 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.pagination import Pagination
 from business_company.serializers import (CompanyListSerializer)
-from ...models import AttendanceRecord
+from ...models import AttendanceRecord, AttendanceRegularizationRequest
 from ...serializers.attendance_record_serializer import AttendanceRecordSerializer
 from business_company.models import CompanyLocation,Company,Holiday
 from employee.models import EmployeeBasicInformation
 from django.core.exceptions import ValidationError
-from django.db.models import Q, Count
+from django.db.models import Q
 from datetime import datetime
+from django.shortcuts import get_object_or_404
 from system_manager.utils.metadata_builder import MetadataBuilder
 
 class AttendanceRecordUtil:
@@ -109,6 +110,17 @@ class AttendanceRecordUtil:
         except Exception:
             raise
 
+    def fetch_attendnace_record_detail(self,record_id):
+        try:
+            attendance_record = get_object_or_404(AttendanceRecord, id=record_id)
+            return {
+                'diplay_notes': AttendanceRecordUtil.get_display_notes(attendance_record),
+                "notes": attendance_record.notes,
+                "manually_attendance_notes": attendance_record.manually_attendance_notes,
+            }
+        except Exception:
+            raise
+
     def _get_holiday(self, company_id, date, location_id=None):
         try:
             date = datetime.strptime(date, '%Y-%m-%d').date()
@@ -152,3 +164,58 @@ class AttendanceRecordUtil:
             }
         except Exception:
             raise
+
+    @staticmethod
+    def get_display_notes(record):
+        if not record:
+            return ""
+        
+        notes_parts = []
+        
+        if record.manually_attendance_notes:        
+            from employee.models import EmployeeBasicInformation
+            try:
+                created_by = record.created_by.username
+                created_by = EmployeeBasicInformation.objects.get(employee_id=created_by)
+                created_by_id = created_by.employee_id
+                name = created_by.employee_full_name()
+            except:
+                name = 'Admin'
+                created_by_id = 'Super User'
+            
+            reason = record.manually_attendance_notes
+    
+            notes_parts.append(f"Manually created by {name}({created_by_id}): {reason}")
+        
+        if record.is_regularized:
+            try:
+                from employee.models import EmployeeBasicInformation
+                regularization = AttendanceRegularizationRequest.objects.filter(
+                    attendance_record=record,
+                    status='approved'
+                ).first()
+                
+                if regularization:
+                    reviewer_name = "Admin"
+                    try:
+                        if regularization.reviewed_by and hasattr(regularization.reviewed_by, 'employee_profile'):
+                            employee = regularization.reviewed_by.employee_profile
+                            reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
+                        elif regularization.reviewed_by:
+                            employee = EmployeeBasicInformation.objects.filter(
+                                employee_id=regularization.reviewed_by.username
+                            ).first()
+                            if employee:
+                                reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
+                    except Exception as e:
+                        pass
+                    remarks = regularization.reviewer_comments or "Approved"
+                    notes_parts.append(f"Regularized by {reviewer_name}: {remarks}")
+            except Exception as e:
+                pass
+    
+        notes_parts.append("Punches:")
+        if record.notes:
+            cleaned_notes = record.notes.replace(" +06", "")
+            notes_parts.append(cleaned_notes)
+        return "\n\n".join(notes_parts)
