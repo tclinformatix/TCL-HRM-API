@@ -8,8 +8,9 @@ from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer
+from business_company.models import CompanyLocation
 
-from ..models import CompanyLeaveSignatoryLayer
+from ..models import CompanyLeaveSignatoryLayer, CompanyLeavePolicy
 from ..serializer.signatory_layer_serializer import (
     SignatoryLayerListSerializer,
     SignatoryLayerDetailSerializer,
@@ -85,32 +86,32 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
         return data
 
     def fetch_locations(self):
-        """Step 1: given a company, list the locations that have signatory layers."""
+        """Step 1: given a company, list the active company locations the current
+        user has access to."""
         company_id = self.request.query_params.get('company_id')
         if not company_id:
             raise ValidationError('Company ID is required')
 
-        rows = self._scoped_queryset().filter(
-            company_leave_policy__company__id=company_id,
-            signatory_location__isnull=False,
+        company_ids, location_ids = PrivateUserData._get_user_company_and_location(
+            self.request, only_id=True
+        )
+
+        rows = CompanyLocation.objects.filter(
+            company__id=company_id,
+            id__in=location_ids,
+            is_active=True,
         )
         search = self.request.query_params.get('search')
         if search:
-            rows = rows.filter(signatory_location__name__icontains=search)
-        rows = (
-            rows.values('signatory_location__id', 'signatory_location__name')
-            .distinct()
-            .order_by('signatory_location__name')
+            rows = rows.filter(name__icontains=search)
+        rows = list(
+            rows.values('id', 'name').distinct().order_by('name')
         )
-        rows = [
-            {'id': row['signatory_location__id'], 'name': row['signatory_location__name']}
-            for row in rows
-        ]
         return self._paginated(rows, 'locations')
 
     def fetch_leave_types(self):
-        """Step 2: given a company + location, list the leave type categories that
-        have signatory layers configured."""
+        """Step 2: given a company + location, list the active leave policies for
+        that company."""
         company_id = self.request.query_params.get('company_id')
         location_id = self.request.query_params.get('location_id')
         if not company_id:
@@ -118,21 +119,20 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
         if not location_id:
             raise ValidationError('Location ID is required')
 
-        rows = self._scoped_queryset().filter(
-            company_leave_policy__company__id=company_id,
-            signatory_location__id=location_id,
+        company_ids, _ = PrivateUserData._get_user_company_and_location(
+            self.request, only_id=True
+        )
+
+        rows = CompanyLeavePolicy.objects.filter(
+            company__id=company_id,
+            is_active=True,
         )
         search = self.request.query_params.get('search')
         if search:
-            rows = rows.filter(company_leave_policy__leave_type__icontains=search)
-        rows = (
-            rows.values('company_leave_policy__id', 'company_leave_policy__leave_type')
-            .distinct()
-            .order_by('company_leave_policy__leave_type')
-        )
+            rows = rows.filter(leave_type__icontains=search)
         rows = [
-            {'id': row['company_leave_policy__id'], 'leave_type': row['company_leave_policy__leave_type']}
-            for row in rows
+            {'id': row['id'], 'leave_type': row['leave_type']}
+            for row in rows.values('id', 'leave_type').distinct().order_by('leave_type')
         ]
         return self._paginated(rows, 'leave-types')
 
