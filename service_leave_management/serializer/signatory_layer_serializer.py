@@ -12,6 +12,7 @@ class SignatoryLayerListSerializer(serializers.ModelSerializer):
     signatory_location = serializers.SerializerMethodField()
     signatory_department = serializers.SerializerMethodField()
     signatory_count = serializers.IntegerField(source='signatories.count', read_only=True)
+    signatories = serializers.SerializerMethodField()
 
     class Meta:
         model = CompanyLeaveSignatoryLayer
@@ -22,6 +23,7 @@ class SignatoryLayerListSerializer(serializers.ModelSerializer):
             'signatory_location',
             'signatory_department',
             'signatory_count',
+            'signatories',
             'created_at',
         ]
 
@@ -36,6 +38,18 @@ class SignatoryLayerListSerializer(serializers.ModelSerializer):
     def get_signatory_department(self, obj):
         dept = obj.signatory_department
         return {'id': dept.id, 'name': dept.name} if dept else None
+
+    def get_signatories(self, obj):
+        return [
+            {
+                'employee_id': emp.employee_id,
+                'name': emp.employee_full_name(),
+                'designation': emp.employee_designation.title if emp.employee_designation else None,
+                'department': emp.employee_department.name if emp.employee_department else None,
+                'working_location': emp.employee_working_location.name if emp.employee_working_location else None,
+            }
+            for emp in obj.signatories.all()
+        ]
 
 
 class SignatoryLayerDetailSerializer(serializers.ModelSerializer):
