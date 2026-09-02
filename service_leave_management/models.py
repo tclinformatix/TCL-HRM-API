@@ -206,7 +206,8 @@ class LeaveRequest(models.Model):
                 employee=self.employee,
                 leave_policy=self.leave_policy,
                 status='Pending',
-                leave_start_date__year=current_year
+                leave_start_date__year=current_year,
+                leave_start_date__lt=self.leave_start_date
             ).exclude(pk=self.pk).aggregate(total=models.Sum('leave_days'))['total'] or 0
 
             if self.leave_start_date.year != self.leave_end_date.year:
