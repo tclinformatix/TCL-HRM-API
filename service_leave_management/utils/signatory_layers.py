@@ -149,7 +149,7 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
             company_leave_policy__company__id=company_id,
             signatory_location__id=location_id,
             company_leave_policy__id=policy_id,
-        ).order_by('-created_at').prefetch_related(
+        ).order_by('signatory_layer').prefetch_related(
             'signatories__employee_designation',
             'signatories__employee_department',
             'signatories__employee_working_location',
@@ -162,8 +162,7 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
             queryset = queryset.filter(signatory_department__id=department_id)
         if search:
             queryset = queryset.filter(
-                Q(signatory_department__name__icontains=search)
-                | Q(signatories__employee_id__icontains=search)
+                Q(signatories__employee_id__icontains=search)
                 | Q(signatories__employee_first_name__icontains=search)
                 | Q(signatories__employee_middle_name__icontains=search)
                 | Q(signatories__employee_last_name__icontains=search)
