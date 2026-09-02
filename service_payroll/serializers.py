@@ -4062,14 +4062,30 @@ class AttendancePayrollRuleSerializer(serializers.ModelSerializer):
         validators = []
 
     def get_scope_label(self, obj):
-        """How narrowly the rule is scoped, in the words the settings page shows."""
+        """How narrowly the rule is scoped, in the words the settings page shows.
+
+        A department name is not an identifier - departments are per location, so one
+        company here has seventeen rows called "Civil Engineering". A rule scoped to
+        one of them therefore names the department's own location, or the label says
+        nothing about which department it means.
+
+        That is separate from the rule's `location`, which is matched against the
+        *employee's* salary/working location. The two can legitimately differ, so a
+        rule carrying both is shown as both rather than being treated as redundant.
+        """
         if obj.department_id and obj.location_id:
-            return f'{obj.location.name} / {obj.department.name}'
+            return f'{obj.location.name} / {self._department_label(obj.department)}'
         if obj.department_id:
-            return f'{obj.department.name} (all locations)'
+            return self._department_label(obj.department)
         if obj.location_id:
             return f'{obj.location.name} (all departments)'
         return 'Company-wide'
+
+    @staticmethod
+    def _department_label(department):
+        if department.location_id:
+            return f'{department.name} ({department.location.name})'
+        return department.name
 
     def get_summary(self, obj):
         if obj.mode == AttendancePayrollRule.MODE_THRESHOLD:
