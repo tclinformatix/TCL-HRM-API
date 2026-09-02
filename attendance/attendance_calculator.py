@@ -305,18 +305,36 @@ def compute_day(punches: Sequence[Punch], window: ShiftWindow, ctx: DayContext) 
         )
 
     check_ins, check_outs = split_in_out(ordered)
-    check_in_time = check_ins[0] if check_ins else ordered[0].punch_time
 
-    span = ordered[-1].punch_time - ordered[0].punch_time
+    first_punch = ordered[0].punch_time
+    last_punch = ordered[-1].punch_time
+    span = last_punch - first_punch
 
-    # Entry and exit are often separate readers, and an exit reader can be configured
-    # to report Check In - a sampled production day carried 1251 punches typed Check In
-    # against only 214 Check Out. When the states yield no checkout at all but the
-    # punches clearly span a working day, the last punch *is* the departure. Falling
-    # back to an assumed shift-end checkout would throw away a time we actually know.
+    # Position decides the day's ends, not punch_state.
+    #
+    # The ownership window has already established that these punches belong to this
+    # shift, so the first one is the arrival and the last one is the departure. Letting
+    # punch_state choose instead lets a mislabelled reader report a day that sits
+    # *inside* its own punches. TCL10095 on 2026-08-31 punched 16:15, 16:38, 17:04 and
+    # 18:07 and was recorded as 16:38 -> 17:04: twenty-six minutes out of an hour and
+    # fifty-two, because the first punch was typed Check Out and the last Check In,
+    # so `check_ins[0]` skipped the real start and `max(check_outs)` skipped the real
+    # end. Both discarded times we actually held.
+    #
+    # These readers are demonstrably unreliable - a sampled production day carried 1251
+    # punches typed Check In against 214 Check Out, and the site's exit reader ("HO Back
+    # Exit") reports Check In on the way out. This is the same first-in/last-out rule the
+    # no-checkout branch below already relied on, applied consistently rather than only
+    # when the states happen to be missing entirely.
+    leading_checkout = bool(check_ins) and check_ins[0] > first_punch
+    check_in_time = first_punch
+
+    # When the states yield no checkout at all but the punches clearly span a working
+    # day, the last punch is still the departure - falling back to an assumed shift-end
+    # checkout would throw away a time we know.
     if not check_outs and span >= MIN_SESSION_SPAN:
-        check_outs = [ordered[-1].punch_time]
-        check_ins = [t for t in check_ins if t < ordered[-1].punch_time] or [check_in_time]
+        check_outs = [last_punch]
+        check_ins = [t for t in check_ins if t < last_punch] or [check_in_time]
 
     # A single appearance at the reader, or a first/last pair seconds apart, is not a
     # worked day - it is one punch. Treat the checkout as missing.
@@ -324,7 +342,7 @@ def compute_day(punches: Sequence[Punch], window: ShiftWindow, ctx: DayContext) 
 
     zero_hours = False
     if has_real_checkout:
-        check_out_time = max(check_outs)
+        check_out_time = last_punch
     else:
         check_out_time, zero_hours = resolve_missing_checkout(window, check_in_time, ctx)
 
@@ -362,7 +380,7 @@ def compute_day(punches: Sequence[Punch], window: ShiftWindow, ctx: DayContext) 
         check_in_location=ordered[0].area_alias or 'Unknown',
         check_out_location=(ordered[-1].area_alias or 'Unknown') if check_out_time else '',
         notes=_note(ordered, check_ins, check_outs, check_in_time, check_out_time,
-                    window, ctx, still_working, has_real_checkout),
+                    window, ctx, still_working, has_real_checkout, leading_checkout),
         sessions=sessions,
         still_working=still_working,
     )
@@ -410,7 +428,7 @@ def _no_punch_note(window: ShiftWindow, ctx: DayContext) -> str:
 
 
 def _note(ordered, check_ins, check_outs, check_in_time, check_out_time,
-          window, ctx, still_working, has_real_checkout) -> str:
+          window, ctx, still_working, has_real_checkout, leading_checkout=False) -> str:
     tz = ctx.tz
     check_in_local = _local(check_in_time, tz)
     check_out_local = _local(check_out_time, tz)
@@ -426,10 +444,21 @@ def _note(ordered, check_ins, check_outs, check_in_time, check_out_time,
         f"{_local(p.punch_time, tz):%d %b %I:%M:%S %p}" for p in ordered
     )
 
+    # The day's first punch is typed as a departure with no arrival before it, which
+    # means either the reader mislabelled it or the earlier punches were never
+    # ingested. Either way the arrival below is a floor, not a measurement - say so
+    # rather than let it read as a confident late arrival.
+    warning = (
+        '\nNOTE: the first punch of this day is typed as a check-out, so punches for '
+        'this day may be incomplete - the check-in shown is the earliest punch held, '
+        'not necessarily the arrival.'
+        if leading_checkout else ''
+    )
+
     return (
         f"Auto-imported from BioTime. "
         f"IN: {check_in_local:%I:%M:%S %p}, OUT: {out_text}. "
         f"{len(ordered)} punch(es) ({len(check_ins)} in, {len(check_outs)} out).\n"
         f"{_shift_summary(window, tz)}.\n"
-        f"All punches: {all_punches}"
+        f"All punches: {all_punches}{warning}"
     )
