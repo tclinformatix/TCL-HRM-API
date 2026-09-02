@@ -495,12 +495,28 @@ class LeaveManagement(AuditLogMixin):
         current_employee = self._current_employee()
         service = ServiceLeaveManagementUtils()
 
-        results = []
+        # De-duplicate while preserving the caller-supplied ids, then always
+        # process oldest leaves first (ascending leave_start_date) so bulk
+        # approve/reject settles older requests before newer ones.
         seen = set()
+        unique_ids = []
         for leave_request_id in leave_request_ids:
             if leave_request_id in seen:
                 continue
             seen.add(leave_request_id)
+            unique_ids.append(leave_request_id)
+
+        ordered_ids = list(
+            LeaveRequest.objects.filter(id__in=unique_ids)
+            .order_by('leave_start_date', 'id')
+            .values_list('id', flat=True)
+        )
+        # Keep any ids that did not resolve to a row so _bulk_one can report them.
+        resolved = {str(i) for i in ordered_ids}
+        ordered_ids += [i for i in unique_ids if str(i) not in resolved]
+
+        results = []
+        for leave_request_id in ordered_ids:
             results.append(self._bulk_one(service, current_employee, leave_request_id, action, comments))
 
         succeeded = [r for r in results if r['success']]
