@@ -29,7 +29,8 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
     def _scoped_queryset(self):
         companies, _ = PrivateUserData._get_user_company_and_location(self.request)
         return CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy__company__in=companies
+            company_leave_policy__company__in=companies,
+            company_leave_policy__is_active=True,
         )
 
     # ------------------------------------------------------------------ metadata
@@ -57,25 +58,81 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
 
         return builder.build()
 
-    # ------------------------------------------------------------------ read
-    def fetch(self):
+    # ------------------------------------------------------------------ cascade
+    def fetch_locations(self):
+        """Step 1: given a company, list the locations that have signatory layers."""
         company_id = self.request.query_params.get('company_id')
         if not company_id:
             raise ValidationError('Company ID is required')
 
+        rows = (
+            self._scoped_queryset()
+            .filter(
+                company_leave_policy__company__id=company_id,
+                signatory_location__isnull=False,
+            )
+            .values('signatory_location__id', 'signatory_location__name')
+            .distinct()
+            .order_by('signatory_location__name')
+        )
+        self.log_action(
+            request=self.request, action='READ', model_name=MODEL_NAME, record_id='locations'
+        )
+        return [
+            {'id': row['signatory_location__id'], 'name': row['signatory_location__name']}
+            for row in rows
+        ]
+
+    def fetch_leave_types(self):
+        """Step 2: given a company + location, list the leave type categories that
+        have signatory layers configured."""
+        company_id = self.request.query_params.get('company_id')
+        location_id = self.request.query_params.get('location_id')
+        if not company_id:
+            raise ValidationError('Company ID is required')
+        if not location_id:
+            raise ValidationError('Location ID is required')
+
+        rows = (
+            self._scoped_queryset()
+            .filter(
+                company_leave_policy__company__id=company_id,
+                signatory_location__id=location_id,
+            )
+            .values('company_leave_policy__id', 'company_leave_policy__leave_type')
+            .distinct()
+            .order_by('company_leave_policy__leave_type')
+        )
+        self.log_action(
+            request=self.request, action='READ', model_name=MODEL_NAME, record_id='leave-types'
+        )
+        return [
+            {'id': row['company_leave_policy__id'], 'leave_type': row['company_leave_policy__leave_type']}
+            for row in rows
+        ]
+
+    # ------------------------------------------------------------------ read
+    def fetch(self):
+        """Step 3: given a company + location + leave policy, list the signatory layers."""
+        company_id = self.request.query_params.get('company_id')
+        location_id = self.request.query_params.get('location_id')
+        policy_id = self.request.query_params.get('policy_id')
+        if not company_id:
+            raise ValidationError('Company ID is required')
+        if not location_id:
+            raise ValidationError('Location ID is required')
+        if not policy_id:
+            raise ValidationError('Leave policy ID is required')
+
         queryset = self._scoped_queryset().filter(
-            company_leave_policy__company__id=company_id
+            company_leave_policy__company__id=company_id,
+            signatory_location__id=location_id,
+            company_leave_policy__id=policy_id,
         ).order_by('-created_at')
 
-        policy_id = self.request.query_params.get('policy_id')
-        location_id = self.request.query_params.get('location_id')
         department_id = self.request.query_params.get('department_id')
         search = self.request.query_params.get('search')
 
-        if policy_id:
-            queryset = queryset.filter(company_leave_policy__id=policy_id)
-        if location_id:
-            queryset = queryset.filter(signatory_location__id=location_id)
         if department_id:
             queryset = queryset.filter(signatory_department__id=department_id)
         if search:
