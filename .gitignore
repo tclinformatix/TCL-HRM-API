@@ -10,6 +10,7 @@ media
 *.bak
 .claude
 .codegraph/
+.playwright-mcp/
 
 # If you are using PyCharm # 
 # User-specific stuff
