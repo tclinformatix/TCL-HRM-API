@@ -873,7 +873,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             return ({'error':f'Error in editing leave: {str(e)}'},status.HTTP_400_BAD_REQUEST)
 
     @staticmethod
-    def get_employee_eligible_leave_policies(employee,year=None):
+    def get_employee_eligible_leave_policies(employee,year=None,include_details=False):
         from ..models import EmployeeLeaveBalance,CompanyLeavePolicy
 
         if not year:
@@ -909,12 +909,14 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         for policy in policies:
             policy_detail = {
                 'id':policy.id,
-                'leave_type':policy.leave_type,
-                'leave_days_per_year':policy.leave_days_per_year,
-                'terms_and_conditions':policy.terms_and_conditions,
-                'allow_document_upload':policy.allow_document_upload,
-                'allow_previous_date':policy.allow_previous_date
+                'leave_type':policy.leave_type
             }
+            if include_details:
+                policy_detail['terms_and_conditions'] = policy.terms_and_conditions
+                policy_detail['leave_days_per_year'] = policy.leave_days_per_year
+                policy_detail['allow_document_upload'] = policy.allow_document_upload
+                policy_detail['allow_previous_date'] = policy.allow_previous_date
+
             if policy.include_earned_leave:
                 if not ServiceLeaveManagementUtils.can_take_earned_leave(
                     employee,

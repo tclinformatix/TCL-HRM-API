@@ -188,7 +188,7 @@ class MetadataBuilder:
         else:
             employee = requested_employee
         policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(
-            employee
+            employee=employee,include_details=True
         )
         search = self.request.query_params.get("leave_search")
         if search:

@@ -65,7 +65,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
         try:
             year = self.request.query_params.get('year') or timezone.now().year
             employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            leave_policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee,year)
+            leave_policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee,year,include_details=True)
             data = []
             for policy in leave_policies:
                 leave_policy_id = policy.get('id')
