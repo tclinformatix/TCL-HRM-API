@@ -284,7 +284,7 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
         if overtime_enabled and day.overtime_hours > 0:
             overtime_rows.append((employee, date, day.overtime_hours))
 
-        confidence, reason = _confidence_for(window, day, coverage)
+        confidence, reason = _confidence_for(window, day, coverage, now)
 
         if record is None:
             to_create.append(
@@ -545,7 +545,7 @@ def _coverage_for(company, windows) -> CoverageIndex:
     return CoverageIndex(company, min(b[0] for b in bounds), max(b[1] for b in bounds))
 
 
-def _confidence_for(window, day, coverage: CoverageIndex):
+def _confidence_for(window, day, coverage: CoverageIndex, now):
     """
     How far this rebuilt day can be trusted, and why.
 
@@ -555,6 +555,15 @@ def _confidence_for(window, day, coverage: CoverageIndex):
     48-hour reconcile was the deepest ingest that had ever run.
     """
     lower, upper = ownership_window(window)
+
+    # Only ever ask for coverage of time that has actually happened. A shift window runs
+    # to three hours past shift end, so for any day still in progress part of it is in
+    # the future - and demanding coverage of the future would mark every current day
+    # provisional, turning the flag into background noise on exactly the screen people
+    # look at most.
+    upper = min(upper, now)
+    if upper <= lower:
+        return AttendanceRecord.CONFIDENCE_CONFIRMED, ''
 
     if coverage.predates_tracking(lower, upper):
         # Entirely older than the first fetch this company ever recorded, so its

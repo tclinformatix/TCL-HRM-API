@@ -7,11 +7,13 @@ from django.db.models import F, Q
 from datetime import datetime, timedelta, time
 from .models import (
     AttendanceSettings, AttendanceRecord, WorkShift, AttendanceStatus,
-    AttendanceRecomputeQueue, BiotimePunch, BiotimeSyncState,
+    AttendanceRecomputeQueue, AttendanceRecomputeRun, BiotimePunch, BiotimeSyncState,
 )
 from .biotime_client import BiotimeClient, store_punches
 from .ingest_coverage import record_fetch
-from .attendance_engine import RecomputeResult, enqueue_recompute, recompute_days, recompute_range
+from .attendance_engine import (
+    RecomputeResult, enqueue_recompute, finish_run, recompute_days, recompute_range, start_run,
+)
 from .attendance_calculator import late_minutes_for
 from .shift_resolver import ownership_window, resolve_windows
 from business_company.models import Company,CompanyLocation
@@ -344,8 +346,28 @@ def drain_attendance_recompute_queue(batch_size=2000):
     result = RecomputeResult()
     for company, company_rows in by_company.items():
         pairs = [(row.employee_id, row.date) for row in company_rows]
+        dates = sorted({row.date for row in company_rows})
         try:
-            result.merge(recompute_days(company, pairs, mark_absent=False))
+            # The real-time path is the *most frequent* writer of attendance, so it needs
+            # a run of its own. Without one it would rewrite records all day leaving no
+            # trail and nothing to roll back - the audit guarantee would hold only for
+            # the operator-triggered paths, which are the rare ones.
+            run = start_run(
+                company,
+                trigger=AttendanceRecomputeRun.TRIGGER_POLL,
+                reason='real-time recompute queue drain',
+                range_start=dates[0], range_end=dates[-1],
+                mark_absent=False,
+            )
+            batch = recompute_days(company, pairs, mark_absent=False, run=run)
+            if batch.created or batch.updated:
+                finish_run(run, batch)
+            else:
+                # A quiet drain - punches arrived but changed no derived value. Keeping a
+                # row for it would bury the runs that did change something under thousands
+                # that did not, one per minute, which is how an audit trail stops being read.
+                run.delete()
+            result.merge(batch)
             AttendanceRecomputeQueue.objects.filter(
                 pk__in=[row.pk for row in company_rows]
             ).delete()

@@ -68,7 +68,7 @@ def company_health(company) -> dict:
             'severity': SEVERITY_OK,
             'configured': False,
             'issues': [],
-            'detail': 'No BioTime configuration - nothing to ingest.',
+            'detail': 'No biometric devices are set up for this company.',
         }
 
     state = BiotimeSyncState.objects.filter(company=company).first()
@@ -78,9 +78,12 @@ def company_health(company) -> dict:
         issues.append({
             'code': 'never_polled',
             'severity': SEVERITY_CRITICAL,
-            'message': ('BioTime is configured but ingestion has never run. The schedules '
-                        'are probably not registered - run register_attendance_schedules '
-                        'and make sure celery beat is running.'),
+            'message': ('Attendance has never been collected from the biometric devices for '
+                        'this company. Please contact your system administrator.'),
+            # Kept separate from `message` so the person who can act on it gets the
+            # specifics without the message itself reading as a runbook to everyone else.
+            'admin_hint': ('Schedules are not registered: run register_attendance_schedules '
+                           'and confirm celery beat is running.'),
         })
         return _summarise(company, state, issues)
 
@@ -92,7 +95,7 @@ def company_health(company) -> dict:
             'configured': True,
             'enabled': False,
             'issues': [],
-            'detail': 'Ingestion is switched off for this company.',
+            'detail': 'Automatic attendance collection is switched off for this company.',
         }
 
     poll_age = _age(state.last_poll_at)
@@ -100,9 +103,11 @@ def company_health(company) -> dict:
         issues.append({
             'code': 'poll_stale',
             'severity': SEVERITY_CRITICAL,
-            'message': (f"Real-time poll last ran {_humanise(poll_age)}; it should run every "
-                        f"minute. Punches are not being collected - check that celery beat "
-                        f"and the worker are running."),
+            'message': (f"New punches have not been collected since {_humanise(poll_age)}. "
+                        f"Attendance shown may be out of date. Please contact your system "
+                        f"administrator."),
+            'admin_hint': ('The 60-second poll is not running: check celery beat and the '
+                           'attendance worker.'),
         })
 
     reconcile_age = _age(state.last_reconcile_at)
@@ -110,17 +115,21 @@ def company_health(company) -> dict:
         issues.append({
             'code': 'reconcile_stale',
             'severity': SEVERITY_WARNING,
-            'message': (f"Reconciliation last ran {_humanise(reconcile_age)}. BioTime uploads "
-                        f"punches up to ~13 hours late, and this is what catches them, so "
-                        f"recent days may be missing arrivals."),
+            'message': (f"Late-arriving punches have not been checked for since "
+                        f"{_humanise(reconcile_age)}, so some recent days may be missing "
+                        f"check-ins. Please contact your system administrator."),
+            'admin_hint': ('The 15-minute reconcile is not running. Devices upload punches up '
+                           'to ~13 hours late and this is what catches them.'),
         })
 
     if state.consecutive_failures >= FAILURE_THRESHOLD:
         issues.append({
             'code': 'repeated_failures',
             'severity': SEVERITY_CRITICAL,
-            'message': (f"{state.consecutive_failures} consecutive ingestion failures. "
-                        f"Last error: {(state.last_error or 'unknown')[:200]}"),
+            'message': ('Attendance could not be collected from the biometric devices. '
+                        'Please contact your system administrator.'),
+            'admin_hint': (f"{state.consecutive_failures} consecutive failures. Last error: "
+                           f"{(state.last_error or 'unknown')[:200]}"),
         })
 
     return _summarise(company, state, issues)
@@ -145,7 +154,7 @@ def _summarise(company, state, issues) -> dict:
         'last_reconcile_age': _humanise(_age(state.last_reconcile_at)) if state else 'never',
         'consecutive_failures': state.consecutive_failures if state else 0,
         'punches_today': _punches_today(company),
-        'detail': issues[0]['message'] if issues else 'Ingestion is running normally.',
+        'detail': issues[0]['message'] if issues else 'Attendance is being collected normally.',
     }
 
 

@@ -293,3 +293,46 @@ class RollbackTest(ProvenanceTestBase):
 
         run = AttendanceRecomputeRun.objects.get(run_id=run_id)
         self.assertIsNotNone(run.rolled_back_at)
+
+
+class RealTimeDrainAuditTest(ProvenanceTestBase):
+    """
+    The poller is the most frequent writer of attendance, so it needs the same trail as
+    an operator command. Without one, the audit guarantee would hold only for the rare
+    paths and not for the one that runs every sixty seconds.
+    """
+
+    def _queue(self):
+        from attendance.attendance_engine import enqueue_recompute
+
+        enqueue_recompute({(self.employee.pk, self.date)}, reason='poll')
+
+    def test_a_drain_that_changes_something_records_a_run(self):
+        from attendance.tasks import drain_attendance_recompute_queue
+
+        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        self.punch(self.at(10, 16), PunchState.CHECK_IN)
+        self.punch(self.at(18, 7), PunchState.CHECK_OUT)
+        self._queue()
+
+        drain_attendance_recompute_queue()
+
+        run = AttendanceRecomputeRun.objects.get()
+        self.assertEqual(run.trigger, AttendanceRecomputeRun.TRIGGER_POLL)
+        self.assertIsNotNone(run.finished_at)
+        self.assertEqual(run.created_count, 1)
+
+    def test_a_quiet_drain_leaves_no_run_behind(self):
+        """One row a minute for 'nothing happened' is how an audit trail stops being read."""
+        from attendance.tasks import drain_attendance_recompute_queue
+
+        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        self.punch(self.at(10, 16), PunchState.CHECK_IN)
+        self._queue()
+        drain_attendance_recompute_queue()
+        AttendanceRecomputeRun.objects.all().delete()
+
+        self._queue()
+        drain_attendance_recompute_queue()
+
+        self.assertEqual(AttendanceRecomputeRun.objects.count(), 0)
