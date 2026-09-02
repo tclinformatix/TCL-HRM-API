@@ -588,6 +588,72 @@ class PayrollUtils(AuditLogMixin):
         """``_recalculate_payroll_run_totals`` without needing a PayrollUtils instance."""
         PayrollUtils(None)._recalculate_payroll_run_totals(payroll_run)
 
+    @staticmethod
+    def _reset_calculation_state(payroll_run, employees=None):
+        """
+        Wipe everything a previous calculation of this run wrote, so it can be rebuilt.
+
+        ``employees`` narrows every step to a subset — that is the whole reason this is a
+        function rather than five lines inside ``calculate_payroll_run``. Each of the five
+        is run-scoped by default, and a subset recalculation that forgot to narrow even one
+        of them would corrupt the employees it was not asked to touch: it would rewind their
+        loan and advance balances, hand back arrears they are still holding, or delete their
+        records outright.
+
+        ``TaxDetails`` has no unique constraint, so skipping its delete duplicates rows
+        rather than failing loudly.
+        """
+        # Reset what THIS run recorded — never what another run did. Rows are reached
+        # through payroll_record, which binds them to this run; pay_period does not,
+        # because several runs share one, and manual repayments carry no payroll_record
+        # at all and are none of payroll's business.
+        PayrollUtils._reverse_run_recoveries(payroll_run, employees=employees)
+
+        # Give back the carried-forward arrears this run collected last time. Payroll
+        # records are rebuilt from scratch below, but these rows belong to *earlier* runs
+        # and are not — so without this a recalculation collected the same arrears twice.
+        outstanding_recovery.reverse_consumption(payroll_run, employees=employees)
+
+        records = payroll_run.payroll_records.all()
+        system_generated = payroll_run.payroll_records_system_generated.all()
+        tax_details = TaxDetails.objects.filter(payroll_run=payroll_run)
+        if employees is not None:
+            records = records.filter(employee__in=employees)
+            system_generated = system_generated.filter(employee__in=employees)
+            tax_details = tax_details.filter(employee__in=employees)
+
+        # Deleting the records cascades their line items and the outstanding rows this
+        # run raised.
+        records.delete()
+        system_generated.delete()
+        tax_details.delete()
+
+    @staticmethod
+    @transaction.atomic
+    def recalculate_employees_on_run(payroll_run, employees):
+        """
+        Rebuild ``employees``' payroll from source, leaving the rest of the run untouched.
+
+        This is what ``calculate_payroll_run`` does, minus the run-wide tail: the status
+        flip, the ``include_*`` flags, the fiscal year, and the two per-employee override
+        M2Ms all stay exactly as the full calculation left them. Only the named employees'
+        records, mirrors, tax details, line items and arrears are torn down and rebuilt,
+        and the run totals are re-derived from what survives.
+
+        Manual edits made on the sheet for these employees are discarded — that is the
+        point of a recalculation, and the same thing the full Calculate does.
+
+        Returns ``(records, errors)``.
+        """
+        employees = list(employees)
+        if not employees:
+            return [], []
+
+        PayrollUtils._reset_calculation_state(payroll_run, employees=employees)
+        records, errors = PayrollUtils.calculate_employees_on_run(payroll_run, employees)
+        PayrollUtils.recalculate_run_totals(payroll_run)
+        return records, errors
+
     def addable_employees(self, pk):
         """The employees the picker may offer for this run, already filtered by eligibility."""
         payroll_run = get_object_or_404(PayrollRun, pk=pk)
@@ -654,13 +720,17 @@ class PayrollUtils(AuditLogMixin):
         return list(queryset)
 
     @staticmethod
-    def _reverse_run_recoveries(payroll_run):
+    def _reverse_run_recoveries(payroll_run, employees=None):
         """
         Undo the loan repayments and advance recoveries this payroll run recorded.
 
         Called before a recalculation, so the run can be rebuilt from a clean slate without
         touching any other run's history. Rows are found through ``payroll_record``, which
         binds them to this run; ``pay_period`` does not, because several runs share one.
+
+        ``employees`` narrows the reversal to a subset, which is what the single-record
+        recalculation needs: rebuilding one row must not hand back the loan and advance
+        balances the other rows in the same run are still holding.
 
         Statuses are restored to what the record actually supports, not to what it was
         before the status vocabulary grew. A recovered loan reopens to ACTIVE when other
@@ -678,6 +748,10 @@ class PayrollUtils(AuditLogMixin):
         loan_repayments = LoanRepayment.objects.filter(
             payroll_record__payroll_run=payroll_run
         ).select_related('loan')
+        if employees is not None:
+            loan_repayments = loan_repayments.filter(
+                payroll_record__employee__in=employees
+            )
         reversed_loan_ids = set()
         for repayment in loan_repayments:
             loan = repayment.loan
@@ -698,6 +772,10 @@ class PayrollUtils(AuditLogMixin):
         advance_recoveries = AdvanceRecovery.objects.filter(
             payroll_record__payroll_run=payroll_run
         ).select_related('advance')
+        if employees is not None:
+            advance_recoveries = advance_recoveries.filter(
+                payroll_record__employee__in=employees
+            )
         for recovery in advance_recoveries:
             advance = recovery.advance
             advance.total_recovered -= recovery.amount_recovered
@@ -760,7 +838,8 @@ class PayrollUtils(AuditLogMixin):
                 employee.pk for employee, _ in ineligible_employees
             }
 
-            # Reset what THIS run recorded — never what another run did.
+            # Clear everything a previous calculation of this run wrote — never what
+            # another run did.
             #
             # A pay period legitimately holds more than one payroll run (see
             # _validate_no_duplicate_employees_in_pay_period below). Scoping this reset by
@@ -769,22 +848,11 @@ class PayrollUtils(AuditLogMixin):
             # inflated, COMPLETED loans reopened, and the ledger pointed at rows that no
             # longer existed.
             #
-            # Scoping through payroll_record also leaves manual repayments alone — those are
-            # entered against a pay period with no payroll_record, and payroll has no business
-            # deleting them.
-            self._reverse_run_recoveries(payroll_run)
+            # No `employees` filter: this is the whole-run calculate. The subset variant is
+            # recalculate_employees_on_run, which shares this teardown.
+            self._reset_calculation_state(payroll_run)
 
-            # Give back the carried-forward arrears this run collected last time. Payroll
-            # records are rebuilt from scratch below, but these rows belong to *earlier* runs
-            # and are not — so without this a recalculation collected the same arrears twice.
-            outstanding_recovery.reverse_consumption(payroll_run)
 
-            # Clear existing payroll records if recalculating or from scratch
-            payroll_run.payroll_records.all().delete()
-            payroll_run.payroll_records_system_generated.all().delete()
-            if TaxDetails.objects.filter(payroll_run=payroll_run).exists():
-                TaxDetails.objects.filter(payroll_run=payroll_run).delete()
-            
 
             # Initialize totals
             calculation_summary = {
@@ -1326,12 +1394,22 @@ class PayrollUtils(AuditLogMixin):
     def _recalculate_payroll_run_totals(self, payroll_run):
 
         records = payroll_run.payroll_records.all()
-        
+
         payroll_run.total_employees = records.count()
         payroll_run.total_gross_pay = Decimal(sum(record.gross_salary for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_deductions = Decimal(sum(record.total_deductions for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_net_pay = Decimal(sum(record.net_salary for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-        
+
+        # Re-derive the "as calculated" mirror totals too. Only calculate_payroll_run used
+        # to write these, from its own running sum, so every partial change since — adding
+        # an employee, deleting a record, recalculating one row — left them describing a
+        # set of mirror rows that no longer existed.
+        system_records = payroll_run.payroll_records_system_generated.all()
+        payroll_run.total_employees_system_generated = system_records.count()
+        payroll_run.total_gross_pay_system_generated = Decimal(sum(record.gross_salary for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        payroll_run.total_deductions_system_generated = Decimal(sum(record.total_deductions for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        payroll_run.total_net_pay_system_generated = Decimal(sum(record.net_salary for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
         # Validate payroll run totals
         calculated_net_total = payroll_run.total_gross_pay - payroll_run.total_deductions
         if abs(calculated_net_total - payroll_run.total_net_pay) > Decimal('0.50'):  # Allow small rounding differences
