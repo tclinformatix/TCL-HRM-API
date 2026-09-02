@@ -2969,6 +2969,22 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         if value.status in ['CLOSED', 'FINALIZED']:
             raise serializers.ValidationError("Cannot set recovery for a closed or finalized pay period.")
 
+        # Recovery can only start in a pay period that comes strictly after the
+        # latest approved/paid payroll run's period. Anything on or before an
+        # already-processed period cannot be recovered.
+        from .models import PayrollRun
+        last_processed_end_date = (
+            PayrollRun.objects
+            .filter(company_id=value.company_id, status__in=['APPROVED', 'PAID'])
+            .order_by('-pay_period__end_date')
+            .values_list('pay_period__end_date', flat=True)
+            .first()
+        )
+        if last_processed_end_date and value.start_date <= last_processed_end_date:
+            raise serializers.ValidationError(
+                "Recovery start period must be after the latest approved payroll run's pay period."
+            )
+
         return value
     
     def validate(self, data):

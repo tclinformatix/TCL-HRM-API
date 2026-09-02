@@ -182,13 +182,24 @@ class MetadataBuilder:
         )
 
     def add_pay_period(self,key="payperiods",all=True):
-        from service_payroll.models import PayPeriod
+        from service_payroll.models import PayPeriod, PayrollRun
         from django.utils import timezone
         self.require_company()
         queryset = PayPeriod.objects.filter(company__id=self.company_id)
         if not all:
-            today = timezone.now().date()
-            queryset = queryset.filter(end_date__gte=today)
+            last_processed_end_date = (
+                PayrollRun.objects
+                .filter(company__id=self.company_id, status__in=["APPROVED","PAID"])
+                .order_by("-pay_period__end_date")
+                .values_list("pay_period__end_date", flat=True)
+                .first()
+            )
+            if last_processed_end_date:
+                # fetch pay periods that start after the latest approved payroll run's period
+                queryset = queryset.filter(start_date__gt=last_processed_end_date)
+            else:
+                today = timezone.now().date()
+                queryset = queryset.filter(end_date__gte=today)
         self.add_queryset(
             key=key,
             queryset=queryset,

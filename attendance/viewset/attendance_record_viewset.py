@@ -149,6 +149,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['record-attendance'],['view'])
+    @action(detail=True, methods=['GET'], url_path='detail',url_name='detail')
+    def attendance_record_details(self, request,pk=None):
+        try:
+            attendance_record = AttendanceRecordUtil(request)
+            return Response(attendance_record.fetch_attendnace_record_detail(pk), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     # TODO: Remove to regularization
     @require_permission(['attendance-regularization-request'],['view'])
     @action(detail=False, methods=['GET'], url_path='list-by-date',url_name='list-by-date')

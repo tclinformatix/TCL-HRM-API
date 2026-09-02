@@ -26,17 +26,7 @@ from ....utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingClient, ERPAccountingError,
 )
 from ....utils._utils_erp_accounting.utils_lookup_proxy import ERPDisbursementLookupMixin
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.units import inch
-from reportlab.lib import colors
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-import io,os
-from openpyxl import Workbook
-from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
-from system_manager.utils.numbered_canvas import NumberedCanvas
-from django.utils.timezone import localtime, now
-from django.http import HttpResponse
+
 
 class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
     """
@@ -60,7 +50,7 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
         if employee == "true":
             builder.add_employee(status=['Active'])
         if pay_period == "true":
-            builder.add_pay_period()
+            builder.add_pay_period(all=False)
         if location == "true":
             builder.add_location()
 
