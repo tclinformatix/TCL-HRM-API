@@ -84,7 +84,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             employee=employee,
             leave_policy=leave_policy,
             status='Pending',
-            leave_start_date__year=current_year
+            leave_start_date__year=current_year,
+            leave_start_date__lt=target_date,
         ).aggregate(
             total=models.Sum('leave_days')
         )['total'] or 0
