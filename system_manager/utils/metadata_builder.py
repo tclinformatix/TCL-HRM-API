@@ -281,6 +281,29 @@ class MetadataBuilder:
             limit=20
         )
 
+    def add_attendance_payroll_rule(self,key="attendance_payroll_rule"):
+        """The company's configured attendance pay rules, for a selector.
+
+        Sibling of ``add_payroll_settings``: the four ``late_*`` columns that endpoint
+        surfaces are the same late rule this one lists, projected onto
+        ``PayrollSettings`` for the benefit of the existing settings page.
+        """
+        from service_payroll.models import AttendancePayrollRule
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=AttendancePayrollRule.objects.filter(company__id=self.company_id),
+            values=["id","status","mode","pay_percentage","occurrence_threshold",
+                    "penalty_days","penalty_percentage","effective_from","effective_to",
+                    "is_active","location__name","department__name"],
+            search=self.request.query_params.get("attendance_payroll_rule_search"),
+            search_fields=["status"],
+            # A company has one rule per status per scope, so the whole set is small and
+            # the page needs all of it: a narrower rule is only readable next to the
+            # broader one it overrides.
+            limit=200
+        )
+
     def add_payroll_run(self,key="payroll_run"):
         from service_payroll.models import PayrollRun
         self.require_company()

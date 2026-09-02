@@ -24,6 +24,32 @@ payroll_settings_routes = [
     path('<int:pk>/clone/', PayrollSettingsViewSet.as_view({'post': 'clone_settings'}), name='payroll-settings-clone'),
 ]
 
+# What a day of each attendance status is worth. Nested under payroll-settings and
+# gated on the same `payroll-settings` permission feature: it is the same page and the
+# same audience, and a separate feature would sit orphaned until the frontend's
+# navigation tree grew a matching entry.
+from service_payroll.views.payroll.attendance_payroll_rule import AttendancePayrollRuleViewSet
+attendance_payroll_rule_routes = [
+    path('', AttendancePayrollRuleViewSet.as_view({'get': 'fetch_company_rules'}),
+         name='attendance-payroll-rules'),
+    path('utils/', AttendancePayrollRuleViewSet.as_view({'get': 'utils'}),
+         name='attendance-payroll-rules-utils'),
+    path('preview/', AttendancePayrollRuleViewSet.as_view({'get': 'preview'}),
+         name='attendance-payroll-rules-preview'),
+    path('create/', AttendancePayrollRuleViewSet.as_view({'post': 'create_rule'}),
+         name='attendance-payroll-rules-create'),
+    path('<int:pk>/update/', AttendancePayrollRuleViewSet.as_view({'patch': 'update_rule'}),
+         name='attendance-payroll-rules-update'),
+    path('<int:pk>/delete/', AttendancePayrollRuleViewSet.as_view({'delete': 'delete_rule'}),
+         name='attendance-payroll-rules-delete'),
+    path('<int:pk>/history/', AttendancePayrollRuleViewSet.as_view({'get': 'record_history'}),
+         name='attendance-payroll-rules-history'),
+    path('model-history/', AttendancePayrollRuleViewSet.as_view({'get': 'model_history'}),
+         name='attendance-payroll-rules-model-history'),
+]
+payroll_settings_routes.append(
+    path('attendance-rules/', include(attendance_payroll_rule_routes)))
+
 # PayPeriod routes
 from service_payroll.views.payroll.pay_period import PayPeriodViewSet
 pay_period_routes = [

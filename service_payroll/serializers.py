@@ -4017,3 +4017,96 @@ class PayrollDisbursementSettingsSerializer(BaseModuleSettingsSerializer):
         except (IndexError, ValueError) as exc:
             raise serializers.ValidationError(f'Malformed pattern: {exc}')
         return pattern
+
+
+class AttendancePayrollRuleSerializer(serializers.ModelSerializer):
+    """
+    One configured "a day of <status> is worth this much" rule.
+
+    Validation lives on the model's ``clean()``, which ``save()`` calls, so the same
+    rules apply to a rule written by the API, by a migration or from the shell. This
+    serializer adds only what a form needs and the model cannot know: display labels
+    for the selectors, and a plain-English summary so a reviewer can read a rule list
+    without reconstructing the arithmetic in their head.
+    """
+
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    location_name = serializers.CharField(source='location.name', read_only=True, default=None)
+    department_name = serializers.CharField(source='department.name', read_only=True, default=None)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    mode_display = serializers.CharField(source='get_mode_display', read_only=True)
+    scope_label = serializers.SerializerMethodField()
+    summary = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AttendancePayrollRule
+        fields = [
+            'id', 'company', 'company_name',
+            'location', 'location_name', 'department', 'department_name',
+            'scope_label',
+            'status', 'status_display', 'mode', 'mode_display',
+            'pay_percentage',
+            'occurrence_threshold', 'penalty_days', 'penalty_percentage',
+            'effective_from', 'effective_to', 'is_active',
+            'summary', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+        # DRF builds a UniqueTogetherValidator from each of the model's four partial
+        # unique constraints, and those validators read every field named in the
+        # constraint's `condition` out of the incoming data. On a PATCH that omits one
+        # - which is every PATCH, since the point of a partial update is to send one
+        # field - the validator raises KeyError and the request 500s. `validate()`
+        # below does the same check against the database, works on partial input, and
+        # returns a message that says what to do; the constraints themselves remain the
+        # backstop at the database level.
+        validators = []
+
+    def get_scope_label(self, obj):
+        """How narrowly the rule is scoped, in the words the settings page shows."""
+        if obj.department_id and obj.location_id:
+            return f'{obj.location.name} / {obj.department.name}'
+        if obj.department_id:
+            return f'{obj.department.name} (all locations)'
+        if obj.location_id:
+            return f'{obj.location.name} (all departments)'
+        return 'Company-wide'
+
+    def get_summary(self, obj):
+        if obj.mode == AttendancePayrollRule.MODE_THRESHOLD:
+            return (f'Every {obj.occurrence_threshold} day(s) of '
+                    f'{obj.get_status_display().lower()} deducts '
+                    f'{obj.penalty_percentage}% of {obj.penalty_days} day(s) of wage.')
+        if obj.pay_percentage >= 100:
+            return f'{obj.get_status_display()} is paid in full.'
+        return (f'Each day of {obj.get_status_display().lower()} is paid at '
+                f'{obj.pay_percentage}% of the daily wage '
+                f'({100 - obj.pay_percentage}% deducted).')
+
+    def validate(self, attrs):
+        """Reject a rule the resolver could never pick, before it reaches the database.
+
+        The model's four partial unique constraints already make a duplicate scope
+        impossible, but an IntegrityError surfaces to the user as a 500 with a
+        constraint name in it. This turns the common case into the message that says
+        what to do about it.
+        """
+        instance = self.instance
+        company = attrs.get('company', getattr(instance, 'company', None))
+        status = attrs.get('status', getattr(instance, 'status', None))
+        location = attrs.get('location', getattr(instance, 'location', None))
+        department = attrs.get('department', getattr(instance, 'department', None))
+        effective_from = attrs.get('effective_from', getattr(instance, 'effective_from', None))
+
+        if company and status and effective_from:
+            clash = AttendancePayrollRule.objects.filter(
+                company=company, status=status, location=location,
+                department=department, effective_from=effective_from,
+            )
+            if instance is not None:
+                clash = clash.exclude(pk=instance.pk)
+            if clash.exists():
+                raise serializers.ValidationError(
+                    "A rule for this status already exists in this scope from this date. "
+                    "Edit that rule, or give this one a different effective date.")
+
+        return attrs

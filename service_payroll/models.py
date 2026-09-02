@@ -7,9 +7,10 @@ from business_company.models import Company
 from employee.models import EmployeeBasicInformation
 from .utils.utils_workhours import get_working_hours_per_month
 from datetime import datetime
-from business_company.models import CompanyLocation
+from business_company.models import CompanyLocation, CompanyDepartment
 from django.db.models import Q
 from django.db import transaction
+from .utils.utils_payroll import attendance_rules
 # Create your models here.
 
 class PayrollSettings(models.Model):
@@ -117,6 +118,189 @@ class PayrollSettings(models.Model):
     
     def __str__(self):
         return f"{self.company.name} - Payroll Settings"
+
+
+class AttendancePayrollRule(models.Model):
+    """
+    What one day of a given attendance status is worth in money.
+
+    Attendance status is a *fact* — the sync and the regularization flow decide it,
+    and ``attendance.models.AttendanceStatus`` is its single source of truth. What
+    that fact costs the employee is a *policy*, and policy differs per company, per
+    site, and over time. Before this model the policy was hardcoded in
+    ``service_payroll.utils.utils_workhours``: absence deducted a full day, lateness
+    read four columns off ``PayrollSettings``, and every other status — half day
+    included — was structurally free, because ``days_present`` is computed as a
+    remainder and anything without an explicit deduction falls into it.
+
+    One row answers "for this company (optionally narrowed to a location or a
+    department), from this date, a day of <status> is worth this much".
+
+    Two modes, which between them cover every rule the business has asked for:
+
+    ``PER_OCCURRENCE``
+        The employee *keeps* ``pay_percentage`` of the daily rate for each such day::
+
+            deduction = daily_rate x (100 - pay_percentage)/100 x count
+
+        Half day at 50 keeps half a day's pay. Absence at 0 keeps nothing, which is
+        exactly the old hardcoded behaviour. A status at 100 costs nothing, which is
+        how every status the old code ignored is seeded.
+
+    ``THRESHOLD``
+        Penalise once per ``occurrence_threshold`` days::
+
+            units     = count // occurrence_threshold
+            deduction = daily_rate x penalty_days x penalty_percentage/100 x units
+
+        This is precisely the old late rule (threshold / amount / percentage), and
+        precisely "for every two half days, deduct X%".
+
+    **Effective dating is load-bearing, not bookkeeping.** Rules are resolved against
+    ``pay_period.start_date``, never against today, so recalculating a historical run
+    reproduces the numbers it was originally calculated with. Editing a rule cannot
+    silently rewrite a closed period.
+    """
+
+    # The statuses, the modes and the arithmetic that reads them all live in
+    # `utils.utils_payroll.attendance_rules`, which is the module the calculation
+    # imports. Re-declaring them here would be a second source of truth for the same
+    # strings, which is the exact problem AttendanceStatus was created to end.
+    STATUS_ON_LEAVE_UNPAID = attendance_rules.STATUS_ON_LEAVE_UNPAID
+    RULE_STATUS_CHOICES = attendance_rules.RULE_STATUS_CHOICES
+    MODE_PER_OCCURRENCE = attendance_rules.MODE_PER_OCCURRENCE
+    MODE_THRESHOLD = attendance_rules.MODE_THRESHOLD
+    MODE_CHOICES = attendance_rules.MODE_CHOICES
+
+    company = models.ForeignKey(
+        Company, on_delete=models.CASCADE, related_name='attendance_payroll_rules')
+    # A rule with neither of these set is the company default. Setting one, or both,
+    # narrows it — see `resolve_rules` for the precedence, which is the only place
+    # allowed to decide which of several matching rules wins.
+    location = models.ForeignKey(
+        CompanyLocation, on_delete=models.CASCADE, related_name='attendance_payroll_rules',
+        null=True, blank=True,
+        help_text="Leave empty to apply to every location in the company.")
+    department = models.ForeignKey(
+        CompanyDepartment, on_delete=models.CASCADE, related_name='attendance_payroll_rules',
+        null=True, blank=True,
+        help_text="Leave empty to apply to every department in the company.")
+
+    status = models.CharField(max_length=50, choices=RULE_STATUS_CHOICES)
+    mode = models.CharField(max_length=20, choices=MODE_CHOICES, default=MODE_PER_OCCURRENCE)
+
+    # PER_OCCURRENCE
+    pay_percentage = models.DecimalField(
+        max_digits=5, decimal_places=2, default=100,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        help_text="Percentage of the daily wage the employee still earns on such a day. "
+                  "100 means the day costs nothing; 0 means the whole day is deducted.")
+
+    # THRESHOLD
+    occurrence_threshold = models.IntegerField(
+        default=1, validators=[MinValueValidator(1)],
+        help_text="Penalise once for every this many days of the status.")
+    penalty_days = models.DecimalField(
+        max_digits=10, decimal_places=2, default=1, validators=[MinValueValidator(0)],
+        help_text="How many days of wage one penalty is worth.")
+    penalty_percentage = models.DecimalField(
+        max_digits=5, decimal_places=2, default=100,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        help_text="Percentage of those penalty days actually deducted.")
+
+    effective_from = models.DateField(
+        help_text="First pay period start date this rule applies to.")
+    effective_to = models.DateField(
+        null=True, blank=True,
+        help_text="Last pay period start date this rule applies to. Empty means open-ended.")
+    is_active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Attendance Payroll Rule"
+        verbose_name_plural = "Attendance Payroll Rules"
+        ordering = ['company', 'status', '-effective_from']
+        constraints = [
+            # Four partial constraints rather than one over all five columns: Postgres
+            # treats NULLs as distinct, so a plain UniqueConstraint would happily allow
+            # two company-level rules for the same status and date — which is exactly
+            # the ambiguity `resolve_rules` must never have to break.
+            models.UniqueConstraint(
+                fields=['company', 'status', 'effective_from'],
+                condition=Q(location__isnull=True, department__isnull=True),
+                name='uniq_attendance_rule_company_scope',
+            ),
+            models.UniqueConstraint(
+                fields=['company', 'location', 'status', 'effective_from'],
+                condition=Q(location__isnull=False, department__isnull=True),
+                name='uniq_attendance_rule_location_scope',
+            ),
+            models.UniqueConstraint(
+                fields=['company', 'department', 'status', 'effective_from'],
+                condition=Q(location__isnull=True, department__isnull=False),
+                name='uniq_attendance_rule_department_scope',
+            ),
+            models.UniqueConstraint(
+                fields=['company', 'location', 'department', 'status', 'effective_from'],
+                condition=Q(location__isnull=False, department__isnull=False),
+                name='uniq_attendance_rule_both_scope',
+            ),
+        ]
+        indexes = [
+            # Resolution filters on exactly this, per employee scope, per run.
+            models.Index(fields=['company', 'status', 'effective_from'],
+                         name='att_rule_lookup_idx'),
+        ]
+
+    def __str__(self):
+        scope = self.company.name
+        if self.location_id:
+            scope = f"{scope} / {self.location.name}"
+        if self.department_id:
+            scope = f"{scope} / {self.department.name}"
+        return f"{scope} - {self.get_status_display()} from {self.effective_from}"
+
+    def clean(self):
+        super().clean()
+
+        if self.effective_to and self.effective_from and self.effective_to < self.effective_from:
+            raise ValidationError("Effective to date cannot be before the effective from date.")
+
+        if self.mode == self.MODE_PER_OCCURRENCE:
+            if not (0 <= self.pay_percentage <= 100):
+                raise ValidationError("Pay percentage must be between 0 and 100.")
+        elif self.mode == self.MODE_THRESHOLD:
+            if self.occurrence_threshold is None or self.occurrence_threshold < 1:
+                raise ValidationError("Occurrence threshold must be at least 1.")
+            if self.penalty_days is None or self.penalty_days < 0:
+                raise ValidationError("Penalty days cannot be negative.")
+            if not (0 <= self.penalty_percentage <= 100):
+                raise ValidationError("Penalty percentage must be between 0 and 100.")
+
+        # A rule scoped to somebody else's location or department would resolve for
+        # nobody, and would read as configured while doing nothing.
+        if self.location_id and self.location.company_id != self.company_id:
+            raise ValidationError("The selected location does not belong to this company.")
+        if self.department_id and self.department.company_id != self.company_id:
+            raise ValidationError("The selected department does not belong to this company.")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
+
+    @property
+    def deducts_anything(self):
+        """False for a rule that can never cost the employee money.
+
+        A status seeded at 100% pay exists so the settings page can show it and a
+        company can change it; it must not emit a zero line item in the meantime.
+        """
+        if self.mode == self.MODE_PER_OCCURRENCE:
+            return self.pay_percentage < 100
+        return self.penalty_days > 0 and self.penalty_percentage > 0
+
 
 class PayPeriod(models.Model):
     """Defines pay periods for payroll processing"""

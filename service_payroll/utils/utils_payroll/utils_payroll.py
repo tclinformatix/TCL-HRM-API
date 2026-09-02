@@ -47,6 +47,7 @@ from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
+from service_payroll.utils.utils_payroll import attendance_rules
 from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
 from service_payroll.utils.utils_payroll.calculation import persistence, waterfall
 from reportlab.lib.units import inch
@@ -1445,9 +1446,13 @@ class PayrollUtils(AuditLogMixin):
         ]
 
         # 7. Attendance Deductions
+        # Read from the rule engine's registry rather than a hand-written pair, so a
+        # company that prices half days or unpaid leave gets those columns too - a
+        # description missing from here falls through to "other deductions" and lands
+        # in a different section of every export.
         attendance_ded_cols = []
         for col in all_columns:
-            if col in ['Absent Deduction', 'Late Deduction']:
+            if col in attendance_rules.ALL_ATTENDANCE_DESCRIPTIONS:
                 attendance_ded_cols.append(col)
         ordered_columns.extend(deduction_ordering.order_within_family(
             attendance_ded_cols,
@@ -1950,9 +1955,14 @@ class PayrollUtils(AuditLogMixin):
                 # Process attendance deductions
                 attendance_line_items = monthly_salary_line_items.copy()
                 if user_absent_late_deductions:
+                    # An identity map over every attendance deduction the rule engine can
+                    # emit. It used to name absence and lateness only, so an override on
+                    # any other attendance deduction was silently discarded - and once
+                    # half days and unpaid leave are priced, those are exactly the ones
+                    # an operator most often needs to correct.
                     user_to_system_mapping = {
-                        'Absent Deduction': 'Absent Deduction',
-                        'Late Deduction': 'Late Deduction'
+                        description: description
+                        for description in attendance_rules.ALL_ATTENDANCE_DESCRIPTIONS
                     }
                     for i, item in enumerate(attendance_line_items):
                         description = item['description']
@@ -3015,6 +3025,17 @@ class PayrollUtils(AuditLogMixin):
         days_half_day = counts[AttendanceStatus.HALF_DAY]
         days_on_leave = counts[AttendanceStatus.ON_LEAVE]
 
+        # Paid and unpaid leave are the same attendance status - only the leave policy
+        # behind the request tells them apart, and nothing used to look. So a company
+        # granting unpaid leave paid full salary for it. The split is reported here and
+        # priced by the attendance rules; `days_on_leave` stays their sum, so the
+        # day-sum identity this method guarantees is untouched.
+        days_on_leave_unpaid = PayrollUtils._count_unpaid_leave_days(
+            employee, paid_start, paid_end, working_dates,
+        )
+        days_on_leave_unpaid = min(days_on_leave_unpaid, days_on_leave)
+        days_on_leave_paid = days_on_leave - days_on_leave_unpaid
+
         # Present is the remainder, so the parts always add up to the working days.
         # Each of the counts above is taken from a distinct date inside `working_dates`
         # (one record per employee per date, enforced by a unique constraint), so their
@@ -3037,10 +3058,52 @@ class PayrollUtils(AuditLogMixin):
             'days_present': days_present,
             'days_half_day': days_half_day,
             'days_late': days_late,
+            'days_on_leave_paid': days_on_leave_paid,
+            'days_on_leave_unpaid': days_on_leave_unpaid,
+            # Every status that has a record on a working day, including the ones with
+            # no counter of their own (holiday, exchanged leave). The attendance rules
+            # price statuses this method has no dedicated key for, and deriving them
+            # from `days_present` - which is a remainder and contains them - would
+            # count the same day twice. Free: the Counter above is already built.
+            'status_counts': {str(status): count for status, count in counts.items()},
             'total_workhours': total_workhours,
             'total_overtime_hours': total_overtime,
             'note': 'Total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
         }
+
+    @staticmethod
+    def _count_unpaid_leave_days(employee, paid_start, paid_end, working_dates):
+        """Working days covered by an approved leave request against an *unpaid* policy.
+
+        One query. Requests are matched by overlap rather than by containment: the
+        leave breakdown next door uses ``start >= period_start AND end <= period_end``,
+        which silently drops any leave that straddles a period boundary — and a leave
+        that straddles a boundary is precisely the one whose days fall in two runs.
+
+        Counted by expanding to dates and intersecting with ``working_dates``, not from
+        ``LeaveRequest.leave_days``: that field counts the whole request, including its
+        days in other months and its weekends.
+        """
+        from service_leave_management.models import LeaveRequest
+
+        leave_dates = set()
+        requests = LeaveRequest.objects.filter(
+            employee=employee,
+            status='Approved',
+            leave_policy__is_paid=False,
+            leave_start_date__lte=paid_end,
+            leave_end_date__gte=paid_start,
+        ).values_list('leave_start_date', 'leave_end_date')
+
+        for start, end in requests:
+            cursor = max(start, paid_start)
+            last = min(end, paid_end)
+            while cursor <= last:
+                if cursor in working_dates:
+                    leave_dates.add(cursor)
+                cursor += timedelta(days=1)
+
+        return len(leave_dates)
 
     @staticmethod
     def _empty_working_data(total_days_in_the_month):
@@ -3060,6 +3123,9 @@ class PayrollUtils(AuditLogMixin):
             'days_present': 0,
             'days_half_day': 0,
             'days_late': 0,
+            'days_on_leave_paid': 0,
+            'days_on_leave_unpaid': 0,
+            'status_counts': {},
             'total_workhours': Decimal('0.00'),
             'total_overtime_hours': Decimal('0.00'),
         }
