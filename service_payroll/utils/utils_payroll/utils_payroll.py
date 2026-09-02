@@ -2011,11 +2011,21 @@ class PayrollUtils(AuditLogMixin):
                     state,
                 )
 
+                # The user edits one combined "Advance Recovery" amount; split it across the
+                # employee's advances oldest-first so each SalaryAdvance gets its own line
+                # item and FK (approval settles per advance). Falls back to the freshly
+                # calculated system total when the request omits an override.
+                advance_total = Decimal(str(
+                    user_advance_deductions.get(
+                        'Advance Recovery',
+                        original_advance_dict.get('Advance Recovery', 0),
+                    )
+                ))
                 advance_line_items = waterfall.apply_stage(
-                    convert_dict_to_line_items(
-                        user_advance_deductions, 'MONTHLY-ADVANCE',
-                        original_advance_references, 'advance',
-                    ),
+                    PayrollUtils._split_advance_amount(
+                        employee, payroll_run.pay_period, advance_total,
+                        f'MONTHLY-ADVANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                    ) if (payroll_run.include_advances and advance_total > Decimal('0.00')) else [],
                     state,
                 )
 
@@ -3585,16 +3595,11 @@ class PayrollUtils(AuditLogMixin):
             repayment_start_date__lte=end_date
         ).select_related('loan_type').order_by('loan_date')
 
-        # For loan types that don't allow multiple concurrent loans, only the
-        # oldest unrecovered loan of that type is deducted until it is fully paid
-        single_loan_types_seen = set()
-        loans_to_process = []
-        for loan in active_loans:
-            if not loan.loan_type.allow_multiple:
-                if loan.loan_type_id in single_loan_types_seen:
-                    continue
-                single_loan_types_seen.add(loan.loan_type_id)
-            loans_to_process.append(loan)
+        # Every recoverable loan contributes its installment each run, oldest loan first.
+        # The net-salary waterfall then satisfies the oldest loan before the next and
+        # carries any shortfall forward. This is independent of loan_type.allow_multiple,
+        # which only governs whether a second loan of a type can be created.
+        loans_to_process = list(active_loans)
 
         loan_deductions = Decimal('0.00')
         line_items = []
@@ -3795,8 +3800,43 @@ class PayrollUtils(AuditLogMixin):
         return annual_deduction.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
     @staticmethod
-    def _calculate_advance_deductions(employee, pay_period, fiscal_year_start=None, 
-                                    fiscal_year_end=None, months_in_fiscal_year=None, 
+    def _split_advance_amount(employee, pay_period, total_amount, line_item_type):
+        """Allocate a single 'Advance Recovery' figure across the employee's recoverable
+        advances, oldest first, producing one line item per advance.
+
+        Used by update_payroll_record: the user edits one combined amount, but each
+        SalaryAdvance must get its own line item (carrying the advance FK) so approval can
+        decrement the right record and write a per-advance AdvanceRecovery row.
+        """
+        remaining = Decimal(str(total_amount))
+        advances = SalaryAdvance.objects.filter(
+            employee=employee,
+            status__in=SalaryAdvance.RECOVERABLE_STATUSES,
+            remaining_balance__gt=0,
+            recovery_start_period__start_date__lte=pay_period.end_date,
+        ).order_by('advance_date')
+
+        items = []
+        for advance in advances:
+            if remaining <= Decimal('0.00'):
+                break
+            alloc = min(remaining, advance.remaining_balance).quantize(
+                Decimal('1'), rounding=ROUND_HALF_UP
+            )
+            if alloc > Decimal('0.00'):
+                items.append({
+                    'line_item_type': line_item_type,
+                    'description': 'Advance Recovery',
+                    'amount': alloc,
+                    'advance': advance,
+                    'created_at': timezone.now(),
+                })
+                remaining -= alloc
+        return items
+
+    @staticmethod
+    def _calculate_advance_deductions(employee, pay_period, fiscal_year_start=None,
+                                    fiscal_year_end=None, months_in_fiscal_year=None,
                                     annual=False):
         """Calculate salary advance recovery deductions"""
         
@@ -3810,12 +3850,15 @@ class PayrollUtils(AuditLogMixin):
         
         # Get disbursed salary advances for the employee. As with loans, an advance that was
         # approved but never handed over must not be recovered — see RECOVERABLE_STATUSES.
+        # Oldest advance recovered first, mirroring loans. Every recoverable advance
+        # contributes its installment each run; the net-salary waterfall satisfies the
+        # oldest before the next and carries any shortfall forward.
         active_advances = SalaryAdvance.objects.filter(
             employee=employee,
             status__in=SalaryAdvance.RECOVERABLE_STATUSES,
             remaining_balance__gt=0,
             recovery_start_period__start_date__lte=end_date
-        ).select_related('recovery_start_period')
+        ).select_related('recovery_start_period').order_by('advance_date')
 
         advance_deductions = Decimal('0.00')
         line_items = []

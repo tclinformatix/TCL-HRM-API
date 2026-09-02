@@ -2976,14 +2976,9 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             employee = data.get('employee')
             if SalaryAdvance.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Advance already exists')
-            # LIVE_STATUSES — a disbursed advance must still block a second one, which the
-            # literal ['APPROVED', 'PAID'] stopped doing once DISBURSED existed.
-            if SalaryAdvance.objects.filter(
-                employee=employee, status__in=SalaryAdvance.LIVE_STATUSES
-            ).exists():
-                raise serializers.ValidationError(
-                    'Employee already has an approved or paid advance. Cannot create a new advance until it is fully recovered or cancelled.'
-                )
+            # Multiple concurrent advances are allowed (advances have no "type", so there is
+            # no allow_multiple flag to gate on). Only a still-pending request blocks a new
+            # one. Payroll recovers them oldest-first, mirroring loans.
         return data
 
     def get_employee_details(self,obj):
