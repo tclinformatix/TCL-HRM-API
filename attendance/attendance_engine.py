@@ -176,6 +176,10 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
     while range syncs set it True.
     """
     result = RecomputeResult()
+    if run is not None:
+        # So a caller that passed its own run - the real-time drain does - gets the handle
+        # back in the result, which is what makes a bad batch findable afterwards.
+        result.run_id = str(run.run_id)
 
     normalised = _normalise_pairs(pairs)
     if not normalised:
