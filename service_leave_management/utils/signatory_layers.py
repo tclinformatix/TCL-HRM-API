@@ -71,6 +71,9 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
     def fetch_companies(self):
         """Step 0: list the companies the current user has access to."""
         companies, _ = PrivateUserData._get_user_company_and_location(self.request)
+        search = self.request.query_params.get('search')
+        if search:
+            companies = companies.filter(name__icontains=search)
         paginator = Pagination()
         page = paginator.paginate_queryset(companies, self.request)
         serializer = CompanyListSerializer(page, many=True)
@@ -86,13 +89,15 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
         if not company_id:
             raise ValidationError('Company ID is required')
 
+        rows = self._scoped_queryset().filter(
+            company_leave_policy__company__id=company_id,
+            signatory_location__isnull=False,
+        )
+        search = self.request.query_params.get('search')
+        if search:
+            rows = rows.filter(signatory_location__name__icontains=search)
         rows = (
-            self._scoped_queryset()
-            .filter(
-                company_leave_policy__company__id=company_id,
-                signatory_location__isnull=False,
-            )
-            .values('signatory_location__id', 'signatory_location__name')
+            rows.values('signatory_location__id', 'signatory_location__name')
             .distinct()
             .order_by('signatory_location__name')
         )
@@ -112,13 +117,15 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
         if not location_id:
             raise ValidationError('Location ID is required')
 
+        rows = self._scoped_queryset().filter(
+            company_leave_policy__company__id=company_id,
+            signatory_location__id=location_id,
+        )
+        search = self.request.query_params.get('search')
+        if search:
+            rows = rows.filter(company_leave_policy__leave_type__icontains=search)
         rows = (
-            self._scoped_queryset()
-            .filter(
-                company_leave_policy__company__id=company_id,
-                signatory_location__id=location_id,
-            )
-            .values('company_leave_policy__id', 'company_leave_policy__leave_type')
+            rows.values('company_leave_policy__id', 'company_leave_policy__leave_type')
             .distinct()
             .order_by('company_leave_policy__leave_type')
         )
@@ -154,9 +161,7 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
             queryset = queryset.filter(signatory_department__id=department_id)
         if search:
             queryset = queryset.filter(
-                Q(company_leave_policy__leave_type__icontains=search)
-                | Q(signatory_location__name__icontains=search)
-                | Q(signatory_department__name__icontains=search)
+                Q(signatory_department__name__icontains=search)
                 | Q(signatories__employee_id__icontains=search)
                 | Q(signatories__employee_first_name__icontains=search)
                 | Q(signatories__employee_middle_name__icontains=search)
