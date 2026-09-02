@@ -59,6 +59,27 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
         return builder.build()
 
     # ------------------------------------------------------------------ cascade
+    def _paginated(self, rows, record_id):
+        paginator = Pagination()
+        page = paginator.paginate_queryset(rows, self.request)
+        data = paginator.get_paginated_response(list(page))
+        self.log_action(
+            request=self.request, action='READ', model_name=MODEL_NAME, record_id=record_id
+        )
+        return data
+
+    def fetch_companies(self):
+        """Step 0: list the companies the current user has access to."""
+        companies, _ = PrivateUserData._get_user_company_and_location(self.request)
+        paginator = Pagination()
+        page = paginator.paginate_queryset(companies, self.request)
+        serializer = CompanyListSerializer(page, many=True)
+        data = paginator.get_paginated_response(serializer.data)
+        self.log_action(
+            request=self.request, action='READ', model_name=MODEL_NAME, record_id='companies'
+        )
+        return data
+
     def fetch_locations(self):
         """Step 1: given a company, list the locations that have signatory layers."""
         company_id = self.request.query_params.get('company_id')
@@ -75,13 +96,11 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
             .distinct()
             .order_by('signatory_location__name')
         )
-        self.log_action(
-            request=self.request, action='READ', model_name=MODEL_NAME, record_id='locations'
-        )
-        return [
+        rows = [
             {'id': row['signatory_location__id'], 'name': row['signatory_location__name']}
             for row in rows
         ]
+        return self._paginated(rows, 'locations')
 
     def fetch_leave_types(self):
         """Step 2: given a company + location, list the leave type categories that
@@ -103,13 +122,11 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
             .distinct()
             .order_by('company_leave_policy__leave_type')
         )
-        self.log_action(
-            request=self.request, action='READ', model_name=MODEL_NAME, record_id='leave-types'
-        )
-        return [
+        rows = [
             {'id': row['company_leave_policy__id'], 'leave_type': row['company_leave_policy__leave_type']}
             for row in rows
         ]
+        return self._paginated(rows, 'leave-types')
 
     # ------------------------------------------------------------------ read
     def fetch(self):

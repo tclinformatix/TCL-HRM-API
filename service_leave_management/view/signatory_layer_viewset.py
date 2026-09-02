@@ -26,6 +26,14 @@ class LeaveSignatoryLayerViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission([permission_name], ['view'])
+    @action(detail=False, methods=['GET'], url_path='fetch-companies')
+    def fetch_companies(self, request):
+        try:
+            return Response(self.signatory_layers.fetch_companies(), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name], ['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-locations')
     def fetch_locations(self, request):
         try:
