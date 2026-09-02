@@ -749,12 +749,28 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         # Only update if there were changes
                         if updated_fields:
                             try:
-                                # Validate attendance days sum
-                                attendance_sum = record_data.get('days_present', 0) + record_data.get('days_late', 0) + record_data.get('days_half_day', 0)
+                                # The day counts must fit inside the period's working days.
+                                #
+                                # This used to demand present+late+half == total_working_days
+                                # *exactly*, while 'Work Days' sits in ignored_columns above and
+                                # so can never be edited to match. Since it fires whenever any
+                                # field changed, editing Present - or even just Remarks on a row
+                                # whose stored counts were inconsistent - failed the import.
+                                # Leave is included because it consumes a working day too.
+                                attendance_sum = (
+                                    record_data.get('days_present', 0)
+                                    + record_data.get('days_late', 0)
+                                    + record_data.get('days_half_day', 0)
+                                    + record_data.get('days_on_leave', 0)
+                                    + record_data.get('days_absent', 0)
+                                )
                                 total_working_days = record_data.get('total_working_days', 0)
-                                if attendance_sum != total_working_days:
+                                if attendance_sum > total_working_days:
                                     results['errors'].append(
-                                        f"Row {index + 2}: Attendance mismatch - sum of Present ({record_data.get('days_present', 0)}), Late ({record_data.get('days_late', 0)}) and Half-day ({record_data.get('days_half_day', 0)}) = {attendance_sum} does not match total working days ({total_working_days})"
+                                        f"Row {index + 2}: Attendance mismatch - Present ({record_data.get('days_present', 0)}), "
+                                        f"Late ({record_data.get('days_late', 0)}), Half-day ({record_data.get('days_half_day', 0)}), "
+                                        f"Leave ({record_data.get('days_on_leave', 0)}) and Absent ({record_data.get('days_absent', 0)}) "
+                                        f"add up to {attendance_sum}, more than the {total_working_days} working days in this pay period"
                                     )
                                     results['failed'] += 1
                                     continue

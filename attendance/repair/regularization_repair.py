@@ -105,19 +105,20 @@ def _parse_decimal(value):
         return None
 
 
-def _workshift_for(record):
-    from employee.models import EmployeeWorkSchedule
+def _window_for(record):
+    """
+    The shift window this record falls in, via the shared resolver.
 
-    schedule = EmployeeWorkSchedule.objects.filter(
-        employee_id=record.employee_id,
-        is_current=True,
-        effective_from__lte=record.date,
-        effective_to__gte=record.date,
-    ).select_related('workshift').first()
-    return schedule.workshift if schedule else None
+    Was an inline EmployeeWorkSchedule lookup that ignored NULL ``effective_to``, so a
+    repaired record belonging to an employee on an open-ended schedule was recomputed
+    against a default day shift rather than their real one.
+    """
+    from attendance.shift_resolver import resolve_window
+
+    return resolve_window(record.employee, record.date)
 
 
-def _recompute_hours(record, workshift):
+def _recompute_hours(record, window):
     """
     Net work hours and overtime from the surviving times.
 
@@ -125,45 +126,44 @@ def _recompute_hours(record, workshift):
     (``ManualAttendanceUtils.create_attendance_record``): gross minutes less the
     shift's break, with overtime measured against the shift's standard length.
     """
+    from attendance.shift_resolver import (
+        FALLBACK_BREAK_MINUTES, FALLBACK_STANDARD_HOURS, standard_hours_for,
+    )
+
     if not (record.check_in_time and record.check_out_time):
         return 0.0, 0.0
 
     total_minutes = int((record.check_out_time - record.check_in_time).total_seconds() / 60)
 
-    break_minutes = 60
-    standard_hours = 8.0
-    if workshift:
-        break_minutes = workshift.break_duration_minutes
-        shift_start = datetime.combine(record.date, workshift.start_time)
-        shift_end = datetime.combine(record.date, workshift.end_time)
-        if workshift.is_night_shift and workshift.end_time <= workshift.start_time:
-            shift_end += timedelta(days=1)
-        standard_minutes = (shift_end - shift_start).total_seconds() / 60 - break_minutes
-        standard_hours = max(0, standard_minutes / 60)
+    if window is not None and window.workshift is not None:
+        break_minutes = window.break_minutes
+        standard_hours = standard_hours_for(window)
+    else:
+        break_minutes = FALLBACK_BREAK_MINUTES
+        standard_hours = FALLBACK_STANDARD_HOURS
 
     work_hours = round(max(0, total_minutes - break_minutes) / 60, 2)
     return work_hours, round(max(0, work_hours - standard_hours), 2)
 
 
-def _recompute_status(record, workshift):
+def _recompute_status(record, window):
+    from attendance.attendance_calculator import late_minutes_for
     from attendance.models import AttendanceStatus
 
     if not record.check_in_time:
         return None
-    if workshift is None or workshift.flexible_hours:
+    if window is None or window.workshift is None or window.flexible:
         return AttendanceStatus.PRESENT
 
-    local_check_in = timezone.localtime(record.check_in_time)
-    shift_start = local_check_in.replace(
-        hour=workshift.start_time.hour,
-        minute=workshift.start_time.minute,
-        second=0,
-        microsecond=0,
+    # Was rebuilt from ``localtime(check_in).replace(hour=..., minute=...)``, which
+    # pins the grace cutoff to the *check-in's* calendar day. For a night shift whose
+    # check-out lands after midnight that is the wrong day, so the comparison was made
+    # against a cutoff up to 24 hours out.
+    return (
+        AttendanceStatus.LATE
+        if late_minutes_for(record.check_in_time, window) > 0
+        else AttendanceStatus.PRESENT
     )
-    grace_end = shift_start + timedelta(minutes=workshift.grace_period_minutes or 0)
-    if local_check_in.replace(second=0, microsecond=0) <= grace_end:
-        return AttendanceStatus.PRESENT
-    return AttendanceStatus.LATE
 
 
 def get_candidates():
@@ -268,12 +268,12 @@ def _restore_by_recompute(record):
     if not _looks_clobbered(record):
         return False
 
-    workshift = _workshift_for(record)
-    status = _recompute_status(record, workshift)
+    window = _window_for(record)
+    status = _recompute_status(record, window)
     if status is None:
         return False
 
-    work_hours, overtime_hours = _recompute_hours(record, workshift)
+    work_hours, overtime_hours = _recompute_hours(record, window)
     record.status = status
     record.workhours = work_hours
     record.overtime_hours = overtime_hours

@@ -241,21 +241,26 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
             total_minutes = int(time_diff.total_seconds() / 60)
 
             try:
-                work_schedule = EmployeeWorkSchedule.objects.get(
-                    employee=attendance_record.employee,
-                    is_current=True,
-                    effective_from__lte=attendance_record.date,
-                    effective_to__gte=attendance_record.date
-                )
-                work_shift = work_schedule.workshift
+                # Via the shared resolver, so an approved regularization is measured
+                # against the same shift the sync would use.
+                #
+                # This previously built the shift window as
+                # ``combine(date, end_time) - combine(date, start_time)`` with no
+                # midnight handling, so a 22:00-06:00 shift gave a *negative* standard
+                # duration of -16 hours. ``overtime = net - (-1020 minutes)`` then
+                # credited every regularized night shift with roughly 17 hours of
+                # overtime. It also used ``.get()``, which raises whenever an employee
+                # has zero or two overlapping schedules - and the bare ``except`` below
+                # turned that into a silent fallback.
+                from attendance.shift_resolver import resolve_window
 
-                shift_start = datetime.combine(attendance_record.date, work_shift.start_time)
-                shift_end = datetime.combine(attendance_record.date, work_shift.end_time)
+                window = resolve_window(attendance_record.employee, attendance_record.date)
+                if window.workshift is None:
+                    raise ValueError('no work schedule for this employee on this date')
 
-                standard_shift_duration = (shift_end - shift_start).total_seconds() / 60
-                standard_work_minutes = int(standard_shift_duration - work_shift.break_duration_minutes)
+                break_minutes = window.break_minutes
+                standard_work_minutes = max(0, (window.duration_hours * 60) - break_minutes)
 
-                break_minutes = work_shift.break_duration_minutes
                 net_working_minutes = max(0, total_minutes - break_minutes)
                 overtime_minutes = max(0, net_working_minutes - standard_work_minutes)
 

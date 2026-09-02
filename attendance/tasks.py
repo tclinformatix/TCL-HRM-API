@@ -3,10 +3,16 @@ from celery import shared_task,current_task
 from celery.utils.log import get_task_logger
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from datetime import datetime, timedelta, time
-from .models import AttendanceSettings, AttendanceRecord, WorkShift, AttendanceStatus
-from .biotime_service import BiotimeService
+from .models import (
+    AttendanceSettings, AttendanceRecord, WorkShift, AttendanceStatus,
+    AttendanceRecomputeQueue, BiotimePunch, BiotimeSyncState,
+)
+from .biotime_client import BiotimeClient, store_punches
+from .attendance_engine import RecomputeResult, enqueue_recompute, recompute_days, recompute_range
+from .attendance_calculator import late_minutes_for
+from .shift_resolver import ownership_window, resolve_windows
 from business_company.models import Company,CompanyLocation
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from .attendance_lock import AttendanceLock
@@ -19,6 +25,32 @@ from attendance.utils.utils_attendance_record_export.utils_export_attendance_rec
 from audit.utils import log_system_action
 
 logger = get_task_logger(__name__)
+
+# Nothing in this project set a task time limit, so a stuck sync held a prefork slot
+# indefinitely - on the single shared queue that also carries every webhook delivery.
+REALTIME_SOFT_LIMIT = 120
+REALTIME_HARD_LIMIT = 180
+BULK_SYNC_SOFT_LIMIT = 60 * 50
+BULK_SYNC_HARD_LIMIT = 60 * 60
+
+#: How far back each ingestion mode re-reads.
+#:
+#: BioTime offers no usable cursor - ``id__gte``, ``ordering`` and ``upload_time__gte``
+#: are all silently ignored by this build, leaving a ``punch_time`` range as the only
+#: server-side filter. And punches arrive late: measured upload lag over one production
+#: day was p50 0.0h, p90 0.2h, p99 8.0h, max 13.0h. A high-water mark on punch_time
+#: would therefore advance past punches that had not been uploaded yet and never look
+#: back at them.
+#:
+#: So each mode re-reads an overlapping window and lets BiotimePunch's unique
+#: constraint absorb the repeats. The fast poll makes punches feel live; the reconcile
+#: is what makes the data *correct* despite the upload lag; the sweep is the backstop.
+POLL_LOOKBACK = timedelta(hours=2)
+RECONCILE_LOOKBACK = timedelta(hours=48)
+SWEEP_LOOKBACK = timedelta(days=14)
+
+#: Punches can be stamped slightly ahead of server time by a drifting device clock.
+POLL_LOOKAHEAD = timedelta(minutes=5)
 
 class _TaskRequest:
     def __init__(self, params: dict, user):
@@ -91,79 +123,393 @@ def generate_company_monthly_excel_report(date_str, company_id, location_id, dep
     except Exception as e:
         logger.error(f"[generate_company_monthly_excel_report] {str(e)}", exc_info=True)
 
+# ---------------------------------------------------------------------------
+# BioTime ingestion
+# ---------------------------------------------------------------------------
+
+def ingest_window(company, since, until, source=BiotimePunch.SOURCE_POLL):
+    """
+    Pull ``[since, until]`` from BioTime, store what is new, and queue the affected days.
+
+    Returns ``(punches_stored, pairs_queued)``.
+
+    The days a punch affects are decided by shift *ownership*, not by the punch's
+    calendar date - a 06:00 punch closing a night shift dirties the previous day's
+    record, which is exactly the case the old date-keyed sync could not express.
+    """
+    client = BiotimeClient(company)
+    raw = client.fetch_transactions(since, until)
+    fresh = store_punches(company, raw, client, source=source)
+    if not fresh:
+        return 0, 0
+
+    tz = client.tz
+    employee_ids = {p.employee_id for p in fresh if p.employee_id}
+    if not employee_ids:
+        # Every new punch belongs to an emp_code we do not recognise yet. The punches
+        # are stored regardless, so they will be picked up once the person exists.
+        return len(fresh), 0
+
+    employees = list(EmployeeBasicInformation.objects.filter(pk__in=employee_ids))
+
+    # A punch near midnight can belong to the previous or the next day's shift, so
+    # resolve a day either side of every punch and let ownership decide.
+    candidate_dates = set()
+    for punch in fresh:
+        local_date = timezone.localtime(punch.punch_time, tz).date()
+        candidate_dates.update((local_date - timedelta(days=1), local_date, local_date + timedelta(days=1)))
+
+    windows = resolve_windows(employees, candidate_dates, tz=tz, company=company)
+    windows_by_employee = {}
+    for (employee_id, _date), window in windows.items():
+        windows_by_employee.setdefault(employee_id, []).append(window)
+
+    pairs = set()
+    for punch in fresh:
+        for window in windows_by_employee.get(punch.employee_id, ()):
+            lower, upper = ownership_window(window)
+            if lower <= punch.punch_time < upper:
+                pairs.add((punch.employee_id, window.date))
+                break
+
+    enqueue_recompute(pairs, reason=source)
+    return len(fresh), len(pairs)
+
+
+def ingest_range(company, start_date, end_date, source=BiotimePunch.SOURCE_BACKFILL):
+    """Pull a whole date range in one crawl. Used by range syncs and the backfill command."""
+    client = BiotimeClient(company)
+    tz = client.tz
+    since = timezone.make_aware(datetime.combine(start_date, time.min), tz)
+    # Widen the tail by a day so an overnight shift starting on end_date keeps its
+    # early-morning check-out.
+    until = timezone.make_aware(datetime.combine(end_date + timedelta(days=1), time.max), tz)
+
+    raw = client.fetch_transactions(since, until)
+    fresh = store_punches(company, raw, client, source=source)
+    return len(fresh)
+
+
+def _companies_with_biotime():
+    return Company.objects.filter(
+        bio_time__isnull=False,
+        bio_time__bio_time_base_url__isnull=False,
+    ).exclude(bio_time__bio_time_base_url='').distinct()
+
+
+def _record_sync_health(company, *, error=None, ingested=0, field=None):
+    state, _ = BiotimeSyncState.objects.get_or_create(company=company)
+    now = timezone.now()
+    if field:
+        setattr(state, field, now)
+    if error:
+        state.last_error = str(error)[:2000]
+        state.last_error_at = now
+        state.consecutive_failures += 1
+    else:
+        state.consecutive_failures = 0
+        state.punches_ingested_total += ingested
+        if ingested:
+            latest = (BiotimePunch.objects.filter(company=company)
+                      .order_by('-punch_time').values_list('punch_time', flat=True).first())
+            state.last_punch_time_seen = latest
+    state.save()
+    return state
+
+
+@shared_task(soft_time_limit=REALTIME_SOFT_LIMIT, time_limit=REALTIME_HARD_LIMIT)
+def poll_biotime_punches(company_id, lookback_seconds=None, source=BiotimePunch.SOURCE_POLL,
+                         health_field='last_poll_at'):
+    """
+    The real-time path. Reads a short trailing window and queues whatever is new.
+
+    Measured cost of the default 2-hour window against the live instance: about 160
+    punches, under a second. A quiet minute stores nothing and therefore queues
+    nothing, so the downstream recompute does no work at all.
+    """
+    from django.core.cache import cache
+
+    try:
+        company = Company.objects.select_related('bio_time').get(pk=company_id)
+    except Company.DoesNotExist:
+        return {'success': False, 'error': f'company {company_id} not found'}
+
+    state = BiotimeSyncState.objects.filter(company=company).first()
+    if state and not state.enabled:
+        return {'success': True, 'skipped': 'ingestion disabled for this company'}
+
+    # Skip rather than stack: if the previous poll is still running, this one has
+    # nothing to add - the next tick covers the same window anyway.
+    lock_key = f"biotime-poll-{company_id}"
+    if not cache.add(lock_key, '1', timeout=REALTIME_HARD_LIMIT):
+        return {'success': True, 'skipped': 'poll already running'}
+
+    try:
+        lookback = timedelta(seconds=lookback_seconds) if lookback_seconds else POLL_LOOKBACK
+        now = timezone.now()
+        stored, queued = ingest_window(company, now - lookback, now + POLL_LOOKAHEAD, source=source)
+        _record_sync_health(company, ingested=stored, field=health_field)
+        return {'success': True, 'punches_stored': stored, 'pairs_queued': queued}
+    except Exception as e:
+        logger.error("BioTime poll failed for company %s: %s", company_id, e, exc_info=True)
+        _record_sync_health(company, error=e, field=health_field)
+        return {'success': False, 'error': str(e)}
+    finally:
+        cache.delete(lock_key)
+
+
 @shared_task
+def poll_all_biotime_punches():
+    """Fan the 60-second poll out across every company with BioTime configured."""
+    company_ids = list(_companies_with_biotime().values_list('pk', flat=True))
+    for company_id in company_ids:
+        poll_biotime_punches.delay(company_id)
+    return {'success': True, 'companies': len(company_ids)}
+
+
+@shared_task
+def reconcile_all_biotime_punches():
+    """
+    The 15-minute sweep that catches late uploads.
+
+    This is not redundant with the 60-second poll. Punches reach BioTime up to ~13
+    hours after they happen, and the API can only be filtered by ``punch_time``, so a
+    punch uploaded at 20:00 for an 08:00 arrival is invisible to every short window
+    that ran in between. Without this, those punches would never be seen.
+    """
+    company_ids = list(_companies_with_biotime().values_list('pk', flat=True))
+    for company_id in company_ids:
+        poll_biotime_punches.delay(
+            company_id,
+            lookback_seconds=int(RECONCILE_LOOKBACK.total_seconds()),
+            source=BiotimePunch.SOURCE_RECONCILE,
+            health_field='last_reconcile_at',
+        )
+    return {'success': True, 'companies': len(company_ids)}
+
+
+@shared_task
+def sweep_all_biotime_punches():
+    """Nightly backstop over the last two weeks."""
+    company_ids = list(_companies_with_biotime().values_list('pk', flat=True))
+    for company_id in company_ids:
+        poll_biotime_punches.delay(
+            company_id,
+            lookback_seconds=int(SWEEP_LOOKBACK.total_seconds()),
+            source=BiotimePunch.SOURCE_RECONCILE,
+            health_field='last_sweep_at',
+        )
+    return {'success': True, 'companies': len(company_ids)}
+
+
+@shared_task(soft_time_limit=REALTIME_SOFT_LIMIT, time_limit=REALTIME_HARD_LIMIT)
+def drain_attendance_recompute_queue(batch_size=2000):
+    """
+    Rebuild the attendance days that ingestion marked dirty.
+
+    Rows stay queued until their recompute succeeds, so a failure retries on the next
+    tick instead of vanishing with the task that was holding it - the same durability
+    property as ``sync_provider.SyncOutbox``.
+    """
+    rows = list(
+        AttendanceRecomputeQueue.objects
+        .select_related('employee__employee_company')
+        .order_by('created_at')[:batch_size]
+    )
+    if not rows:
+        return {'success': True, 'processed': 0}
+
+    by_company = {}
+    for row in rows:
+        company = row.employee.employee_company
+        by_company.setdefault(company, []).append(row)
+
+    processed = 0
+    result = RecomputeResult()
+    for company, company_rows in by_company.items():
+        pairs = [(row.employee_id, row.date) for row in company_rows]
+        try:
+            result.merge(recompute_days(company, pairs, mark_absent=False))
+            AttendanceRecomputeQueue.objects.filter(
+                pk__in=[row.pk for row in company_rows]
+            ).delete()
+            processed += len(company_rows)
+            _broadcast_attendance_updated(company, {row.date for row in company_rows})
+        except Exception as e:
+            logger.error("Recompute failed for company %s: %s", company.pk, e, exc_info=True)
+            AttendanceRecomputeQueue.objects.filter(
+                pk__in=[row.pk for row in company_rows]
+            ).update(attempts=F('attempts') + 1, last_error=str(e)[:2000])
+
+    return {'success': True, 'processed': processed, **result.as_dict()}
+
+
+def _broadcast_attendance_updated(company, dates):
+    """
+    Tell connected clients that a company's attendance changed.
+
+    Channels is already configured for notifications, so the attendance page can
+    refresh itself instead of waiting for a manual reload. Best-effort: a websocket
+    problem must never fail an ingest.
+    """
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+
+        layer = get_channel_layer()
+        if layer is None:
+            return
+        async_to_sync(layer.group_send)(
+            f"attendance_company_{company.pk}",
+            {
+                'type': 'attendance.updated',
+                'company_id': str(company.pk),
+                'dates': sorted(str(d) for d in dates),
+            },
+        )
+    except Exception:
+        logger.debug("Attendance websocket broadcast skipped", exc_info=True)
+
+
+def _notify(sync_by, company, title, description, start_date):
+    link = notification_service.generate_link(
+        f"attendance/record-attendance?date={start_date:%d-%m-%Y}"
+    )
+    notification = notification_service.create_notification(
+        title=title, link=link, description=description, company=company,
+    )
+    notification_service.send_to_user(notification, sync_by)
+
+
+@shared_task(soft_time_limit=BULK_SYNC_SOFT_LIMIT, time_limit=BULK_SYNC_HARD_LIMIT)
 def sync_biotime(company_id, start_date, end_date, location_id, sync_by):
+    """
+    Operator-triggered resync of a date range.
+
+    Two passes, where there used to be one interleaved loop:
+
+    1. Pull the **whole range** into ``BiotimePunch`` in a single paginated crawl.
+       The old version called ``fetch_all_records`` once per date - 30 separate
+       crawls for a month, each paging at 100 records with a half-second sleep
+       between pages. Measured against the live instance, a month is 46,166 punches
+       and five pages: about two minutes rather than the better part of an hour.
+    2. Recompute the range from stored punches, which touches no network at all.
+       Re-running the same range afterwards costs zero BioTime calls.
+
+    Failures are now reported. Previously every exception was swallowed by the
+    handler at the bottom, and because the success notification sat inside the same
+    ``try``, a failed sync simply notified nobody and looked like it was still running.
+    """
+    from django.core.cache import cache
+
+    started = timezone.now()
+    company = None
+    start_date_formatted = end_date_formatted = None
 
     try:
         company_id = int(company_id)
         location_id = int(location_id) if location_id else None
 
         company = Company.objects.get(pk=company_id)
-        biotime_service = BiotimeService(company_id)
 
-        # Parse Dates
         start_date_formatted = datetime.strptime(start_date, "%Y-%m-%d").date()
         end_date_formatted = datetime.strptime(end_date, "%Y-%m-%d").date()
+        if start_date_formatted > end_date_formatted:
+            raise ValueError('start_date cannot be after end_date')
 
-        # User allowed locations
         user_companies, user_locations = PrivateUserData._get_user_company_and_location_by_username(sync_by)
         allowed_location_ids = [loc.id for loc in user_locations]
 
-        # Check location permission
-        location = None
         if location_id:
             if location_id not in allowed_location_ids:
-                title = f"Error in Biotime Sync for {start_date_formatted:%d-%m-%Y} to {end_date_formatted:%d-%m-%Y}"
-                link = notification_service.generate_link(
-                    f"attendance/record-attendance?date={start_date_formatted:%d-%m-%Y}"
+                _notify(
+                    sync_by, company,
+                    f"Error in Biotime Sync for {start_date_formatted:%d-%m-%Y} to {end_date_formatted:%d-%m-%Y}",
+                    "You do not have permission to sync for this location.",
+                    start_date_formatted,
                 )
-                notification = notification_service.create_notification(
-                    title=title,
-                    link=link,
-                    description=f"You do not have permission to sync for this location.",
-                    company=company
-                )
-                notification_service.send_to_user(notification, sync_by)
-                return
-
-            location = CompanyLocation.objects.filter(pk=location_id)
+                return {'success': False, 'error': 'location not permitted'}
+            locations = list(CompanyLocation.objects.filter(pk=location_id))
         else:
-            location = CompanyLocation.objects.filter(pk__in=allowed_location_ids)
+            locations = list(CompanyLocation.objects.filter(pk__in=allowed_location_ids))
+
+        # One company-wide sync at a time. Overlapping runs used to fight over a
+        # per-employee cache lock whose loser silently *skipped* those employees,
+        # so a colliding run produced quietly partial data.
+        lock_key = f"biotime-range-sync-{company_id}"
+        if not cache.add(lock_key, str(started), timeout=BULK_SYNC_HARD_LIMIT):
+            _notify(
+                sync_by, company,
+                "Biotime Sync Already Running",
+                "Another sync for this company is still in progress. Try again once it finishes.",
+                start_date_formatted,
+            )
+            return {'success': False, 'error': 'sync already running'}
 
         try:
-            attendance_settings = AttendanceSettings.objects.get(company=company)
-        except AttendanceSettings.DoesNotExist:
-            logger.error(f"No attendance settings found for company {company.name}")
-            return {'success': False, 'error': f'No attendance settings for company {company.name}'}
+            ingested = ingest_range(company, start_date_formatted, end_date_formatted,
+                                    source=BiotimePunch.SOURCE_BACKFILL)
 
-        # Process Dates
-        current_date = start_date_formatted
-        while current_date <= end_date_formatted:
-            formatted_date = current_date.strftime("%Y-%m-%d")
-            all_records = biotime_service.fetch_all_records(formatted_date)
-            for loc in location:
-                biotime_service.process_employee_attendance(all_records, formatted_date, company_id,attendance_settings.strict_attendance,loc)
-            current_date += timedelta(days=1)
+            result = RecomputeResult()
+            if locations:
+                for location in locations:
+                    result.merge(recompute_range(
+                        company, start_date_formatted, end_date_formatted, location=location,
+                    ))
+            else:
+                result.merge(recompute_range(company, start_date_formatted, end_date_formatted))
+        finally:
+            cache.delete(lock_key)
 
-        # Success Notification
-        title = f"Biotime Sync Completed for {start_date_formatted:%d-%m-%Y} to {end_date_formatted:%d-%m-%Y}"
-        link = notification_service.generate_link(
-            f"attendance/record-attendance?date={start_date_formatted:%d-%m-%Y}"
+        elapsed = (timezone.now() - started).total_seconds()
+        summary = result.as_dict()
+
+        log_system_action(
+            action='SYNC',
+            model_name='AttendanceRecord',
+            record_id=f"sync-{company_id}-{start_date_formatted}-{end_date_formatted}",
+            operation=f"BioTime range sync {start_date_formatted}..{end_date_formatted}",
+            actor_label=f"BioTime Sync ({sync_by})",
+            changes={
+                'action': 'BIOTIME_RANGE_SYNC',
+                'company_id': str(company_id),
+                'start_date': str(start_date_formatted),
+                'end_date': str(end_date_formatted),
+                'location_ids': [loc.pk for loc in locations],
+                'punches_ingested': ingested,
+                'elapsed_seconds': round(elapsed, 1),
+                **summary,
+            },
         )
-        notification = notification_service.create_notification(
-            title=title,
-            link=link,
-            description=f"Sync from Biotime has been successfully completed.",
-            company=company
+
+        _notify(
+            sync_by, company,
+            f"Biotime Sync Completed for {start_date_formatted:%d-%m-%Y} to {end_date_formatted:%d-%m-%Y}",
+            (f"{ingested} punch(es) ingested. "
+             f"{summary['created']} record(s) created, {summary['updated']} updated, "
+             f"{summary['skipped_protected']} left untouched (locked or regularized). "
+             f"Finished in {elapsed:.0f}s."),
+            start_date_formatted,
         )
-        notification_service.send_to_user(notification, sync_by)
+        return {'success': True, 'punches_ingested': ingested, 'elapsed_seconds': elapsed, **summary}
 
     except Exception as e:
         logger.error(f"[Biotime Sync Error] {str(e)}", exc_info=True)
+        if company is not None and start_date_formatted is not None:
+            try:
+                _notify(
+                    sync_by, company,
+                    f"Biotime Sync Failed for {start_date_formatted:%d-%m-%Y} to {end_date_formatted:%d-%m-%Y}",
+                    f"The sync did not complete: {e}",
+                    start_date_formatted,
+                )
+            except Exception:
+                logger.exception("Could not deliver the Biotime sync failure notification")
+        return {'success': False, 'error': str(e)}
 
 
     
-@shared_task(bind=True) #binds allows us to use self in the shared task methods
+@shared_task(bind=True, soft_time_limit=BULK_SYNC_SOFT_LIMIT, time_limit=BULK_SYNC_HARD_LIMIT)
 def process_company_attendance(self,company_id: str, date: str = None, periodic_task_name: str = None, process_previous_day: bool = False):
 
     try:
@@ -224,25 +570,29 @@ def process_company_attendance(self,company_id: str, date: str = None, periodic_
         holiday_locations = []
         processed_locations = []
 
-        biotime_service = BiotimeService(company_id)
-        all_records = biotime_service.fetch_all_records(date)
-        
+        target = datetime.strptime(date, '%Y-%m-%d').date()
+
+        # One ingest for the whole company, then recompute per location from stored
+        # punches. The old shape fetched once but then re-ran the *entire* per-employee
+        # pipeline once per location, each pass re-reading the same schedules, leave and
+        # settings for the same full punch set.
+        ingest_range(company, target, target, source=BiotimePunch.SOURCE_RECONCILE)
+
         for location in all_locations:
-            # Process attendance for this location
             try:
-                result = biotime_service.process_employee_attendance(all_records, date, company_id,attendance_settings.strict_attendance,location)
-                
+                result = recompute_range(company, target, target, location=location)
+
                 location_results.append({
                     'location_id': location.id,
                     'location_name': location.name,
                     'status': 'processed',
                     'message': f'Attendance processed successfully for location {location.name}',
                     'processed': True,
-                    'attendance_result': result
+                    'attendance_result': result.as_dict(),
                 })
                 processed_locations.append(location.name)
                 logger.info(f"Completed attendance processing for location {location.name}")
-                
+
             except Exception as e:
                 location_results.append({
                     'location_id': location.id,
@@ -252,7 +602,9 @@ def process_company_attendance(self,company_id: str, date: str = None, periodic_
                     'processed': False
                 })
                 logger.error(f"Error processing attendance for location {location.name}: {str(e)}")
-        
+
+        _broadcast_attendance_updated(company, {target})
+
         # Prepare final result
         final_result = {
             'success': True,
@@ -308,52 +660,55 @@ def mark_absent_employees(company_id: str, date: str):
             }
         
         # Get all active employees of the company
-        active_employees = EmployeeBasicInformation.objects.filter(
+        active_employees = list(EmployeeBasicInformation.objects.filter(
             employee_company_id=company_id,
             employee_status='Active'
+        ))
+
+        # Three bulk reads and one bulk insert, replacing two queries plus a possible
+        # insert per employee. Note the effective_to condition now admits NULL: an
+        # open-ended current schedule used to match nothing, so those employees were
+        # skipped here entirely.
+        scheduled_employee_ids = set(
+            EmployeeWorkSchedule.objects.filter(
+                Q(effective_from__isnull=True) | Q(effective_from__lte=attendance_date),
+                Q(effective_to__isnull=True) | Q(effective_to__gte=attendance_date),
+                employee__in=active_employees,
+                is_current=True,
+            ).values_list('employee_id', flat=True)
         )
-        
-        absent_count = 0
-        
+
+        already_recorded = set(
+            AttendanceRecord.objects.filter(
+                employee__in=active_employees, date=attendance_date
+            ).values_list('employee_id', flat=True)
+        )
+
+        to_create = [
+            AttendanceRecord(
+                employee=employee,
+                date=attendance_date,
+                check_in_time=None,
+                check_out_time=None,
+                status=AttendanceStatus.ABSENT,
+                check_in_method='',
+                check_out_method='',
+                check_in_location='N/A',
+                check_out_location='N/A',
+                workhours=0,
+                overtime_hours=0,
+                is_regularized=False,
+                notes='Auto-marked absent - No punch records found',
+            )
+            for employee in active_employees
+            if employee.pk in scheduled_employee_ids and employee.pk not in already_recorded
+        ]
+
         with transaction.atomic():
-            for employee in active_employees:
-                # Check if employee has a work schedule for this date
-                work_schedule = EmployeeWorkSchedule.objects.filter(
-                    employee=employee,
-                    effective_from__lte=attendance_date,
-                    effective_to__gte=attendance_date,
-                    is_current=True
-                ).first()
-                
-                if not work_schedule:
-                    continue  # Skip if no work schedule
-                
-                # Check if attendance record exists
-                attendance_exists = AttendanceRecord.objects.filter(
-                    employee=employee,
-                    date=attendance_date
-                ).exists()
-                
-                if not attendance_exists:
-                    # Create absent record
-                    AttendanceRecord.objects.create(
-                        employee=employee,
-                        date=attendance_date,
-                        check_in_time=None,
-                        check_out_time=None,
-                        status=AttendanceStatus.ABSENT,
-                        check_in_method=None,
-                        check_out_method=None,
-                        check_in_location='N/A',
-                        check_out_location='N/A',
-                        workhours=0,
-                        overtime_hours=0,
-                        is_regularized=False,
-                        notes='Auto-marked absent - No punch records found'
-                    )
-                    absent_count += 1
-                    logger.info(f"Marked {employee.employee_id} as absent")
-        
+            if to_create:
+                AttendanceRecord.objects.bulk_create(to_create, batch_size=500, ignore_conflicts=True)
+        absent_count = len(to_create)
+
         logger.info(f"Marked {absent_count} employees as absent for {date}")
         return {
             'success': True,
@@ -380,11 +735,12 @@ def process_all_companies_attendance():
         companies_with_settings = AttendanceSettings.objects.select_related('company').all()
         
         results = []
-        for settings in companies_with_settings:
-            company = settings.company
-            
-            # Check if biometric tracking is enabled
-            if 'biometric' in settings.tracking_methods:
+        for company_settings in companies_with_settings:
+            company = company_settings.company
+
+            # Named company_settings, not settings: the latter shadowed the
+            # module-level django.conf.settings import for the rest of this function.
+            if 'biometric' in company_settings.tracking_methods:
                 result = process_company_attendance.delay(str(company.id))
                 results.append({
                     'company_id': str(company.id),
@@ -436,10 +792,13 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
                 workshift = WorkShift.objects.get(id=workshift_id)
                 # Get employees with this specific workshift
                 from employee.models import EmployeeWorkSchedule
+                # NULL bounds mean "open ended", not "never applies" - without the
+                # isnull branch, employees on an open-ended schedule were excluded
+                # from their own shift's late check.
                 employees_with_shift = EmployeeWorkSchedule.objects.filter(
+                    Q(effective_from__isnull=True) | Q(effective_from__lte=date),
+                    Q(effective_to__isnull=True) | Q(effective_to__gte=date),
                     workshift=workshift,
-                    effective_from__lte=date,
-                    effective_to__gte=date,
                     is_current=True
                 ).values_list('employee_id', flat=True)
                 
@@ -451,52 +810,38 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
             except WorkShift.DoesNotExist:
                 logger.warning(f"Workshift {workshift_id} not found, checking all employees")
         
-        attendance_records = attendance_query
+        attendance_records = list(attendance_query)
         late_count = 0
-        
-        with transaction.atomic():
-            for record in attendance_records:
-                # Get employee's work schedule
-                work_schedule = EmployeeWorkSchedule.objects.filter(
-                    employee=record.employee,
-                    effective_from__lte=date,
-                    effective_to__gte=date,
-                    is_current=True
-                ).first()
-                
-                if not work_schedule:
-                    continue
-                
-                workshift = work_schedule.workshift
-                
-                # If checking for specific workshift, ensure it matches
-                if workshift_id and str(workshift.id) != workshift_id:
-                    continue
-                
-                # Calculate expected check-in time with grace period
-                expected_time = datetime.combine(date, workshift.start_time)
-                
-                if timezone.is_aware(record.check_in_time):
-                    expected_time = timezone.make_aware(expected_time)
-                elif timezone.is_aware(expected_time):
-                    expected_time = timezone.make_naive(expected_time)
 
-                grace_time = expected_time + timedelta(minutes=workshift.grace_period_minutes)
+        # One bulk shift resolution instead of an EmployeeWorkSchedule query per record,
+        # and it goes through the shared resolver - so this sweep now agrees with the
+        # sync about what "late" means for night and 24-hour shifts, which it did not
+        # when it built its own naive `datetime.combine(date, start_time)` window.
+        employees = [record.employee for record in attendance_records]
+        windows = resolve_windows(employees, [date], company=Company.objects.filter(pk=company_id).first())
 
-                if workshift.is_24_hour_shift:
-                    hours_diff = (record.check_in_time - expected_time).total_seconds() / 3600
-                    is_late = (record.check_in_time > grace_time) and (0 <= hours_diff <= 24)
-                else:
-                    is_late = record.check_in_time and record.check_in_time > grace_time
-                
-                # Update status if late
-                if is_late:
-                    record.status = AttendanceStatus.LATE
-                    record.notes = f"{record.notes or ''}\nMarked late - arrived after grace period ({workshift.name})".strip()
-                    record.save()
-                    late_count += 1
-                    logger.info(f"Marked {record.employee.employee_id} as late for {workshift.name}")
-        
+        to_update = []
+        for record in attendance_records:
+            window = windows.get((record.employee_id, date))
+            if window is None or window.workshift is None:
+                continue
+            if workshift_id and str(window.workshift.id) != str(workshift_id):
+                continue
+            if not record.check_in_time:
+                continue
+
+            if late_minutes_for(record.check_in_time, window) <= 0:
+                continue
+
+            record.status = AttendanceStatus.LATE
+            record.notes = f"{record.notes or ''}\nMarked late - arrived after grace period ({window.workshift.name})".strip()
+            to_update.append(record)
+
+        if to_update:
+            with transaction.atomic():
+                AttendanceRecord.objects.bulk_update(to_update, ['status', 'notes'], batch_size=500)
+            late_count = len(to_update)
+
         logger.info(f"Found {late_count} late arrivals for {date}")
         print("FINISHED RUNNING CHECK LATE ARRIVALS\n\n")
 

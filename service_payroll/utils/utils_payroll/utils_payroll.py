@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Tuple
@@ -20,9 +21,9 @@ import pandas as pd
 from datetime import timedelta
 from dateutil.relativedelta import relativedelta
 from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
-from attendance.models import AttendanceRecord
+from attendance.models import AttendanceRecord, AttendanceStatus
 from ..utils_tax import TaxCalculationService
-from ..utils_workhours import get_employee_salary_for_the_month,get_pay_period_holidays_count,get_other_holidays_count
+from ..utils_workhours import get_employee_salary_for_the_month
 from datetime import date
 import copy
 from rest_framework.response import Response
@@ -1655,25 +1656,51 @@ class PayrollUtils(AuditLogMixin):
                 # restore at all — see calculation.outstanding.
                 outstanding_recovery.reverse_consumption(payroll_run, employees=[employee])
 
-                # Extract working data from input
+                # The calendar-derived half of the record - working days, holidays, the
+                # unpaid tail - is recomputed, never taken from the request and never
+                # carried over from the stored row. It is read-only in the UI precisely
+                # because an operator cannot be asked to maintain it by hand, so freezing
+                # it meant a record generated before the holiday resolver was fixed kept
+                # its wrong `weekly_holidays = 0` through every subsequent save, and the
+                # record sheet went on rejecting the row as a day-sum mismatch forever.
+                calculated = PayrollUtils._calculate_working_data(
+                    employee, payroll_run.pay_period
+                )
+
+                # Only the four attendance counts are the operator's to set.
                 working_data = {
-                    'total_days_in_the_month': payroll_record.total_days_in_the_month,
-                    'total_working_days': record_data.get('total_working_days', 0),
-                    'weekly_holidays': payroll_record.weekly_holidays,
-                    'special_holidays': payroll_record.special_holidays,
-                    'days_worked': payroll_record.days_worked,
-                    'days_present': record_data.get('days_present', 0),
-                    'days_absent': record_data.get('days_absent', 0),
-                    'days_on_leave': record_data.get('days_on_leave', 0),
-                    'days_late': record_data.get('days_late', 0),
-                    'days_half_day': record_data.get('days_half_day', 0),
+                    **calculated,
+                    'days_present': int(record_data.get('days_present', calculated['days_present'])),
+                    'days_absent': int(record_data.get('days_absent', calculated['days_absent'])),
+                    'days_late': int(record_data.get('days_late', calculated['days_late'])),
+                    'days_half_day': int(record_data.get('days_half_day', calculated['days_half_day'])),
+                    'days_on_leave': int(record_data.get('days_on_leave', calculated['days_on_leave'])),
                 }
-                
-                # Validate working days
-                if (working_data['days_present'] + working_data['days_late'] + 
-                    working_data['days_half_day']) > working_data['total_working_days']:
+                working_data['days_worked'] = (
+                    working_data['days_present']
+                    + working_data['days_late']
+                    + working_data['days_half_day']
+                )
+
+                # The identity the payroll record sheet validates a row against. Checking
+                # it here too keeps a direct API call from writing a record the UI would
+                # then refuse to save. It replaces a check that compared the same sum
+                # against `record_data.get('total_working_days', 0)` - defaulting to zero,
+                # so any client that did not echo the field back failed for any non-zero
+                # attendance, and since the stored `total_working_days` was itself
+                # present+late+half, a freshly generated record sat exactly on the
+                # boundary and *any* upward edit to days_present was rejected.
+                day_total = (
+                    working_data['days_worked']
+                    + working_data['days_on_leave']
+                    + working_data['days_absent']
+                )
+                if day_total > working_data['total_working_days']:
                     raise serializers.ValidationError(
-                        "Sum of all present, late and half days cannot exceed total working days."
+                        f"Present ({working_data['days_present']}), late ({working_data['days_late']}), "
+                        f"half day ({working_data['days_half_day']}), leave ({working_data['days_on_leave']}) "
+                        f"and absent ({working_data['days_absent']}) add up to {day_total}, which is more "
+                        f"than the {working_data['total_working_days']} working days in this pay period."
                     )
 
                 # ============================================================================
@@ -2199,9 +2226,14 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.total_deductions = Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
                 payroll_record.net_salary = max(0, Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
                 
-                # Working data
+                # Working data. The holiday and unpaid-day counts were missing here, so an
+                # update accepted them and silently dropped them - a record could never
+                # shed a stale holiday count once written.
                 payroll_record.total_days_in_the_month = working_data['total_days_in_the_month']
                 payroll_record.total_working_days = working_data['total_working_days']
+                payroll_record.weekly_holidays = working_data['weekly_holidays']
+                payroll_record.special_holidays = working_data['special_holidays']
+                payroll_record.unpaid_days = working_data['unpaid_days']
                 payroll_record.days_worked = working_data['days_worked']
                 payroll_record.days_absent = working_data['days_absent']
                 payroll_record.days_on_leave = working_data['days_on_leave']
@@ -2767,6 +2799,7 @@ class PayrollUtils(AuditLogMixin):
                     'total_working_days': working_data['total_working_days'],
                     'weekly_holidays': working_data['weekly_holidays'],
                     'special_holidays': working_data['special_holidays'],
+                    'unpaid_days': working_data['unpaid_days'],
                     'days_worked': working_data['days_worked'],
                     'days_absent': working_data['days_absent'],
                     'days_on_leave': working_data['days_on_leave'],
@@ -2846,112 +2879,181 @@ class PayrollUtils(AuditLogMixin):
 
     @staticmethod
     def _calculate_working_data(employee, pay_period):
-        """Calculate working days, hours, and leave data"""
+        """Working days, holidays, attendance counts and hours for one pay period.
 
-        weekly_holidays = 0
-        special_holidays = 0
-        settings = employee.employee_company.attendance_settings
+        Everything is derived from a single pass over the period's dates, so the parts
+        always reconcile - which is what the payroll record sheet validates a row
+        against before it will save:
+
+            total_working_days + weekly_holidays + special_holidays + unpaid_days
+                == total_days_in_the_month
+            days_present + days_late + days_half_day + days_on_leave + days_absent
+                == total_working_days
+
+        Absent, late, half day and leave are counted from actual attendance records;
+        present is the remainder. Deducting pay needs positive evidence, so a working day
+        the attendance sync never covered is paid rather than penalised - see the comment
+        at the counting step for why deriving *absent* as the remainder instead would
+        zero the salary of anyone with no attendance data.
+
+        The previous implementation summed four independent terms - stored 'absent'
+        records, a loop over days not yet reached, days before joining and days after
+        termination - counting raw calendar days for two of them and
+        ``settings.working_days`` for another, and it could exceed the length of the
+        period entirely: the "not yet reached" loop started at ``today + 1`` rather than
+        at the period start, so a pay period ending in the future accrued one absent day
+        for every working day between *now* and the period end, including every day
+        before the period began.
+
+        Holidays come from ``attendance.holiday_calendar.HolidayCalendar``, the same
+        resolver the attendance module uses, so the two modules agree. Payroll's own
+        copy (``get_pay_period_holidays_count`` / ``get_other_holidays_count``) matched
+        ``location`` exactly and so never saw a company-wide holiday - weekly_holidays
+        was structurally 0 on every payslip, and those days fell through to absent.
+        """
+        from attendance.holiday_calendar import HolidayCalendar
+
         total_days_in_the_month = (pay_period.end_date - pay_period.start_date).days + 1
-
-        todays_date = timezone.now().date()
 
         # The paid window is the employment period clamped to the pay period.
         # Both bounds inclusive; the exit date is the employee's last paid day.
-        attendance_start_date, paid_end_date = get_paid_window(employee, pay_period)
+        paid_start, paid_end = get_paid_window(employee, pay_period)
 
-        if attendance_start_date > paid_end_date:
+        if paid_start > paid_end:
             # Not employed during this period at all. Eligibility should have
             # caught this upstream; do not emit a nonsensical absent count.
             return PayrollUtils._empty_working_data(total_days_in_the_month)
 
-        # Unpaid days are always measured against the pay period bounds, never
-        # against today, so the result does not drift with when it is run.
-        days_before_joining = (attendance_start_date - pay_period.start_date).days
-        days_after_termination = (pay_period.end_date - paid_end_date).days
+        # Payroll resolves an employee's location as salary-then-working - the rule every
+        # eligibility filter uses to decide which run someone belongs to - so the holiday
+        # calendar has to be built against the same one.
+        location = employee.employee_salary_location or employee.employee_working_location
 
-        # Days not yet reached (open pay period) are marked absent, but only up
-        # to the paid window's end, otherwise they double-count the post-exit
-        # tail already covered by days_after_termination.
-        number_of_days_to_be_marked_absent = 0
-        if todays_date < paid_end_date:
-            working_days = settings.working_days
-            working_days_lower = [day.lower() for day in working_days] if working_days else []
-            next_day = todays_date + timedelta(days=1)
-            while next_day <= paid_end_date:
-                day_name = next_day.strftime('%A').lower()
+        calendar = HolidayCalendar(
+            employee.employee_company,
+            pay_period.start_date,
+            pay_period.end_date,
+            locations=[location] if location else None,
+        ).load_employee_specific([employee])
 
-                if day_name in working_days_lower:
-                    number_of_days_to_be_marked_absent += 1
+        # HolidayCalendar reads weekly offs from Holiday rows only. A company that
+        # configured AttendanceSettings.working_days but never got the matching weekly
+        # Holiday row - Holiday.save() auto-populates it, but inside a bare `except: pass` -
+        # would otherwise have all seven days counted as working days, and the weekend
+        # deducted as absence. Take the union of the two sources.
+        settings = getattr(employee.employee_company, 'attendance_settings', None)
+        configured_working_days = set()
+        if settings and settings.working_days:
+            configured_working_days = {str(day).strip().lower() for day in settings.working_days}
 
-                next_day += timedelta(days=1)
+        weekly_holidays = 0
+        special_holidays = 0
+        unpaid_days = 0
+        working_dates = set()
 
-        # Attendance is only read up to today; there are no records beyond it.
-        end_date = min(paid_end_date, todays_date)
-        if end_date < attendance_start_date:
-            end_date = attendance_start_date
+        for offset in range(total_days_in_the_month):
+            date = pay_period.start_date + timedelta(days=offset)
 
+            if not (paid_start <= date <= paid_end):
+                # Before joining or after exit. Not worked, but not absenteeism either:
+                # these are prorated away rather than deducted as a penalty. A holiday
+                # outside the paid window is not a paid holiday, so it lands here too.
+                unpaid_days += 1
+                continue
 
-        on_leave_records = AttendanceRecord.objects.filter(
-            employee=employee,
-            date__range=[attendance_start_date, end_date],
-            status__in=['on_leave']
+            if calendar.is_off_for(employee, date, location):
+                # An employee-specific weekly off has no Holiday row behind it, so a
+                # missing row means a per-employee weekly off, not a one-off holiday.
+                holiday = calendar.holiday_for(date, location)
+                if holiday is None or holiday.is_recurring_weekly:
+                    weekly_holidays += 1
+                else:
+                    special_holidays += 1
+                continue
+
+            if (configured_working_days
+                    and date.strftime('%A').lower() not in configured_working_days):
+                weekly_holidays += 1
+                continue
+
+            working_dates.add(date)
+
+        total_working_days = len(working_dates)
+
+        # One query, counted in Python. This used to be five separate querysets plus an
+        # aggregate - six round trips per employee, per run.
+        counts = Counter()
+        total_workhours = Decimal('0.00')
+        total_overtime = Decimal('0.00')
+
+        rows = AttendanceRecord.objects.filter(
+            employee=employee, date__range=[paid_start, paid_end],
+        ).values_list('date', 'status', 'workhours', 'overtime_hours')
+
+        for date, status, workhours, overtime_hours in rows:
+            # A record on a holiday, or outside the paid window, says nothing about
+            # attendance on a working day.
+            if date not in working_dates:
+                continue
+            counts[status] += 1
+            total_workhours += workhours or Decimal('0.00')
+            total_overtime += overtime_hours or Decimal('0.00')
+
+        # Everything that costs the employee money is counted from an actual record:
+        # deducting pay needs positive evidence, and a working day with no record at all
+        # is not evidence of anything. The sync writes an explicit 'absent' row for every
+        # working day nobody punched in on, so a properly synced period has a record for
+        # every day and this is exact; on a period the sync never covered it errs towards
+        # paying people rather than towards zeroing their salary.
+        #
+        # Deriving *absent* as the remainder instead - which is what a naive reading of
+        # the day-sum identity suggests - looks equivalent and is not: an employee with
+        # no attendance data would be marked absent for every working day of the month
+        # and, with the cap in get_employee_salary_for_the_month, paid nothing at all.
+        days_absent = counts[AttendanceStatus.ABSENT]
+        days_late = counts[AttendanceStatus.LATE]
+        days_half_day = counts[AttendanceStatus.HALF_DAY]
+        days_on_leave = counts[AttendanceStatus.ON_LEAVE]
+
+        # Present is the remainder, so the parts always add up to the working days.
+        # Each of the counts above is taken from a distinct date inside `working_dates`
+        # (one record per employee per date, enforced by a unique constraint), so their
+        # sum can never exceed the working days and this cannot go negative.
+        days_present = max(
+            0,
+            total_working_days - days_absent - days_late - days_half_day - days_on_leave,
         )
-
-        absent_records = AttendanceRecord.objects.filter(
-            employee=employee,
-            date__range=[attendance_start_date, end_date],
-            status__in=['absent']
-        )
-
-        # Get attendance records
-        attendance_records = AttendanceRecord.objects.filter(
-            employee=employee,
-            date__range=[attendance_start_date, end_date],
-            status__in=['present', 'late', 'half_day']
-        )
-
-        absent_days = len(absent_records) + number_of_days_to_be_marked_absent + days_before_joining + days_after_termination
-        on_leave_days = len(on_leave_records)
-        worked_days = len(attendance_records)
-
-        days_present = len(attendance_records.filter(status__in=['present']))
-        days_half_day = len(attendance_records.filter(status__in=['half_day']))
-        days_late = len(attendance_records.filter(status__in=['late']))
-        
-        # Calculate totals
-        totals = attendance_records.aggregate(
-            total_workhours=Sum('workhours'),
-            total_overtime=Sum('overtime_hours')
-        )
-
-        weekly_holidays = get_pay_period_holidays_count(employee,settings,pay_period.start_date,pay_period.end_date)
-        special_holidays = get_other_holidays_count(employee,employee.employee_company,pay_period.start_date,pay_period.end_date)
+        days_worked = days_present + days_late + days_half_day
 
         return {
-            'total_working_days': len(attendance_records),
-            'total_days_in_the_month':total_days_in_the_month,
-            'weekly_holidays':weekly_holidays,
-            'special_holidays':special_holidays,
-            'days_late': AttendanceRecord.objects.filter(employee=employee,date__range=[pay_period.start_date, pay_period.end_date],status='late').count(),
-            'days_worked':worked_days,
-            'days_absent': absent_days,
-            'days_on_leave': on_leave_days,
+            'total_working_days': total_working_days,
+            'total_days_in_the_month': total_days_in_the_month,
+            'weekly_holidays': weekly_holidays,
+            'special_holidays': special_holidays,
+            'unpaid_days': unpaid_days,
+            'days_worked': days_worked,
+            'days_absent': days_absent,
+            'days_on_leave': days_on_leave,
             'days_present': days_present,
-            'days_half_day':days_half_day,
-            'days_late':days_late,
-            'total_workhours': totals['total_workhours'] or Decimal('0.00'),
-            'total_overtime_hours': totals['total_overtime'] or Decimal('0.00'),
-            'note':'Total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
+            'days_half_day': days_half_day,
+            'days_late': days_late,
+            'total_workhours': total_workhours,
+            'total_overtime_hours': total_overtime,
+            'note': 'Total overtime hours here is retrieved from AttendanceRecord. Requests for this overtimes are made, in OverTimeRecord but those which are approved and finally marked as paid, those overtimes are taxable. So this total overtime may be more than that found in overtime record.'
         }
 
     @staticmethod
     def _empty_working_data(total_days_in_the_month):
-        """Zeroed working data for an employee not employed during the period."""
+        """Zeroed working data for an employee not employed during the period.
+
+        Every day of the period is unpaid, so the day-sum identity still holds.
+        """
         return {
             'total_working_days': 0,
             'total_days_in_the_month': total_days_in_the_month,
             'weekly_holidays': 0,
             'special_holidays': 0,
+            'unpaid_days': total_days_in_the_month,
             'days_worked': 0,
             'days_absent': 0,
             'days_on_leave': 0,
