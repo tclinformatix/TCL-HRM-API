@@ -119,10 +119,6 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
         if not location_id:
             raise ValidationError('Location ID is required')
 
-        company_ids, _ = PrivateUserData._get_user_company_and_location(
-            self.request, only_id=True
-        )
-
         rows = CompanyLeavePolicy.objects.filter(
             company__id=company_id,
             is_active=True,
