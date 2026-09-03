@@ -3235,7 +3235,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             # Process each employee
 
             # ── Bulk-fetch attendance + regularization data (avoid N+1) ──────────
-            employee_ids = [e.id for e in filtered_employees]
+            employee_ids = [e.pk for e in filtered_employees]
             all_records = list(
                 AttendanceRecord.objects.filter(
                     employee_id__in=employee_ids, date__range=[start_date, end_date]
@@ -3260,7 +3260,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 record['ID'] = employee.employee_id
                 record['Name'] = employee.employee_full_name()
                 record['Designation'] = employee.employee_designation.title if employee.employee_designation else "-"
-                attendance_record = records_by_employee.get(employee.id, [])
+                attendance_record = records_by_employee.get(employee.pk, [])
 
                 attendance_list= []
                 for attendance in attendance_record:
