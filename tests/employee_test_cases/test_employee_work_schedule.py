@@ -1,9 +1,9 @@
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 from datetime import date, timedelta, time
-import django.utils.timezone
 
 from employee.models import EmployeeWorkSchedule, EmployeeBasicInformation
 from attendance.models import WorkShift
@@ -11,9 +11,18 @@ from attendance.models import WorkShift
 
 class EmployeeWorkScheduleViewSetTests(TestCase):
     def setUp(self):
-        # Create test client
+        # The client was never authenticated, so every case here asserted against a
+        # 401 it never inspected. Superuser for the same reason as the payroll and
+        # employee-CRUD suites: @require_permission short-circuits on is_superuser,
+        # so these test the endpoints rather than the permission matrix.
+        self.user = get_user_model().objects.create_superuser(
+            username='schedule_admin',
+            password='testpass123',
+            email='schedule@example.com',
+        )
         self.client = APIClient()
-        
+        self.client.force_authenticate(user=self.user)
+
         # Create test data - employee
         self.employee = EmployeeBasicInformation.objects.create(
             employee_id="TCL10097",
@@ -82,8 +91,11 @@ class EmployeeWorkScheduleViewSetTests(TestCase):
                 'effective_to': date.today() + timedelta(days=45)  # Extend end date
             }
             
-        response = self.client.patch(url, data, format='json')
-            
+        # PUT, not PATCH: employee/urls.py maps this route to {'put': ...} only, so a
+        # PATCH is a 405. (The handler itself builds its serializer with partial=True,
+        # so the verb and the semantics disagree — but the route is the contract.)
+        response = self.client.put(url, data, format='json')
+
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['effective_to'], str(date.today() + timedelta(days=45)))
             

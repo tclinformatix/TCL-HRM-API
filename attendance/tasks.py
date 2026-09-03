@@ -7,10 +7,13 @@ from django.db.models import F, Q
 from datetime import datetime, timedelta, time
 from .models import (
     AttendanceSettings, AttendanceRecord, WorkShift, AttendanceStatus,
-    AttendanceRecomputeQueue, BiotimePunch, BiotimeSyncState,
+    AttendanceRecomputeQueue, AttendanceRecomputeRun, BiotimePunch, BiotimeSyncState,
 )
 from .biotime_client import BiotimeClient, store_punches
-from .attendance_engine import RecomputeResult, enqueue_recompute, recompute_days, recompute_range
+from .ingest_coverage import record_fetch
+from .attendance_engine import (
+    RecomputeResult, enqueue_recompute, finish_run, recompute_days, recompute_range, start_run,
+)
 from .attendance_calculator import late_minutes_for
 from .shift_resolver import ownership_window, resolve_windows
 from business_company.models import Company,CompanyLocation
@@ -140,6 +143,13 @@ def ingest_window(company, since, until, source=BiotimePunch.SOURCE_POLL):
     client = BiotimeClient(company)
     raw = client.fetch_transactions(since, until)
     fresh = store_punches(company, raw, client, source=source)
+
+    # Recorded only after the fetch returned, and before the early exit below: a window
+    # that came back empty is still a window we *asked* for, and that is the whole point
+    # of the record. Claiming coverage for a request that raised would assert data we do
+    # not have, so this sits after fetch_transactions rather than before it.
+    record_fetch(company, since, until, punches_returned=len(raw), source=source)
+
     if not fresh:
         return 0, 0
 
@@ -187,6 +197,7 @@ def ingest_range(company, start_date, end_date, source=BiotimePunch.SOURCE_BACKF
 
     raw = client.fetch_transactions(since, until)
     fresh = store_punches(company, raw, client, source=source)
+    record_fetch(company, since, until, punches_returned=len(raw), source=source)
     return len(fresh)
 
 
@@ -237,6 +248,13 @@ def poll_biotime_punches(company_id, lookback_seconds=None, source=BiotimePunch.
     state = BiotimeSyncState.objects.filter(company=company).first()
     if state and not state.enabled:
         return {'success': True, 'skipped': 'ingestion disabled for this company'}
+
+    # A company with no BioTime credentials has nothing to poll. Without this it reaches
+    # BiotimeClient, raises DoesNotExist, and is filed as an ingestion *failure* - which
+    # is how one company sat at consecutive_failures with an alarming last_error for
+    # hours when the truth was simply that it has no device.
+    if not getattr(company, 'bio_time', None) or not company.bio_time.bio_time_base_url:
+        return {'success': True, 'skipped': 'no BioTime configuration for this company'}
 
     # Skip rather than stack: if the previous poll is still running, this one has
     # nothing to add - the next tick covers the same window anyway.
@@ -328,8 +346,28 @@ def drain_attendance_recompute_queue(batch_size=2000):
     result = RecomputeResult()
     for company, company_rows in by_company.items():
         pairs = [(row.employee_id, row.date) for row in company_rows]
+        dates = sorted({row.date for row in company_rows})
         try:
-            result.merge(recompute_days(company, pairs, mark_absent=False))
+            # The real-time path is the *most frequent* writer of attendance, so it needs
+            # a run of its own. Without one it would rewrite records all day leaving no
+            # trail and nothing to roll back - the audit guarantee would hold only for
+            # the operator-triggered paths, which are the rare ones.
+            run = start_run(
+                company,
+                trigger=AttendanceRecomputeRun.TRIGGER_POLL,
+                reason='real-time recompute queue drain',
+                range_start=dates[0], range_end=dates[-1],
+                mark_absent=False,
+            )
+            batch = recompute_days(company, pairs, mark_absent=False, run=run)
+            if batch.created or batch.updated:
+                finish_run(run, batch)
+            else:
+                # A quiet drain - punches arrived but changed no derived value. Keeping a
+                # row for it would bury the runs that did change something under thousands
+                # that did not, one per minute, which is how an audit trail stops being read.
+                run.delete()
+            result.merge(batch)
             AttendanceRecomputeQueue.objects.filter(
                 pk__in=[row.pk for row in company_rows]
             ).delete()
@@ -1089,3 +1127,57 @@ def auto_lock_attendance(company_id: str = None):
             'error': str(e),
             'company_id': company_id
         }
+
+@shared_task(soft_time_limit=REALTIME_SOFT_LIMIT, time_limit=REALTIME_HARD_LIMIT)
+def check_attendance_ingest_health():
+    """
+    Notify when ingestion has stopped, instead of letting it stop quietly.
+
+    Beat died at 04:15 one morning and nothing said so; the gap was found a day later by
+    a person noticing one employee's punches looked wrong. This closes the loop for the
+    failures that happen *while* beat is alive - a company erroring, credentials
+    expiring, reconciliation falling behind.
+
+    It cannot close the loop on beat itself dying, because it is scheduled by beat and
+    dies with it. That case is covered by the health endpoint in
+    ``attendance.ingest_health``, which the web process answers on request. Both exist
+    because neither is sufficient alone.
+    """
+    from .ingest_health import SEVERITY_OK, company_health
+
+    alerted = []
+    for company in _companies_with_biotime():
+        report = company_health(company)
+        if report['severity'] == SEVERITY_OK:
+            continue
+
+        cache_key = f"attendance-health-alert-{company.pk}"
+        from django.core.cache import cache
+        if not cache.add(cache_key, '1', timeout=60 * 60):
+            # Already told them within the hour. Repeating every five minutes turns a
+            # real alert into noise people learn to dismiss.
+            continue
+
+        try:
+            notification = notification_service.create_notification(
+                title='Attendance ingestion problem',
+                description=report['detail'],
+                notification_type='warning',
+                link=notification_service.generate_link('attendance/record-attendance'),
+                company=company,
+            )
+            for user in _attendance_admins(company):
+                notification_service.send_to_user(notification, user)
+            alerted.append(str(company.pk))
+        except Exception as exc:
+            logger.error("Could not send attendance health alert for %s: %s", company.pk, exc)
+
+    return {'success': True, 'alerted': alerted}
+
+
+def _attendance_admins(company):
+    """Users who should hear that attendance ingestion is broken."""
+    return HRMUser.objects.filter(
+        employee_profile__employee_company=company,
+        is_active=True,
+    ).filter(Q(is_superuser=True) | Q(is_staff=True))[:20]

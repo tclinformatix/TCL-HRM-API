@@ -142,7 +142,12 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
         all_approvals = obj.approvals.all()
         approval_layers = []
         employee_location = obj.employee.employee_working_location
-        
+
+        # Sequential layer numbering: Line Manager -> Department Head -> Signatory
+        # layers. Whichever layers exist are numbered 1, 2, 3, ... in that order,
+        # so signatory layers are offset by the number of preceding layers.
+        layer_counter = 0
+
         # Process Line Manager Layer (if required by policy)
         if obj.leave_policy.is_line_manager_first_signatory:
             line_manager_approvals = all_approvals.filter(line_manager__isnull=False)
@@ -186,9 +191,10 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                     line_manager_signatories.append(signatory_data)
                 
+                layer_counter += 1
                 approval_layers.append({
                     'layer_type': 'Line Manager',
-                    'layer_number': -200,
+                    'layer_number': layer_counter,
                     'layer_name': 'Line Manager Approval',
                     'all_signatories': line_manager_signatories,
                     'total_signatories': len(line_manager_signatories),
@@ -242,9 +248,10 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                     dept_signatories.append(signatory_data)
                 
+                layer_counter += 1
                 approval_layers.append({
                     'layer_type': 'Department Head',
-                    'layer_number': -100,
+                    'layer_number': layer_counter,
                     'layer_name': 'Department Head Approval',
                     'all_signatories': dept_signatories,
                     'total_signatories': len(dept_signatories),
@@ -314,10 +321,12 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                 signatories.append(signatory_data)
             
+            layer_counter += 1
+            display_layer_number = layer_counter
             approval_layers.append({
                 'layer_type': 'Signatory',
-                'layer_number': layer.signatory_layer,
-                'layer_name': f'Signatory Layer {layer.signatory_layer}',
+                'layer_number': display_layer_number,
+                'layer_name': f'Signatory Layer {display_layer_number}',
                 'all_signatories': signatories,
                 'total_signatories': len(signatories),
                 'layer_status': layer_status,

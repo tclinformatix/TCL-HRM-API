@@ -27,8 +27,13 @@ class BaseEmployeeAPITestCase(APITestCase):
     """Base test case with common setup for employee tests"""
     
     def setUp(self):
-        # Create test user and authenticate
-        self.user = User.objects.create_user(
+        # Superuser, because every endpoint under test is wrapped in @require_permission
+        # and this fixture grants no permissions — without it each of these cases asserted
+        # against a 403 it never looked at. require_permission short-circuits on
+        # is_superuser, and PrivateUserData hands a superuser every company, so these
+        # tests exercise the viewsets rather than the permission matrix. Same treatment
+        # the payroll suite already carries.
+        self.user = User.objects.create_superuser(
             username='testuser',
             password='testpass123',
             email='test@example.com'
@@ -60,9 +65,12 @@ class BaseEmployeeAPITestCase(APITestCase):
             name='Engineering'
         )
         
+        # `Designation.department` was dropped in business_company migration 0043
+        # (2026-08-03); a designation belongs to the company, not to one department.
+        # Passing it here raised TypeError in setUp, taking all 32 tests in this file
+        # down before any of them reached an endpoint.
         self.designation = Designation.objects.create(
             company=self.company,
-            department=self.department,
             title='Software Engineer',
             designation_weight=100,
             is_management=False,
@@ -858,7 +866,9 @@ class EmployeeDetailSerializerTests(BaseEmployeeAPITestCase):
         # Create the missing related records
         work_experience = EmployeeWorkExperience.objects.create(
             employee_id=self.employee,
-            Employee_Previous_Organization_Name='Previous Company',
+            # The field is `employee_previous_organization_name`; the capitalised form
+            # is only its verbose_name, which is not a constructor keyword.
+            employee_previous_organization_name='Previous Company',
             employee_previous_organization_designation='Junior Developer',
             employee_previous_organization_joining_date=date(2020, 1, 1),
             employee_previous_organization_leaving_date=date(2021, 12, 31)
@@ -895,7 +905,7 @@ class EmployeeDetailSerializerTests(BaseEmployeeAPITestCase):
         
         # Verify all information is now included
         self.assertIsNotNone(response.data['work_experience'])
-        self.assertEqual(response.data['work_experience']['Employee_Previous_Organization_Name'], 'Previous Company')
+        self.assertEqual(response.data['work_experience']['employee_previous_organization_name'], 'Previous Company')
         
         self.assertIsNotNone(response.data['medical_history'])
         self.assertTrue(response.data['medical_history']['diabetes_history'])

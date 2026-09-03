@@ -402,3 +402,74 @@ class NoteRenderingTimezoneTest(TestCase):
         now = dt.datetime(2026, 9, 2, 9, 0, tzinfo=self.DHAKA)
         result = compute_day(self._production_day(), self._shift(), ctx(now, today=now.date()))
         self.assertIn('Auto-imported from BioTime', result.notes)
+
+
+class MislabelledReaderTest(TestCase):
+    """
+    The day's ends come from punch *position*, not punch_state.
+
+    Reported for TCL10095 on 2026-08-31. The four punches held were
+    16:15 Check Out, 16:38 Check In, 17:04 Check Out, 18:07 Check In - the site's exit
+    reader ("HO Back Exit") reports Check In on the way out. Trusting the states made
+    `check_ins[0]` skip the real start and `max(check_outs)` skip the real end, so the
+    recorded day sat *inside* its own punches: 16:38 -> 17:04, twenty-six minutes out
+    of an hour and fifty-two. Both discarded times we actually held.
+    """
+
+    def _day(self):
+        return [
+            Punch(at(1, 16, 15, 28), PunchState.CHECK_OUT),
+            Punch(at(1, 16, 38, 14), PunchState.CHECK_IN),
+            Punch(at(1, 17, 4, 25), PunchState.CHECK_OUT),
+            Punch(at(1, 18, 7, 37), PunchState.CHECK_IN),
+        ]
+
+    def test_the_day_spans_its_own_punches(self):
+        result = compute_day(self._day(), DAY_SHIFT, ctx(at(2, 9, 0)))
+
+        self.assertEqual(result.check_in_time, at(1, 16, 15, 28),
+                         'the first punch was discarded because it was typed Check Out')
+        self.assertEqual(result.check_out_time, at(1, 18, 7, 37),
+                         'the last punch was discarded because it was typed Check In')
+
+    def test_the_note_flags_that_the_day_may_be_incomplete(self):
+        """A day starting with a departure means missing punches or a bad reader."""
+        result = compute_day(self._day(), DAY_SHIFT, ctx(at(2, 9, 0)))
+        self.assertIn('may be incomplete', result.notes)
+
+    def test_an_unmatched_trailing_check_in_extends_the_checkout(self):
+        """Tapped in after lunch and never tapped out - the last punch is still a floor."""
+        punches = [
+            Punch(at(1, 9, 0), PunchState.CHECK_IN),
+            Punch(at(1, 12, 0), PunchState.CHECK_OUT),
+            Punch(at(1, 12, 30), PunchState.CHECK_IN),
+        ]
+        result = compute_day(punches, DAY_SHIFT, ctx(at(2, 9, 0)))
+        self.assertEqual(result.check_out_time, at(1, 12, 30))
+
+    def test_a_well_formed_day_is_unaffected(self):
+        """The common case must not move: first punch in, last punch out."""
+        punches = [
+            Punch(at(1, 8, 55), PunchState.CHECK_IN),
+            Punch(at(1, 13, 0), PunchState.CHECK_OUT),
+            Punch(at(1, 13, 30), PunchState.CHECK_IN),
+            Punch(at(1, 17, 30), PunchState.CHECK_OUT),
+        ]
+        result = compute_day(punches, DAY_SHIFT, ctx(at(2, 9, 0)))
+
+        self.assertEqual(result.check_in_time, at(1, 8, 55))
+        self.assertEqual(result.check_out_time, at(1, 17, 30))
+        self.assertNotIn('may be incomplete', result.notes)
+
+    def test_the_full_production_day_reads_correctly(self):
+        """The same day with the three morning punches that were never ingested."""
+        punches = [
+            Punch(at(1, 10, 16, 13), PunchState.CHECK_IN),
+            Punch(at(1, 10, 16, 27), PunchState.CHECK_IN),
+            Punch(at(1, 10, 42, 14), PunchState.CHECK_IN),
+        ] + self._day()
+        result = compute_day(punches, DAY_SHIFT, ctx(at(2, 9, 0)))
+
+        self.assertEqual(result.check_in_time, at(1, 10, 16, 13))
+        self.assertEqual(result.check_out_time, at(1, 18, 7, 37))
+        self.assertNotIn('may be incomplete', result.notes)

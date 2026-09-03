@@ -1,3 +1,4 @@
+from django.http import Http404
 from rest_framework import viewsets, status
 from rest_framework.response import Response
 from rest_framework.decorators import action
@@ -45,6 +46,11 @@ class AttendanceSettingsViewSet(viewsets.ViewSet):
     def update_attendance_settings(self, request, pk=None):
         try:
             return Response(self.attendance_settings_utils.update_attendance_settings(pk),status=status.HTTP_200_OK)
+        except Http404:
+            # The util reaches for the row with get_object_or_404; letting the blanket
+            # handler below catch that turned "no such settings" into 400, so a caller
+            # could not tell a missing record from a malformed request.
+            raise
         except Exception as e:
             return Response({"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)
     
@@ -53,6 +59,8 @@ class AttendanceSettingsViewSet(viewsets.ViewSet):
     def delete_attendance_settings(self, request, pk=None):
         try:
             return Response(self.attendance_settings_utils.delete_attendance_settings(pk),status=status.HTTP_200_OK)
+        except Http404:
+            raise
         except Exception as e:
             return Response(
                 {"error": flatten_error(e)},status=status.HTTP_400_BAD_REQUEST)

@@ -38,6 +38,12 @@ INTERVAL_SCHEDULES = [
         15, IntervalSchedule.MINUTES,
         'Catch punches uploaded late - BioTime lag reaches ~13 hours',
     ),
+    (
+        'attendance-ingest-health',
+        'attendance.tasks.check_attendance_ingest_health',
+        5, IntervalSchedule.MINUTES,
+        'Notify when ingestion stalls or a company starts failing',
+    ),
 ]
 
 #: (task name, dotted task path, hour, minute, description)

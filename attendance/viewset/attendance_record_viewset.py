@@ -6,11 +6,12 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.utils import timezone
-from django.db.models import Q
+from django.db.models import Q, Count
 from datetime import datetime, date, timedelta
 import logging
 import uuid
-from ..models import AttendanceRecord,AttendanceSettings, AttendanceRegularizationRequest
+from ..models import AttendanceRecord,AttendanceSettings, AttendanceRegularizationRequest, AttendanceStatus
+from ..metrics import attendance_rate, format_rate
 from attendance.audit_snapshot import attendance_snapshot
 from employee.models import EmployeeBasicInformation,EmployeeWorkSchedule
 from audit.models import CRUDLog
@@ -45,6 +46,7 @@ from attendance.tasks import sync_biotime, generate_company_monthly_excel_report
 from django.conf import settings
 from system_manager.utils.export import Export
 from ..utils.utils_attendance_record.utils_attendance_record import AttendanceRecordUtil
+from ..utils.utils_attendance_analytics.utils_attendance_analytics import AttendanceAnalyticsUtil
 from system_manager.utils.error_handler import flatten_error
 from ..serializers.attendance_record_serializer import AttendanceRecordSerializer
 from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
@@ -79,6 +81,26 @@ def _shift_summary_payload(window, format_hours):
         'is_night_shift': window.is_night,
         'is_24_hour_shift': window.is_24h,
     }
+
+
+def _resolve_attendance_settings(company):
+    """
+    The company's attendance settings, or an unsaved default when it has none.
+
+    Every report did ``AttendanceSettings.objects.filter(company=company).first()``
+    and then read ``.strict_attendance`` straight off the result. A company that has
+    never had its attendance settings created returns ``None`` there, so the
+    ``AttributeError`` fell through the method's blanket ``except`` and came back to
+    the user as a 400 reading "'NoneType' object has no attribute
+    'strict_attendance'" - on a report that has nothing to do with settings.
+
+    An unsaved instance carries the model's own field defaults (non-strict, Asia/Dhaka
+    timezone), which is exactly the behaviour a company without settings should get.
+    """
+    return (
+        AttendanceSettings.objects.filter(company=company).first()
+        or AttendanceSettings(company=company)
+    )
 
 
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
@@ -211,6 +233,24 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         try:
             attendance_record = AttendanceRecordUtil(request)
             return Response(attendance_record.fetch_attendnace_record_detail(pk), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['record-attendance'],['view'])
+    @action(detail=False, methods=['GET'], url_path='analytics',url_name='analytics')
+    def analytics(self, request):
+        """
+        Day-level attendance analytics for the records page, plus a short trend.
+
+        Separate from ``list-attendance-records`` on purpose: it takes every filter
+        that endpoint takes *except* ``status``, so the KPI cards - which are
+        themselves the status filter - keep showing the whole day when one of them is
+        clicked.
+        """
+        try:
+            return Response(
+                AttendanceAnalyticsUtil(request).analytics(), status=status.HTTP_200_OK
+            )
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -609,8 +649,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
 
-            attendace_settings = AttendanceSettings.objects.filter(company=company).first()
-            strict_attendance = attendace_settings.strict_attendance
+            attendance_settings = _resolve_attendance_settings(company)
+            strict_attendance = attendance_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},
@@ -642,7 +682,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             ctx = ReportContext(
                 company, [employee], start_date, end_date, with_punches=strict_attendance,
             )
-            company_tz_info = pytz.timezone(attendace_settings.time_zone)
+            company_tz_info = pytz.timezone(attendance_settings.time_zone)
             
             # Get employee's work schedule for the month
             # Duty duration comes from the resolved shift window for the period's
@@ -664,6 +704,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             holiday_days = []
             weekend_days = []
             working_days_count = 0
+            working_days_with_record = 0
             # Create a record for each day of the month
             current_date = start_date
             while current_date <= end_date:
@@ -692,7 +733,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Count working days (exclude weekends and holidays)
                 if not is_non_working_day:
                     working_days_count += 1
-                
+                    if attendance_record:
+                        working_days_with_record += 1
+
                 # Track holiday and weekend days for summary
                 if is_holiday:
                     holiday_days.append({
@@ -728,8 +771,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                                 'date': current_date.strftime('%Y-%m-%d'),
                                 'weekday': weekday,
-                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                                 'all_punches': all_punches,  # All punch times with details
                                 'total_punches': len(all_punches),
                                 'duty_duration_hours': f"{duty_duration_hours:.2f}",
@@ -754,8 +797,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                                 'date': current_date.strftime('%Y-%m-%d'),
                                 'weekday': weekday,
-                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                                 'all_punches': [],
                                 'total_punches': 0,
                                 'punch_fetch_error': str(e),
@@ -781,8 +824,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                             'date': current_date.strftime('%Y-%m-%d'),
                             'weekday': weekday,
-                            'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                            'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                            'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                            'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                             'duty_duration_hours': f"{duty_duration_hours:.2f}",
                             'total_worked_hours': f"{worked_hours:.2f}",
                             'regular_hours': f"{regular_hours:.2f}",
@@ -845,17 +888,37 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             holidays = len(holiday_days)
             
             # Get attendance statistics (only from actual attendance records)
-            present_days = attendance_records.filter(status='present').count()
-            absent_days = attendance_records.filter(status='absent').count()
-            late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half_day').count()
-            on_leave_days = attendance_records.filter(status='on_leave').count()
-            
-            # Days with no attendance records (excluding holidays and weekends)
-            no_record_days = working_days_count - attendance_records.count()
-            
-            # Calculate attendance percentage based on working days only
-            attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+            # One grouped aggregate rather than five separate COUNTs over the same
+            # queryset, keyed on AttendanceStatus instead of repeated string literals.
+            # `.order_by()` is not decoration. `attendance_records` carries
+            # `.order_by('date')`, and Django folds any ordering field into the GROUP
+            # BY - so this grouped by (status, date) and every count came back as 1.
+            status_counts = dict(
+                attendance_records.order_by()
+                .values_list('status')
+                .annotate(n=Count('status'))
+                .values_list('status', 'n')
+            )
+            present_days = status_counts.get(AttendanceStatus.PRESENT, 0)
+            absent_days = status_counts.get(AttendanceStatus.ABSENT, 0)
+            late_days = status_counts.get(AttendanceStatus.LATE, 0)
+            half_days = status_counts.get(AttendanceStatus.HALF_DAY, 0)
+            on_leave_days = status_counts.get(AttendanceStatus.ON_LEAVE, 0)
+            exchanged_leave_days = status_counts.get(AttendanceStatus.EXCHANGED_LEAVE, 0)
+
+            # Working days that produced no record at all. Subtracting the whole
+            # queryset's count was wrong - it also spans weekends and holidays, so a
+            # period with more non-working records than working days went negative and
+            # got clamped to 0, hiding the very gaps this number exists to surface.
+            no_record_days = working_days_count - working_days_with_record
+
+            # Shared definition - see attendance/metrics.py. This was present_days
+            # alone, which disagreed with the same employee's own PDF export.
+            attendance_percentage = attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=on_leave_days, exchanged_leave=exchanged_leave_days,
+                working_days=working_days_count,
+            )
             
             # Log the report generation
             self.create_log(
@@ -911,7 +974,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'half_days': half_days,
                     'on_leave_days': on_leave_days,
                     'no_record_days': max(0, no_record_days),
-                    'attendance_percentage': f"{attendance_percentage:.1f}%"
+                    'attendance_percentage': format_rate(attendance_percentage),
                 },
                 'time_summary': {
                     'total_worked_hours': f"{total_worked_hours:.2f}",
@@ -983,8 +1046,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
 
-            attendace_settings = AttendanceSettings.objects.filter(company=company).first()
-            strict_attendance = attendace_settings.strict_attendance
+            attendance_settings = _resolve_attendance_settings(company)
+            strict_attendance = attendance_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},
@@ -1016,7 +1079,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             ctx = ReportContext(
                 company, [employee], start_date, end_date, with_punches=strict_attendance,
             )
-            company_tz_info = pytz.timezone(attendace_settings.time_zone)
+            company_tz_info = pytz.timezone(attendance_settings.time_zone)
             
             # Get employee's work schedule for the month
             # Duty duration comes from the resolved shift window for the period's
@@ -1038,6 +1101,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             holiday_days = []
             weekend_days = []
             working_days_count = 0
+            working_days_with_record = 0
             # Create a record for each day of the month
             current_date = start_date
             while current_date <= end_date:
@@ -1066,7 +1130,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Count working days (exclude weekends and holidays)
                 if not is_non_working_day:
                     working_days_count += 1
-                
+                    if attendance_record:
+                        working_days_with_record += 1
+
                 # Track holiday and weekend days for summary
                 if is_holiday:
                     holiday_days.append({
@@ -1102,8 +1168,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                                 'date': current_date.strftime('%Y-%m-%d'),
                                 'weekday': weekday,
-                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                                 'all_punches': all_punches,  # All punch times with details
                                 'total_punches': len(all_punches),
                                 'duty_duration_hours': f"{duty_duration_hours:.2f}",
@@ -1128,8 +1194,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                                 'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                                 'date': current_date.strftime('%Y-%m-%d'),
                                 'weekday': weekday,
-                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                                'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                                'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                                 'all_punches': [],
                                 'total_punches': 0,
                                 'punch_fetch_error': str(e),
@@ -1155,8 +1221,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                             'department_name': employee.employee_department.name if employee.employee_department else 'N/A',
                             'date': current_date.strftime('%Y-%m-%d'),
                             'weekday': weekday,
-                            'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                            'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                            'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                            'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                             'duty_duration_hours': f"{duty_duration_hours:.2f}",
                             'total_worked_hours': f"{worked_hours:.2f}",
                             'regular_hours': f"{regular_hours:.2f}",
@@ -1215,17 +1281,37 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             holidays = len(holiday_days)
             
             # Get attendance statistics (only from actual attendance records)
-            present_days = attendance_records.filter(status='present').count()
-            absent_days = attendance_records.filter(status='absent').count()
-            late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half_day').count()
-            on_leave_days = attendance_records.filter(status='on_leave').count()
-            
-            # Days with no attendance records (excluding holidays and weekends)
-            no_record_days = working_days_count - attendance_records.count()
-            
-            # Calculate attendance percentage based on working days only
-            attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+            # One grouped aggregate rather than five separate COUNTs over the same
+            # queryset, keyed on AttendanceStatus instead of repeated string literals.
+            # `.order_by()` is not decoration. `attendance_records` carries
+            # `.order_by('date')`, and Django folds any ordering field into the GROUP
+            # BY - so this grouped by (status, date) and every count came back as 1.
+            status_counts = dict(
+                attendance_records.order_by()
+                .values_list('status')
+                .annotate(n=Count('status'))
+                .values_list('status', 'n')
+            )
+            present_days = status_counts.get(AttendanceStatus.PRESENT, 0)
+            absent_days = status_counts.get(AttendanceStatus.ABSENT, 0)
+            late_days = status_counts.get(AttendanceStatus.LATE, 0)
+            half_days = status_counts.get(AttendanceStatus.HALF_DAY, 0)
+            on_leave_days = status_counts.get(AttendanceStatus.ON_LEAVE, 0)
+            exchanged_leave_days = status_counts.get(AttendanceStatus.EXCHANGED_LEAVE, 0)
+
+            # Working days that produced no record at all. Subtracting the whole
+            # queryset's count was wrong - it also spans weekends and holidays, so a
+            # period with more non-working records than working days went negative and
+            # got clamped to 0, hiding the very gaps this number exists to surface.
+            no_record_days = working_days_count - working_days_with_record
+
+            # Shared definition - see attendance/metrics.py. This was present_days
+            # alone, which disagreed with the same employee's own PDF export.
+            attendance_percentage = attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=on_leave_days, exchanged_leave=exchanged_leave_days,
+                working_days=working_days_count,
+            )
             
             # Log the report generation
             self.create_log(
@@ -1281,7 +1367,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'half_days': half_days,
                     'on_leave_days': on_leave_days,
                     'no_record_days': max(0, no_record_days),
-                    'attendance_percentage': f"{attendance_percentage:.1f}%"
+                    'attendance_percentage': format_rate(attendance_percentage),
                 },
                 'time_summary': {
                     'total_worked_hours': f"{total_worked_hours:.2f}",
@@ -1357,8 +1443,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            attendace_settings = AttendanceSettings.objects.filter(company=company).first()
-            strict_attendance = attendace_settings.strict_attendance
+            attendance_settings = _resolve_attendance_settings(company)
+            strict_attendance = attendance_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},
@@ -1385,7 +1471,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             ctx = ReportContext(
                 company, [employee], start_date, end_date, with_punches=strict_attendance,
             )
-            company_tz_info = pytz.timezone(attendace_settings.time_zone)
+            company_tz_info = pytz.timezone(attendance_settings.time_zone)
             
             # Get employee's work schedule for duty duration calculation
             # Duty duration comes from the resolved shift window for the period's
@@ -1407,7 +1493,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             holiday_days = []
             weekend_days = []
             working_days_count = 0
-            
+            working_days_with_record = 0
+
             current_date = start_date
             while current_date <= end_date:
                 # Find attendance record for this date
@@ -1437,7 +1524,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Count working days (exclude weekends and holidays)
                 if not is_non_working_day:
                     working_days_count += 1
-                
+                    if attendance_record:
+                        working_days_with_record += 1
+
                 # Track holiday and weekend days for summary
                 if is_holiday:
                     holiday_days.append({
@@ -1481,8 +1570,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     daily_record = {
                         'date': current_date.strftime('%Y-%m-%d'),
                         'weekday': weekday,
-                        'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                        'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                        'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                        'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                         'duty_duration_hours': f"{duty_duration_hours:.2f}",
                         'total_worked_hours': f"{daily_hours:.2f}",
                         'regular_hours': f"{regular_hours:.2f}",
@@ -1544,17 +1633,37 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 current_date += timedelta(days=1)
             
             # Calculate summary statistics
-            present_days = attendance_records.filter(status='present').count()
-            absent_days = attendance_records.filter(status='absent').count()
-            late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half_day').count()
-            on_leave_days = attendance_records.filter(status='on_leave').count()
-            
-            # Days with no attendance records (excluding holidays and weekends)
-            no_record_days = working_days_count - attendance_records.count()
-            
-            # Calculate attendance percentage based on working days only
-            attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+            # One grouped aggregate rather than five separate COUNTs over the same
+            # queryset, keyed on AttendanceStatus instead of repeated string literals.
+            # `.order_by()` is not decoration. `attendance_records` carries
+            # `.order_by('date')`, and Django folds any ordering field into the GROUP
+            # BY - so this grouped by (status, date) and every count came back as 1.
+            status_counts = dict(
+                attendance_records.order_by()
+                .values_list('status')
+                .annotate(n=Count('status'))
+                .values_list('status', 'n')
+            )
+            present_days = status_counts.get(AttendanceStatus.PRESENT, 0)
+            absent_days = status_counts.get(AttendanceStatus.ABSENT, 0)
+            late_days = status_counts.get(AttendanceStatus.LATE, 0)
+            half_days = status_counts.get(AttendanceStatus.HALF_DAY, 0)
+            on_leave_days = status_counts.get(AttendanceStatus.ON_LEAVE, 0)
+            exchanged_leave_days = status_counts.get(AttendanceStatus.EXCHANGED_LEAVE, 0)
+
+            # Working days that produced no record at all. Subtracting the whole
+            # queryset's count was wrong - it also spans weekends and holidays, so a
+            # period with more non-working records than working days went negative and
+            # got clamped to 0, hiding the very gaps this number exists to surface.
+            no_record_days = working_days_count - working_days_with_record
+
+            # Shared definition - see attendance/metrics.py. This was present_days
+            # alone, which disagreed with the same employee's own PDF export.
+            attendance_percentage = attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=on_leave_days, exchanged_leave=exchanged_leave_days,
+                working_days=working_days_count,
+            )
             
             # Log the report generation
             self.create_log(
@@ -1610,7 +1719,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'half_days': half_days,
                     'on_leave_days': on_leave_days,
                     'no_record_days': max(0, no_record_days),
-                    'attendance_percentage': f"{attendance_percentage:.1f}%"
+                    'attendance_percentage': format_rate(attendance_percentage),
                 },
                 'time_summary': {
                     'total_worked_hours': f"{total_weekly_hours:.2f}",
@@ -1681,8 +1790,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            attendace_settings = AttendanceSettings.objects.filter(company=company).first()
-            strict_attendance = attendace_settings.strict_attendance
+            attendance_settings = _resolve_attendance_settings(company)
+            strict_attendance = attendance_settings.strict_attendance
             if not company:
                 return Response(
                     {"detail": "Employee has no associated company."},
@@ -1709,7 +1818,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             ctx = ReportContext(
                 company, [employee], start_date, end_date, with_punches=strict_attendance,
             )
-            company_tz_info = pytz.timezone(attendace_settings.time_zone)
+            company_tz_info = pytz.timezone(attendance_settings.time_zone)
             
             # Get employee's work schedule for duty duration calculation
             # Duty duration comes from the resolved shift window for the period's
@@ -1731,7 +1840,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             holiday_days = []
             weekend_days = []
             working_days_count = 0
-            
+            working_days_with_record = 0
+
             current_date = start_date
             while current_date <= end_date:
                 # Find attendance record for this date
@@ -1761,7 +1871,9 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Count working days (exclude weekends and holidays)
                 if not is_non_working_day:
                     working_days_count += 1
-                
+                    if attendance_record:
+                        working_days_with_record += 1
+
                 # Track holiday and weekend days for summary
                 if is_holiday:
                     holiday_days.append({
@@ -1805,8 +1917,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     daily_record = {
                         'date': current_date.strftime('%Y-%m-%d'),
                         'weekday': weekday,
-                        'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                        'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                        'clock_in': attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                        'clock_out': attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                         'duty_duration_hours': f"{duty_duration_hours:.2f}",
                         'total_worked_hours': f"{daily_hours:.2f}",
                         'regular_hours': f"{regular_hours:.2f}",
@@ -1864,17 +1976,37 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 current_date += timedelta(days=1)
             
             # Calculate summary statistics
-            present_days = attendance_records.filter(status='present').count()
-            absent_days = attendance_records.filter(status='absent').count()
-            late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half_day').count()
-            on_leave_days = attendance_records.filter(status='on_leave').count()
-            
-            # Days with no attendance records (excluding holidays and weekends)
-            no_record_days = working_days_count - attendance_records.count()
-            
-            # Calculate attendance percentage based on working days only
-            attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+            # One grouped aggregate rather than five separate COUNTs over the same
+            # queryset, keyed on AttendanceStatus instead of repeated string literals.
+            # `.order_by()` is not decoration. `attendance_records` carries
+            # `.order_by('date')`, and Django folds any ordering field into the GROUP
+            # BY - so this grouped by (status, date) and every count came back as 1.
+            status_counts = dict(
+                attendance_records.order_by()
+                .values_list('status')
+                .annotate(n=Count('status'))
+                .values_list('status', 'n')
+            )
+            present_days = status_counts.get(AttendanceStatus.PRESENT, 0)
+            absent_days = status_counts.get(AttendanceStatus.ABSENT, 0)
+            late_days = status_counts.get(AttendanceStatus.LATE, 0)
+            half_days = status_counts.get(AttendanceStatus.HALF_DAY, 0)
+            on_leave_days = status_counts.get(AttendanceStatus.ON_LEAVE, 0)
+            exchanged_leave_days = status_counts.get(AttendanceStatus.EXCHANGED_LEAVE, 0)
+
+            # Working days that produced no record at all. Subtracting the whole
+            # queryset's count was wrong - it also spans weekends and holidays, so a
+            # period with more non-working records than working days went negative and
+            # got clamped to 0, hiding the very gaps this number exists to surface.
+            no_record_days = working_days_count - working_days_with_record
+
+            # Shared definition - see attendance/metrics.py. This was present_days
+            # alone, which disagreed with the same employee's own PDF export.
+            attendance_percentage = attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=on_leave_days, exchanged_leave=exchanged_leave_days,
+                working_days=working_days_count,
+            )
             
             # Log the report generation
             self.create_log(
@@ -1930,7 +2062,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'half_days': half_days,
                     'on_leave_days': on_leave_days,
                     'no_record_days': max(0, no_record_days),
-                    'attendance_percentage': f"{attendance_percentage:.1f}%"
+                    'attendance_percentage': format_rate(attendance_percentage),
                 },
                 'time_summary': {
                     'total_worked_hours': f"{total_weekly_hours:.2f}",
@@ -2010,7 +2142,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
 
-            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            attendance_settings = _resolve_attendance_settings(company)
             strict_attendance = attendance_settings.strict_attendance
             if not company:
                 return Response(
@@ -2041,7 +2173,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     )
                     all_punches = self._display_punches(
                         ctx, employee, target_date,
-                        pytz.timezone(attendace_settings.time_zone),
+                        pytz.timezone(attendance_settings.time_zone),
                     )
                 except Exception as e:
                     punch_fetch_error = f"Error reading punch data: {str(e)}"
@@ -2163,7 +2295,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
 
-            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            attendance_settings = _resolve_attendance_settings(company)
             strict_attendance = attendance_settings.strict_attendance
             if not company:
                 return Response(
@@ -2194,7 +2326,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     )
                     all_punches = self._display_punches(
                         ctx, employee, target_date,
-                        pytz.timezone(attendace_settings.time_zone),
+                        pytz.timezone(attendance_settings.time_zone),
                     )
                 except Exception as e:
                     punch_fetch_error = f"Error reading punch data: {str(e)}"
@@ -2532,7 +2664,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     )
             
             # Get attendance settings
-            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            attendance_settings = _resolve_attendance_settings(company)
             if not attendance_settings:
                 return Response(
                     {"detail": "Attendance settings not found for this company."},
@@ -2750,14 +2882,20 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # Counted in memory over the already-loaded records. These were five
                 # separate COUNT round-trips per employee.
                 status_counts = Counter(record.status for record in attendance_records)
-                present_days = status_counts['present'] + status_counts['exchanged_leave']
-                absent_days = status_counts['absent']
-                late_days = status_counts['late']
-                half_days = status_counts['half_day']
-                on_leave_days = status_counts['on_leave']
+                exchanged_leave_days = status_counts[AttendanceStatus.EXCHANGED_LEAVE]
+                present_days = status_counts[AttendanceStatus.PRESENT] + exchanged_leave_days
+                absent_days = status_counts[AttendanceStatus.ABSENT]
+                late_days = status_counts[AttendanceStatus.LATE]
+                half_days = status_counts[AttendanceStatus.HALF_DAY]
+                on_leave_days = status_counts[AttendanceStatus.ON_LEAVE]
 
-                # Calculate attendance percentage
-                attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+                # Shared definition - see attendance/metrics.py.
+                attendance_percentage = attendance_rate(
+                    present=status_counts[AttendanceStatus.PRESENT],
+                    late=late_days, half_day=half_days,
+                    on_leave=on_leave_days, exchanged_leave=exchanged_leave_days,
+                    working_days=working_days_count,
+                )
                 
                 # Add to company totals
                 company_totals['total_present'] += present_days
@@ -2787,7 +2925,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'late_days': late_days,
                         'half_days': half_days,
                         'on_leave_days': on_leave_days,
-                        'attendance_percentage': f"{attendance_percentage:.1f}%",
+                        'attendance_percentage': format_rate(attendance_percentage),
                         'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
                         'total_regular_hours': self.format_hours_minutes(total_regular_hours) if total_regular_hours else "0 hrs 0 mints",
                         'total_overtime_hours': self.format_hours_minutes(total_overtime_hours) if total_overtime_hours else "0 hrs 0 mints",
@@ -2799,8 +2937,19 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 
                 employees_summary.append(employee_summary)
             
-            # Calculate company averages
-            avg_attendance_percentage = (company_totals['total_present'] / (company_totals['total_employees'] * working_days_count) * 100) if working_days_count > 0 and company_totals['total_employees'] > 0 else 0
+            # Company average, over the same numerator as each employee's own rate.
+            # This counted only present+exchanged against every employee-day, so a
+            # company whose staff were merely late or on approved leave reported a
+            # far lower figure than the sum of the per-employee rows above it.
+            # `total_present` already folds in exchanged leave.
+            avg_attendance_percentage = attendance_rate(
+                present=company_totals['total_present'],
+                late=company_totals['total_late'],
+                half_day=company_totals['total_half_day'],
+                on_leave=company_totals['total_on_leave'],
+                exchanged_leave=0,
+                working_days=company_totals['total_employees'] * working_days_count,
+            )
             
             # Log the report generation
             self.create_log(
@@ -2855,7 +3004,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'total_late_records': company_totals['total_late'],
                     'total_half_day_records': company_totals['total_half_day'],
                     'total_on_leave_records': company_totals['total_on_leave'],
-                    'company_attendance_percentage': f"{avg_attendance_percentage:.1f}%",
+                    'company_attendance_percentage': format_rate(avg_attendance_percentage),
                     'total_worked_hours': self.format_hours_minutes(company_totals['total_worked_hours']) if company_totals['total_worked_hours'] else "0 hrs 0 mints",
                     'total_regular_hours': self.format_hours_minutes(company_totals['total_regular_hours']) if company_totals['total_regular_hours'] else "0 hrs 0 mints",
                     'total_overtime_hours': self.format_hours_minutes(company_totals['total_overtime_hours']) if company_totals['total_overtime_hours'] else "0 hrs 0 mints",
@@ -2934,7 +3083,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             # Get attendance settings
-            attendance_settings = AttendanceSettings.objects.filter(company=company).first()
+            attendance_settings = _resolve_attendance_settings(company)
             if not attendance_settings:
                 return Response(
                     {"detail": "Attendance settings not found for this company."},
@@ -3149,17 +3298,44 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             weekend_days_count = len(weekend_days_list)
             holiday_days_count = len(holiday_days_list)
             
-            present_days = attendance_records.filter(Q(status='present')|Q(status='exchanged_leave')).count()
-            absent_days = attendance_records.filter(status='absent').count()
-            late_days = attendance_records.filter(status='late').count()
-            half_days = attendance_records.filter(status='half_day').count()
-            on_leave_days = attendance_records.filter(status='on_leave').count()
-            
-            # Days with no attendance records (excluding holidays and weekends)
-            no_record_days = working_days_count - attendance_records.count()
-            
-            # Calculate attendance percentage based on working days only
-            attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+            # `.order_by()` is not decoration. `attendance_records` carries
+            # `.order_by('date')`, and Django folds any ordering field into the GROUP
+            # BY - so this grouped by (status, date) and every count came back as 1.
+            status_counts = dict(
+                attendance_records.order_by()
+                .values_list('status')
+                .annotate(n=Count('status'))
+                .values_list('status', 'n')
+            )
+            exchanged_leave_days = status_counts.get(AttendanceStatus.EXCHANGED_LEAVE, 0)
+            # `present_days` folds in exchanged leave here for the per-day table this
+            # report renders; the rate below counts the two separately so it matches
+            # every other report.
+            present_days = status_counts.get(AttendanceStatus.PRESENT, 0) + exchanged_leave_days
+            absent_days = status_counts.get(AttendanceStatus.ABSENT, 0)
+            late_days = status_counts.get(AttendanceStatus.LATE, 0)
+            half_days = status_counts.get(AttendanceStatus.HALF_DAY, 0)
+            on_leave_days = status_counts.get(AttendanceStatus.ON_LEAVE, 0)
+
+            # Working days carrying no record. `working_days_list` holds the working
+            # dates as 'YYYY-MM-DD', so the gap can be counted exactly instead of
+            # subtracting a queryset that also spans weekends and holidays.
+            dates_with_records = set(
+                attendance_records.values_list('date', flat=True)
+            )
+            recorded_working_days = sum(
+                1 for day in working_days_list
+                if datetime.strptime(day, '%Y-%m-%d').date() in dates_with_records
+            )
+            no_record_days = working_days_count - recorded_working_days
+
+            # Shared definition - see attendance/metrics.py.
+            attendance_percentage = attendance_rate(
+                present=status_counts.get(AttendanceStatus.PRESENT, 0),
+                late=late_days, half_day=half_days,
+                on_leave=on_leave_days, exchanged_leave=exchanged_leave_days,
+                working_days=working_days_count,
+            )
             
             # Log the report generation
             self.create_log(
@@ -3213,7 +3389,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'half_days': half_days,
                     'on_leave_days': on_leave_days,
                     'no_record_days': max(0, no_record_days),
-                    'attendance_percentage': f"{attendance_percentage:.1f}%"
+                    'attendance_percentage': format_rate(attendance_percentage),
                 },
                 'time_summary': {
                     'total_worked_hours': self.format_hours_minutes(total_worked_hours) if total_worked_hours else "0 hrs 0 mints",
@@ -3833,3 +4009,29 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             return Response(response, status=status_code)
         except Exception as e:
             return Response({'error': f'{str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @action(detail=False, methods=['GET'], url_path='ingest-health')
+    def ingest_health(self, request):
+        """
+        Is attendance ingestion actually running?
+
+        Deliberately answered by the **web** process, from stored state, with no
+        dependency on Celery. Beat died at 04:15 one morning and nothing reported it -
+        it could not, because anything scheduled to notice would have died with it.
+        A check that runs when a person opens the page has no such blind spot.
+
+        Scoped to the companies the caller can already see, through the same helper the
+        rest of this viewset scopes by.
+        """
+        try:
+            from attendance.ingest_health import health_for_companies
+
+            companies, _locations = PrivateUserData._get_user_company_and_location(request)
+            if not companies:
+                return Response({'severity': 'ok', 'healthy': True, 'companies': []},
+                                status=status.HTTP_200_OK)
+
+            return Response(health_for_companies(companies), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': f'{flatten_error(e)}'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)

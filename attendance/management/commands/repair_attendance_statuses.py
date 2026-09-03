@@ -48,6 +48,11 @@ class Command(BaseCommand):
                             help='Limit to this employee id (repeatable)')
         parser.add_argument('--apply', action='store_true',
                             help='Write the changes. Without this the command only reports.')
+        parser.add_argument(
+            '--mark-absent', action='store_true',
+            help=('Also write absences for days with no stored punches. Only correct for a '
+                  'range whose punches are fully ingested - see this module\'s docstring.'),
+        )
 
     def handle(self, *args, **options):
         company, start, end, location, employees = self._resolve(options)
@@ -58,8 +63,17 @@ class Command(BaseCommand):
         # rolls it back rather than trying to predict it in a second implementation
         # that could disagree with the one that actually writes.
         apply_changes = options['apply']
+        mark_absent = options['mark_absent']
+
+        if mark_absent:
+            self.stdout.write(self.style.WARNING(
+                '--mark-absent: days with no stored punches will be written ABSENT and their '
+                'check-in/check-out times cleared. Correct only if this range is fully ingested.'
+            ))
+
         result, after = self._recompute(
-            company, start, end, location, employees, commit=apply_changes,
+            company, start, end, location, employees,
+            commit=apply_changes, mark_absent=mark_absent,
         )
 
         self._report(before, after, result, applied=apply_changes)
@@ -114,11 +128,19 @@ class Command(BaseCommand):
             rows = rows.filter(employee__in=employees)
         return Counter(rows.values_list('status', flat=True))
 
-    def _recompute(self, company, start, end, location, employees, *, commit):
+    def _recompute(self, company, start, end, location, employees, *, commit,
+                   mark_absent=False):
         """Run the recompute, reading the resulting counts inside the same transaction.
 
         On a dry run the transaction is rolled back, so the counts describe what *would*
         happen without anything being written.
+
+        ``mark_absent`` defaults to False here, unlike the engine, because this command
+        exists to repair *history*. ``BiotimePunch`` only reaches back to the first
+        ingest, so on any earlier range "no punches" means "never fetched", not "nobody
+        came in" - and recomputing those days with mark_absent=True rewrites real
+        attendance to absent and nulls the times. That is the same class of bug as the
+        sync that used to reset manual records at sites with no biometric device.
         """
         class _Rollback(Exception):
             pass
@@ -129,6 +151,7 @@ class Command(BaseCommand):
             with transaction.atomic():
                 captured['result'] = recompute_range(
                     company, start, end, location=location, employees=employees,
+                    mark_absent=mark_absent,
                 )
                 captured['after'] = self._status_counts(
                     company, start, end, location, employees,

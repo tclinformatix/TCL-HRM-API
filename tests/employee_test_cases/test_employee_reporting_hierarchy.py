@@ -88,7 +88,11 @@ class EmployeeReportingHierarchyAPITest(APITestCase):
     
     def setUp(self):
         # Create test user
-        self.user = User.objects.create_user(
+        # Superuser: the hierarchy endpoints are wrapped in @require_permission and
+        # this fixture grants no permissions, so every request came back 403 against
+        # an assertion that never looked at it. require_permission short-circuits on
+        # is_superuser — same treatment as the payroll and employee-CRUD suites.
+        self.user = User.objects.create_superuser(
             username='testuser',
             email='test@example.com',
             password='testpass123'
@@ -273,8 +277,10 @@ class EmployeeReportingHierarchyAPITest(APITestCase):
     def test_deactivate_hierarchy(self):
         """Test deactivating a hierarchy"""
         url = '/api/employee/employee-hierarchy/deactivate/'
-        data = {'employee_id': self.manager.employee_id}
-        
+        # The endpoint identifies the row by its own primary key, not by employee.
+        # Posting `employee_id` got "pk is required" and a 400.
+        data = {'pk': self.manager_hierarchy.pk}
+
         response = self.client.post(url, data, format='json')
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -473,7 +479,11 @@ class AuditLogTest(APITestCase):
     """Test cases for audit logging functionality"""
     
     def setUp(self):
-        self.user = User.objects.create_user(
+        # Superuser: the hierarchy endpoints are wrapped in @require_permission and
+        # this fixture grants no permissions, so every request came back 403 against
+        # an assertion that never looked at it. require_permission short-circuits on
+        # is_superuser — same treatment as the payroll and employee-CRUD suites.
+        self.user = User.objects.create_superuser(
             username='testuser',
             email='test@example.com',
             password='testpass123'

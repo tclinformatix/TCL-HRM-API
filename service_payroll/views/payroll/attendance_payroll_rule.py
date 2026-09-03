@@ -31,6 +31,7 @@ company ends up with two conflicting chains.
 import logging
 
 from django.db import transaction
+from django.db.models import Q
 from rest_framework import status as STATUS
 from rest_framework import viewsets
 from rest_framework.exceptions import ValidationError
@@ -72,7 +73,7 @@ class AttendancePayrollRuleViewSet(AuditLogMixin, viewsets.ViewSet):
 
     def _record(self, pk):
         record = (AttendancePayrollRule.objects
-                  .select_related('company', 'location', 'department')
+                  .select_related('company', 'location', 'department', 'department__location')
                   .filter(pk=pk).first())
         if record is None:
             raise ValidationError(f'{LABEL} "{pk}" does not exist.')
@@ -155,7 +156,7 @@ class AttendancePayrollRuleViewSet(AuditLogMixin, viewsets.ViewSet):
             PrivateUserData.can_action(request, company_id)
 
             queryset = (AttendancePayrollRule.objects
-                        .select_related('company', 'location', 'department')
+                        .select_related('company', 'location', 'department', 'department__location')
                         .filter(company_id=company_id))
 
             # Narrow to a scope when asked. `location_id=` with no value is the
@@ -170,6 +171,29 @@ class AttendancePayrollRuleViewSet(AuditLogMixin, viewsets.ViewSet):
             if request.query_params.get('is_active') in ('true', 'false'):
                 queryset = queryset.filter(
                     is_active=request.query_params['is_active'] == 'true')
+
+            # Free-text search over what the table actually displays: the status, the
+            # scope, and the rule type. Words are ANDed and fields ORed within each
+            # word, the same convention `MetadataBuilder.add_queryset` uses, so
+            # "half ashulia" narrows instead of widening.
+            #
+            # Without this the search box was inert: `TableView` renders the rows it is
+            # given and does no filtering of its own, so every other module's list
+            # endpoint does the searching. This one accepted no `search` parameter and
+            # the client dropped it, which looked like a broken box rather than a
+            # missing feature.
+            search = (request.query_params.get('search') or '').strip()
+            if search:
+                combined = Q()
+                for word in search.split():
+                    combined &= (
+                        Q(status__icontains=word)
+                        | Q(mode__icontains=word)
+                        | Q(location__name__icontains=word)
+                        | Q(department__name__icontains=word)
+                        | Q(department__location__name__icontains=word)
+                    )
+                queryset = queryset.filter(combined)
 
             self.log_action(request=request, action='READ',
                             model_name='AttendancePayrollRule', record_id='all')

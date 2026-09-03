@@ -819,3 +819,190 @@ class AttendancePayrollRuleAPITests(APITestCase):
             self.assertIn(key, response.data)
         self.assertIn('location', response.data['scope'])
         self.assertIn('department', response.data['scope'])
+
+
+class ListFilterTests(APITestCase):
+    """Every filter the settings page can send, against the list endpoint.
+
+    The table's search box was inert before these existed: `TableView` renders the
+    rows it is handed and does no filtering of its own, so a list endpoint that
+    accepts no `search` parameter silently ignores whatever is typed.
+    """
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_superuser(
+            username='rules-filter', password='pass12345', email='rules-filter@test.com')
+        self.client.force_authenticate(user=self.user)
+
+        self.fixture = AttendanceRuleTestCase()
+        self.fixture.setUp()
+        self.company = self.fixture.company
+        self.location = self.fixture.location
+        self.department = self.fixture.department
+
+        # A scoped rule to filter towards, alongside the seeded company-wide set.
+        self.scoped = AttendancePayrollRule.objects.create(
+            company=self.company,
+            location=self.location,
+            department=self.department,
+            status=AttendanceStatus.HALF_DAY,
+            mode=AttendancePayrollRule.MODE_PER_OCCURRENCE,
+            pay_percentage=Decimal('50.00'),
+            effective_from=date(2025, 1, 1),
+        )
+
+    def _get(self, **params):
+        params.setdefault('company_id', self.company.pk)
+        response = self.client.get(reverse('attendance-payroll-rules'), params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data
+
+    def test_status_filter(self):
+        rows = self._get(status=AttendanceStatus.HALF_DAY)
+        self.assertTrue(rows)
+        self.assertEqual({r['status'] for r in rows}, {AttendanceStatus.HALF_DAY})
+
+    def test_location_filter(self):
+        rows = self._get(location_id=self.location.pk)
+        self.assertTrue(rows)
+        self.assertEqual({r['location'] for r in rows}, {self.location.pk})
+
+    def test_department_filter(self):
+        rows = self._get(department_id=self.department.pk)
+        self.assertTrue(rows)
+        self.assertEqual({r['department'] for r in rows}, {self.department.pk})
+
+    def test_is_active_filter_both_ways(self):
+        self.scoped.is_active = False
+        self.scoped.save(update_fields=['is_active'])
+
+        active = self._get(is_active='true')
+        self.assertTrue(active)
+        self.assertNotIn(self.scoped.pk, [r['id'] for r in active])
+        self.assertEqual({r['is_active'] for r in active}, {True})
+
+        # Not the only inactive row: the seeded late rule is inactive whenever the
+        # company has allow_late_penalty off, which this fixture does.
+        inactive = self._get(is_active='false')
+        self.assertIn(self.scoped.pk, [r['id'] for r in inactive])
+        self.assertEqual({r['is_active'] for r in inactive}, {False})
+
+    def test_is_active_garbage_is_ignored_not_an_error(self):
+        """A junk value must not silently mean 'false' and hide every active rule."""
+        rows = self._get(is_active='maybe')
+        self.assertEqual(len(rows), AttendancePayrollRule.objects.filter(
+            company=self.company).count())
+
+    def test_search_matches_status(self):
+        rows = self._get(search='half')
+        self.assertTrue(rows)
+        self.assertEqual({r['status'] for r in rows}, {AttendanceStatus.HALF_DAY})
+
+    def test_search_matches_the_scope(self):
+        rows = self._get(search=self.location.name.split()[0])
+        self.assertIn(self.scoped.pk, [r['id'] for r in rows])
+
+    def test_search_matches_the_rule_type(self):
+        rows = self._get(search='threshold')
+        self.assertTrue(rows)
+        self.assertEqual(
+            {r['mode'] for r in rows}, {AttendancePayrollRule.MODE_THRESHOLD})
+
+    def test_search_words_narrow_rather_than_widen(self):
+        """Two words AND together; the second must not pull in extra rows."""
+        one_word = self._get(search='half')
+        two_words = self._get(search=f'half {self.location.name.split()[0]}')
+        self.assertLessEqual(len(two_words), len(one_word))
+        self.assertIn(self.scoped.pk, [r['id'] for r in two_words])
+
+    def test_search_with_no_match_returns_empty_not_everything(self):
+        self.assertEqual(self._get(search='zzzznotarule'), [])
+
+    def test_filters_combine(self):
+        rows = self._get(status=AttendanceStatus.HALF_DAY,
+                         location_id=self.location.pk,
+                         department_id=self.department.pk)
+        self.assertEqual([r['id'] for r in rows], [self.scoped.pk])
+
+    def test_scope_label_names_the_departments_own_location(self):
+        """A department name alone is not an identifier - they are per location."""
+        rule = AttendancePayrollRule.objects.create(
+            company=self.company,
+            department=self.department,
+            status=AttendanceStatus.ABSENT,
+            mode=AttendancePayrollRule.MODE_PER_OCCURRENCE,
+            pay_percentage=Decimal('0.00'),
+            effective_from=date(2025, 2, 1),
+        )
+        row = next(r for r in self._get() if r['id'] == rule.pk)
+        self.assertIn(self.department.name, row['scope_label'])
+        if self.department.location_id:
+            self.assertIn(self.department.location.name, row['scope_label'])
+        self.assertNotIn('all locations', row['scope_label'])
+
+
+class DepartmentPickerTests(APITestCase):
+    """`add_department` has to return enough to tell two departments apart."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_superuser(
+            username='rules-picker', password='pass12345', email='rules-picker@test.com')
+        self.client.force_authenticate(user=self.user)
+        self.fixture = AttendanceRuleTestCase()
+        self.fixture.setUp()
+        self.company = self.fixture.company
+
+    def test_departments_carry_their_location(self):
+        response = self.client.get(reverse('attendance-payroll-rules-utils'), {
+            'company_id': self.company.pk, 'department': 'true',
+        })
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        results = response.data['departments']['results']
+        self.assertTrue(results)
+        for row in results:
+            self.assertIn('location__name', row)
+            self.assertIn('location__id', row)
+
+    def test_departments_are_searchable_by_location_name(self):
+        """Two departments can share a name, so the location has to be searchable.
+
+        This is the real shape of the data: one company here carries seventeen
+        departments called "Civil Engineering", one per location. Searching the name
+        alone cannot pick one out, so the location has to narrow it.
+        """
+        same_name = 'Civil Engineering'
+        here = CompanyDepartment.objects.create(
+            company=self.company, name=same_name, location=self.fixture.location)
+        CompanyDepartment.objects.create(
+            company=self.company, name=same_name, location=self.fixture.other_location)
+
+        def search(term):
+            response = self.client.get(reverse('attendance-payroll-rules-utils'), {
+                'company_id': self.company.pk,
+                'department': 'true',
+                'department_search': term,
+            })
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            return response.data['departments']['results']
+
+        # The name alone is ambiguous - both rows come back.
+        by_name = search(same_name)
+        self.assertEqual(len([r for r in by_name if r['name'] == same_name]), 2)
+
+        # Adding the location narrows to exactly one, because the words are ANDed.
+        narrowed = search(f'civil {self.fixture.location.name}')
+        self.assertEqual([r['id'] for r in narrowed], [here.pk])
+        self.assertEqual(narrowed[0]['location__name'], self.fixture.location.name)
+
+    def test_a_department_with_no_location_is_still_listed(self):
+        """`location__in=[...]` never matches NULL, which hid these from every picker."""
+        orphan = CompanyDepartment.objects.create(
+            company=self.company, name='Head Office Shared Services')
+
+        response = self.client.get(reverse('attendance-payroll-rules-utils'), {
+            'company_id': self.company.pk, 'department': 'true',
+        })
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        rows = response.data['departments']['results']
+        self.assertIn(orphan.pk, [r['id'] for r in rows])
+        self.assertIsNone(next(r for r in rows if r['id'] == orphan.pk)['location__name'])
