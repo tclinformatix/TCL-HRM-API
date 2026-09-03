@@ -75,7 +75,11 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
         companies, _ = PrivateUserData._get_user_company_and_location(self.request)
         search = self.request.query_params.get('search')
         if search:
-            companies = companies.filter(name__icontains=search)
+            search_lower = search.lower()
+            companies = [
+                company for company in companies
+                if company.name and search_lower in company.name.lower()
+            ]
         paginator = Pagination()
         page = paginator.paginate_queryset(companies, self.request)
         serializer = CompanyListSerializer(page, many=True)
