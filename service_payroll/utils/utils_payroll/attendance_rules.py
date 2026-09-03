@@ -1,0 +1,474 @@
+"""
+Turning attendance day counts into money, according to configured rules.
+
+Before this module the mapping was hardcoded in
+:mod:`service_payroll.utils.utils_workhours`: absence cost a full day, lateness
+read four columns off ``PayrollSettings``, and every other status was
+structurally free — ``days_present`` is a *remainder*, so a status with no
+explicit deduction simply fell into it and got paid. A half day paid exactly the
+same as a full day, and unpaid leave paid exactly the same as paid leave.
+
+Everything here is a pure function of its inputs except :func:`resolve_rules`,
+which is one indexed query. That is deliberate: the arithmetic is the part that
+has to be provable, and the tests exercise it without a database.
+
+Three things in here are load-bearing beyond the arithmetic:
+
+* :data:`ATTENDANCE_DEDUCTION_DESCRIPTIONS` is the registry the rest of payroll
+  reads. ``'Absent Deduction'`` and ``'Late Deduction'`` are frozen strings —
+  they are the JSON keys of every stored ``PayrollRecord.attendance_deductions``,
+  the keys an operator's manual override arrives under, and the column names in
+  every export. Renaming one silently orphans historical records.
+
+* Counts are read from a *partition* of the working days (see
+  :func:`counts_for_rules`), never from overlapping sources. ``days_present``
+  includes days whose record says ``holiday`` or ``exchanged_leave``, so taking
+  both from their own counters and from the remainder would deduct twice for one
+  day.
+
+* Rules resolve against ``pay_period.start_date``, never against today, so
+  recalculating a historical run reproduces the numbers it was calculated with.
+"""
+
+import datetime as dt
+from decimal import Decimal, ROUND_HALF_UP
+
+from django.db.models import Q
+from django.utils import timezone
+
+from attendance.models import AttendanceStatus
+
+ZERO = Decimal('0.00')
+
+#: The synthetic status for leave taken against a ``CompanyLeavePolicy`` with
+#: ``is_paid=False``. Leave is a single status on the attendance record, but payroll
+#: has to tell paid leave from unpaid leave and only the leave policy knows which is
+#: which — so the split lives here rather than polluting ``AttendanceStatus``, which
+#: describes attendance and nothing else.
+STATUS_ON_LEAVE_UNPAID = 'on_leave_unpaid'
+
+#: Every status a rule can be written for. ``AttendancePayrollRule`` takes its
+#: ``choices`` from here; the strings themselves still come from ``AttendanceStatus``.
+RULE_STATUS_CHOICES = list(AttendanceStatus.choices) + [
+    (STATUS_ON_LEAVE_UNPAID, 'On Leave (Unpaid)'),
+]
+
+MODE_PER_OCCURRENCE = 'PER_OCCURRENCE'
+MODE_THRESHOLD = 'THRESHOLD'
+MODE_CHOICES = [
+    (MODE_PER_OCCURRENCE, 'Percentage of daily wage per day'),
+    (MODE_THRESHOLD, 'Penalty once per N days'),
+]
+
+#: The ``effective_from`` given to the rules that reproduce the behaviour hardcoded
+#: before this module existed. Deliberately far in the past: recalculating *any*
+#: historical pay period must resolve them, or an old run would recalculate to
+#: different numbers than it was finalised with.
+LEGACY_EFFECTIVE_FROM = dt.date(2000, 1, 1)
+
+#: ``{status: description}``. The description is the line item's ``description``,
+#: the record's JSON key, the manual-override key and the export column, all at
+#: once — which is why the first two entries can never change.
+ATTENDANCE_DEDUCTION_DESCRIPTIONS = {
+    AttendanceStatus.ABSENT: 'Absent Deduction',
+    AttendanceStatus.LATE: 'Late Deduction',
+    AttendanceStatus.HALF_DAY: 'Half Day Deduction',
+    STATUS_ON_LEAVE_UNPAID: 'Unpaid Leave Deduction',
+    AttendanceStatus.ON_LEAVE: 'Leave Deduction',
+    AttendanceStatus.EXCHANGED_LEAVE: 'Exchanged Leave Deduction',
+    AttendanceStatus.HOLIDAY: 'Holiday Deduction',
+    AttendanceStatus.PRESENT: 'Present Day Deduction',
+}
+
+#: The description used for the employment-period proration, which is not a rule
+#: and never has been — days outside the employment window are prorated away, not
+#: penalised, and the two must stay separately visible on the payslip.
+UNPAID_DAYS_DESCRIPTION = 'Unpaid Days (Not Employed)'
+
+#: Every description this module or its caller can emit, for the readers that need
+#: to recognise an attendance deduction by name.
+ALL_ATTENDANCE_DESCRIPTIONS = (
+    [UNPAID_DAYS_DESCRIPTION] + list(ATTENDANCE_DEDUCTION_DESCRIPTIONS.values())
+)
+
+#: Order the line items are emitted in. Absent then late first, because that is the
+#: order the hardcoded implementation emitted them in and the stored column order of
+#: every existing payroll run depends on it.
+STATUS_EMISSION_ORDER = (
+    AttendanceStatus.ABSENT,
+    AttendanceStatus.LATE,
+    AttendanceStatus.HALF_DAY,
+    STATUS_ON_LEAVE_UNPAID,
+    AttendanceStatus.ON_LEAVE,
+    AttendanceStatus.EXCHANGED_LEAVE,
+    AttendanceStatus.HOLIDAY,
+    AttendanceStatus.PRESENT,
+)
+
+
+def line_item_type(status, pay_period):
+    """The ``line_item_type`` for a status, stamped with the period.
+
+    Keeps the ``MONTHLY-ATTENDANCE-`` prefix that
+    ``deductions.ordering.family_for_line_item_type`` classifies as the attendance
+    family, and reproduces the exact strings the old code emitted for absence
+    (``MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-...``) and lateness.
+    """
+    slug = str(status).upper().replace('_', '-')
+    month = pay_period.start_date.strftime('%B')
+    year = pay_period.end_date.year
+    return f'MONTHLY-ATTENDANCE-{slug}-DEDUCTION-{month}-{year}'
+
+
+# ---------------------------------------------------------------------------
+# Resolution
+# ---------------------------------------------------------------------------
+
+def default_rule_specs(payroll_settings, unpaid_leave_effective_from=None):
+    """
+    The baseline rule set for a company, as plain dicts.
+
+    **Every entry reproduces what the hardcoded implementation did**, so seeding these
+    changes nobody's payslip. Absence costs a full day; lateness is the old
+    threshold rule read off ``PayrollSettings`` and inactive unless the company had
+    ``allow_late_penalty`` on; every other status is seeded at full pay, which costs
+    nothing but makes the status visible and editable on the settings page instead of
+    being invisibly free.
+
+    The one exception is unpaid leave, which was never modelled at all: nothing read
+    ``CompanyLeavePolicy.is_paid``, so a company granting unpaid leave paid full
+    salary for it. It is seeded to deduct — but ``unpaid_leave_effective_from`` fences
+    it to periods that are still open, so no closed or finalised run can move.
+
+    Returned as dicts rather than instances so the data migration can use them against
+    a historical model, which is the only way a migration stays correct as the model
+    changes underneath it.
+    """
+    settings_are_missing = payroll_settings is None
+    unpaid_from = unpaid_leave_effective_from or LEGACY_EFFECTIVE_FROM
+
+    def per_occurrence(status, pay_percentage, effective_from=LEGACY_EFFECTIVE_FROM,
+                       is_active=True):
+        return {
+            'status': status,
+            'mode': MODE_PER_OCCURRENCE,
+            'pay_percentage': Decimal(str(pay_percentage)),
+            'occurrence_threshold': 1,
+            'penalty_days': Decimal('1'),
+            'penalty_percentage': Decimal('100'),
+            'effective_from': effective_from,
+            'effective_to': None,
+            'is_active': is_active,
+        }
+
+    specs = [
+        # Absence: the whole day, exactly as `salary_per_day * absent_days` did.
+        per_occurrence(AttendanceStatus.ABSENT, 0),
+    ]
+
+    # Lateness: the old rule, verbatim. Kept even when the company had the penalty
+    # switched off, so the settings page shows the numbers it would use if switched on.
+    specs.append({
+        'status': AttendanceStatus.LATE,
+        'mode': MODE_THRESHOLD,
+        'pay_percentage': Decimal('100'),
+        'occurrence_threshold': (3 if settings_are_missing
+                                 else int(payroll_settings.late_days_threshold or 1)),
+        'penalty_days': (Decimal('1') if settings_are_missing
+                         else Decimal(str(payroll_settings.late_days_amount))),
+        'penalty_percentage': (Decimal('80') if settings_are_missing
+                               else Decimal(str(payroll_settings.late_penalty_percentage))),
+        'effective_from': LEGACY_EFFECTIVE_FROM,
+        'effective_to': None,
+        'is_active': (False if settings_are_missing
+                      else bool(payroll_settings.allow_late_penalty)),
+    })
+
+    # Free before, free now. Present at anything other than 100 would be nonsense, but
+    # the row exists so the page can list every status rather than a subset.
+    for status in (AttendanceStatus.HALF_DAY, AttendanceStatus.ON_LEAVE,
+                   AttendanceStatus.EXCHANGED_LEAVE, AttendanceStatus.HOLIDAY,
+                   AttendanceStatus.PRESENT):
+        specs.append(per_occurrence(status, 100))
+
+    # The one behaviour change, date-fenced by the caller.
+    specs.append(per_occurrence(STATUS_ON_LEAVE_UNPAID, 0, effective_from=unpaid_from))
+
+    return specs
+
+
+def ensure_default_rules(company, payroll_settings=None,
+                         unpaid_leave_effective_from=None):
+    """
+    Give ``company`` the baseline rule set for any status it has no rule for.
+
+    Idempotent, and additive only: an existing rule is never modified or removed, so
+    running this against a company that has configured its own policy does nothing.
+    Called when a company's ``PayrollSettings`` is first created, and by the data
+    migration for companies that already had one.
+    """
+    from service_payroll.models import AttendancePayrollRule, PayrollSettings
+
+    if payroll_settings is None:
+        payroll_settings = PayrollSettings.objects.filter(company=company).first()
+
+    configured = set(
+        AttendancePayrollRule.objects.filter(company=company)
+        .values_list('status', flat=True)
+    )
+
+    created = []
+    for spec in default_rule_specs(payroll_settings, unpaid_leave_effective_from):
+        if spec['status'] in configured:
+            continue
+        created.append(AttendancePayrollRule(company=company, **spec))
+
+    if created:
+        AttendancePayrollRule.objects.bulk_create(created)
+    return created
+
+
+def _specificity(rule):
+    """How narrowly a rule is scoped. Higher wins."""
+    return (2 if rule.department_id else 0) + (1 if rule.location_id else 0)
+
+
+def resolve_rules(company, location, department, as_of_date, cache=None):
+    """
+    ``{status: AttendancePayrollRule}`` in force for one employee's scope.
+
+    Precedence, applied **per status** so a company can override just ``half_day``
+    for one site and inherit everything else:
+
+        department + location  >  department  >  location  >  company-wide
+
+    Ties — two rules at the same specificity — are broken by the later
+    ``effective_from``, then by the higher pk. There should not be a tie at all:
+    the model's four partial unique constraints make one impossible within a scope.
+
+    ``as_of_date`` must be the pay period's start date. Passing ``today`` would make
+    a recalculation of a closed period silently adopt whatever the rules say now.
+
+    ``cache`` is an optional dict a caller processing many employees can pass to
+    collapse the query — a payroll run has very few distinct
+    ``(company, location, department)`` combinations but many employees.
+    """
+    from service_payroll.models import AttendancePayrollRule
+
+    company_id = getattr(company, 'pk', company)
+    location_id = getattr(location, 'pk', location)
+    department_id = getattr(department, 'pk', department)
+
+    key = (company_id, location_id, department_id, as_of_date)
+    if cache is not None and key in cache:
+        return cache[key]
+
+    candidates = AttendancePayrollRule.objects.filter(
+        company_id=company_id,
+        is_active=True,
+        effective_from__lte=as_of_date,
+    ).filter(
+        Q(effective_to__isnull=True) | Q(effective_to__gte=as_of_date)
+    ).filter(
+        # A rule scoped to a different location or department is not ours. Null means
+        # "any", so it always matches.
+        Q(location__isnull=True) | Q(location_id=location_id),
+    ).filter(
+        Q(department__isnull=True) | Q(department_id=department_id),
+    )
+
+    resolved = {}
+    for rule in candidates:
+        current = resolved.get(rule.status)
+        if current is None:
+            resolved[rule.status] = rule
+            continue
+        contender = (_specificity(rule), rule.effective_from, rule.pk)
+        incumbent = (_specificity(current), current.effective_from, current.pk)
+        if contender > incumbent:
+            resolved[rule.status] = rule
+
+    if cache is not None:
+        cache[key] = resolved
+    return resolved
+
+
+def scope_for_employee(employee):
+    """``(location, department)`` to resolve an employee's rules against.
+
+    Location is resolved salary-then-working, the same rule
+    ``PayrollUtils._calculate_working_data`` uses to pick the holiday calendar and
+    that every payroll eligibility filter uses to decide which run someone belongs
+    to. Resolving it differently here would let an employee's holidays and their
+    attendance penalties come from two different sites.
+    """
+    location = employee.employee_salary_location or employee.employee_working_location
+    return location, employee.employee_department
+
+
+# ---------------------------------------------------------------------------
+# Counting
+# ---------------------------------------------------------------------------
+
+def _as_int(value):
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def counts_for_rules(working_data):
+    """
+    ``{status: day count}`` — a **partition** of the pay period's working days.
+
+    Every count comes from exactly one place, because a day counted twice is money
+    deducted twice:
+
+    * ``absent`` / ``late`` / ``half_day`` come from the top-level ``days_*`` keys,
+      not from ``status_counts``. Those four are the only counts an operator may
+      edit on the payroll record sheet, and their edited values arrive here through
+      exactly those keys.
+    * Leave is split paid/unpaid from ``days_on_leave_unpaid``, clamped to the
+      (possibly operator-edited) ``days_on_leave`` total. Clamping downward only
+      means an operator's edit can never *increase* what the system deducts.
+    * ``exchanged_leave`` and ``holiday`` come from ``status_counts`` — they have no
+      top-level counter — and are then **subtracted from** ``present``, because
+      ``days_present`` is computed as a remainder and already contains them.
+
+    Reads every key defensively: ``get_employee_salary_for_the_month`` is called
+    from tests and from the record-update path with partial dicts.
+    """
+    status_counts = working_data.get('status_counts') or {}
+
+    exchanged = _as_int(status_counts.get(AttendanceStatus.EXCHANGED_LEAVE))
+    holiday = _as_int(status_counts.get(AttendanceStatus.HOLIDAY))
+
+    total_leave = _as_int(working_data.get('days_on_leave'))
+    unpaid_leave = min(_as_int(working_data.get('days_on_leave_unpaid')), total_leave)
+    paid_leave = total_leave - unpaid_leave
+
+    # Working days with a record of their own are already counted above; whatever is
+    # left of the remainder is a day actually worked (or a day the sync never covered,
+    # which the engine deliberately pays rather than penalises).
+    present = max(0, _as_int(working_data.get('days_present')) - exchanged - holiday)
+
+    return {
+        AttendanceStatus.ABSENT: _as_int(working_data.get('days_absent')),
+        AttendanceStatus.LATE: _as_int(working_data.get('days_late')),
+        AttendanceStatus.HALF_DAY: _as_int(working_data.get('days_half_day')),
+        STATUS_ON_LEAVE_UNPAID: unpaid_leave,
+        AttendanceStatus.ON_LEAVE: paid_leave,
+        AttendanceStatus.EXCHANGED_LEAVE: exchanged,
+        AttendanceStatus.HOLIDAY: holiday,
+        AttendanceStatus.PRESENT: present,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Arithmetic
+# ---------------------------------------------------------------------------
+
+def _quantize(amount):
+    return Decimal(amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
+
+def deduction_for(rule, daily_rate, count):
+    """
+    ``(amount, explanation, formula)`` for one rule against one day count.
+
+    Returns ``None`` when the rule costs nothing, so a status configured at full pay
+    does not emit a zero line item.
+    """
+    if count <= 0 or not rule.deducts_anything:
+        return None
+
+    daily_rate = Decimal(str(daily_rate))
+    label = rule.get_status_display()
+
+    if rule.mode == MODE_PER_OCCURRENCE:
+        lost_fraction = (Decimal('100') - Decimal(str(rule.pay_percentage))) / Decimal('100')
+        amount = _quantize(daily_rate * lost_fraction * count)
+        if amount <= ZERO:
+            return None
+        return (
+            amount,
+            (f'{label}: {count} day(s). The employee earns '
+             f'{rule.pay_percentage}% of the daily wage on such a day, so '
+             f'{100 - rule.pay_percentage}% of it is deducted.'),
+            (f'{daily_rate:.2f} (daily salary) x {100 - rule.pay_percentage}% x '
+             f'{count} (day(s)) = {amount:.2f}'),
+        )
+
+    # THRESHOLD
+    threshold = max(1, int(rule.occurrence_threshold or 1))
+    units = int(count // threshold)
+    if units <= 0:
+        return None
+
+    penalty_per_unit = (daily_rate
+                        * Decimal(str(rule.penalty_days))
+                        * (Decimal(str(rule.penalty_percentage)) / Decimal('100')))
+    amount = _quantize(penalty_per_unit * units)
+    if amount <= ZERO:
+        return None
+
+    return (
+        amount,
+        (f'{label} Days: {count} | Threshold: {threshold} | Penalty Days: {units} | '
+         f'Rate: {rule.penalty_percentage}% | Amount: {rule.penalty_days}x daily salary'),
+        (f'{daily_rate:.2f} x {rule.penalty_days} x {rule.penalty_percentage}% x '
+         f'{units} = {amount:.2f}'),
+    )
+
+
+def build_attendance_line_items(daily_rate, working_data, rules, pay_period,
+                                budget=None):
+    """
+    The attendance deduction line items for one employee's pay period.
+
+    ``rules`` is what :func:`resolve_rules` returned. A status with no rule deducts
+    nothing — which is what makes a company that has never configured anything
+    behave exactly as it did before this module existed.
+
+    ``budget``, when given, caps the total these items may come to. The caller owns
+    the cap (it is a month's salary less whatever proration already took), and an
+    item that does not fit is trimmed to the remaining budget rather than dropped,
+    so the payslip still names the reason the money went.
+    """
+    line_items = []
+    remaining = None if budget is None else Decimal(str(budget))
+    counts = counts_for_rules(working_data)
+
+    for status in STATUS_EMISSION_ORDER:
+        rule = rules.get(status)
+        if rule is None:
+            continue
+
+        computed = deduction_for(rule, daily_rate, counts.get(status, 0))
+        if computed is None:
+            continue
+
+        amount, explanation, formula = computed
+
+        if remaining is not None:
+            if remaining <= ZERO:
+                break
+            if amount > remaining:
+                amount = remaining
+                explanation = (
+                    f'{explanation} Capped: the total attendance deduction cannot '
+                    f'exceed the salary for this period.'
+                )
+            remaining -= amount
+
+        line_items.append({
+            'line_item_type': line_item_type(status, pay_period),
+            'description': ATTENDANCE_DEDUCTION_DESCRIPTIONS[status],
+            'amount': amount,
+            'calculation_type': f'ATTENDANCE_{str(status).upper()}',
+            'explanation': explanation,
+            'formula': formula,
+            'created_at': timezone.now(),
+        })
+
+    return line_items

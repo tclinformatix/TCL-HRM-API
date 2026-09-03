@@ -1,4 +1,5 @@
 from datetime import datetime
+from django.http import Http404
 from rest_framework import viewsets, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.decorators import action
@@ -46,6 +47,10 @@ class MyRegularizationRequestViewSet(viewsets.ViewSet):
     def get_details(self,request,pk=None):
         try:
             return Response(self.my_regularization_request_utils.details(pk),status=status.HTTP_200_OK)
+        except Http404:
+            # The util reaches for the row with get_object_or_404; without this the
+            # blanket handler below turned "no such request" into 400.
+            raise
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -62,6 +67,10 @@ class MyRegularizationRequestViewSet(viewsets.ViewSet):
     def update_request(self,request,pk=None):
         try:
             return Response(self.my_regularization_request_utils.update(pk),status=status.HTTP_200_OK)
+        except Http404:
+            # The util reaches for the row with get_object_or_404; without this the
+            # blanket handler below turned "no such request" into 400.
+            raise
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -70,6 +79,10 @@ class MyRegularizationRequestViewSet(viewsets.ViewSet):
     def delete_request(self,request,pk=None):
         try:
             return Response(self.my_regularization_request_utils.delete_request(pk),status=status.HTTP_200_OK)
+        except Http404:
+            # The util reaches for the row with get_object_or_404; without this the
+            # blanket handler below turned "no such request" into 400.
+            raise
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -78,6 +91,10 @@ class MyRegularizationRequestViewSet(viewsets.ViewSet):
     def submit_request(self,request,pk=None):
         try:
             return Response(self.my_regularization_request_utils.submit(pk),status=status.HTTP_200_OK)
+        except Http404:
+            # The util reaches for the row with get_object_or_404; without this the
+            # blanket handler below turned "no such request" into 400.
+            raise
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 

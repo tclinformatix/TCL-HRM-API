@@ -672,8 +672,13 @@ class SalaryGradeValidationTestCase(BaseSalaryGradeTestCase):
     def test_create_with_invalid_foreign_key(self):
         """Test creating with invalid company reference"""
         url = '/api/service_payroll/salary-grades/create/'
+        # Derive the id instead of hardcoding one. This read `999`, which is only
+        # "non-existent" while the whole run has created fewer than 999 companies -
+        # the sequence is not reset between test cases, so adding tests anywhere in
+        # the repo eventually made company 999 real and this assertion flipped to 201.
+        missing_company_id = (Company.objects.order_by('-id').values_list('id', flat=True).first() or 0) + 1000
         data = {
-            'company': 999,  # Non-existent company
+            'company': missing_company_id,
             'grade_name': 'Test Grade',
             'grade_code': 'TG',
             'min_salary': '40000.00',

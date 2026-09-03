@@ -96,18 +96,45 @@ class MetadataBuilder:
         )
 
     def add_department(self,key="departments"):
+        """
+        The company's departments, for a picker.
+
+        Returns the department's location alongside it, because a department name is
+        not on its own an identifier: departments are per location, so one company
+        here carries "Civil Engineering" seventeen times and "Store" nine times. A
+        list of twenty rows reading `Store, Store, Store...` cannot be chosen from,
+        and `department_code` — the only other field this used to return — is a uuid
+        segment that means nothing to the person choosing.
+
+        `location__name` is searchable for the same reason. `add_queryset` ANDs the
+        search words and ORs the fields within each word, so "civil ashulia" narrows
+        to Civil Engineering at Ashulia Plant rather than returning all seventeen.
+
+        The extra keys are additive; the existing callers read `id` and `name` and
+        are unaffected.
+        """
         from business_company.models import CompanyDepartment
         self.require_company()
-        queryset = CompanyDepartment.objects.filter(company__id=self.company_id,location__in=self.user_locations).order_by('-created_at')
+        # `location` is a nullable FK, and `location__in=[...]` never matches NULL, so
+        # a department without one was excluded from every picker in the application -
+        # silently, with no error, and with no way for the user to discover why. The
+        # model deliberately allows it (see CompanyDepartment._generate_unique_department_code,
+        # fixed specifically so such a department could be saved at all). A department
+        # with no location is not scoped to one, and `require_company` above has already
+        # restricted this to the user's own company, so including it exposes nothing new.
+        queryset = CompanyDepartment.objects.filter(
+            Q(location__in=self.user_locations) | Q(location__isnull=True),
+            company__id=self.company_id,
+        ).order_by('-created_at')
         location_id = self.request.query_params.get("location_id")
         if location_id:
             queryset = queryset.filter(location__id=location_id)
         self.add_queryset(
             key=key,
             queryset=queryset,
-            values=["id","name","department_code"],
+            values=["id","name","department_code","location__id","location__name"],
             search=self.request.query_params.get("department_search"),
-            search_fields=["name","department_code"],
+            search_fields=["name","department_code","location__name"],
             limit=20
         )
 
@@ -290,6 +317,29 @@ class MetadataBuilder:
             search=self.request.query_params.get("payroll_setting_search"),
             search_fields=["late_days_amount"],
             limit=20
+        )
+
+    def add_attendance_payroll_rule(self,key="attendance_payroll_rule"):
+        """The company's configured attendance pay rules, for a selector.
+
+        Sibling of ``add_payroll_settings``: the four ``late_*`` columns that endpoint
+        surfaces are the same late rule this one lists, projected onto
+        ``PayrollSettings`` for the benefit of the existing settings page.
+        """
+        from service_payroll.models import AttendancePayrollRule
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=AttendancePayrollRule.objects.filter(company__id=self.company_id),
+            values=["id","status","mode","pay_percentage","occurrence_threshold",
+                    "penalty_days","penalty_percentage","effective_from","effective_to",
+                    "is_active","location__name","department__name"],
+            search=self.request.query_params.get("attendance_payroll_rule_search"),
+            search_fields=["status"],
+            # A company has one rule per status per scope, so the whole set is small and
+            # the page needs all of it: a narrower rule is only readable next to the
+            # broader one it overrides.
+            limit=200
         )
 
     def add_payroll_run(self,key="payroll_run"):

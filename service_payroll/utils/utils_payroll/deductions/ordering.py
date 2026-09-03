@@ -44,7 +44,14 @@ DEDUCTION_FAMILY_ORDER = (
 #: type (``MONTHLY-DEDUCTION-January-2025``), so families are identified by prefix rather
 #: than by the ``LINE_ITEM_TYPE_CHOICES`` the field nominally declares.
 _FAMILY_PREFIXES = (
-    (ATTENDANCE_FAMILY, ('MONTHLY-ATTENDANCE-DEDUCTION-', 'YEARLY-ATTENDANCE-DEDUCTION-')),
+    # Deliberately the bare `MONTHLY-ATTENDANCE-` rather than
+    # `MONTHLY-ATTENDANCE-DEDUCTION-`: the engine stamps the *status* into the type, so
+    # the real values are MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-January-2025,
+    # -LATE-DEDUCTION-, -UNPAID-DAYS-, -HALF-DAY-DEDUCTION- and the -USER-OVERRIDE- an
+    # edited record writes. The narrower prefix matched none of them, so every
+    # attendance line item was classified as "not a deduction at all" and its column
+    # fell back to alphabetical position instead of the order the engine deducted in.
+    (ATTENDANCE_FAMILY, ('MONTHLY-ATTENDANCE-', 'YEARLY-ATTENDANCE-')),
     (OUTSTANDING_FAMILY, ('MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-',)),
     (ADVANCE_FAMILY, ('MONTHLY-ADVANCE-', 'YEARLY-ADVANCE-')),
     (REGULAR_FAMILY, ('MONTHLY-DEDUCTION-', 'YEARLY-DEDUCTION-')),

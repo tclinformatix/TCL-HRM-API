@@ -24,6 +24,8 @@ from openpyxl.worksheet.properties import PageSetupProperties
 from django.utils import timezone
 from django.utils.timezone import localtime
 from system_manager.utils.private_user_data import PrivateUserData
+from attendance.report_context import ReportContext
+from attendance.metrics import attendance_rate, rate_or_zero
 
 STATUS_COLORS_PDF = {
     'present':        colors.Color(198/255, 239/255, 206/255),   # Light green
@@ -453,6 +455,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 date__gte=start_date,
                 date__lte=end_date
             ).select_related('locked_by').prefetch_related('attendance_regularization_request').order_by('date')
+            # One prefetch for the whole range: the loop below looked the record up
+            # with `attendance_records.filter(date=...)`, and `attendance_records` is a
+            # lazy queryset, so that re-issued a SELECT for every day. The pending-leave
+            # and pending-regularization markers were two more queries per day.
+            ctx = ReportContext(company, [employee], start_date, end_date)
 
             total_late_minutes = attendance_records.aggregate(
                 total_late=Sum('late_minutes'))['total_late'] or 0
@@ -469,7 +476,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             while current_date <= end_date:
                 # Find attendance record for this date
-                attendance_record = attendance_records.filter(date=current_date).first()
+                attendance_record = ctx.record_for(employee, current_date)
                 if attendance_record and attendance_record.status not in ['holiday']:
                     working_days_count +=1
                 late_hours = (attendance_record.late_minutes / 60 or 0) if attendance_record else 0
@@ -530,7 +537,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     'total_worked_hours': self.format_hours_minutes(daily_hours) if daily_hours else "0 hrs 0 mints",
                     'late_hours':self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
                     'status': attendance_record.status if attendance_record else 'no record',
-                    'pending_markers': self.get_pending_markers(employee, current_date),
+                    'pending_markers': ctx.pending_markers(employee, current_date),
                     'remarks': remarks,
                     'is_holiday': True if attendance_record and attendance_record.status == 'holiday' else False,
                 })
@@ -554,6 +561,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 'present_days':present_days,
                 'absent_days':absent_days,
                 'late_days':late_days,
+                'half_days':half_days,
                 'holiday_count':holiday_count,
                 'leave_days':leave_days,
                 'total_weekly_hours':total_weekly_hours,
@@ -581,6 +589,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             present_days = result['present_days']
             absent_days = result['absent_days']
             late_days = result['late_days']
+            half_days = result['half_days']
             holiday_count = result['holiday_count']
             leave_days = result['leave_days']
             total_weekly_hours = result['total_weekly_hours']
@@ -807,6 +816,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             present_days = result['present_days']
             absent_days = result['absent_days']
             late_days = result['late_days']
+            half_days = result['half_days']
             holiday_count = result['holiday_count']
             leave_days = result['leave_days']
             total_weekly_hours = result['total_weekly_hours']
@@ -864,7 +874,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             cell.value = "WEEKLY SUMMARY"
             cell.font = Font(bold=True, size=14)
             cell.alignment = center_alignment
-            attendance_percentage = (total_present / working_days_count * 100) if working_days_count > 0 else 0
+            attendance_percentage = rate_or_zero(attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=leave_days, exchanged_leave=0,
+                working_days=working_days_count,
+            ))
             row += 1
             summary_data = [
                 ['Working Days:', str(working_days_count), 'Present Days:', str(present_days)],
@@ -1029,6 +1043,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 employee=employee,
                 date__range=[start_date, end_date]
             ).select_related('locked_by').prefetch_related('attendance_regularization_request').order_by('date')
+            # One prefetch for the whole range: the loop below looked the record up
+            # with `attendance_records.filter(date=...)`, and `attendance_records` is a
+            # lazy queryset, so that re-issued a SELECT for every day. The pending-leave
+            # and pending-regularization markers were two more queries per day.
+            ctx = ReportContext(company, [employee], start_date, end_date)
 
 
             total_late_minutes = attendance_records.aggregate(
@@ -1047,7 +1066,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             current_date = start_date
             while current_date <= end_date:
                 # Find attendance record for this date
-                attendance_record = attendance_records.filter(date=current_date).first()
+                attendance_record = ctx.record_for(employee, current_date)
                 late_hours = (attendance_record.late_minutes or 0) / 60 if attendance_record else 0
 
             
@@ -1115,7 +1134,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         'overtime_hours':self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints",
                         'late_minutes':attendance_record.late_minutes,
                         'status': attendance_record.status,
-                        'pending_markers': self.get_pending_markers(employee, current_date),
+                        'pending_markers': ctx.pending_markers(employee, current_date),
                         'is_holiday': is_holiday,
                         'remarks': remarks,
                         'check_in_location':attendance_record.check_in_location if attendance_record.check_in_location else  '',
@@ -1134,7 +1153,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         'overtime_hours':'0 hrs 0 mints',
                         'late_minutes':'0 mints',
                         'status': 'no record',
-                        'pending_markers': self.get_pending_markers(employee, current_date),
+                        'pending_markers': ctx.pending_markers(employee, current_date),
                         'is_holiday': is_holiday,
                         'remarks': remarks,
                         'check_in_location':'',
@@ -1154,7 +1173,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             holiday_count = attendance_records.filter(status='holiday').count()
 
             total_present = present_days + late_days + half_days + leave_days
-            attendance_percentage = (total_present / working_days_count * 100) if working_days_count > 0 else 0
+            attendance_percentage = rate_or_zero(attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=leave_days, exchanged_leave=0,
+                working_days=working_days_count,
+            ))
             
             return {
                 'detailed_records':detailed_records,
@@ -1837,6 +1860,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             holiday_count = 0
             total_late_hours_sum = 0.0
             
+            # Two queries for the whole sheet, instead of two per employee row.
+            pending_marker_map = self.prefetch_pending_markers(attendance_records)
+
             for index, record in enumerate(attendance_records, start=1):
                 total_employees += 1
 
@@ -1854,8 +1880,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ]
                 
                 # Get status info (using employee-specific holiday status)
-                status_display, status_color = record.status,STATUS_COLORS_EXCEL[record.status]
-                pending_markers = self.get_pending_markers(record.employee, record.date)
+                status_display, status_color = record.status, STATUS_COLORS_EXCEL.get(record.status, 'FFFFFF')
+                pending_markers = pending_marker_map.get((record.employee_id, record.date), '')
                 
                 # Calculate late hours for this employee
                 employee_late_hours = 0.0
@@ -2152,6 +2178,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             table_data = []
             row_status_keys = []
 
+            # Two queries for the whole sheet, instead of two per employee row.
+            pending_marker_map = self.prefetch_pending_markers(attendance_records)
+
             for idx, record in enumerate(attendance_records, start=1):
                 if not record:
                     continue
@@ -2161,7 +2190,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 status_display = (record.status or '').capitalize()
                 status_key = status_display.lower()
                 status_counters[status_key] = status_counters.get(status_key, 0) + 1
-                pending_markers = self.get_pending_markers(record.employee, record.date)
+                pending_markers = pending_marker_map.get((record.employee_id, record.date), '')
 
                 location_name = record.employee.employee_working_location.name if record.employee.employee_working_location else '-'
 
@@ -2439,38 +2468,37 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             }
             result_record = []
             
+            # Seven queries per employee, replaced by one prefetch for the report.
+            filtered_employees = list(filtered_employees)
+            ctx = ReportContext(company, filtered_employees, start_date, end_date)
+
             for employee in filtered_employees:
                 total_employees += 1
-                # Get attendance records for this employee
-                attendance_records = AttendanceRecord.objects.filter(
-                    employee=employee,
-                    date__range=[start_date, end_date]
-                ).order_by('date')
-                
-                # Calculate working days and statistics
-                working_days_count = 0
-                total_worked_hours = 0
-                total_regular_hours = 0
-                total_overtime_hours = 0
-                
-                # Calculate attendance statistics
-                working_days_count = attendance_records.exclude(status='holiday').count()
-                present_days = attendance_records.filter(status='present').count()
-                absent_days = attendance_records.filter(status='absent').count()
-                late_days = attendance_records.filter(status='late').count()
-                half_days = attendance_records.filter(status='half_day').count()
-                on_leave_days = attendance_records.filter(status__in=['on_leave','exchanged_leave']).count()
-                
-                # Calculate total hours
-                for record in attendance_records:
-                    if record and record.workhours:
-                        total_worked_hours += record.workhours
-                    if record and record.overtime_hours:
-                        total_overtime_hours += record.overtime_hours
-                
+
+                stats = ctx.summary_for(employee)
+                attendance_records = stats['records']
+                working_days_count = stats['working_days']
+                # This report counts 'present' strictly and folds exchanged_leave into
+                # on-leave, unlike ctx.summary_for which groups it with present. Kept
+                # as it was rather than quietly changing the numbers this report shows.
+                present_days = sum(1 for r in attendance_records if r.status == 'present')
+                absent_days = stats['absent']
+                late_days = stats['late']
+                half_days = stats['half_day']
+                on_leave_days = sum(
+                    1 for r in attendance_records
+                    if r.status in ('on_leave', 'exchanged_leave')
+                )
+
+                total_worked_hours = stats['total_worked_hours']
+                total_overtime_hours = stats['total_overtime_hours']
                 total_regular_hours = total_worked_hours - total_overtime_hours
                 total_present_days = present_days + late_days + half_days + on_leave_days
-                attendance_percentage = (total_present_days / working_days_count * 100) if working_days_count > 0 else 0
+                attendance_percentage = rate_or_zero(attendance_rate(
+                    present=present_days, late=late_days, half_day=half_days,
+                    on_leave=on_leave_days, exchanged_leave=0,
+                    working_days=working_days_count,
+                ))
                 
                 # Determine overall status
                 if attendance_percentage >= 95:
@@ -2930,7 +2958,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             # Add totals row
             total_employees = len(record)
-            total_attendance_percentage = ((company_totals['present'] + company_totals['late'] + company_totals['half_day'] + company_totals['on_leave'] )/ company_totals['working_days'] * 100) if company_totals['working_days'] > 0 else 0
+            total_attendance_percentage = rate_or_zero(attendance_rate(
+                present=company_totals['present'], late=company_totals['late'],
+                half_day=company_totals['half_day'], on_leave=company_totals['on_leave'],
+                exchanged_leave=0, working_days=company_totals['working_days'],
+            ))
 
             total_row = [
                 '', 'TOTAL', f"{total_employees} Employees", '',
@@ -3245,36 +3277,31 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             if not employee_queryset.exists():
                 raise Exception("No employee found")
             
-            filtered_employees = self.filter_employee_for_month(start_date,end_date,employee_queryset)
-            # Process each employee
-
-            # ── Bulk-fetch attendance + regularization data (avoid N+1) ──────────
-            employee_ids = [e.pk for e in filtered_employees]
-            all_records = list(
-                AttendanceRecord.objects.filter(
-                    employee_id__in=employee_ids, date__range=[start_date, end_date]
-                ).order_by('date')
+            filtered_employees = list(
+                self.filter_employee_for_month(start_date, end_date, employee_queryset)
             )
-            records_by_employee = {}
-            for rec in all_records:
-                records_by_employee.setdefault(rec.employee_id, []).append(rec)
 
-            regularized_record_ids = [r.id for r in all_records if r.is_regularized]
-            regularization_by_record = {}
-            if regularized_record_ids:
-                for reg in AttendanceRegularizationRequest.objects.select_related('reviewed_by').filter(
-                    attendance_record_id__in=regularized_record_ids
-                ):
-                    regularization_by_record.setdefault(reg.attendance_record_id, reg)
+            # This is the report the async monthly-Excel task renders. It cost one
+            # query per employee plus one more per regularized day; both are prefetched
+            # now. `regularizations_by_record` replaces the per-row lookup at the
+            # bottom of this loop.
+            ctx = ReportContext(company, filtered_employees, start_date, end_date)
+            regularizations_by_record = {
+                item.attendance_record_id: item
+                for item in AttendanceRegularizationRequest.objects
+                .filter(attendance_record__employee__in=filtered_employees,
+                        attendance_record__date__range=[start_date, end_date])
+                .select_related('reviewed_by')
+            }
 
             result = []
-            for i,employee in enumerate(filtered_employees):
+            for i, employee in enumerate(filtered_employees):
                 record = {}
                 record['S/N'] = i+1
                 record['ID'] = employee.employee_id
                 record['Name'] = employee.employee_full_name()
                 record['Designation'] = employee.employee_designation.title if employee.employee_designation else "-"
-                attendance_record = records_by_employee.get(employee.pk, [])
+                attendance_record = ctx.records_for(employee)
 
                 attendance_list= []
                 for attendance in attendance_record:
@@ -3291,7 +3318,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     daily_attendance['is_regularized'] = attendance.is_regularized
                     regularized_data = {}
                     if attendance.is_regularized:
-                        regularized_record = regularization_by_record.get(attendance.id)
+                        regularized_record = regularizations_by_record.get(attendance.pk)
                         regularized_data['dd/mm/yyyy'] = attendance.date.strftime("%d/%m/%Y")
                         regularized_data['day'] = attendance.date.strftime("%a")
                         regularized_data['current_status'] = attendance.status[0].upper() if attendance.status else '-'
@@ -4234,6 +4261,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 employee=employee,
                 date__range=[start_date, end_date]
             ).order_by('date')
+            # One prefetch for the whole range: the loop below looked the record up
+            # with `attendance_records.filter(date=...)`, and `attendance_records` is a
+            # lazy queryset, so that re-issued a SELECT for every day. The pending-leave
+            # and pending-regularization markers were two more queries per day.
+            ctx = ReportContext(company, [employee], start_date, end_date)
 
 
             # Process each day in the date range
@@ -4250,7 +4282,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             current_date = start_date
             while current_date <= end_date:
                 # Find attendance record for this date
-                attendance_record = attendance_records.filter(date=current_date).first()
+                attendance_record = ctx.record_for(employee, current_date)
                 is_holiday = attendance_record and attendance_record.status == 'holiday'
             
                 if attendance_record and attendance_record.status not in ['holiday']:
@@ -4290,7 +4322,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         'late_minutes': late_minutes,
                         'late_hours': late_hours,
                         'status': attendance_record.status,
-                        'pending_markers': self.get_pending_markers(employee, current_date),
+                        'pending_markers': ctx.pending_markers(employee, current_date),
                         'is_holiday': is_holiday,
                         'notes': attendance_record.notes or '',
                         'check_in_location': attendance_record.check_in_location or '-',
@@ -4310,7 +4342,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         'late_minutes': 0,
                         'late_hours': 0,
                         'status': 'no record',
-                        'pending_markers': self.get_pending_markers(employee, current_date),
+                        'pending_markers': ctx.pending_markers(employee, current_date),
                         'is_holiday': is_holiday,
                         'notes':'no record',
                         'check_in_location': '-',
@@ -4330,7 +4362,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             on_leave_days = attendance_records.filter(status__in=['on_leave','exchanged_leave']).count()
             holiday_days_count = attendance_records.filter(status='holiday').count()
             total_present_days = present_days + late_days + half_days + on_leave_days
-            attendance_percentage = (total_present_days/ working_days_count * 100) if working_days_count > 0 else 0
+            attendance_percentage = rate_or_zero(attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=on_leave_days, exchanged_leave=0,
+                working_days=working_days_count,
+            ))
 
             return {
                 'company': company,
@@ -4784,41 +4820,29 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             return {'error':f'Error exporting employee custom range attendance pdf: {str(e)}'}, status.HTTP_500_INTERNAL_SERVER_ERROR
     
     def filter_employee_for_month(self,start_date,end_date,employee_queryset):
-        result = []
-        for emp in employee_queryset:
-            
-            leave_dates = [
-                d for d in [
-                    emp.employee_termination_date,
-                    emp.employee_retired_date,
-                    emp.employee_resigned_date,
-                    emp.employee_inactive_date
-                ] if d
-            ]
-            if leave_dates and min(leave_dates) < start_date:
-                continue
-            
-            result.append(emp)
-        return result
+        """
+        Employees still employed at any point from ``start_date`` onwards.
+
+        Expressed in SQL rather than by pulling the whole employee table into Python
+        and filtering it there. ``employee_inactive_date`` is included here but not in
+        the ORM-level ``filter_employee_for_date_range``, so the two are not
+        interchangeable - this keeps its own condition.
+        """
+        return employee_queryset.filter(
+            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gte=start_date),
+            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gte=start_date),
+            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gte=start_date),
+            Q(employee_inactive_date__isnull=True) | Q(employee_inactive_date__gte=start_date),
+        )
     
     def filter_employee_for_daily(self, target_date, employee_queryset):
-        result = []
-        for emp in employee_queryset:
-            
-            leave_dates = [
-                d for d in [
-                    emp.employee_termination_date,
-                    emp.employee_retired_date,
-                    emp.employee_resigned_date,
-                    emp.employee_inactive_date
-                ] if d
-            ]
-            if leave_dates and target_date > min(leave_dates):
-                continue
-            
-            result.append(emp)
-
-        return result
+        """Employees still employed on ``target_date``. SQL, not a Python scan."""
+        return employee_queryset.filter(
+            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gte=target_date),
+            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gte=target_date),
+            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gte=target_date),
+            Q(employee_inactive_date__isnull=True) | Q(employee_inactive_date__gte=target_date),
+        )
     
     def export_company_custom_range_excel(self):
         try:
@@ -4944,28 +4968,34 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 'total_regular_hours': 0, 'total_overtime_hours': 0, 'total_working_days': 0
             }
 
-            for index, employee in enumerate(employee_queryset, start=1):
+            # One prefetch for the whole report. This method ran two loops over the
+            # same employees: the summary loop below cost eight queries per employee,
+            # and the detail loop after it cost three per employee-day - one for the
+            # record and two for the pending-leave / pending-regularization markers.
+            employee_list = list(employee_queryset)
+            ctx = ReportContext(company, employee_list, start_date, end_date)
+            company_tz_info = pytz.timezone(attendance_settings.time_zone)
+
+            for index, employee in enumerate(employee_list, start=1):
                 company_totals['total_employees'] += 1
 
-                attendance_records = AttendanceRecord.objects.filter(
-                    employee=employee, date__range=[start_date, end_date]
-                ).order_by('date')
+                stats = ctx.summary_for(employee)
+                working_days_count = stats['working_days']
+                total_late_hours = stats['total_late_hours']
+                present_days = stats['present']
+                absent_days = stats['absent']
+                late_days = stats['late']
+                half_days = stats['half_day']
+                on_leave_days = stats['on_leave']
+                total_worked_hours = stats['total_worked_hours']
+                total_overtime_hours = stats['total_overtime_hours']
+                total_regular_hours = stats['total_regular_hours']
 
-                working_days_count = attendance_records.exclude(status='holiday').count()
-                total_late_minutes = attendance_records.aggregate(total_late=Sum('late_minutes'))['total_late'] or 0
-                total_late_hours = total_late_minutes / 60
-
-                present_days = attendance_records.filter(Q(status='present') | Q(status='exchanged_leave')).count()
-                absent_days = attendance_records.filter(status='absent').count()
-                late_days = attendance_records.filter(status='late').count()
-                half_days = attendance_records.filter(status='half_day').count()
-                on_leave_days = attendance_records.filter(status='on_leave').count()
-
-                total_worked_hours = sum(r.workhours or 0 for r in attendance_records)
-                total_overtime_hours = sum(r.overtime_hours or 0 for r in attendance_records)
-                total_regular_hours = total_worked_hours - total_overtime_hours
-
-                attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+                attendance_percentage = rate_or_zero(attendance_rate(
+                    present=present_days, late=late_days, half_day=half_days,
+                    on_leave=on_leave_days, exchanged_leave=0,
+                    working_days=working_days_count,
+                ))
 
                 if attendance_percentage >= 95:
                     att_status = "Excellent"
@@ -5016,9 +5046,14 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             cell.fill = PatternFill(start_color="FFB6C1", end_color="FFB6C1", fill_type="solid")
                 row += 1
 
-            company_attendance_percentage = (
-                company_totals['total_present'] / company_totals['total_working_days'] * 100
-            ) if company_totals['total_working_days'] > 0 else 0
+            # Same numerator as every employee row above it. This divided
+            # `total_present` alone by the working days, so the TOTAL line
+            # contradicted the rows it was totalling.
+            company_attendance_percentage = rate_or_zero(attendance_rate(
+                present=company_totals['total_present'], late=company_totals['total_late'],
+                half_day=company_totals['total_half_day'], on_leave=company_totals['total_on_leave'],
+                exchanged_leave=0, working_days=company_totals['total_working_days'],
+            ))
 
             total_data = [
                 '', 'TOTAL', f"{company_totals['total_employees']} Employees", '', '', '',
@@ -5052,7 +5087,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 cell.border = border
 
             detail_row = 2
-            for employee in employee_queryset:
+            for employee in employee_list:
                 effective_start = max(start_date, employee.employee_joining_date) if employee.employee_joining_date else start_date
 
                 leave_dates = [
@@ -5064,13 +5099,10 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 ]
                 effective_end = min(end_date, min(leave_dates)) if leave_dates else end_date
 
-                attendance_records = AttendanceRecord.objects.filter(
-                    employee=employee, date__range=[effective_start, effective_end]
-                ).order_by('date')
-
                 current_date = effective_start
                 while current_date <= effective_end:
-                    attendance_record = attendance_records.filter(date=current_date).first()
+                    attendance_record = ctx.record_for(employee, current_date)
+                    markers = ctx.pending_markers(employee, current_date)
                     weekday = current_date.strftime('%A')
 
                     if attendance_record:
@@ -5082,13 +5114,13 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         detailed_data = [
                             employee.employee_id, employee.employee_full_name(),
                             current_date.strftime('%Y-%m-%d'), weekday,
-                            attendance_record.check_in_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
-                            attendance_record.check_out_time.astimezone(pytz.timezone(attendance_settings.time_zone)).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
+                            attendance_record.check_in_time.astimezone(company_tz_info).strftime('%H:%M:%S') if attendance_record.check_in_time else '--:--:--',
+                            attendance_record.check_out_time.astimezone(company_tz_info).strftime('%H:%M:%S') if attendance_record.check_out_time else '--:--:--',
                             self.format_hours_minutes(worked_hours) if worked_hours else "0 hrs 0 mints",
                             self.format_hours_minutes(regular_hours) if regular_hours else "0 hrs 0 mints",
                             self.format_hours_minutes(overtime_hours) if overtime_hours else "0 hrs 0 mints",
                             self.format_hours_minutes(late_hours) if late_hours else "0 hrs 0 mints",
-                            self.build_status_cell_text(self.get_pending_markers(employee, current_date), attendance_record.status), attendance_record.notes or '',
+                            self.build_status_cell_text(markers, attendance_record.status), attendance_record.notes or '',
                             attendance_record.check_in_location or 'N/A',
                             attendance_record.check_out_location or 'N/A',
                         ]
@@ -5097,7 +5129,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             employee.employee_id, employee.employee_full_name(),
                             current_date.strftime('%Y-%m-%d'), weekday,
                             '--:--:--', '--:--:--', '0.00', '0.00', '0.00', '0.00',
-                            self.build_status_cell_text(self.get_pending_markers(employee, current_date), 'no record'), 'no record', 'N/A', 'N/A',
+                            self.build_status_cell_text(markers, 'no record'), 'no record', 'N/A', 'N/A',
                         ]
 
                     for col, value in enumerate(detailed_data, 1):
@@ -5329,29 +5361,31 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 'total_worked_hours': 0, 'total_overtime_hours': 0, 'total_working_days': 0
             }
 
-            for index, employee in enumerate(employee_queryset, start=1):
+            # Eight queries per employee replaced by one prefetch for the whole report.
+            employee_list = list(employee_queryset)
+            ctx = ReportContext(company, employee_list, start_date, end_date)
+
+            for index, employee in enumerate(employee_list, start=1):
                 company_totals['total_employees'] += 1
 
-                attendance_records = AttendanceRecord.objects.filter(
-                    employee=employee, date__range=[start_date, end_date]
-                ).order_by('date')
-
-                employee_working_days = attendance_records.exclude(status='holiday').count()
+                stats = ctx.summary_for(employee)
+                employee_working_days = stats['working_days']
                 company_totals['total_working_days'] += employee_working_days
 
-                total_late_minutes = attendance_records.aggregate(total_late=Sum('late_minutes'))['total_late'] or 0
-                total_late_hours = total_late_minutes / 60
+                total_late_hours = stats['total_late_hours']
+                present_days = stats['present']
+                absent_days = stats['absent']
+                late_days = stats['late']
+                half_days = stats['half_day']
+                on_leave_days = stats['on_leave']
+                total_worked_hours = stats['total_worked_hours']
+                total_overtime_hours = stats['total_overtime_hours']
 
-                present_days = attendance_records.filter(Q(status='present') | Q(status='exchanged_leave')).count()
-                absent_days = attendance_records.filter(status='absent').count()
-                late_days = attendance_records.filter(status='late').count()
-                half_days = attendance_records.filter(status='half_day').count()
-                on_leave_days = attendance_records.filter(status='on_leave').count()
-
-                total_worked_hours = sum(r.workhours or 0 for r in attendance_records)
-                total_overtime_hours = sum(r.overtime_hours or 0 for r in attendance_records)
-
-                attendance_percentage = (present_days / employee_working_days * 100) if employee_working_days > 0 else 0
+                attendance_percentage = rate_or_zero(attendance_rate(
+                    present=present_days, late=late_days, half_day=half_days,
+                    on_leave=on_leave_days, exchanged_leave=0,
+                    working_days=employee_working_days,
+                ))
 
                 if attendance_percentage >= 95:
                     attendance_status = "Excellent"
@@ -5387,9 +5421,14 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     f"{attendance_percentage:.1f}%", attendance_status
                 ])
 
-            company_attendance_percentage = (
-                company_totals['total_present'] / company_totals['total_working_days'] * 100
-            ) if company_totals['total_working_days'] > 0 else 0
+            # Same numerator as every employee row above it. This divided
+            # `total_present` alone by the working days, so the TOTAL line
+            # contradicted the rows it was totalling.
+            company_attendance_percentage = rate_or_zero(attendance_rate(
+                present=company_totals['total_present'], late=company_totals['total_late'],
+                half_day=company_totals['total_half_day'], on_leave=company_totals['total_on_leave'],
+                exchanged_leave=0, working_days=company_totals['total_working_days'],
+            ))
 
             summary_data.append([
                 '', 'TOTAL', f"{company_totals['total_employees']} Emps", '',
@@ -5460,6 +5499,57 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gte=start_date),
         )
     
+    def prefetch_pending_markers(self, records):
+        """
+        Pending-leave / pending-regularization markers for a set of records, in two
+        queries instead of two *per record*.
+
+        Returns ``{(employee_id, date): '*AFL *AFR'}``. Use this whenever the caller
+        already holds the records - :meth:`get_pending_markers` is the single-row
+        fallback and issues two EXISTS queries every time it is called.
+        """
+        records = list(records)
+        if not records:
+            return {}
+
+        employee_ids = {record.employee_id for record in records}
+        dates = {record.date for record in records}
+        start, end = min(dates), max(dates)
+
+        markers = {}
+
+        leave_rows = LeaveRequest.objects.filter(
+            employee_id__in=employee_ids,
+            leave_start_date__lte=end,
+            leave_end_date__gte=start,
+            status='Pending',
+        ).values_list('employee_id', 'leave_start_date', 'leave_end_date')
+
+        pending_leave = set()
+        for employee_id, leave_start, leave_end in leave_rows:
+            for record_date in dates:
+                if leave_start <= record_date <= leave_end:
+                    pending_leave.add((employee_id, record_date))
+
+        pending_regularization = set(
+            AttendanceRegularizationRequest.objects.filter(
+                employee_id__in=employee_ids,
+                attendance_record__date__range=(start, end),
+                status='pending',
+            ).values_list('employee_id', 'attendance_record__date')
+        )
+
+        for record in records:
+            key = (record.employee_id, record.date)
+            parts = []
+            if key in pending_leave:
+                parts.append('*AFL')
+            if key in pending_regularization:
+                parts.append('*AFR')
+            markers[key] = ' '.join(parts)
+
+        return markers
+
     def get_pending_markers(self, employee, record_date):
         """Return '*AFL', '*AFR', '*AFL *AFR', or '' depending on whether the
         employee has a pending leave request and/or a pending regularization

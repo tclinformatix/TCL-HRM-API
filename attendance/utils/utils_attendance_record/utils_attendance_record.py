@@ -62,8 +62,6 @@ class AttendanceRecordUtil:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if department_id:
                 queryset = queryset.filter(employee__employee_department__id=department_id)
-            if status_filter:
-                queryset = queryset.filter(status=status_filter.lower())
             if employee_status:
                 queryset = queryset.filter(employee__employee_status=employee_status)
             if search:
@@ -73,18 +71,36 @@ class AttendanceRecordUtil:
                     Q(employee__employee_last_name__icontains=search) |
                     Q(employee__employee_id__icontains=search)
                 )
-            queryset = queryset.order_by('employee__employee_id')
 
-            # Summary stats computed on full queryset before pagination
-            total_records = queryset.count()
+            # The summary is deliberately computed BEFORE the status filter, and it is
+            # the whole point of this ordering. The page's KPI cards double as status
+            # filters: clicking "Late" narrowed this queryset, which zeroed every other
+            # card and rewrote "Total" to the late count. The cards destroyed the very
+            # numbers they exist to show.
+            #
+            # `.order_by()` is likewise load-bearing. Django folds any ordering field
+            # into the GROUP BY, so aggregating an employee-ordered queryset grouped by
+            # (status, employee) and every count came back as the last employee's - a
+            # 1 - rather than the company's total.
+            counts_by_status = dict(
+                queryset.order_by()
+                .values_list('status')
+                .annotate(n=Count('status'))
+                .values_list('status', 'n')
+            )
+            total_records = sum(counts_by_status.values())
+
+            if status_filter:
+                queryset = queryset.filter(status=status_filter.lower())
+            queryset = queryset.order_by('employee__employee_id')
             attendance_stats = {
-                'present_count':queryset.filter(status='present').count(),
-                'late_count':queryset.filter(status='late').count(),
-                'half_day_count':queryset.filter(status='half_day').count(),
-                'on_leave_count':queryset.filter(status='on_leave').count(),
-                'holiday_count':queryset.filter(status='holiday').count(),
-                'exchanged_leave_count':queryset.filter(status='exchanged_leave').count(),
-                'absent_count':queryset.filter(status='absent').count()
+                'present_count': counts_by_status.get('present', 0),
+                'late_count': counts_by_status.get('late', 0),
+                'half_day_count': counts_by_status.get('half_day', 0),
+                'on_leave_count': counts_by_status.get('on_leave', 0),
+                'holiday_count': counts_by_status.get('holiday', 0),
+                'exchanged_leave_count': counts_by_status.get('exchanged_leave', 0),
+                'absent_count': counts_by_status.get('absent', 0),
             }
 
             # Paginate

@@ -319,25 +319,28 @@ class NightShiftScheduleDateTest(TestCase):
 
         from attendance import tasks
 
-        with mock.patch.object(tasks, 'BiotimeService') as service:
-            company = Company.objects.create(name='Test Company')
-            AttendanceSettings.objects.create(
-                company=company,
-                tracking_methods=['biometric'],
-                working_days=['monday'],
-                standard_work_hours=8,
-            )
-            CompanyLocation.objects.create(company=company, name='HQ')
+        company = Company.objects.create(name='Test Company')
+        AttendanceSettings.objects.create(
+            company=company,
+            tracking_methods=['biometric'],
+            working_days=['monday'],
+            standard_work_hours=8,
+        )
+        CompanyLocation.objects.create(company=company, name='HQ')
 
+        # BiotimeService no longer sits in the middle of this path: the task now
+        # ingests punches and then recomputes from storage. The assertion is
+        # unchanged in substance - which *date* the run targets.
+        with mock.patch.object(tasks, 'ingest_range', return_value=0), \
+                mock.patch.object(tasks, 'recompute_range') as recompute:
+            recompute.return_value = tasks.RecomputeResult()
             tasks.process_company_attendance(
                 company_id=company.id,
                 process_previous_day=True,
             )
 
-        processed_dates = {
-            call.args[1] for call in service.return_value.process_employee_attendance.call_args_list
-        }
-        expected = (timezone.now().date() - timedelta(days=1)).strftime('%Y-%m-%d')
+        processed_dates = {call.args[1] for call in recompute.call_args_list}
+        expected = timezone.now().date() - timedelta(days=1)
         self.assertEqual(processed_dates, {expected})
 
     def test_migration_strips_the_frozen_date_from_existing_schedules(self):

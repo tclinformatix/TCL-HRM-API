@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db.models.signals import post_save, pre_delete
 from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
 from attendance.models import AttendanceRegularizationRequest
+from employee.models import EmployeeWorkSchedule
 
 logger = get_task_logger(__name__)
 
@@ -95,3 +96,103 @@ def attendance_regularization_request_pre_delete(sender, instance, **kwargs):
         ERPSignatoryClient().delete_approvals('attendance_regularization_request', instance.pk)
     except ERPSignatoryError as e:
         raise ValidationError(f"Cannot delete attendance_regularization_request: ERP signatory cleanup failed: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Keeping attendance in step with the settings it was computed from
+# ---------------------------------------------------------------------------
+#
+# Attendance is *derived* from a shift and from company settings. Change a shift's
+# start time, grace period or break, or flip strict/overtime mode, and every record
+# already computed under the old configuration is stale - showing a status and a work
+# figure that no longer follow from the current rules.
+#
+# This could not reasonably be fixed before: correcting a month meant re-crawling the
+# BioTime API for every affected day. Now that raw punches are stored, a recompute is
+# a pure database operation, so a configuration change can simply mark the affected
+# days dirty and let the existing drain task rebuild them.
+#
+# The window is deliberately bounded. Recomputing all history on every settings save
+# would be both surprising and expensive, and older periods are usually locked anyway
+# (locked and regularized records are skipped by the engine regardless).
+
+#: How far back a configuration change invalidates already-computed attendance.
+RECOMPUTE_WINDOW_DAYS = 62
+
+
+def _enqueue_window_for(employees, reason):
+    """Mark the recent past dirty for these employees. Best effort - never blocks a save."""
+    from datetime import timedelta
+
+    from django.db import transaction as db_transaction
+    from django.utils import timezone as dj_timezone
+
+    employees = list(employees)
+    if not employees:
+        return
+
+    def _enqueue():
+        try:
+            from attendance.attendance_engine import enqueue_recompute
+
+            today = dj_timezone.localdate()
+            dates = [today - timedelta(days=offset) for offset in range(RECOMPUTE_WINDOW_DAYS)]
+            enqueue_recompute(
+                ((employee, date) for employee in employees for date in dates),
+                reason=reason,
+            )
+        except Exception:
+            logger.exception("Could not queue an attendance recompute after %s", reason)
+
+    # on_commit so a rolled-back settings change does not leave work queued for a
+    # configuration that never took effect.
+    db_transaction.on_commit(_enqueue)
+
+
+def _employees_on_workshift(workshift):
+    from employee.models import EmployeeBasicInformation
+
+    return EmployeeBasicInformation.objects.filter(
+        employee_work_schedule__workshift=workshift
+    ).distinct()
+
+
+@receiver(post_save, sender=WorkShift)
+def workshift_invalidates_attendance(sender, instance, created, **kwargs):
+    """A shift's hours changed, so everything measured against it needs rebuilding."""
+    if created:
+        return
+    _enqueue_window_for(_employees_on_workshift(instance), reason='workshift-changed')
+
+
+@receiver(post_save, sender=AttendanceSettings)
+def attendance_settings_invalidate_attendance(sender, instance, created, **kwargs):
+    """
+    Strict mode, overtime and timezone all feed the calculation.
+
+    Changing any of them silently altered the meaning of every existing record until
+    the next sync happened to touch it.
+    """
+    if created:
+        return
+
+    from employee.models import EmployeeBasicInformation
+
+    _enqueue_window_for(
+        EmployeeBasicInformation.objects.filter(employee_company=instance.company),
+        reason='attendance-settings-changed',
+    )
+
+
+@receiver(post_save, sender=EmployeeWorkSchedule)
+def work_schedule_invalidates_attendance(sender, instance, created, **kwargs):
+    """
+    Moving an employee between shifts re-dates their whole recent attendance.
+
+    This is the case that matters most for night shifts: putting someone on a
+    22:00-06:00 shift changes which calendar day owns each of their punches, so their
+    existing records are not merely mis-scored, they are filed under the wrong dates.
+    """
+    if instance.employee_id is None:
+        return
+    _enqueue_window_for([instance.employee], reason='work-schedule-changed')

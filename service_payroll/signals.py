@@ -2,17 +2,97 @@
 from django.core.exceptions import ValidationError
 from django.db.models.signals import post_save, pre_delete
 from django.dispatch import receiver
-from .models import PayrollSettings, SalaryAdvance, EmployeeLoan, PayrollRun
+import threading
+
+from .models import AttendancePayrollRule, PayrollSettings, SalaryAdvance, EmployeeLoan, PayrollRun
 from .celery_beat import setup_fiscal_year_schedule
+from .utils.utils_payroll import attendance_rules
 from celery.utils.log import get_task_logger
 from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
 
 logger = get_task_logger(__name__)
 
+#: Set while this module is writing one of the two sides of the PayrollSettings <->
+#: late-rule mirror, so the other side's save does not bounce straight back.
+_mirror_guard = threading.local()
+
+
+def mirroring_in_progress():
+    return getattr(_mirror_guard, 'active', False)
+
+
+class suspend_late_rule_mirror:
+    """Context manager the rules API uses when it writes the PayrollSettings side."""
+
+    def __enter__(self):
+        self._previous = mirroring_in_progress()
+        _mirror_guard.active = True
+        return self
+
+    def __exit__(self, *exc):
+        _mirror_guard.active = self._previous
+        return False
+
+
 @receiver(post_save, sender=PayrollSettings)
 def payroll_settings_saved(sender, instance, created, **kwargs):
     logger.info(f"PayrollSettings {instance} {'created' if created else 'updated'}")
     setup_fiscal_year_schedule(instance.company)
+
+    if created:
+        # A company with payroll configured must have an attendance rule set, or its
+        # attendance would silently cost nothing. The seeded set reproduces the
+        # behaviour that used to be hardcoded, so this changes no numbers.
+        attendance_rules.ensure_default_rules(instance.company, payroll_settings=instance)
+
+    if not mirroring_in_progress():
+        _mirror_late_settings_into_rule(instance)
+
+
+def _mirror_late_settings_into_rule(payroll_settings):
+    """
+    Project ``PayrollSettings.late_*`` onto the company-wide late rule.
+
+    The four late columns are the write surface the existing settings page and its API
+    use, and they keep working: whatever they say becomes the company-level late rule,
+    which is what the calculation now reads. Location- and department-scoped late rules
+    are deliberately never touched — they have no ``PayrollSettings`` equivalent, so
+    mirroring onto them would let editing the company page silently erase a site's own
+    policy.
+    """
+    from attendance.models import AttendanceStatus
+
+    rule = (AttendancePayrollRule.objects
+            .filter(company=payroll_settings.company,
+                    status=AttendanceStatus.LATE,
+                    location__isnull=True,
+                    department__isnull=True)
+            .order_by('-effective_from', '-pk')
+            .first())
+
+    values = {
+        'mode': AttendancePayrollRule.MODE_THRESHOLD,
+        'occurrence_threshold': int(payroll_settings.late_days_threshold or 1),
+        'penalty_days': payroll_settings.late_days_amount,
+        'penalty_percentage': payroll_settings.late_penalty_percentage,
+        'is_active': bool(payroll_settings.allow_late_penalty),
+    }
+
+    with suspend_late_rule_mirror():
+        if rule is None:
+            AttendancePayrollRule.objects.create(
+                company=payroll_settings.company,
+                status=AttendanceStatus.LATE,
+                effective_from=attendance_rules.LEGACY_EFFECTIVE_FROM,
+                **values,
+            )
+            return
+
+        if all(getattr(rule, field) == value for field, value in values.items()):
+            return
+        for field, value in values.items():
+            setattr(rule, field, value)
+        rule.save()
 
 
 def _refuse_if_disbursed(instance, related_name, label):
