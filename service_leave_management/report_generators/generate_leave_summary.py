@@ -504,7 +504,13 @@ class LeaveSummaryPDFGenerator:
 
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-            response['Content-Disposition'] = f'attachment; filename="leave_summary_{filename_date}.pdf"'
+            company_name = '_'.join(
+                str(company.name or '').translate(
+                    {ord(c): None for c in '/\\:*?"<>|\n\r\t'}
+                ).split()
+            )
+            filename = f"{company_name}_{filename_date}_Leave_Summary.pdf"
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
 
             return response
 
