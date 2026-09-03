@@ -974,13 +974,19 @@ class NewEmployeeDocumentGenerationSerializer(serializers.Serializer):
         # Create new employee FIRST
         employee = EmployeeBasicInformation.objects.create(**validated_data)
 
-        # Create reporting hierarchy
+        # Create reporting hierarchy. This is the employee's first and only
+        # reporting line, so it is by definition their primary one -- without the
+        # flag the org chart would draw every newly onboarded employee's manager
+        # as a secondary, dashed edge.
         if reports_to:
             EmployeeReportingHierarchy.objects.create(
                 employee=employee,
                 manager=reports_to,
                 hierarchy_level=1,
-                is_active=True
+                is_active=True,
+                is_primary=True,
+                company=employee.employee_company,
+                effective_from=employee.employee_joining_date,
             )
 
         # Create contact information

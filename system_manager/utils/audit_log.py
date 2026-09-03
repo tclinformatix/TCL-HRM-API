@@ -1,6 +1,7 @@
 import logging
 
 from audit.models import CRUDLog
+from audit.utils import get_actor_display_name
 from django.db import transaction
 from django.utils import timezone
 from system_manager.utils.private_user_data import PrivateUserData
@@ -56,6 +57,13 @@ class AuditLogMixin:
             with transaction.atomic():
                 CRUDLog.objects.create(
                     user=user,
+                    # `CRUDLog.user` is SET_NULL, so once the actor's account is
+                    # removed the FK is NULL and this cached label is the only
+                    # remaining record of who performed the action. The mixin in
+                    # `audit/utils.py` has always captured it; this one did not,
+                    # so every module moved onto this newer mixin was quietly
+                    # writing audit rows that could not answer "who did this?".
+                    user_display_name=get_actor_display_name(user),
                     action=action,
                     model_name=model_name,
                     record_id=str(record_id),
