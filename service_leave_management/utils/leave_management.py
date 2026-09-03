@@ -78,7 +78,10 @@ class LeaveManagement(AuditLogMixin):
             current_year = timezone.now().year
             leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-            employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=employee,year=current_year,leave_policy=leave_policy)
+            try:
+                employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=employee,year=current_year,leave_policy=leave_policy)
+            except EmployeeLeaveBalance.DoesNotExist:
+                employee_leave_balance = EmployeeLeaveBalance.objects.create(employee=employee,year=timezone.now().year,leave_policy=leave_policy,total_used_days=0,leave_balance=leave_policy.leave_days_per_year)
             pending_leave_days = LeaveRequest.objects.filter(employee=employee,leave_policy=leave_policy,status='Pending',leave_start_date__year=current_year).aggregate(total=Sum('leave_days'))['total'] or 0
 
             leave_breakdown = {
