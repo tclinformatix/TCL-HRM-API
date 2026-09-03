@@ -514,14 +514,29 @@ class TerminationSignatoryLayerAdmin(admin.ModelAdmin):
 
 @admin.register(EmployeeReportingHierarchy)
 class EmployeeReportingHierarchyAdmin(admin.ModelAdmin):
-    list_display = ('employee', 'manager', 'hierarchy_level', 'is_active')
-    list_filter = ('hierarchy_level', 'is_active')
+    list_display = ('employee', 'manager', 'hierarchy_level', 'is_primary', 'is_active', 'company')
+    list_filter = ('hierarchy_level', 'is_active', 'is_primary', 'company')
     search_fields = ('employee__employee_id', 'employee__employee_first_name', 'manager__employee_id', 'manager__employee_first_name')
     ordering = ('hierarchy_level', 'employee__employee_id')
-    
+    list_select_related = ('employee', 'manager', 'company')
+    autocomplete_fields = ('employee', 'manager')
+    readonly_fields = ('created_at', 'updated_at')
+
     fieldsets = (
         (None, {
-            'fields': ('employee', 'manager', 'hierarchy_level', 'is_active')
+            'fields': ('employee', 'manager', 'hierarchy_level', 'is_primary', 'is_active')
+        }),
+        ('Scope and validity', {
+            'fields': ('company', 'effective_from', 'effective_to'),
+            'description': (
+                'Company is derived from the employee on save. Deactivating a line '
+                'here bypasses the API, which also clears is_primary and stamps '
+                'effective_to -- prefer the application for anything routine.'
+            ),
+        }),
+        ('Audit', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',),
         }),
     )
     

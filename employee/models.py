@@ -832,7 +832,18 @@ class TerminationSignatoryLayer(models.Model):
 
 class EmployeeReportingHierarchy(models.Model):
     """
-    Model to define employee reporting hierarchy
+    One reporting relationship: `employee` reports to `manager` at `hierarchy_level`.
+
+    An employee legitimately holds SEVERAL active rows -- one per level, each with a
+    different manager -- and leave, loan and salary-advance approvals fan out to all
+    of them in `hierarchy_level` order. That is the whole reason this is a table
+    rather than a `manager` FK on the employee, so the multi-row shape is load
+    bearing: see `LeaveRequest.get_line_managers` and the two payroll
+    `_get_line_managers` implementations.
+
+    `is_primary` names the single line manager of record among those rows. It is
+    reporting metadata -- the org chart draws it as a solid edge and the secondary
+    rows as dashed -- and deliberately does NOT narrow who approves anything.
     """
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='reporting_hierarchy')
     manager = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='managed_employees', null=True, blank=True)
@@ -844,13 +855,82 @@ class EmployeeReportingHierarchy(models.Model):
         default=True,
         help_text="Indicates if this reporting relationship is currently active"
     )
-    
+
+    # Denormalised from `employee.employee_company`. Every read of this table is
+    # scoped to a company, and joining through the employee to do it meant the
+    # scoping was easy to forget -- which is exactly what happened: the tree and
+    # analytics endpoints returned every company's org chart to anyone who could
+    # see one. A column here makes the filter cheap enough that there is no excuse.
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='employee_hierarchies',
+        help_text="Company this reporting line belongs to, denormalised from the employee for scoping"
+    )
+    is_primary = models.BooleanField(
+        default=False,
+        help_text="Marks the line manager of record among an employee's active reporting lines"
+    )
+    effective_from = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Date this reporting line took effect"
+    )
+    effective_to = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Date this reporting line ended. Set when the line is deactivated."
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
+
     class Meta:
         verbose_name = "Employee Reporting Hierarchy"
         verbose_name_plural = "Employee Reporting Hierarchies"
-    
+        constraints = [
+            # All three uniqueness rules are scoped to `is_active` so that
+            # deactivated rows stay as history instead of blocking a re-assignment.
+            models.UniqueConstraint(
+                fields=['employee', 'hierarchy_level'],
+                condition=models.Q(is_active=True),
+                name='uniq_active_employee_level',
+            ),
+            models.UniqueConstraint(
+                fields=['employee', 'manager'],
+                condition=models.Q(is_active=True),
+                name='uniq_active_employee_manager',
+            ),
+            models.UniqueConstraint(
+                fields=['employee'],
+                condition=models.Q(is_active=True, is_primary=True),
+                name='uniq_active_primary_manager',
+            ),
+            # `manager` is nullable and NULL != anything is NULL, so a row with no
+            # manager passes this check rather than tripping it.
+            models.CheckConstraint(
+                check=~models.Q(employee=models.F('manager')),
+                name='hierarchy_no_self_report',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['manager', 'is_active'], name='emp_hier_manager_active_idx'),
+            models.Index(fields=['company', 'is_active'], name='emp_hier_company_active_idx'),
+            models.Index(fields=['employee', 'is_active'], name='emp_hier_employee_active_idx'),
+        ]
+
     def __str__(self):
         return f"{self.employee.employee_id} reports to {self.manager.employee_id if self.manager else 'No Manager'} - Hierarchy Level {self.hierarchy_level}"
+
+    def save(self, *args, **kwargs):
+        # Keep the denormalised column honest without making every caller pass it.
+        # Callers that set `company` explicitly (the bulk importer, tests pinning a
+        # cross-company row) are left alone.
+        if self.company_id is None and self.employee_id:
+            self.company_id = self.employee.employee_company_id
+        super().save(*args, **kwargs)
 
 # Models for employee investments and signatory layers
 def get_fiscal_year_choices():
