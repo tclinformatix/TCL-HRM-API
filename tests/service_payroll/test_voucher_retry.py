@@ -34,8 +34,12 @@ from service_payroll.models import ERPVoucherReference, PayPeriod, PayrollRun
 from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
     failed_references_for_payroll_run,
     is_already_posted,
+    map_erp_status,
     record_failed,
+    record_posted,
+    refresh_payroll_run_statuses,
     refusal_reason,
+    vouchers_for_payroll_run,
 )
 
 User = get_user_model()
@@ -443,3 +447,167 @@ class DisbursementReadinessGateTests(APITestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+# =============================================================================
+# Keeping HRM's idea of a voucher's status in step with ERP's
+# =============================================================================
+
+class ErpStatusMappingTests(TestCase):
+    """
+    Translating ERP's ``JournalEntry.STATUS`` vocabulary into ours.
+
+    ERP distinguishes stages of getting a voucher *ready* — DRAFT, RESUBMITTED,
+    SUBMITTED — that mean one thing here: raised, but in nobody's balance. The bug
+    these pin is that the mapping used to be a membership test against HRM's own
+    choices, so DRAFT (the ``JournalEntry`` default) matched nothing and fell through
+    to POSTED: the one reading that is both wrong and reassuring.
+    """
+
+    def test_erps_pre_posting_states_all_mean_awaiting_posting(self):
+        for raw in ('DRAFT', 'RESUBMITTED', 'SUBMITTED', 'draft'):
+            self.assertEqual(map_erp_status(raw),
+                             ERPVoucherReference.STATUS_SUBMITTED, raw)
+
+    def test_posted_and_reversed_carry_across_unchanged(self):
+        self.assertEqual(map_erp_status('POSTED'), ERPVoucherReference.STATUS_POSTED)
+        self.assertEqual(map_erp_status('REVERSED'), ERPVoucherReference.STATUS_REVERSED)
+
+    def test_archived_is_our_cancelled(self):
+        """Withdrawn before it ever posted — no mirror voucher, no GL effect."""
+        self.assertEqual(map_erp_status('ARCHIVED'),
+                         ERPVoucherReference.STATUS_CANCELLED)
+
+    def test_an_unknown_status_understates_rather_than_claims_a_posting(self):
+        """Both answers are guesses; only one of them invents a GL movement."""
+        self.assertEqual(map_erp_status('SOMETHING_NEW'),
+                         ERPVoucherReference.STATUS_SUBMITTED)
+
+    def test_a_draft_voucher_is_no_longer_recorded_as_posted(self):
+        reference = record_posted(
+            source_type=ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
+            source_id='9001',
+            response={'status': 'DRAFT', 'voucher_no': 'JV-2027-000013',
+                      'journal_entry_id': 'c0ffee00-0000-4000-8000-000000000001',
+                      'amount': '11743000.00'},
+        )
+        self.assertEqual(reference.status, ERPVoucherReference.STATUS_SUBMITTED)
+
+    def test_an_erp_too_old_to_send_a_status_is_still_treated_as_posted(self):
+        """Back-compat: a missing status is not the same as an unrecognised one."""
+        reference = record_posted(
+            source_type=ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
+            source_id='9002', response={'voucher_no': 'JV-1'},
+        )
+        self.assertEqual(reference.status, ERPVoucherReference.STATUS_POSTED)
+
+
+class VoucherStatusRefreshTests(TestCase):
+    """
+    Re-reading a voucher's status from ERP on the run page's read path.
+
+    A payroll voucher is raised SUBMITTED and posted by a finance user later, in ERP,
+    with nothing sent back. HRM therefore went on reporting "awaiting posting" for
+    vouchers that had been in the ledger for weeks, and reloading could not help —
+    the stale value was in HRM's own table.
+    """
+
+    RUN_ID = 7777
+    JE_ID = 'c0ffee00-0000-4000-8000-00000000000a'
+
+    def setUp(self):
+        self.company = Company.objects.create(
+            name='Voucher Refresh Ltd', short_name='VRL', company_type='LLC',
+            email='vr@test.com', status='ACTIVE')
+        self.reference = ERPVoucherReference.objects.create(
+            source_type=ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
+            source_id=str(self.RUN_ID), company=self.company,
+            journal_entry_id=self.JE_ID, voucher_no='',
+            status=ERPVoucherReference.STATUS_SUBMITTED,
+            amount=Decimal('11743000.00'))
+
+    def _erp(self, payload=None, side_effect=None):
+        patcher = mock.patch(
+            'service_payroll.utils._utils_erp_accounting.utils_voucher_reference'
+            '.ERPAccountingClient')
+        client = patcher.start()
+        self.addCleanup(patcher.stop)
+        if side_effect is not None:
+            client.return_value.voucher_status.side_effect = side_effect
+        else:
+            client.return_value.voucher_status.return_value = payload
+        return client
+
+    def test_a_voucher_posted_in_erp_stops_being_awaiting_posting(self):
+        self._erp({'vouchers': [{'journal_entry_id': self.JE_ID,
+                                 'status': 'POSTED',
+                                 'voucher_no': 'JV-2027-000013'}]})
+
+        self.assertEqual(refresh_payroll_run_statuses(self.RUN_ID,
+                                                      company=self.company), 1)
+
+        self.reference.refresh_from_db()
+        self.assertEqual(self.reference.status, ERPVoucherReference.STATUS_POSTED)
+        # The number arrives with the posting, so it is often blank until now.
+        self.assertEqual(self.reference.voucher_no, 'JV-2027-000013')
+
+        summary = vouchers_for_payroll_run(self.RUN_ID)
+        self.assertEqual(summary['awaiting_posting_count'], 0)
+        self.assertEqual(summary['total_awaiting_posting'], '0.00')
+        self.assertEqual(summary['total_posted'], '11743000.00')
+
+    def test_a_voucher_still_awaiting_posting_is_reported_as_such(self):
+        self._erp({'vouchers': [{'journal_entry_id': self.JE_ID,
+                                 'status': 'SUBMITTED', 'voucher_no': ''}]})
+        refresh_payroll_run_statuses(self.RUN_ID, company=self.company)
+
+        summary = vouchers_for_payroll_run(self.RUN_ID)
+        self.assertEqual(summary['awaiting_posting_count'], 1)
+        self.assertEqual(summary['total_awaiting_posting'], '11743000.00')
+
+    def test_a_reversal_made_in_erp_propagates_back(self):
+        self._erp({'vouchers': [{'journal_entry_id': self.JE_ID,
+                                 'status': 'REVERSED', 'voucher_no': 'JV-1'}]})
+        refresh_payroll_run_statuses(self.RUN_ID, company=self.company)
+
+        self.reference.refresh_from_db()
+        self.assertEqual(self.reference.status, ERPVoucherReference.STATUS_REVERSED)
+
+    def test_an_unreachable_erp_leaves_every_status_as_it_was(self):
+        """A stale status is worth having; a 500 on the run page is not."""
+        self._erp(side_effect=Exception('breaker open'))
+
+        self.assertEqual(refresh_payroll_run_statuses(self.RUN_ID,
+                                                      company=self.company), 0)
+        self.reference.refresh_from_db()
+        self.assertEqual(self.reference.status, ERPVoucherReference.STATUS_SUBMITTED)
+
+    def test_a_voucher_erp_no_longer_has_is_left_alone(self):
+        """A row that vanished is a discrepancy for a person, not one to overwrite."""
+        self._erp({'vouchers': []})
+
+        self.assertEqual(refresh_payroll_run_statuses(self.RUN_ID,
+                                                      company=self.company), 0)
+        self.reference.refresh_from_db()
+        self.assertEqual(self.reference.status, ERPVoucherReference.STATUS_SUBMITTED)
+
+    def test_settled_vouchers_are_never_asked_about(self):
+        """REVERSED, CANCELLED and FAILED are finished — asking costs a call for nothing."""
+        for status_value in (ERPVoucherReference.STATUS_REVERSED,
+                             ERPVoucherReference.STATUS_CANCELLED,
+                             ERPVoucherReference.STATUS_FAILED):
+            with self.subTest(status=status_value):
+                ERPVoucherReference.objects.filter(pk=self.reference.pk).update(
+                    status=status_value)
+                client = self._erp({'vouchers': []})
+
+                refresh_payroll_run_statuses(self.RUN_ID, company=self.company)
+                client.return_value.voucher_status.assert_not_called()
+
+    def test_a_reference_with_no_journal_entry_id_is_skipped(self):
+        ERPVoucherReference.objects.filter(pk=self.reference.pk).update(
+            journal_entry_id='')
+        client = self._erp({'vouchers': []})
+
+        refresh_payroll_run_statuses(self.RUN_ID, company=self.company)
+        client.return_value.voucher_status.assert_not_called()

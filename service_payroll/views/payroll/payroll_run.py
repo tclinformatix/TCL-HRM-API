@@ -34,6 +34,7 @@ from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client imp
 )
 from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
     failed_references_for_payroll_run,
+    refresh_payroll_run_statuses,
     refusal_reason,
     vouchers_for_payroll_run,
 )
@@ -506,28 +507,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['payroll-run-management'], ['mark-as-pay'])
-    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
-    def erp_bank_accounts(self, request):
-        """
-        Bank accounts salary may be paid from, for the payment screen's picker.
-
-        Proxies ERP rather than duplicating the list in HRM: the accounts and their GL
-        tagging are ERP's to own, and a stale local copy would offer an account that cannot
-        be posted to.
-        """
-        try:
-            company_id = request.query_params.get('company_id')
-            if not company_id:
-                return Response({'error': 'company_id is required'},
-                                status=status.HTTP_400_BAD_REQUEST)
-            return Response(ERPAccountingClient().bank_accounts(company_id),
-                            status=status.HTTP_200_OK)
-        except ERPAccountingError as e:
-            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'error': flatten_error(e)},
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    # ``erp_bank_accounts`` comes from PayrollERPLookupMixin, alongside the three sibling
+    # pickers the payment screen uses it with. The shared version also checks the caller
+    # may act on the company, which the copy that lived here did not.
 
     @require_permission(['payroll-run-management'], ['view'])
     @action(detail=True, methods=['get'], url_path='erp-vouchers')
@@ -539,10 +521,18 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         call). Each carries the journal entry id so the run's detail page can link straight
         through to the voucher in ERP, and its status, so a FAILED accrual is visible here
         rather than only in a Celery log nobody reads.
+
+        Statuses are reconciled against ERP first. HRM records a voucher's status when it
+        posts one, but a payroll voucher is raised SUBMITTED and posted by a finance user
+        later — in ERP, with nothing sent back. Without this the page reported "awaiting
+        posting" for a voucher that had been in the ledger for weeks, and reloading did not
+        help because the stale value was in HRM's own table. The refresh never raises: if
+        ERP is unreachable the stored statuses are returned as they were.
         """
         try:
             payroll_run = PayrollRun.objects.select_related('company').get(pk=pk)
             PrivateUserData.can_action(self.request, payroll_run.company.pk)
+            refresh_payroll_run_statuses(payroll_run.pk, company=payroll_run.company)
             return Response(vouchers_for_payroll_run(payroll_run.pk),
                             status=status.HTTP_200_OK)
         except PayrollRun.DoesNotExist:

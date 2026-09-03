@@ -278,23 +278,8 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
             return Response({"error": flatten_error(e)},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['salary-advance-management'],['disburse'])
-    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
-    def erp_bank_accounts(self, request):
-        """Bank accounts an advance may be paid from — proxies ERP, which owns the list."""
-        try:
-            company_id = request.query_params.get('company_id')
-            if not company_id:
-                return Response({'error': 'company_id is required'},
-                                status=status.HTTP_400_BAD_REQUEST)
-            PrivateUserData.can_action(self.request, company_id)
-            return Response(ERPAccountingClient().bank_accounts(company_id),
-                            status=status.HTTP_200_OK)
-        except ERPAccountingError as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({"error": flatten_error(e)},
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    # ``erp_bank_accounts`` comes from ERPDisbursementLookupMixin, alongside the three
+    # sibling pickers it is always used with.
 
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])

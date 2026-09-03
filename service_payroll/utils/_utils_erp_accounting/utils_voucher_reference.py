@@ -16,7 +16,43 @@ from django.utils import timezone
 
 from service_payroll.models import ERPVoucherReference
 
+from .utils_erp_accounting_client import ERPAccountingClient
+
 logger = logging.getLogger(__name__)
+
+
+#: ERP's ``JournalEntry.STATUS`` vocabulary, mapped onto ours.
+#:
+#: The two are deliberately different sizes. ERP distinguishes stages of getting a voucher
+#: *ready* — DRAFT, RESUBMITTED, SUBMITTED — which HRM has no use for: from here they are
+#: one fact, "raised but not in anyone's balance". ARCHIVED is ERP's word for a voucher
+#: withdrawn before it ever posted, which is exactly our CANCELLED.
+#:
+#: Every value ERP can send must appear here. It used to be checked against our own
+#: ``STATUS_CHOICES`` instead, which meant DRAFT — the JournalEntry default — matched
+#: nothing and fell through to POSTED, telling every HRM screen the money had moved when
+#: the voucher had not even been submitted.
+ERP_STATUS_MAP = {
+    'DRAFT': ERPVoucherReference.STATUS_SUBMITTED,
+    'RESUBMITTED': ERPVoucherReference.STATUS_SUBMITTED,
+    'SUBMITTED': ERPVoucherReference.STATUS_SUBMITTED,
+    'POSTED': ERPVoucherReference.STATUS_POSTED,
+    'REVERSED': ERPVoucherReference.STATUS_REVERSED,
+    'ARCHIVED': ERPVoucherReference.STATUS_CANCELLED,
+}
+
+
+def map_erp_status(raw, *, default=ERPVoucherReference.STATUS_SUBMITTED):
+    """
+    One of our statuses for whatever ERP called it.
+
+    An unrecognised value resolves to SUBMITTED, not POSTED. Both are guesses, but only one
+    of them is safe: "raised, awaiting posting" understates a voucher that is actually in
+    the ledger, while "posted" claims a GL movement that may not exist and invites somebody
+    to reconcile against it.
+    """
+    status = str(raw or '').strip().upper()
+    return ERP_STATUS_MAP.get(status, default)
 
 
 def disbursement_source_id(payroll_run_id, batch_seq):
@@ -34,12 +70,17 @@ def record_posted(*, source_type, source_id, response, company=None):
 
     The status is taken from ERP's answer rather than assumed to be POSTED. Payroll
     vouchers are raised SUBMITTED and posted by hand later, so recording POSTED here would
-    tell every HRM screen that money had moved when none had. An older ERP that does not
-    send a status is treated as POSTED, which is what it used to do.
+    tell every HRM screen that money had moved when none had.
+
+    ERP's vocabulary is wider than ours, so the answer goes through :func:`map_erp_status`
+    rather than being tested for membership in our own choices. A voucher ERP calls DRAFT
+    used to match nothing and fall through to POSTED — the one reading that is both wrong
+    and reassuring. Only a *missing* status still means POSTED, which is what an ERP old
+    enough not to send one used to do.
     """
-    status = str(response.get('status') or '').upper()
-    if status not in dict(ERPVoucherReference.STATUS_CHOICES):
-        status = ERPVoucherReference.STATUS_POSTED
+    raw_status = response.get('status')
+    status = (map_erp_status(raw_status) if raw_status
+              else ERPVoucherReference.STATUS_POSTED)
 
     reference, _ = ERPVoucherReference.objects.update_or_create(
         source_type=source_type,
@@ -243,6 +284,87 @@ def attach_period_vouchers(rows, collected_key='collected', period_key='pay_peri
         if Decimal(str(row.get(collected_key) or '0')) > 0:
             row['voucher'] = by_period.get(row.get(period_key))
     return rows
+
+
+def refresh_statuses(references, *, company=None):
+    """
+    Re-read these vouchers' statuses from ERP and persist whatever changed.
+
+    HRM stores a voucher's status at the moment it posts one, and that is the moment it is
+    *least* likely to be final: a payroll voucher is raised SUBMITTED and posted by a
+    finance user later, in ERP, with nothing sent back to us. The run page was therefore
+    reporting "awaiting posting" for vouchers that had been in the ledger for weeks, and
+    reloading could not help — the stale value was in our own table.
+
+    Returns the number of rows whose status changed.
+
+    **Never raises.** This runs on a read path, and a page that shows a slightly stale
+    status is worth having; one that 500s because the accounting service is restarting is
+    not. An unreachable ERP (including a tripped circuit breaker) leaves every row as it
+    was, which is exactly the behaviour that existed before this function.
+    """
+    candidates = [
+        reference for reference in references
+        if reference.journal_entry_id
+        # Only rows that can still move. A REVERSED, CANCELLED or FAILED voucher is
+        # finished as far as HRM is concerned, and asking about it every page load would
+        # be a network call to be told nothing.
+        and reference.status in ERPVoucherReference.LIVE_STATUSES
+    ]
+    if not candidates:
+        return 0
+
+    company_id = getattr(company, 'pk', company)
+    if company_id is None:
+        company_id = next((reference.company_id for reference in candidates
+                           if reference.company_id), None)
+    if company_id is None:
+        # Nothing to scope the lookup to. Pre-dates the company column being populated.
+        return 0
+
+    try:
+        payload = ERPAccountingClient().voucher_status(
+            company_id, [reference.journal_entry_id for reference in candidates]) or {}
+    except Exception as e:
+        logger.warning('Voucher status refresh for company %s failed: %s', company_id, e)
+        return 0
+
+    live = {str(row.get('journal_entry_id')): row
+            for row in (payload.get('vouchers') or [])}
+
+    changed = []
+    for reference in candidates:
+        row = live.get(str(reference.journal_entry_id))
+        # Absent means ERP no longer has it. Left alone deliberately: a voucher that
+        # vanished is a discrepancy for a person to look at, not something to quietly
+        # rewrite the status of.
+        if row is None:
+            continue
+        status = map_erp_status(row.get('status'), default=reference.status)
+        voucher_no = row.get('voucher_no') or reference.voucher_no
+        if status == reference.status and voucher_no == reference.voucher_no:
+            continue
+        reference.status = status
+        # A voucher gets its number when ERP posts it, so this is often blank until now.
+        reference.voucher_no = voucher_no
+        changed.append(reference)
+
+    if changed:
+        ERPVoucherReference.objects.bulk_update(
+            changed, ['status', 'voucher_no', 'updated_at'])
+    return len(changed)
+
+
+def refresh_payroll_run_statuses(payroll_run_id, *, company=None):
+    """Reconcile every voucher this run produced against ERP. See :func:`refresh_statuses`."""
+    run_id = str(payroll_run_id)
+    references = list(ERPVoucherReference.objects.filter(
+        source_type__in=[ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
+                         ERPVoucherReference.SOURCE_PAYROLL_DISB],
+    ).filter(
+        models.Q(source_id=run_id) | models.Q(source_id__startswith=f"{run_id}:")
+    ))
+    return refresh_statuses(references, company=company)
 
 
 def vouchers_for_payroll_run(payroll_run_id):

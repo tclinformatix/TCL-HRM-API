@@ -219,6 +219,24 @@ class ERPAccountingClient:
             params['location_reference_id'] = str(location_reference_id)
         return self._call('get', 'cost-centers/', params=params, read_only=True)
 
+    def voucher_status(self, company_reference_id, journal_entry_ids):
+        """
+        Where these vouchers currently stand in ERP.
+
+        The status HRM stored at posting time is the *least* durable fact about a payroll
+        voucher: it is raised SUBMITTED and posted by a finance user later, in ERP, with
+        nothing sent back. Without this the run page reports "awaiting posting" forever.
+        """
+        ids = [str(value) for value in journal_entry_ids if value]
+        if not ids:
+            return {'vouchers': []}
+        return self._call(
+            'get', 'voucher-status/',
+            params={'company_reference_id': str(company_reference_id),
+                    'journal_entry_ids': ','.join(ids)},
+            read_only=True,
+        )
+
     def config_status(self, company_reference_id):
         """
         Whether this company can post payroll at all, and what is missing if not.
