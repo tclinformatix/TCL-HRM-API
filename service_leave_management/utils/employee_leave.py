@@ -87,7 +87,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
     def fetch_employee_leave_requests(self):
         try:
             employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            queryset = LeaveRequest.objects.filter(employee=employee)
+            queryset = LeaveRequest.objects.filter(employee=employee).order_by('-created_at')
 
             leave_policy_id = self.request.query_params.get('leave_policy_id')
             status_ = self.request.query_params.get("status")
