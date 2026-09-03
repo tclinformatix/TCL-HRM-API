@@ -86,9 +86,9 @@ class CompanyLeaveSignatoryLayer(models.Model):
 
     def is_highest_layer(self):
         max_layer = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.company_leave_policy
+            company_leave_policy=self.company_leave_policy,
+            signatory_location=self.signatory_location
         ).aggregate(models.Max('signatory_layer'))['signatory_layer__max']
-        
         return self.signatory_layer == max_layer
     
     def get_next_layer(self):
