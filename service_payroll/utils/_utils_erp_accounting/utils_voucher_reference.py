@@ -168,6 +168,18 @@ def as_link(reference):
         'source_type': reference.source_type,
         'batch_seq': batch_seq or None,
         'last_error': reference.last_error or None,
+        # How many times ERP has been asked for this voucher, across the automatic retries
+        # and any manual ones. Shown next to the error so a run that has been refused a
+        # dozen times reads differently from one that has just failed for the first time.
+        'attempts': reference.attempts,
+        # Whether the run page should offer a retry. Only an accrual is re-postable on its
+        # own — a disbursement voucher is raised as part of paying its batch, so the retry
+        # for one is to run the payment again. The endpoint enforces this independently;
+        # this is only what decides whether the button is drawn.
+        'can_retry': (
+            reference.status == RETRYABLE_STATUS
+            and reference.source_type == ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL
+        ),
     }
 
 
@@ -273,6 +285,14 @@ def vouchers_for_payroll_run(payroll_run_id):
         'has_failure': any(
             r.status == ERPVoucherReference.STATUS_FAILED for r in references
         ),
+        # Whether anything here can actually be re-posted, which is not the same question as
+        # `has_failure`: a failed *disbursement* is retried by paying its batch again, not
+        # from the voucher panel. Lets the run page offer a retry only when there is one.
+        'can_retry_any': any(
+            r.status == RETRYABLE_STATUS
+            and r.source_type == ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL
+            for r in references
+        ),
     }
 
 
@@ -292,3 +312,72 @@ def is_already_posted(source_type, source_id):
         source_type=source_type, source_id=str(source_id),
         status__in=ERPVoucherReference.LIVE_STATUSES,
     ).exists()
+
+
+# =============================================================================
+# RETRYING A FAILED POSTING
+# =============================================================================
+
+# The only status a posting may be re-attempted from. Everything else either already
+# occupies ERP's idempotency key or represents a deliberate decision not to have a voucher:
+#
+#   POSTED / SUBMITTED  a voucher stands in the ledger (SUBMITTED is raised and balanced,
+#                       just awaiting a human to post it). Re-posting would be a duplicate.
+#   REVERSED            posted, then deliberately undone. Getting it back is a re-approval,
+#                       not a retry — the reversal released or occupied the key on purpose.
+#   CANCELLED           the run was cancelled. There is nothing to post.
+#
+# FAILED is the only state where HRM asked ERP for a voucher and ERP produced none, so a
+# second ask cannot duplicate anything.
+RETRYABLE_STATUS = ERPVoucherReference.STATUS_FAILED
+
+_REFUSAL_BY_STATUS = {
+    ERPVoucherReference.STATUS_POSTED: (
+        'This voucher is already posted in the ledger. There is nothing to retry.'
+    ),
+    ERPVoucherReference.STATUS_SUBMITTED: (
+        'This voucher is already raised in ERP and is waiting for finance to post it. '
+        'Retrying would ask for a second voucher for the same run.'
+    ),
+    ERPVoucherReference.STATUS_REVERSED: (
+        'This voucher was posted and then reversed. Re-posting it is a re-approval of the '
+        'run, not a retry.'
+    ),
+    ERPVoucherReference.STATUS_CANCELLED: (
+        'This run was cancelled, so it has no voucher to post.'
+    ),
+}
+
+
+def failed_references_for_payroll_run(payroll_run_id):
+    """Every FAILED voucher reference belonging to one payroll run.
+
+    Matches the same keys ``vouchers_for_payroll_run`` reads: the accrual keys on the run id
+    alone, a disbursement on ``"<run>:<batch>"``.
+    """
+    run_id = str(payroll_run_id)
+    return list(
+        ERPVoucherReference.objects
+        .filter(
+            source_type__in=[ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
+                             ERPVoucherReference.SOURCE_PAYROLL_DISB],
+            status=RETRYABLE_STATUS,
+        )
+        .filter(models.Q(source_id=run_id) | models.Q(source_id__startswith=f"{run_id}:"))
+    )
+
+
+def refusal_reason(reference):
+    """Why this reference may not be retried, or None when it may.
+
+    Returned rather than raised so the caller can report every voucher's verdict in one
+    response instead of stopping at the first.
+    """
+    if reference is None:
+        return 'There is no voucher record to retry.'
+    if reference.status == RETRYABLE_STATUS:
+        return None
+    return _REFUSAL_BY_STATUS.get(
+        reference.status,
+        f'A voucher in {reference.status} status cannot be retried.',
+    )

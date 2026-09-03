@@ -87,8 +87,44 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
         if not payroll or payroll.status == 'CALCULATED':
             return
 
-        payroll.status = 'CALCULATED'
-        payroll.save(update_fields=['status'])
+        if payroll.status == 'APPROVED':
+            # A rejection arriving after final approval has to undo what approval did, not
+            # just relabel the run. `_process_financial_updates` has already decremented
+            # every loan and advance balance, written a LoanRepayment / AdvanceRecovery row
+            # per deduction, marked overtime and bonuses PAID, collected mess fooding, and
+            # queued the accrual voucher.
+            #
+            # Flipping the status back and leaving all of that written is what produced the
+            # duplicate-recovery corruption: the next approval ran the same writes a second
+            # time, so balances were decremented twice and each recovery row existed twice.
+            # Four reject/approve cycles on one run left every advance recorded as four
+            # times recovered and the accrual refusing to post, because an employee's
+            # credits no longer matched their earnings.
+            #
+            # `release_key=True` frees ERP's idempotency keys: a rejected run is expected to
+            # be corrected and approved again, and that re-approval must be able to post a
+            # fresh voucher rather than finding the reversed one.
+            from service_payroll.utils.utils_payroll.utils_payroll_reversal_workflow import (
+                PayrollReversalUtils,
+            )
+
+            summary = PayrollReversalUtils().reverse_run(
+                payroll,
+                reason=f"Payroll run {payroll.pk} rejected during approval",
+                release_key=True,
+                set_status='CALCULATED',
+            )
+            needs_attention = summary.get('needs_attention') or []
+            if needs_attention:
+                logger.warning(
+                    "Payroll run %s rejected; reversal needs manual attention: %s",
+                    payroll.pk, needs_attention,
+                )
+        else:
+            # FINALIZED (or anything earlier) never reached `_process_financial_updates`,
+            # so there is nothing to unwind — only the label changes.
+            payroll.status = 'CALCULATED'
+            payroll.save(update_fields=['status'])
 
         link = notification_service.generate_link(
             f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'

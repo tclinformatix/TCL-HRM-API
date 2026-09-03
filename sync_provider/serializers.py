@@ -124,7 +124,15 @@ class EmployeeSerializer(serializers.ModelSerializer):
         allow_null=True
     )
     working_location_id = serializers.IntegerField(
-        source='employee_working_location.id', 
+        source='employee_working_location.id',
+        allow_null=True
+    )
+    # Payroll charges cost centres to this, falling back to working_location_id when unset
+    # (see EmployeeBasicInformation.employee_salary_location) — the same fallback the payroll
+    # engine uses to decide which run an employee belongs to. Without this field ERP had no
+    # way to charge the same location HRM pays against.
+    salary_location_id = serializers.IntegerField(
+        source='employee_salary_location.id',
         allow_null=True
     )
 
@@ -159,6 +167,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
             'company_name',
             'appointment_location_id',
             'working_location_id',
+            'salary_location_id',
             'employee_hiring_date',
             'employee_joining_date',
             'employee_department_id',

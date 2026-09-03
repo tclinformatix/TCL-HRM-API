@@ -1764,6 +1764,13 @@ class PayrollUtils(AuditLogMixin):
                     + working_data['days_late']
                     + working_data['days_half_day']
                 )
+                # The breakdown that came out of `calculated` splits the *calculated*
+                # leave days. An operator who edited `days_on_leave` has moved the total
+                # out from under it, and a breakdown that no longer sums to the leave
+                # count is exactly the day-sum mismatch this identity exists to prevent.
+                working_data['leave_breakdown'] = PayrollUtils._reconcile_leave_breakdown(
+                    working_data['leave_breakdown'], working_data['days_on_leave'],
+                )
 
                 # The identity the payroll record sheet validates a row against. Checking
                 # it here too keeps a direct API call from writing a record the UI would
@@ -2335,7 +2342,7 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.days_worked = working_data['days_worked']
                 payroll_record.days_absent = working_data['days_absent']
                 payroll_record.days_on_leave = working_data['days_on_leave']
-                payroll_record.leave_breakdown = PayrollUtils._calculate_leave_breakdown(employee, payroll_run)
+                payroll_record.leave_breakdown = working_data['leave_breakdown']
                 payroll_record.days_present = working_data['days_present']
                 payroll_record.days_late = working_data['days_late']
                 payroll_record.days_half_day = working_data['days_half_day']
@@ -2875,8 +2882,6 @@ class PayrollUtils(AuditLogMixin):
                 # Written from one payload rather than two field-by-field constructors; see
                 # calculation/persistence.py.
 
-                leave_breakdown = PayrollUtils._calculate_leave_breakdown(employee, payroll_run)
-
                 shared = {
                     'payroll_run': payroll_run,
                     'employee': employee,
@@ -2901,7 +2906,7 @@ class PayrollUtils(AuditLogMixin):
                     'days_worked': working_data['days_worked'],
                     'days_absent': working_data['days_absent'],
                     'days_on_leave': working_data['days_on_leave'],
-                    'leave_breakdown': leave_breakdown,
+                    'leave_breakdown': working_data['leave_breakdown'],
                     'days_present': working_data['days_present'],
                     'days_late': working_data['days_late'],
                     'days_half_day': working_data['days_half_day'],
@@ -2987,6 +2992,7 @@ class PayrollUtils(AuditLogMixin):
                 == total_days_in_the_month
             days_present + days_late + days_half_day + days_on_leave + days_absent
                 == total_working_days
+            sum(leave_breakdown.values()) == days_on_leave
 
         Absent, late, half day and leave are counted from actual attendance records;
         present is the remainder. Deducting pay needs positive evidence, so a working day
@@ -3083,6 +3089,10 @@ class PayrollUtils(AuditLogMixin):
         counts = Counter()
         total_workhours = Decimal('0.00')
         total_overtime = Decimal('0.00')
+        # The dates behind `counts[ON_LEAVE]`, not just how many there are. The leave
+        # breakdown has to name the *same* days this counts, or the two disagree and the
+        # record sheet reports a day-sum mismatch on a row whose counts are correct.
+        on_leave_dates = set()
 
         rows = AttendanceRecord.objects.filter(
             employee=employee, date__range=[paid_start, paid_end],
@@ -3094,6 +3104,8 @@ class PayrollUtils(AuditLogMixin):
             if date not in working_dates:
                 continue
             counts[status] += 1
+            if status == AttendanceStatus.ON_LEAVE:
+                on_leave_dates.add(date)
             total_workhours += workhours or Decimal('0.00')
             total_overtime += overtime_hours or Decimal('0.00')
 
@@ -3134,6 +3146,13 @@ class PayrollUtils(AuditLogMixin):
         )
         days_worked = days_present + days_late + days_half_day
 
+        # Built from `on_leave_dates`, so it sums to `days_on_leave` by construction. It is
+        # produced here rather than by a caller because this is the only place that knows
+        # which dates were working days and which fell inside the paid window.
+        leave_breakdown = PayrollUtils._calculate_leave_breakdown(
+            employee, paid_start, paid_end, on_leave_dates,
+        )
+
         return {
             'total_working_days': total_working_days,
             'total_days_in_the_month': total_days_in_the_month,
@@ -3148,6 +3167,7 @@ class PayrollUtils(AuditLogMixin):
             'days_late': days_late,
             'days_on_leave_paid': days_on_leave_paid,
             'days_on_leave_unpaid': days_on_leave_unpaid,
+            'leave_breakdown': leave_breakdown,
             # Every status that has a record on a working day, including the ones with
             # no counter of their own (holiday, exchanged leave). The attendance rules
             # price statuses this method has no dedicated key for, and deriving them
@@ -3193,6 +3213,49 @@ class PayrollUtils(AuditLogMixin):
 
         return len(leave_dates)
 
+    # The bucket for leave days no approved request accounts for. Named rather than
+    # anonymous so a reader of the payslip can see that the days are real and only their
+    # classification is missing.
+    UNSPECIFIED_LEAVE = 'Unspecified Leave'
+
+    @staticmethod
+    def _reconcile_leave_breakdown(leave_breakdown, days_on_leave):
+        """Force ``sum(breakdown) == days_on_leave`` after an operator edits the leave count.
+
+        The record sheet lets someone set ``days_on_leave`` by hand; the breakdown behind it
+        is derived from attendance and cannot follow. Rather than let the two drift - which
+        is what the sheet reports as a day-sum mismatch - the difference is carried in
+        :attr:`UNSPECIFIED_LEAVE`, and taken back out of it first when the edit goes the
+        other way. Only when that bucket is exhausted are the classified types trimmed, in a
+        deterministic order, so the same edit always produces the same breakdown.
+        """
+        breakdown = dict(leave_breakdown or {})
+        delta = int(days_on_leave) - sum(breakdown.values())
+
+        if delta > 0:
+            breakdown[PayrollUtils.UNSPECIFIED_LEAVE] = (
+                breakdown.get(PayrollUtils.UNSPECIFIED_LEAVE, 0) + delta
+            )
+            return breakdown
+
+        shortfall = -delta
+        if shortfall <= 0:
+            return breakdown
+
+        # Unspecified days are the least informative, so they are given up first.
+        order = [PayrollUtils.UNSPECIFIED_LEAVE] + sorted(
+            key for key in breakdown if key != PayrollUtils.UNSPECIFIED_LEAVE
+        )
+        for key in order:
+            if shortfall <= 0:
+                break
+            taken = min(breakdown.get(key, 0), shortfall)
+            if taken:
+                breakdown[key] -= taken
+                shortfall -= taken
+
+        return breakdown
+
     @staticmethod
     def _empty_working_data(total_days_in_the_month):
         """Zeroed working data for an employee not employed during the period.
@@ -3213,38 +3276,92 @@ class PayrollUtils(AuditLogMixin):
             'days_late': 0,
             'days_on_leave_paid': 0,
             'days_on_leave_unpaid': 0,
+            'leave_breakdown': {},
             'status_counts': {},
             'total_workhours': Decimal('0.00'),
             'total_overtime_hours': Decimal('0.00'),
         }
 
     @staticmethod
-    def _calculate_leave_breakdown(employee, payroll_run):
-        """Calculate approved leave days per leave type for a payroll run's pay period.
+    def _calculate_leave_breakdown(employee, paid_start, paid_end, on_leave_dates):
+        """Split ``days_on_leave`` by leave type, over the dates that produced it.
 
-        Computed once at record generation/update time and frozen onto the
-        payroll record, so it stays accurate for that pay period even if a
-        CompanyLeavePolicy is later deactivated, renamed, or deleted.
+        ``on_leave_dates`` is the set of *working* days inside the paid window that carry an
+        ON_LEAVE attendance record — exactly the days ``days_on_leave`` counts. This method
+        only ever labels those days, so::
+
+            sum(leave_breakdown.values()) == days_on_leave
+
+        holds by construction rather than by coincidence. That identity is what the payroll
+        record sheet validates a row against, and it used not to hold, for four reasons this
+        signature and body remove:
+
+        * **Containment.** The filter was ``leave_start_date >= period_start AND
+          leave_end_date <= period_end``, so a request straddling a month boundary was
+          dropped from *both* months - the August day of a 31 Jul → 1 Aug leave was counted
+          as ON_LEAVE by attendance and appeared in no leave column at all. Requests are
+          matched by overlap now, the same way :meth:`_count_unpaid_leave_days` always did.
+        * **``leave_days``.** The whole request was added to the total, including its days in
+          other months and its weekends. Days are counted here, from the intersection.
+        * **Holidays.** Nothing intersected with the working days, so leave falling on a
+          weekly off was counted both as leave and as a holiday.
+        * **The paid window.** Nothing clamped to joining / exit.
+
+        A day no approved request explains - attendance says ON_LEAVE but the request was
+        deleted, or was recorded straight onto the attendance sheet - lands in
+        :attr:`UNSPECIFIED_LEAVE` rather than being silently dropped, because dropping it is
+        what broke the identity in the first place.
+
+        Every active ``CompanyLeavePolicy`` type is seeded at zero so the sheet's dynamic
+        leave columns stay stable across employees and months.
+
+        Frozen onto the payroll record by the caller, so it stays accurate for that pay
+        period even if a CompanyLeavePolicy is later deactivated, renamed or deleted.
         """
         from service_leave_management.models import CompanyLeavePolicy, LeaveRequest
 
-        leave = {}
+        leave = {
+            category.leave_type: 0
+            for category in CompanyLeavePolicy.objects.filter(
+                company=employee.employee_company, is_active=True,
+            )
+        }
 
-        all_leave_categories = CompanyLeavePolicy.objects.filter(company=employee.employee_company,
-                                                                 is_active=True)
-        for category in all_leave_categories:
-            leave.setdefault(category.leave_type, 0)
+        if not on_leave_dates:
+            return leave
 
-        employee_leaves = LeaveRequest.objects.filter(
+        # Overlap, not containment: a leave that straddles a period boundary is precisely
+        # the one whose days fall in two runs, and each run needs its own half.
+        requests = LeaveRequest.objects.filter(
             employee=employee,
-            leave_start_date__gte=payroll_run.pay_period.start_date,
-            leave_end_date__lte=payroll_run.pay_period.end_date,
-            status='Approved'
-        ).select_related('leave_policy')
+            status='Approved',
+            leave_start_date__lte=paid_end,
+            leave_end_date__gte=paid_start,
+        ).select_related('leave_policy').order_by('leave_start_date', 'id')
 
-        for leave_request in employee_leaves:
-            leave_type = leave_request.leave_policy.leave_type
-            leave[leave_type] = leave.get(leave_type, 0) + leave_request.leave_days
+        # One label per date. Requests can overlap - a cancelled-and-reraised pair, or two
+        # types across one span - and counting a day under both would put the total above
+        # `days_on_leave` again. First request by start date wins, deterministically.
+        labelled = {}
+        for request in requests:
+            policy = request.leave_policy
+            if policy is None:
+                continue
+            cursor = max(request.leave_start_date, paid_start)
+            last = min(request.leave_end_date, paid_end)
+            while cursor <= last:
+                if cursor in on_leave_dates and cursor not in labelled:
+                    labelled[cursor] = policy.leave_type
+                cursor += timedelta(days=1)
+
+        for leave_type in labelled.values():
+            leave[leave_type] = leave.get(leave_type, 0) + 1
+
+        unexplained = len(on_leave_dates) - len(labelled)
+        if unexplained > 0:
+            leave[PayrollUtils.UNSPECIFIED_LEAVE] = (
+                leave.get(PayrollUtils.UNSPECIFIED_LEAVE, 0) + unexplained
+            )
 
         return leave
 
