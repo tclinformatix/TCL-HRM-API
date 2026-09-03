@@ -10,6 +10,7 @@ from django.db.models import Q
 from datetime import datetime
 from django.shortcuts import get_object_or_404
 from system_manager.utils.metadata_builder import MetadataBuilder
+from django.db.models import Count
 
 class AttendanceRecordUtil:
 
