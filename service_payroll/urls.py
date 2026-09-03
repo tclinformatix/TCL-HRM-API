@@ -477,6 +477,7 @@ payroll_run_routes = [
     # warn that ERP was unconfigured, which is most of why the integration looked absent.
     path('<int:pk>/erp-vouchers/', PayrollRunViewSet.as_view({'get': 'erp_vouchers'}), name='payroll-run-erp-vouchers'),
     path('<int:pk>/reverse-vouchers/', PayrollRunViewSet.as_view({'post': 'reverse_vouchers'}), name='payroll-run-reverse-vouchers'),
+    path('<int:pk>/retry-vouchers/', PayrollRunViewSet.as_view({'post': 'retry_vouchers'}), name='payroll-run-retry-vouchers'),
     path('erp-bank-accounts/', PayrollRunViewSet.as_view({'get': 'erp_bank_accounts'}), name='payroll-run-erp-bank-accounts'),
     path('erp-accounting-status/', PayrollRunViewSet.as_view({'get': 'erp_accounting_status'}), name='payroll-run-erp-accounting-status'),
     # The rest of the disbursement modal's pickers, from PayrollERPLookupMixin. A payroll

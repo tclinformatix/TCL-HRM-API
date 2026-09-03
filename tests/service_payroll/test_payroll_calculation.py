@@ -1201,3 +1201,165 @@ class SystemOwnedDeductionTests(PayrollEngineTestCase):
 
         self.assertEqual(Decimal(str(record.loan_deductions[description])),
                          Decimal('400.00'))
+
+
+class RejectionReversesApprovalTests(PayrollEngineTestCase):
+    """Rejecting an APPROVED run must undo what approval wrote — not just relabel it.
+
+    `_process_financial_updates` applies *relative* changes: balances are decremented and a
+    LoanRepayment / AdvanceRecovery row is appended per deduction. `on_rejected` used to set
+    the status back to CALCULATED and stop, so the next approval ran all of it a second time.
+    Four reject/approve cycles on one live run left every advance recorded as four times
+    recovered, advances wrongly closed as RECOVERED, and the monthly accrual refusing to post
+    (utils_payroll_accounting treats those rows as authoritative, so the employee's credits
+    stopped matching their earnings).
+    """
+
+    def _approved_run_with_recoveries(self):
+        """A run in the state approval leaves behind: rows written, balances decremented."""
+        loan = self._loan(self.employee_a, amount='12000.00', installment='1000.00')
+        advance = self._advance(self.employee_a, amount='6000.00')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        record = self._calculate(run, self.employee_a)
+
+        LoanRepayment.objects.create(
+            loan=loan, pay_period=self.period_jan, payroll_record=record,
+            repayment_date=self.period_jan.payment_date, amount_paid=Decimal('1000.00'),
+            principal_amount=Decimal('1000.00'), interest_amount=Decimal('0.00'),
+        )
+        AdvanceRecovery.objects.create(
+            advance=advance, pay_period=self.period_jan, payroll_record=record,
+            recovery_date=self.period_jan.payment_date,
+            amount_recovered=Decimal('1000.00'),
+        )
+        loan.remaining_balance = Decimal('11000.00')
+        loan.total_paid = Decimal('1000.00')
+        loan.save(update_fields=['remaining_balance', 'total_paid'])
+        advance.remaining_balance = Decimal('5000.00')
+        advance.total_recovered = Decimal('1000.00')
+        advance.save(update_fields=['remaining_balance', 'total_recovered'])
+
+        run.status = 'APPROVED'
+        run.save(update_fields=['status'])
+        return run, loan, advance
+
+    def _reject(self, run):
+        """Drive the real handler, with everything outside the reversal stubbed out.
+
+        The ERP voucher reversal crosses the network, and the notification tail queries the
+        permission registry — neither is what these tests are pinning, and both fail in a
+        bare test database.
+        """
+        from unittest import mock
+        from service_payroll.utils.utils_payroll.utils_payroll_signatory_handler import (
+            PayrollSignatoryHandler,
+        )
+
+        handler = PayrollSignatoryHandler()
+        module = 'service_payroll.utils.utils_payroll.utils_payroll_signatory_handler'
+        with mock.patch(
+            'service_payroll.utils.utils_payroll.utils_payroll_reversal_workflow'
+            '.reverse_payroll_run_vouchers', return_value=[],
+        ), mock.patch(f'{module}.notification_service'), \
+                mock.patch(f'{module}.Permission'), \
+                mock.patch(f'{module}.ManagePermission'):
+            handler.on_rejected(run.pk, {})
+
+    def test_rejecting_an_approved_run_restores_loan_and_advance_balances(self):
+        run, loan, advance = self._approved_run_with_recoveries()
+
+        self._reject(run)
+
+        loan.refresh_from_db()
+        advance.refresh_from_db()
+        self.assertEqual(loan.remaining_balance, Decimal('12000.00'))
+        self.assertEqual(loan.total_paid, Decimal('0.00'))
+        self.assertEqual(advance.remaining_balance, Decimal('6000.00'))
+        self.assertEqual(advance.total_recovered, Decimal('0.00'))
+
+    def test_rejecting_an_approved_run_deletes_its_recovery_rows(self):
+        run, loan, advance = self._approved_run_with_recoveries()
+
+        self._reject(run)
+
+        self.assertEqual(LoanRepayment.objects.filter(loan=loan).count(), 0)
+        self.assertEqual(AdvanceRecovery.objects.filter(advance=advance).count(), 0)
+
+    def test_rejecting_returns_the_run_to_calculated(self):
+        run, _, _ = self._approved_run_with_recoveries()
+
+        self._reject(run)
+
+        run.refresh_from_db()
+        self.assertEqual(run.status, 'CALCULATED')
+
+    def test_reject_then_reapprove_recovers_each_deduction_exactly_once(self):
+        """The four-cycle corruption, in miniature: reject and approve twice over."""
+        from service_payroll.utils.utils_payroll.utils_payroll_approval import (
+            PayrollApprovalUtil,
+        )
+
+        run, loan, advance = self._approved_run_with_recoveries()
+
+        for _ in range(2):
+            self._reject(run)
+            run.refresh_from_db()
+            run.status = 'APPROVED'
+            run.save(update_fields=['status'])
+            PayrollApprovalUtil()._process_financial_updates(run)
+
+        self.assertLessEqual(
+            AdvanceRecovery.objects.filter(advance=advance).count(), 1,
+            'A reject/approve cycle wrote a second recovery row for one deduction.',
+        )
+        advance.refresh_from_db()
+        self.assertLessEqual(
+            advance.total_recovered, advance.advance_amount,
+            'Advance recorded as recovered beyond the amount advanced.',
+        )
+
+    def test_a_finalized_run_is_only_relabelled(self):
+        """Nothing was written before approval, so rejection must not attempt a reversal."""
+        loan = self._loan(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        run.status = 'FINALIZED'
+        run.save(update_fields=['status'])
+
+        self._reject(run)
+
+        run.refresh_from_db()
+        loan.refresh_from_db()
+        self.assertEqual(run.status, 'CALCULATED')
+        self.assertEqual(loan.remaining_balance, Decimal('12000.00'))
+
+
+class ApprovalIdempotencyTests(PayrollEngineTestCase):
+    """`_process_financial_updates` must not count a deduction that already has its row."""
+
+    def test_running_financial_updates_twice_does_not_double_the_recovery(self):
+        from service_payroll.utils.utils_payroll.utils_payroll_approval import (
+            PayrollApprovalUtil,
+        )
+
+        self._loan(self.employee_a, amount='12000.00', installment='1000.00')
+        self._advance(self.employee_a, amount='6000.00')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        self._calculate(run, self.employee_a)
+
+        util = PayrollApprovalUtil()
+        util._process_financial_updates(run)
+        first_loans = LoanRepayment.objects.filter(payroll_record__payroll_run=run).count()
+        first_advances = AdvanceRecovery.objects.filter(payroll_record__payroll_run=run).count()
+
+        util._process_financial_updates(run)
+
+        self.assertEqual(
+            LoanRepayment.objects.filter(payroll_record__payroll_run=run).count(),
+            first_loans,
+            'Approving twice wrote a second LoanRepayment for the same deduction.',
+        )
+        self.assertEqual(
+            AdvanceRecovery.objects.filter(payroll_record__payroll_run=run).count(),
+            first_advances,
+            'Approving twice wrote a second AdvanceRecovery for the same deduction.',
+        )

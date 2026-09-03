@@ -9,7 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
-from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery
+from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery, ERPVoucherReference
 from django.db.models import Q
 from system_manager.utils.private_user_data import PrivateUserData
 from django.http import HttpResponse
@@ -33,8 +33,11 @@ from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client imp
     ERPAccountingClient, ERPAccountingError,
 )
 from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
+    failed_references_for_payroll_run,
+    refusal_reason,
     vouchers_for_payroll_run,
 )
+from service_payroll.tasks import post_payroll_accrual
 from service_payroll.utils._utils_erp_accounting.utils_payroll_reversal import (
     reverse_payroll_run_vouchers,
 )
@@ -547,6 +550,110 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    # 'finalize' rather than 'reverse': a retry completes a posting the approval already
+    # authorised, it does not undo one. Anyone allowed to drive a run into the ledger is
+    # allowed to drive it there again after the reason it was refused has been fixed.
+    @require_permission(['payroll-run-management'], ['finalize'])
+    @action(detail=True, methods=['post'], url_path='retry-vouchers')
+    def retry_vouchers(self, request, pk=None):
+        """
+        Re-attempt a voucher this run failed to post.
+
+        The accrual is posted asynchronously, so nobody is watching when ERP refuses it. It
+        retries automatically five times over about eighty minutes and then stops — which
+        covers a transport blip, but not "no GL account is mapped for this deduction", the
+        kind of refusal somebody fixes the next morning. Without this the run was stuck: a
+        FAILED row, a correct configuration, and no way to join the two up short of
+        cancelling and re-approving the whole run.
+
+        **This cannot double-post.** Three independent things stop it:
+
+        1. only a FAILED reference is eligible here — a POSTED or SUBMITTED voucher already
+           stands in ERP and is refused with the reason why (see ``refusal_reason``);
+        2. the task re-checks ``is_already_posted`` before it crosses the wire;
+        3. ERP keys every voucher on a unique ``external_id`` and *returns* the existing
+           entry for a repeat rather than raising, so even a simultaneous double retry
+           settles on one voucher.
+
+        A run that is no longer APPROVED is refused outright: accruing salary for a run
+        somebody has since un-approved would put a liability in the ledger nobody authorised.
+        """
+        try:
+            payroll_run = PayrollRun.objects.select_related('company').get(pk=pk)
+            PrivateUserData.can_action(self.request, payroll_run.company.pk)
+
+            # The task refuses this too, but silently and after the fact. Refusing here
+            # tells the person who pressed the button why nothing happened.
+            if payroll_run.status not in ('APPROVED', 'PAID'):
+                return Response(
+                    {'error': f'This run is {payroll_run.status}. Only an approved run '
+                              f'accrues to the ledger, so there is nothing to retry — '
+                              f'approve it again and the accrual is queued automatically.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            failures = failed_references_for_payroll_run(payroll_run.pk)
+            if not failures:
+                existing = vouchers_for_payroll_run(payroll_run.pk)
+                accrual = existing.get('accrual')
+                reason = refusal_reason(
+                    ERPVoucherReference.objects.filter(
+                        source_type=ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
+                        source_id=str(payroll_run.pk),
+                    ).first()
+                ) if accrual else 'This run has no failed voucher to retry.'
+                return Response(
+                    {'message': reason, 'queued': [], 'refused': []},
+                    status=status.HTTP_200_OK,
+                )
+
+            queued, refused = [], []
+            for reference in failures:
+                if reference.source_type == ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL:
+                    # Queued, not called inline: posting is a blocking ERP round trip, and
+                    # this is the same task the approval path uses, so a retry and an
+                    # approval cannot post by two different routes.
+                    post_payroll_accrual.delay(
+                        str(payroll_run.pk), None, reference.attempts or 0,
+                    )
+                    queued.append({
+                        'source_type': reference.source_type,
+                        'attempts_so_far': reference.attempts,
+                        'last_error': reference.last_error or None,
+                    })
+                else:
+                    # A disbursement voucher is posted synchronously as part of paying a
+                    # batch — there is no queued job to re-run, and re-posting one without
+                    # its payment instruction would invent the batch it settled. The
+                    # disbursement itself is the retry.
+                    refused.append({
+                        'source_type': reference.source_type,
+                        'reason': 'Re-run the payment for this batch from the disbursement '
+                                  'screen; its voucher is posted as part of that, not '
+                                  'separately.',
+                    })
+
+            self.log_action(
+                request=request, action='UPDATE', model_name='PayrollRun',
+                record_id=str(pk),
+                changes={'action': 'RETRY_VOUCHERS',
+                         'queued': queued, 'refused': refused},
+            )
+            return Response(
+                {'message': (f'{len(queued)} voucher posting queued. The run page shows the '
+                             f'result once ERP answers.') if queued else
+                            'Nothing could be retried automatically.',
+                 'queued': queued,
+                 'refused': refused},
+                status=status.HTTP_200_OK,
+            )
+        except PayrollRun.DoesNotExist:
+            return Response({'error': f'No payroll run found with id {pk}.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({'error': flatten_error(e)},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['payroll-run-management'], ['reverse'])

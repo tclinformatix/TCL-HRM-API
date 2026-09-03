@@ -37,7 +37,8 @@ _ACCRUAL_BACKOFF = [30, 120, 300, 900, 3600]
 
 
 @shared_task(bind=True, max_retries=5)
-def post_payroll_accrual(self, payroll_run_id, submitted_by_employee_id=None):
+def post_payroll_accrual(self, payroll_run_id, submitted_by_employee_id=None,
+                         attempt_offset=0):
     """
     Post the salary accrual voucher for an approved payroll run.
 
@@ -55,6 +56,14 @@ def post_payroll_accrual(self, payroll_run_id, submitted_by_employee_id=None):
     Retries cover both transport failures and ERP refusals. A refusal looks permanent but
     frequently is not — "these twelve employees need a cost center" is fixed by an admin
     doing exactly that, and the next retry then succeeds without anyone re-approving the run.
+
+    The automatic budget is five attempts over roughly eighty minutes, which covers a
+    transport blip but not a configuration fix somebody makes the next morning. Once it is
+    spent the FAILED row is final and nothing re-posts on its own, so the run's detail page
+    offers a manual retry (``PayrollRunViewSet.retry_vouchers``) that re-queues this task.
+    ``attempt_offset`` carries the attempts already made into that fresh budget, so the
+    recorded count keeps climbing across manual retries instead of restarting at 1 and
+    losing the history of how often this run has been refused.
     """
     from django.core.exceptions import ValidationError
 
@@ -98,7 +107,7 @@ def post_payroll_accrual(self, payroll_run_id, submitted_by_employee_id=None):
         response = ERPAccountingClient().post_accrual(payload)
     except (ERPAccountingError, ValidationError) as e:
         message = getattr(e, 'message', None) or getattr(e, 'messages', [None])[0] or str(e)
-        attempts = self.request.retries + 1
+        attempts = self.request.retries + 1 + (attempt_offset or 0)
         record_failed(
             source_type=source_type, source_id=payroll_run.pk, error=message,
             company=payroll_run.company, attempts=attempts,
@@ -108,8 +117,9 @@ def post_payroll_accrual(self, payroll_run_id, submitted_by_employee_id=None):
             payroll_run_id, attempts, message,
         )
         if self.request.retries >= self.max_retries:
-            # Give up retrying, but leave the FAILED row: it is the only thing that will
-            # tell anyone this run never reached the ledger.
+            # Stop retrying automatically, but leave the FAILED row: it is what tells anyone
+            # this run never reached the ledger, and it is what the run page's manual retry
+            # acts on once the cause named in `last_error` has been fixed.
             return
         raise self.retry(
             exc=e, countdown=_ACCRUAL_BACKOFF[min(self.request.retries, len(_ACCRUAL_BACKOFF) - 1)],

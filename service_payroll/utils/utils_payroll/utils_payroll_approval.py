@@ -1,3 +1,5 @@
+import logging
+
 from notification.utils.service import notification_service
 from service_payroll.models import (PayrollSignatoryApprovalLayer,
                                     LoanRepayment,EmployeeLoan,SalaryAdvance,
@@ -8,11 +10,45 @@ from service_payroll.utils._utils_loan.utils_loan_schedule import settle_install
 from decimal import Decimal
 from django.utils import timezone
 
+logger = logging.getLogger(__name__)
+
 
 class PayrollApprovalUtil:
 
     def _process_financial_updates(self, payroll_run):
-        """Handle loan, advance, overtime and bonus updates after final approval"""
+        """Handle loan, advance, overtime and bonus updates after final approval.
+
+        Idempotent per (payroll record, loan/advance). Everything here is a *relative*
+        change — balances are decremented, recovery rows appended — so running it twice for
+        the same run does not overwrite the first result, it doubles it. That is not
+        hypothetical: a rejection used to flip an APPROVED run back to CALCULATED without
+        reversing, and the re-approval landed a second full set of writes on top of the
+        first. One run went through four such cycles, leaving every advance recorded as four
+        times recovered, loans wrongly COMPLETED, and the accrual voucher refusing to post.
+
+        The reject path now reverses properly (see
+        ``PayrollSignatoryHandler.on_rejected``), which is the real fix. This guard is the
+        second line: whatever route reaches approval, a deduction that already has its
+        recovery row is skipped rather than counted again. Reversal deletes those rows, so
+        a legitimately reversed-and-reapproved run still writes its recoveries in full.
+        """
+        already_repaid = set(
+            LoanRepayment.objects
+            .filter(payroll_record__payroll_run=payroll_run, payroll_record__isnull=False)
+            .values_list('payroll_record_id', 'loan_id')
+        )
+        already_recovered = set(
+            AdvanceRecovery.objects
+            .filter(payroll_record__payroll_run=payroll_run, payroll_record__isnull=False)
+            .values_list('payroll_record_id', 'advance_id')
+        )
+        if already_repaid or already_recovered:
+            logger.warning(
+                "Payroll run %s already carries %d loan repayment(s) and %d advance "
+                "recovery/recoveries; those deductions will not be applied again.",
+                payroll_run.pk, len(already_repaid), len(already_recovered),
+            )
+
         loan_updates = []
         advance_updates = []
         repayment_records = []
@@ -23,6 +59,8 @@ class PayrollApprovalUtil:
             loan_line_items = record.line_items.filter(line_item_type=f'MONTHLY-LOAN-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}')
             for item in loan_line_items:
                 if item.loan:
+                    if (record.pk, item.loan_id) in already_repaid:
+                        continue
                     # Split the deduction into principal and interest. With interest off,
                     # settle_installment returns (amount, 0) and everything below behaves
                     # exactly as it did when interest_amount was hardcoded to zero.
@@ -60,6 +98,8 @@ class PayrollApprovalUtil:
             advance_line_items = record.line_items.filter(line_item_type=f'MONTHLY-ADVANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}')
             for item in advance_line_items:
                 if item.advance:
+                    if (record.pk, item.advance_id) in already_recovered:
+                        continue
                     item.advance.remaining_balance -= item.amount
                     item.advance.total_recovered += item.amount
                     

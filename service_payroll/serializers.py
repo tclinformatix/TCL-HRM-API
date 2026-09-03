@@ -3505,14 +3505,19 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         return ordering.record_deduction_order(obj)
     
     def get_leave(self,obj):
+        """The leave breakdown as it was frozen onto the record.
+
+        Never recomputed here. The breakdown has to sum to the record's own
+        ``days_on_leave`` - that is the identity the record sheet validates a row against -
+        and only ``_calculate_working_data`` knows which dates produced that count. A
+        fallback that recomputed from today's leave requests would answer for a different
+        set of days than the record was calculated from, and put the sheet back into the
+        mismatch this replaced. Records predating the field are repaired by
+        ``repair_payroll_day_reconciliation``.
+        """
         if not obj:
             return {}
-        if obj.leave_breakdown:
-            return obj.leave_breakdown
-
-        # Fallback for records created before leave_breakdown was persisted
-        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
-        return PayrollUtils._calculate_leave_breakdown(obj.employee, obj.payroll_run)
+        return obj.leave_breakdown or {}
     
     def get_benefits(self,obj):
         return obj.total_allowances

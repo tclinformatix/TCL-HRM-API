@@ -20,7 +20,9 @@ from decimal import Decimal
 from django.test import TestCase
 
 from attendance.models import AttendanceRecord, AttendanceSettings, AttendanceStatus
-from business_company.models import Company, CompanyDepartment, CompanyLocation, Holiday
+from business_company.models import (
+    Company, CompanyDepartment, CompanyLocation, Designation, Holiday,
+)
 from employee.models import EmployeeBasicInformation, EmployeeSpecificHoliday
 from service_payroll.models import (
     EmployeeSalaryStructure, PayPeriod, PayrollRun, PayrollSettings, SalaryStructure,
@@ -43,6 +45,12 @@ class WorkingDataTestCase(TestCase):
         )
         self.department = CompanyDepartment.objects.create(
             company=self.company, name='Operations',
+        )
+        # Approving a LeaveRequest fixture (LeaveBreakdownTests) sends a notification email
+        # that dereferences employee_designation.title unconditionally, so every test
+        # employee needs one even though nothing here asserts on it.
+        self.designation = Designation.objects.create(
+            company=self.company, title='Tester',
         )
         AttendanceSettings.objects.create(
             company=self.company, tracking_methods=['manual'],
@@ -84,6 +92,7 @@ class WorkingDataTestCase(TestCase):
             employee_id=employee_id, employee_first_name=employee_id,
             employee_last_name='Tester', employee_company=self.company,
             employee_department=self.department, employee_working_location=self.location,
+            employee_designation=self.designation,
             employee_status='Active', employee_joining_date=joining, **kwargs
         )
         EmployeeSalaryStructure.objects.create(
@@ -121,6 +130,11 @@ class WorkingDataTestCase(TestCase):
             + data['days_on_leave'] + data['days_absent'],
             data['total_working_days'],
             f"attendance does not add up to the working days: {data}",
+        )
+        self.assertEqual(
+            sum(data['leave_breakdown'].values()),
+            data['days_on_leave'],
+            f"leave breakdown does not add up to the leave days: {data}",
         )
 
 
@@ -227,6 +241,197 @@ class WorkingDayCountTests(WorkingDataTestCase):
         self.assertEqual(data['days_absent'], 0)
         self.assertEqual(data['days_present'], data['total_working_days'])
         self.assertDaysReconcile(data)
+
+
+class LeaveBreakdownTests(WorkingDataTestCase):
+    """``leave_breakdown`` must always sum to ``days_on_leave``.
+
+    That identity is what the payroll record sheet validates a row against, and before this
+    it almost never held: the breakdown summed ``LeaveRequest.leave_days`` over requests
+    *contained* by the pay period, so a leave crossing a month boundary vanished from both
+    months while attendance still counted its days, and a request's weekends and its days in
+    other months were added to whichever month did keep it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from service_leave_management.models import CompanyLeavePolicy
+
+        self.casual = CompanyLeavePolicy.objects.create(
+            company=self.company, leave_type='Casual Leave', leave_days_per_year=10,
+            is_paid=True,
+        )
+        self.medical = CompanyLeavePolicy.objects.create(
+            company=self.company, leave_type='Medical Leave', leave_days_per_year=14,
+            is_paid=True,
+        )
+
+    def _leave(self, start, end, policy=None, status='Approved', employee=None):
+        """An approved LeaveRequest row, without the application's approval workflow.
+
+        ``LeaveRequest.save()`` sends a notification email and creates approval records
+        against a signatory layer - real application behaviour, but no part of what
+        ``_calculate_leave_breakdown`` reads, and standing up a signatory layer just to
+        create a fixture row would test the approval workflow instead of the breakdown.
+        ``bulk_create`` writes the row directly, bypassing ``save()`` and its side effects.
+        """
+        from service_leave_management.models import LeaveRequest
+
+        request = LeaveRequest(
+            employee=employee or self.employee,
+            leave_policy=policy or self.casual,
+            leave_start_date=start, leave_end_date=end,
+            leave_days=(end - start).days + 1, status=status,
+        )
+        LeaveRequest.objects.bulk_create([request])
+        return request
+
+    def test_a_leave_straddling_the_period_start_is_counted_for_its_own_days(self):
+        """The TCL10051 case: 31 Dec -> 1 Jan, one day of which lands in this period.
+
+        The old containment filter dropped the request from January because it started in
+        December, so attendance reported a leave day that appeared in no leave column and
+        the row read one day short of the month.
+        """
+        self._leave(date(2024, 12, 31), date(2025, 1, 1))
+        self._record(self.employee, 1, AttendanceStatus.ON_LEAVE)
+
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+
+        self.assertEqual(data['days_on_leave'], 1)
+        self.assertEqual(data['leave_breakdown']['Casual Leave'], 1)
+        self.assertDaysReconcile(data)
+
+    def test_a_leave_straddling_the_period_end_is_counted_for_its_own_days(self):
+        # 30 Jan (Thursday) is a working day; 31 Jan is a Friday weekly off, and 1 Feb is
+        # outside the period entirely. Only one day of the three belongs here.
+        self._leave(date(2025, 1, 30), date(2025, 2, 1))
+        self._record(self.employee, 30, AttendanceStatus.ON_LEAVE)
+
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+
+        self.assertEqual(data['days_on_leave'], 1)
+        self.assertEqual(data['leave_breakdown']['Casual Leave'], 1)
+        self.assertDaysReconcile(data)
+
+    def test_leave_on_a_weekly_off_is_not_counted_as_a_leave_day(self):
+        """3 January 2025 is a Friday. It is a holiday, and cannot also be a leave day.
+
+        The old code added ``leave_days`` regardless of whether the day was worked, so a
+        weekend inside a leave request was counted once as a holiday and once as leave.
+        """
+        self._leave(date(2025, 1, 3), date(2025, 1, 3))
+        self._record(self.employee, 3, AttendanceStatus.ON_LEAVE)
+
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+
+        self.assertEqual(data['days_on_leave'], 0)
+        self.assertEqual(data['leave_breakdown']['Casual Leave'], 0)
+        self.assertDaysReconcile(data)
+
+    def test_a_multi_week_request_contributes_only_its_working_days(self):
+        # 6 Jan (Mon) - 16 Jan (Thu): 11 calendar days containing 4 weekly offs
+        # (10th, 11th Fri/Sat and... only 10 and 11 fall inside), so 9 working days.
+        self._leave(date(2025, 1, 6), date(2025, 1, 16), policy=self.medical)
+        for day in (6, 7, 8, 9, 13, 14, 15, 16):
+            self._record(self.employee, day, AttendanceStatus.ON_LEAVE)
+
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+
+        self.assertEqual(data['days_on_leave'], 8)
+        self.assertEqual(data['leave_breakdown']['Medical Leave'], 8)
+        self.assertEqual(data['leave_breakdown']['Casual Leave'], 0)
+        self.assertDaysReconcile(data)
+
+    def test_an_on_leave_day_no_request_explains_becomes_unspecified_leave(self):
+        """Attendance says ON_LEAVE, no approved request covers it.
+
+        Dropping the day is what broke the identity, so it is named instead: the day is
+        real, only its classification is missing.
+        """
+        self._record(self.employee, 6, AttendanceStatus.ON_LEAVE)
+
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+
+        self.assertEqual(data['days_on_leave'], 1)
+        self.assertEqual(data['leave_breakdown'][PayrollUtils.UNSPECIFIED_LEAVE], 1)
+        self.assertDaysReconcile(data)
+
+    def test_a_rejected_request_does_not_classify_the_day(self):
+        self._leave(date(2025, 1, 6), date(2025, 1, 6), status='Rejected')
+        self._record(self.employee, 6, AttendanceStatus.ON_LEAVE)
+
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+
+        self.assertEqual(data['leave_breakdown']['Casual Leave'], 0)
+        self.assertEqual(data['leave_breakdown'][PayrollUtils.UNSPECIFIED_LEAVE], 1)
+        self.assertDaysReconcile(data)
+
+    def test_overlapping_requests_do_not_count_a_day_twice(self):
+        self._leave(date(2025, 1, 6), date(2025, 1, 8))
+        self._leave(date(2025, 1, 7), date(2025, 1, 9), policy=self.medical)
+        for day in (6, 7, 8, 9):
+            self._record(self.employee, day, AttendanceStatus.ON_LEAVE)
+
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+
+        self.assertEqual(data['days_on_leave'], 4)
+        self.assertDaysReconcile(data)
+
+    def test_leave_before_joining_is_not_counted(self):
+        joiner = self._employee('EMP-LV-JOIN', joining=date(2025, 1, 16))
+        self._leave(date(2025, 1, 6), date(2025, 1, 8), employee=joiner)
+
+        data = PayrollUtils._calculate_working_data(joiner, self.period)
+
+        self.assertEqual(data['days_on_leave'], 0)
+        self.assertEqual(data['leave_breakdown']['Casual Leave'], 0)
+        self.assertDaysReconcile(data)
+
+    def test_every_active_policy_is_seeded_so_the_sheet_columns_stay_stable(self):
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+
+        self.assertEqual(
+            set(data['leave_breakdown']), {'Casual Leave', 'Medical Leave'},
+        )
+        self.assertDaysReconcile(data)
+
+
+class LeaveBreakdownReconciliationTests(WorkingDataTestCase):
+    """``_reconcile_leave_breakdown`` keeps the identity after a manual edit.
+
+    The record sheet lets an operator set ``days_on_leave`` by hand. The breakdown behind it
+    is derived from attendance and cannot follow, so the difference has to go somewhere
+    visible rather than being left to break the row.
+    """
+
+    def test_an_increase_lands_in_unspecified_leave(self):
+        result = PayrollUtils._reconcile_leave_breakdown({'Casual Leave': 2}, 5)
+
+        self.assertEqual(result[PayrollUtils.UNSPECIFIED_LEAVE], 3)
+        self.assertEqual(sum(result.values()), 5)
+
+    def test_a_decrease_is_taken_from_unspecified_leave_first(self):
+        result = PayrollUtils._reconcile_leave_breakdown(
+            {'Casual Leave': 2, PayrollUtils.UNSPECIFIED_LEAVE: 3}, 3,
+        )
+
+        self.assertEqual(result[PayrollUtils.UNSPECIFIED_LEAVE], 1)
+        self.assertEqual(result['Casual Leave'], 2)
+        self.assertEqual(sum(result.values()), 3)
+
+    def test_classified_types_are_trimmed_once_unspecified_runs_out(self):
+        result = PayrollUtils._reconcile_leave_breakdown(
+            {'Casual Leave': 2, 'Medical Leave': 2, PayrollUtils.UNSPECIFIED_LEAVE: 1}, 1,
+        )
+
+        self.assertEqual(sum(result.values()), 1)
+        self.assertEqual(result[PayrollUtils.UNSPECIFIED_LEAVE], 0)
+
+    def test_a_breakdown_that_already_agrees_is_left_alone(self):
+        breakdown = {'Casual Leave': 2, 'Medical Leave': 0}
+
+        self.assertEqual(PayrollUtils._reconcile_leave_breakdown(breakdown, 2), breakdown)
 
 
 class FuturePayPeriodTests(WorkingDataTestCase):
