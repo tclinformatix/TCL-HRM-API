@@ -46,8 +46,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
             employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
             employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=employee,year=current_year,leave_policy=leave_policy)
-            today = timezone.now().date()
-            pending_leave_days = LeaveRequest.objects.filter(employee=employee,leave_policy=leave_policy,status='Pending',leave_start_date__year=current_year,leave_start_date__lt=today).aggregate(total=Sum('leave_days'))['total'] or 0
+            pending_leave_days = LeaveRequest.objects.filter(employee=employee,leave_policy=leave_policy,status='Pending',leave_start_date__year=current_year).aggregate(total=Sum('leave_days'))['total'] or 0
 
             leave_breakdown = {
                 'annual_leave_entitlement': leave_policy.leave_days_per_year,
