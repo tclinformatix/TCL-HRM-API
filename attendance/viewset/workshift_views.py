@@ -1,3 +1,4 @@
+from django.http import Http404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -70,6 +71,11 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
     def details(self, request,pk=None):
         try:
             return Response(self.work_shift_utils.detail(pk),status=status.HTTP_200_OK)
+        except Http404:
+            # The util looks the row up with get_object_or_404. Catching that below
+            # reported a missing workshift as 400, leaving a caller unable to tell
+            # "no such shift" from "your request was malformed".
+            raise
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -94,6 +100,8 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
     def update_workshift(self, request, pk=None):
         try:
             return Response(self.work_shift_utils.update(pk),status=status.HTTP_200_OK)
+        except Http404:
+            raise
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     
@@ -102,6 +110,8 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
     def delete_workshift(self, request, pk=None):
         try:
             return Response(self.work_shift_utils.delete(pk),status=status.HTTP_200_OK)
+        except Http404:
+            raise
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     

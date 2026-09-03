@@ -8,12 +8,40 @@ from ...serializers.attendance_regularization_serializer import AttendanceRegula
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from attendance.models import AttendanceRegularizationRequest,AttendanceRecord
 from employee.models import EmployeeBasicInformation
 from datetime import datetime
 from ...serializers.attendance_record_serializer import AttendanceRecordSerializer
 from service_leave_management.models import CompanyLeavePolicy,LeaveRequest
 from signatory_bridge.client import ERPSignatoryClient
+
+
+def _parse_local(value, field):
+    """
+    Parse a submitted timestamp into an *aware* datetime.
+
+    The request bodies carry wall-clock times with no offset. Storing those naive
+    meant Django read them as UTC, so an employee in Asia/Dhaka asking to be credited
+    from 09:00 had 09:00 UTC - a quarter past three in the afternoon - written to the
+    row that a reviewer then approved.
+
+    It also made `update` fail outright: a freshly parsed naive check-in compared
+    against the aware check-out already on the record raised "can't compare
+    offset-naive and offset-aware datetimes", so editing one half of a draft's times
+    was impossible. The reviewer-side util has always made its input aware here; this
+    is the same treatment.
+    """
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise ValidationError(
+            f"Invalid {field} format. Use YYYY-MM-DD HH:MM:SS or ISO format."
+        )
+    if timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed)
+    return parsed
+
 
 class MyRegularizationUtils(AuditLogMixin):
 
@@ -145,17 +173,15 @@ class MyRegularizationUtils(AuditLogMixin):
             requested_check_out = None
 
             if requested_check_in_str:
-                try:
-                    requested_check_in = datetime.fromisoformat(requested_check_in_str)
-                except ValueError:
-                    raise ValidationError("Invalid check-in datetime format. Use YYYY-MM-DD HH:MM:SS or ISO format.")
+                requested_check_in = _parse_local(
+                    requested_check_in_str, 'check-in datetime',
+                )
 
             if requested_check_out_str:
-                try:
-                    requested_check_out = datetime.fromisoformat(requested_check_out_str)
-                except ValueError:
-                    raise ValidationError("Invalid check-out datetime format. Use YYYY-MM-DD HH:MM:SS or ISO format.")
-            
+                requested_check_out = _parse_local(
+                    requested_check_out_str, 'check-out datetime',
+                )
+
             if requested_check_in and requested_check_out:
                 if requested_check_in >= requested_check_out:
                     raise ValidationError("Requested check-out time must be after check-in time.")
@@ -356,27 +382,23 @@ class MyRegularizationUtils(AuditLogMixin):
                 updated_fields['requested_check_out_time'] = None
             
             if requested_check_in_str is not None:
-                try:
-                    requested_check_in = datetime.fromisoformat(requested_check_in_str)
-                    if requested_check_in.date() != regularization_request.date:
-                        raise ValidationError("Requested check-in time must be on the same date as the original request.")
-                    
-                    regularization_request.requested_check_in_time = requested_check_in
-                    updated_fields['requested_check_in_time'] = requested_check_in_str
-                except ValueError:
-                    raise ValidationError("Invalid requested_check_in_time format. Use YYYY-MM-DD HH:MM:SS or ISO format.")
-            
+                requested_check_in = _parse_local(
+                    requested_check_in_str, 'requested_check_in_time',
+                )
+                if timezone.localtime(requested_check_in).date() != regularization_request.date:
+                    raise ValidationError("Requested check-in time must be on the same date as the original request.")
+                regularization_request.requested_check_in_time = requested_check_in
+                updated_fields['requested_check_in_time'] = requested_check_in_str
+
             if requested_check_out_str is not None:
-                try:
-                    requested_check_out = datetime.fromisoformat(requested_check_out_str)
-                    if requested_check_out.date() != regularization_request.date:
-                        raise ValidationError("Requested check-out time must be on the same date as the original request.")
-                    regularization_request.requested_check_out_time = requested_check_out
-                    updated_fields['requested_check_out_time'] = requested_check_out_str
-                    
-                except ValueError:
-                    raise ValidationError("Invalid requested_check_out_time format. Use YYYY-MM-DD HH:MM:SS or ISO format.")
-                
+                requested_check_out = _parse_local(
+                    requested_check_out_str, 'requested_check_out_time',
+                )
+                if timezone.localtime(requested_check_out).date() != regularization_request.date:
+                    raise ValidationError("Requested check-out time must be on the same date as the original request.")
+                regularization_request.requested_check_out_time = requested_check_out
+                updated_fields['requested_check_out_time'] = requested_check_out_str
+
             if requested_status:
                 regularization_request.requested_status = requested_status
                 updated_fields['requested_status'] = requested_status
