@@ -873,7 +873,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             return ({'error':f'Error in editing leave: {str(e)}'},status.HTTP_400_BAD_REQUEST)
 
     @staticmethod
-    def get_employee_eligible_leave_policies(employee,year=None,include_details=False):
+    def get_employee_eligible_leave_policies(employee,year=None,include_details=False,allow_finished_leave_balance=False):
         from ..models import EmployeeLeaveBalance,CompanyLeavePolicy
 
         if not year:
@@ -931,7 +931,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 continue
             balance = balance_map.get(policy.id)
 
-            if balance and balance.leave_balance > 0:
+            if balance and (balance.leave_balance > 0 or allow_finished_leave_balance):
                 eligible_policies.append(policy_detail)
 
         return eligible_policies
