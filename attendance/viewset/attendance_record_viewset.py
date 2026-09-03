@@ -3688,6 +3688,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
 
+            # Everything the per-day loop below asks - the attendance record, whether
+            # the day is a weekend or a holiday, and the pending leave/regularization
+            # markers - read once here instead of queried inside the loop.
+            ctx = ReportContext(company, employees, start_date, end_date)
+
             export_utils = ExportAttendanceRecordUtils(request)
 
             # Create PDF with landscape A4
@@ -3711,12 +3716,6 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 if idx > 0:
                     elements.append(PageBreak())
                 
-                # Get attendance records for this employee
-                attendance_records = AttendanceRecord.objects.filter(
-                    employee=employee,
-                    date__range=[start_date, end_date]
-                ).order_by('date')
-                
                 # Generate all dates in the month
                 current_date = start_date
                 monthly_data = []
@@ -3729,43 +3728,11 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     attendance_record = ctx.record_for(employee, current_date)
 
                     is_weekend = ctx.is_weekend(current_date)
-                    
+
                     # Check if it's a company holiday
-                    location = employee.employee_working_location
-                    is_holiday = Holiday.is_date_off(company, current_date, location) or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee,current_date)
+                    is_holiday = ctx.is_holiday(employee, current_date)
                     is_non_working_day = is_weekend or is_holiday
-                    
-                    holiday_info = None
-                    if is_holiday:
-                        from django.db.models import Q
-                        holiday_record = Holiday.objects.filter(
-                            company=company,
-                            location=location
-                        ).filter(
-                            Q(date=current_date, end_date__isnull=True) | 
-                            Q(date__lte=current_date, end_date__gte=current_date) |
-                            Q(is_recurring_monthly=True, date__day=current_date.day) |
-                            Q(is_recurring_yearly=True, date__day=current_date.day, date__month=current_date.month)
-                        ).first()
-                        
-                        if not holiday_record:
-                            holiday_record = Holiday.objects.filter(
-                                company=company,
-                                is_recurring_weekly=True,
-                                location=location
-                            ).first()
-                        
-                        if holiday_record:
-                            holiday_info = {
-                                'name': holiday_record.name,
-                                'description': holiday_record.description or ''
-                            }
-                        else:
-                            holiday_info = {
-                                'name':'Weekly Holiday',
-                                'description': 'Employee Specific Holiday'
-                            }
-                    
+
                     # Count working days
                     if not is_non_working_day:
                         working_days_count += 1
@@ -3809,7 +3776,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                         'clock_in': clock_in_time,
                         'clock_out': clock_out_time,
                         'status': att_status,
-                        'pending_markers': export_utils.get_pending_markers(employee, current_date)
+                        'pending_markers': ctx.pending_markers(employee, current_date)
                     })
                     
                     current_date += timedelta(days=1)
