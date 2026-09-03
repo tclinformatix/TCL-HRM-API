@@ -131,7 +131,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 url = os.environ.get('API_DEVELOPMENT_BASE_LINK')
             else:
                 url =  os.environ.get('API_PRODUCTION_BASE_LINK')
-            base_url = url.rstrip('/')
+            base_url = (url or '').rstrip('/')
             nexora_logo_url = f"{base_url}{static('images/nexora.png')}"
             company_logo_url = f"{base_url}{leave_request.employee.employee_company.logo.url}" if leave_request.employee.employee_company.logo else None
             current_time = localtime(now()).strftime('%Y-%m-%d %H:%M:%S')
