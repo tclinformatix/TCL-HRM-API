@@ -86,9 +86,9 @@ class CompanyLeaveSignatoryLayer(models.Model):
 
     def is_highest_layer(self):
         max_layer = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.company_leave_policy
+            company_leave_policy=self.company_leave_policy,
+            signatory_location=self.signatory_location
         ).aggregate(models.Max('signatory_layer'))['signatory_layer__max']
-        
         return self.signatory_layer == max_layer
     
     def get_next_layer(self):
@@ -191,9 +191,10 @@ class LeaveRequest(models.Model):
             Q(leave_start_date__lte=self.leave_end_date) &
             Q(leave_end_date__gte=self.leave_start_date)
         )
+        first_request = overlapping_requests.first()
         
         if overlapping_requests.exists():
-            raise ValidationError("This leave request overlaps with an existing leave request.")
+            raise ValidationError(f"This leave request overlaps with an existing leave request with id: {first_request.pk}")
         
         # Check if employee has sufficient leave balance
         if hasattr(self, 'employee') and hasattr(self, 'leave_policy'):
@@ -482,6 +483,17 @@ class LeaveRequest(models.Model):
             #     signatory_location__isnull=True
             # ).prefetch_related('signatories')
         
+        # Every signatory in the workflow must be an Active employee. If any of
+        # them is not, abort before creating a single approval record so the
+        # whole leave request creation rolls back.
+        for layer in layers:
+            for signatory in layer.signatories.all():
+                if signatory.employee_status != 'Active':
+                    raise ValidationError(
+                        f"Employee {signatory.employee_full_name()} ({signatory.employee_id}) "
+                        f"is not active, please contact Administrator for modification."
+                    )
+
         signatory_employee_ids = set()
         for layer in layers:
             signatory_employee_ids.update(layer.signatories.values_list('pk', flat=True))

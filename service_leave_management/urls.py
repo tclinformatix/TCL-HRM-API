@@ -78,6 +78,7 @@ leave_balance_routes = [
 ]
 
 # Employee Leave Self-Service routes
+#TODO: Remove legacy endpoints
 employee_leave_routes = [
     path('my-requests/', EmployeeLeaveViewSet.as_view({'get': 'my_leave_requests'}), name='employee-leave-my-requests'),
     path('fetch-special-leave-eligiblity/',EmployeeLeaveViewSet.as_view({'get':'fetch_employee_special_leave_eligiblity'}),name='fetch-employee-special-leave-eligiblity'),
@@ -133,6 +134,21 @@ encashment_hr_routes = [
     path('<int:pk>/delete/',HREncashmentViewset.as_view({'delete':'delete_encashment'}))
 ]
 
+from .view.employee_leave_request_viewset import EmployeeLeaveRequestViewset
+from .view.leave_management_viewset import LeaveManagementViewset
+from .view.leave_policy_viewset import LeavePolicyViewSet
+from .view.signatory_layer_viewset import LeaveSignatoryLayerViewSet
+from .view.leave_balance_viewset import EmployeeLeaveBalanceViewSet as EmployeeLeaveBalanceViewSetV2
+
+router = DefaultRouter()
+router.register('employee-leave-request', EmployeeLeaveRequestViewset, basename='employee-leave-request')
+router.register('leave-management', LeaveManagementViewset, basename='leave-management')
+router.register('leave-policies', LeavePolicyViewSet, basename='leave-policies')
+router.register('leave-signatory-layers', LeaveSignatoryLayerViewSet, basename='leave-signatory-layers')
+router.register('employee-leave-balances', EmployeeLeaveBalanceViewSetV2, basename='employee-leave-balances')
+
+
+
 # Combine all routes under their respective paths
 urlpatterns = [
     path('policies/', include(policy_routes)),
@@ -145,5 +161,8 @@ urlpatterns = [
     path('encashment/',include(encashment_routes)),
     path('encashment/hr/',include(encashment_hr_routes)),
     path('encashment-signatory/',include(encashment_signatory_routes)),
-    path('encashment-approve/',include(encashment_approve_routes))
+    path('encashment-approve/',include(encashment_approve_routes)),
+
+
+    path('', include(router.urls)),
 ]

@@ -406,7 +406,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 if all_approvals_complete or is_highest_in_any:
                     try:
                         self.bypass_leave_approvals(all_approvals)
-                        link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
+                        link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
                         
                         title = "Your Leave Request has been Approved"
                         description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been approved."
@@ -504,7 +504,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                                 
                                 description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval."
                                 
-                                notification_link = notification_service.generate_link(f'leave-management/leave-approval?id={next_approval.pk}')
+                                notification_link = notification_service.generate_link(f'leave-management/employee-leave-management/{leave_request.id}?company={leave_request.employee.employee_company.id}')
                                 
                                 notification = notification_service.create_notification(
                                     title=title,
@@ -629,7 +629,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     title = "Leave Request Rejected"
                     description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} has been rejected by {rejector_name} ({rejector_type}). Reason: {comments}"
                     
-                    link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
+                    link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
                     
                     notification = notification_service.create_notification(
                         title=title,
@@ -670,7 +670,70 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             
         except Exception as e:
             return ({'error':f'Error in rejecting leave approval: {str(e)}',"leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
-        
+
+    def _validate_override(self, current_employee, pk, required_leave_status):
+        """Shared guard for override actions. Returns (approval, None) on success or
+        (None, (payload, http_status)) on failure.
+
+        `required_leave_status` may be a single status or a list of accepted
+        statuses (e.g. a partially-approved request is still 'Pending' when the
+        last layer decides to jump the queue)."""
+        from ..models import LeaveRequestApproval
+        if isinstance(required_leave_status, str):
+            required_leave_status = [required_leave_status]
+        approval = get_object_or_404(LeaveRequestApproval, pk=pk)
+        leave_request_data = {
+            'leave_request_id': approval.leave_request.pk,
+            'employee_name': approval.leave_request.employee.employee_full_name(),
+            'employee_id': approval.leave_request.employee.employee_id,
+            'start_date': approval.leave_request.leave_start_date,
+            'end_date': approval.leave_request.leave_end_date,
+        }
+        if not approval.signatory_layer or not approval.signatory_layer.is_highest_layer():
+            return None, ({"error": "Only the highest signatory layer can override a decision.",
+                           "leave_request_data": leave_request_data}, status.HTTP_403_FORBIDDEN)
+        if approval.signatory_employee != current_employee:
+            return None, ({"error": "You are not authorized to override this request.",
+                           "leave_request_data": leave_request_data}, status.HTTP_403_FORBIDDEN)
+        if approval.leave_request.status not in required_leave_status:
+            return None, ({"error": f"Nothing to override. Leave request is '{approval.leave_request.status}', "
+                                    f"expected one of {required_leave_status}.",
+                           "leave_request_data": leave_request_data}, status.HTTP_400_BAD_REQUEST)
+        return approval, None
+
+    def override_approve_leave(self, request, current_employee, pk):
+        """Highest layer approves a leave request that was already Rejected by a lower
+        layer, or jumps the queue on a still-Pending request that lower layers
+        haven't finished approving."""
+        approval, error = self._validate_override(current_employee, pk, ['Rejected', 'Pending'])
+        if error:
+            return error
+        # Reset this row to Pending so the highest-layer approval cascade
+        # (_highest_layer_approve_override) runs through the normal approve_leave path.
+        approval.status = 'Pending'
+        approval.save()
+        return self.approve_leave(request, current_employee, pk)
+
+    def override_reject_leave(self, request, current_employee, pk):
+        """Highest layer rejects a leave request that was already fully Approved, or
+        jumps the queue on a still-Pending request that lower layers haven't
+        finished approving."""
+        approval, error = self._validate_override(current_employee, pk, ['Approved', 'Pending'])
+        if error:
+            return error
+        if not request.data.get('comments'):
+            return ({"error": "Rejection reason is required",
+                     "leave_request_data": {
+                         'leave_request_id': approval.leave_request.pk,
+                         'employee_name': approval.leave_request.employee.employee_full_name(),
+                         'employee_id': approval.leave_request.employee.employee_id,
+                         'start_date': approval.leave_request.leave_start_date,
+                         'end_date': approval.leave_request.leave_end_date,
+                     }}, status.HTTP_400_BAD_REQUEST)
+        approval.status = 'Pending'
+        approval.save()
+        return self.reject_leave(request, current_employee, pk)
+
     def bypass_leave_approvals(self,leave_approval_requests):
         """Utility function to change status to bypass"""
         try:
@@ -797,7 +860,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             leave_request.leave_start_date = leave_start_date
             leave_request.leave_end_date = leave_end_date
             leave_request.save()
-            link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
+            link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
             notification = notification_service.create_notification(
                 title=title,
                 description=description,
@@ -808,6 +871,70 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             return ({'success':'Updated'},status.HTTP_200_OK)
         except Exception as e:
             return ({'error':f'Error in editing leave: {str(e)}'},status.HTTP_400_BAD_REQUEST)
+
+    @staticmethod
+    def get_employee_eligible_leave_policies(employee,year=None,include_details=False,allow_finished_leave_balance=False):
+        from ..models import EmployeeLeaveBalance,CompanyLeavePolicy
+
+        if not year:
+            current_year = timezone.now().year 
+        else:
+            current_year = year
+            
+        policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True)
+        balances = EmployeeLeaveBalance.objects.filter(employee=employee,year=current_year,leave_policy__is_active=True).select_related('leave_policy')
+
+        balance_map = {
+            balance.leave_policy_id: balance
+            for balance in balances
+        }
+        eligible_policies = []
+        has_usable_regular_leave = False
+
+        for balance in balances:
+            policy = balance.leave_policy
+            if policy.is_special_leave:
+                continue
+            if policy.include_earned_leave:
+                if not ServiceLeaveManagementUtils.can_take_earned_leave(
+                    employee,
+                    policy
+                ):
+                    continue
+
+            if balance.leave_balance > 0:
+                has_usable_regular_leave = True
+                break
+
+        for policy in policies:
+            policy_detail = {
+                'id':policy.id,
+                'leave_type':policy.leave_type
+            }
+            if include_details:
+                policy_detail['terms_and_conditions'] = policy.terms_and_conditions
+                policy_detail['leave_days_per_year'] = policy.leave_days_per_year
+                policy_detail['allow_document_upload'] = policy.allow_document_upload
+                policy_detail['allow_previous_date'] = policy.allow_previous_date
+
+            if policy.include_earned_leave:
+                if not ServiceLeaveManagementUtils.can_take_earned_leave(
+                    employee,
+                    policy
+                ):
+                    continue
+            if policy.is_special_leave:
+                if has_usable_regular_leave:
+                    continue
+
+                eligible_policies.append(policy_detail)
+                continue
+            balance = balance_map.get(policy.id)
+
+            if balance and (balance.leave_balance > 0 or allow_finished_leave_balance):
+                eligible_policies.append(policy_detail)
+
+        return eligible_policies
 
 
 

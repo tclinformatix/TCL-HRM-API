@@ -881,7 +881,23 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             # Prepare response
             buffer.seek(0)
             response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-            response['Content-Disposition'] = f'attachment; filename="leave_request_{leave_request.employee.employee_id}_{leave_request.id}.pdf"'
+
+            def _sanitize(value):
+                value = str(value or '').strip()
+                for ch in ('/', '\\', ':', '*', '?', '"', '<', '>', '|', '\n', '\r', '\t'):
+                    value = value.replace(ch, '')
+                return '_'.join(value.split())
+
+            employee = leave_request.employee
+            company_name = _sanitize(company.name)
+            employee_full_name = _sanitize(employee.employee_full_name())
+            employee_id = _sanitize(employee.employee_id)
+            start_date = leave_request.leave_start_date.strftime('%Y-%m-%d')
+            end_date = leave_request.leave_end_date.strftime('%Y-%m-%d')
+            leave_type_name = _sanitize(leave_request.leave_policy.leave_type)
+
+            filename = f"{company_name}_{employee_full_name}({employee_id})_{start_date}_{end_date}_{leave_type_name}.pdf"
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
             
             return response
             
