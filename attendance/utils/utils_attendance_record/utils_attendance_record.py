@@ -61,8 +61,6 @@ class AttendanceRecordUtil:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if department_id:
                 queryset = queryset.filter(employee__employee_department__id=department_id)
-            if status_filter:
-                queryset = queryset.filter(status=status_filter.lower())
             if employee_status:
                 queryset = queryset.filter(employee__employee_status=employee_status)
             if search:
@@ -72,15 +70,28 @@ class AttendanceRecordUtil:
                     Q(employee__employee_last_name__icontains=search) |
                     Q(employee__employee_id__icontains=search)
                 )
-            queryset = queryset.order_by('employee__employee_id')
 
-            # One grouped aggregate instead of eight separate COUNT round-trips over
-            # the same filtered queryset. This endpoint backs the main attendance page,
-            # so it runs on every load.
+            # The summary is deliberately computed BEFORE the status filter, and it is
+            # the whole point of this ordering. The page's KPI cards double as status
+            # filters: clicking "Late" narrowed this queryset, which zeroed every other
+            # card and rewrote "Total" to the late count. The cards destroyed the very
+            # numbers they exist to show.
+            #
+            # `.order_by()` is likewise load-bearing. Django folds any ordering field
+            # into the GROUP BY, so aggregating an employee-ordered queryset grouped by
+            # (status, employee) and every count came back as the last employee's - a
+            # 1 - rather than the company's total.
             counts_by_status = dict(
-                queryset.values_list('status').annotate(n=Count('status')).values_list('status', 'n')
+                queryset.order_by()
+                .values_list('status')
+                .annotate(n=Count('status'))
+                .values_list('status', 'n')
             )
             total_records = sum(counts_by_status.values())
+
+            if status_filter:
+                queryset = queryset.filter(status=status_filter.lower())
+            queryset = queryset.order_by('employee__employee_id')
             attendance_stats = {
                 'present_count': counts_by_status.get('present', 0),
                 'late_count': counts_by_status.get('late', 0),

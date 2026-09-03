@@ -23,6 +23,7 @@ from django.utils import timezone
 from django.utils.timezone import localtime
 from system_manager.utils.private_user_data import PrivateUserData
 from attendance.report_context import ReportContext
+from attendance.metrics import attendance_rate, rate_or_zero
 
 STATUS_COLORS_PDF = {
     'present':        colors.Color(198/255, 239/255, 206/255),   # Light green
@@ -558,6 +559,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 'present_days':present_days,
                 'absent_days':absent_days,
                 'late_days':late_days,
+                'half_days':half_days,
                 'holiday_count':holiday_count,
                 'leave_days':leave_days,
                 'total_weekly_hours':total_weekly_hours,
@@ -585,6 +587,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             present_days = result['present_days']
             absent_days = result['absent_days']
             late_days = result['late_days']
+            half_days = result['half_days']
             holiday_count = result['holiday_count']
             leave_days = result['leave_days']
             total_weekly_hours = result['total_weekly_hours']
@@ -811,6 +814,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             present_days = result['present_days']
             absent_days = result['absent_days']
             late_days = result['late_days']
+            half_days = result['half_days']
             holiday_count = result['holiday_count']
             leave_days = result['leave_days']
             total_weekly_hours = result['total_weekly_hours']
@@ -868,7 +872,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             cell.value = "WEEKLY SUMMARY"
             cell.font = Font(bold=True, size=14)
             cell.alignment = center_alignment
-            attendance_percentage = (total_present / working_days_count * 100) if working_days_count > 0 else 0
+            attendance_percentage = rate_or_zero(attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=leave_days, exchanged_leave=0,
+                working_days=working_days_count,
+            ))
             row += 1
             summary_data = [
                 ['Working Days:', str(working_days_count), 'Present Days:', str(present_days)],
@@ -1163,7 +1171,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             holiday_count = attendance_records.filter(status='holiday').count()
 
             total_present = present_days + late_days + half_days + leave_days
-            attendance_percentage = (total_present / working_days_count * 100) if working_days_count > 0 else 0
+            attendance_percentage = rate_or_zero(attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=leave_days, exchanged_leave=0,
+                working_days=working_days_count,
+            ))
             
             return {
                 'detailed_records':detailed_records,
@@ -2480,7 +2492,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 total_overtime_hours = stats['total_overtime_hours']
                 total_regular_hours = total_worked_hours - total_overtime_hours
                 total_present_days = present_days + late_days + half_days + on_leave_days
-                attendance_percentage = (total_present_days / working_days_count * 100) if working_days_count > 0 else 0
+                attendance_percentage = rate_or_zero(attendance_rate(
+                    present=present_days, late=late_days, half_day=half_days,
+                    on_leave=on_leave_days, exchanged_leave=0,
+                    working_days=working_days_count,
+                ))
                 
                 # Determine overall status
                 if attendance_percentage >= 95:
@@ -2940,7 +2956,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             # Add totals row
             total_employees = len(record)
-            total_attendance_percentage = ((company_totals['present'] + company_totals['late'] + company_totals['half_day'] + company_totals['on_leave'] )/ company_totals['working_days'] * 100) if company_totals['working_days'] > 0 else 0
+            total_attendance_percentage = rate_or_zero(attendance_rate(
+                present=company_totals['present'], late=company_totals['late'],
+                half_day=company_totals['half_day'], on_leave=company_totals['on_leave'],
+                exchanged_leave=0, working_days=company_totals['working_days'],
+            ))
 
             total_row = [
                 '', 'TOTAL', f"{total_employees} Employees", '',
@@ -4313,7 +4333,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             on_leave_days = attendance_records.filter(status__in=['on_leave','exchanged_leave']).count()
             holiday_days_count = attendance_records.filter(status='holiday').count()
             total_present_days = present_days + late_days + half_days + on_leave_days
-            attendance_percentage = (total_present_days/ working_days_count * 100) if working_days_count > 0 else 0
+            attendance_percentage = rate_or_zero(attendance_rate(
+                present=present_days, late=late_days, half_day=half_days,
+                on_leave=on_leave_days, exchanged_leave=0,
+                working_days=working_days_count,
+            ))
 
             return {
                 'company': company,
@@ -4938,7 +4962,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 total_overtime_hours = stats['total_overtime_hours']
                 total_regular_hours = stats['total_regular_hours']
 
-                attendance_percentage = (present_days / working_days_count * 100) if working_days_count > 0 else 0
+                attendance_percentage = rate_or_zero(attendance_rate(
+                    present=present_days, late=late_days, half_day=half_days,
+                    on_leave=on_leave_days, exchanged_leave=0,
+                    working_days=working_days_count,
+                ))
 
                 if attendance_percentage >= 95:
                     att_status = "Excellent"
@@ -4989,9 +5017,14 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             cell.fill = PatternFill(start_color="FFB6C1", end_color="FFB6C1", fill_type="solid")
                 row += 1
 
-            company_attendance_percentage = (
-                company_totals['total_present'] / company_totals['total_working_days'] * 100
-            ) if company_totals['total_working_days'] > 0 else 0
+            # Same numerator as every employee row above it. This divided
+            # `total_present` alone by the working days, so the TOTAL line
+            # contradicted the rows it was totalling.
+            company_attendance_percentage = rate_or_zero(attendance_rate(
+                present=company_totals['total_present'], late=company_totals['total_late'],
+                half_day=company_totals['total_half_day'], on_leave=company_totals['total_on_leave'],
+                exchanged_leave=0, working_days=company_totals['total_working_days'],
+            ))
 
             total_data = [
                 '', 'TOTAL', f"{company_totals['total_employees']} Employees", '', '', '',
@@ -5319,7 +5352,11 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 total_worked_hours = stats['total_worked_hours']
                 total_overtime_hours = stats['total_overtime_hours']
 
-                attendance_percentage = (present_days / employee_working_days * 100) if employee_working_days > 0 else 0
+                attendance_percentage = rate_or_zero(attendance_rate(
+                    present=present_days, late=late_days, half_day=half_days,
+                    on_leave=on_leave_days, exchanged_leave=0,
+                    working_days=employee_working_days,
+                ))
 
                 if attendance_percentage >= 95:
                     attendance_status = "Excellent"
@@ -5355,9 +5392,14 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     f"{attendance_percentage:.1f}%", attendance_status
                 ])
 
-            company_attendance_percentage = (
-                company_totals['total_present'] / company_totals['total_working_days'] * 100
-            ) if company_totals['total_working_days'] > 0 else 0
+            # Same numerator as every employee row above it. This divided
+            # `total_present` alone by the working days, so the TOTAL line
+            # contradicted the rows it was totalling.
+            company_attendance_percentage = rate_or_zero(attendance_rate(
+                present=company_totals['total_present'], late=company_totals['total_late'],
+                half_day=company_totals['total_half_day'], on_leave=company_totals['total_on_leave'],
+                exchanged_leave=0, working_days=company_totals['total_working_days'],
+            ))
 
             summary_data.append([
                 '', 'TOTAL', f"{company_totals['total_employees']} Emps", '',
