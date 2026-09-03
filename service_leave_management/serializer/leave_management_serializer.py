@@ -308,6 +308,14 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
             })
 
         # ---------------------------------------------------------
+        # Sequential layer numbering: Line Manager -> Department Head ->
+        # Signatory layers. Whichever layers exist are numbered 1, 2, 3, ...
+        # in that order.
+        # ---------------------------------------------------------
+        for position, workflow_layer in enumerate(workflow_layers, start=1):
+            workflow_layer['number'] = position
+
+        # ---------------------------------------------------------
         # IMPORTANT:
         # Last layer = last actual workflow layer
         # ---------------------------------------------------------
@@ -414,7 +422,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                 approval_layers.append({
                     'layer_type': 'Line Manager',
-                    'layer_number': -200,
+                    'layer_number': layer_number,
                     'layer_name': 'Line Manager Approval',
                     'all_signatories': line_manager_signatories,
                     'total_signatories': len(line_manager_signatories),
@@ -513,7 +521,7 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                 approval_layers.append({
                     'layer_type': 'Department Head',
-                    'layer_number': -100,
+                    'layer_number': layer_number,
                     'layer_name': 'Department Head Approval',
                     'all_signatories': dept_signatories,
                     'total_signatories': len(dept_signatories),
@@ -619,9 +627,9 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
 
                 approval_layers.append({
                     'layer_type': 'Signatory',
-                    'layer_number': layer.signatory_layer,
+                    'layer_number': layer_number,
                     'layer_name': (
-                        f'Signatory Layer {layer.signatory_layer}'
+                        f'Signatory Layer {layer_number}'
                     ),
                     'all_signatories': signatories,
                     'total_signatories': len(signatories),
