@@ -19,6 +19,8 @@ from django.http import HttpResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.page import PageMargins
+from openpyxl.worksheet.properties import PageSetupProperties
 from django.utils import timezone
 from django.utils.timezone import localtime
 from system_manager.utils.private_user_data import PrivateUserData
@@ -3232,6 +3234,25 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             filtered_employees = self.filter_employee_for_month(start_date,end_date,employee_queryset)
             # Process each employee
 
+            # ── Bulk-fetch attendance + regularization data (avoid N+1) ──────────
+            employee_ids = [e.id for e in filtered_employees]
+            all_records = list(
+                AttendanceRecord.objects.filter(
+                    employee_id__in=employee_ids, date__range=[start_date, end_date]
+                ).order_by('date')
+            )
+            records_by_employee = {}
+            for rec in all_records:
+                records_by_employee.setdefault(rec.employee_id, []).append(rec)
+
+            regularized_record_ids = [r.id for r in all_records if r.is_regularized]
+            regularization_by_record = {}
+            if regularized_record_ids:
+                for reg in AttendanceRegularizationRequest.objects.select_related('reviewed_by').filter(
+                    attendance_record_id__in=regularized_record_ids
+                ):
+                    regularization_by_record.setdefault(reg.attendance_record_id, reg)
+
             result = []
             for i,employee in enumerate(filtered_employees):
                 record = {}
@@ -3239,7 +3260,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 record['ID'] = employee.employee_id
                 record['Name'] = employee.employee_full_name()
                 record['Designation'] = employee.employee_designation.title if employee.employee_designation else "-"
-                attendance_record = AttendanceRecord.objects.filter(employee=employee,date__range=[start_date, end_date]).order_by('date')
+                attendance_record = records_by_employee.get(employee.id, [])
 
                 attendance_list= []
                 for attendance in attendance_record:
@@ -3256,7 +3277,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     daily_attendance['is_regularized'] = attendance.is_regularized
                     regularized_data = {}
                     if attendance.is_regularized:
-                        regularized_record = AttendanceRegularizationRequest.objects.select_related('reviewed_by').filter(attendance_record=attendance).first()
+                        regularized_record = regularization_by_record.get(attendance.id)
                         regularized_data['dd/mm/yyyy'] = attendance.date.strftime("%d/%m/%Y")
                         regularized_data['day'] = attendance.date.strftime("%a")
                         regularized_data['current_status'] = attendance.status[0].upper() if attendance.status else '-'
@@ -3719,7 +3740,34 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             # ── 11. FREEZE PANES ───────────────────────────────────────────────────
             ws.freeze_panes     = f'E{DATA_START}'
-            ws_rem.freeze_panes = f'E{REM_DATA_START}'                    
+            ws_rem.freeze_panes = f'E{REM_DATA_START}'
+
+            # ── 11b. PRINT / PAGE SETUP (fit to one page wide, repeat headers) ─────
+            last_col_letter = get_column_letter(TOTAL_COLS)
+            main_last_row   = current_row - 1 if result else DATA_START
+            rem_last_row    = rem_current_row - 1 if result else REM_DATA_START
+
+            for _ws, _hdr1, _hdr2, _last_row in (
+                (ws,     HDR1,     HDR2,     main_last_row),
+                (ws_rem, REM_HDR1, REM_HDR2, rem_last_row),
+            ):
+                _ws.page_setup.orientation = 'landscape'
+                _ws.page_setup.paperSize   = _ws.PAPERSIZE_LEGAL
+                _ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+                _ws.page_setup.fitToWidth  = 1
+                _ws.page_setup.fitToHeight = 0
+                _ws.print_title_rows = f'{_hdr1}:{_hdr2}'
+                _ws.print_area = f'A1:{last_col_letter}{_last_row}'
+                _ws.page_margins = PageMargins(
+                    left=0.2, right=0.2, top=0.25, bottom=0.25, header=0.3, footer=0.3
+                )
+
+            ws_reg.page_setup.orientation = 'landscape'
+            ws_reg.page_setup.paperSize   = ws_reg.PAPERSIZE_LEGAL
+            ws_reg.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+            ws_reg.page_setup.fitToWidth  = 1
+            ws_reg.page_setup.fitToHeight = 0
+            ws_reg.print_title_rows = f'{REG_HDR_ROW}:{REG_HDR_ROW}'
 
             # ── 12. HTTP RESPONSE ──────────────────────────────────────────────────
             response = HttpResponse(
