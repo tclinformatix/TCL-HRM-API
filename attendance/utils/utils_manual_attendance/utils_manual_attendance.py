@@ -92,7 +92,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             employee=employee,
             leave_policy=leave_policy,
             status='Pending',
-            leave_start_date__year=current_year
+            leave_start_date__year=current_year,
+            leave_start_date__lt=target_date,
         ).aggregate(
             total=models.Sum('leave_days')
         )['total'] or 0
@@ -246,7 +247,8 @@ class ManualAttendanceUtils(AuditLogMixin):
                     'status': employee.employee_status,
                     'joining_date': employee.employee_joining_date.strftime('%Y-%m-%d') if employee.employee_joining_date else None,
                     'attendance_record':employee_attendance_data,
-                    'is_holiday': Holiday.is_date_off(employee.employee_company,target_date,employee.employee_working_location)
+                    'is_holiday': Holiday.is_date_off(employee.employee_company,target_date,employee.employee_working_location),
+                    'employee_eligible_leave_policies': ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee=employee, include_details=False)
                 }
                 employees_data.append(employee_data)
 

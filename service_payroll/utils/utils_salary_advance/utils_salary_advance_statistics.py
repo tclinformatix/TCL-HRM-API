@@ -1,4 +1,5 @@
 import datetime
+import math
 from decimal import Decimal
 from django.db.models import Sum, Count
 from ...models import SalaryAdvance, AdvanceRecovery, PayPeriod, PayrollRun, PayrollSettings, EmployeeBasicInformation
@@ -105,7 +106,19 @@ class SalaryAdvanceStatistics:
 
         past_periods_breakdown = list(past_periods_by_id.values())
 
-        installments_remaining = max(advance.recovery_installments - installments_paid, 0)
+        # Driven by the balance still owed, not by the installment counter. A
+        # partially-recovered period still books one AdvanceRecovery row, so
+        # `recovery_installments - installments_paid` reached 0 while money was
+        # still outstanding (e.g. a single-installment 30,000 advance that only
+        # recovered 24,000: the leftover 6,000 was never scheduled as due).
+        # Deriving the count from the remaining balance rolls any under-recovery
+        # into the next period(s) regardless of the original installment count.
+        if advance.installment_amount and advance.installment_amount > 0:
+            installments_remaining = math.ceil(
+                advance.remaining_balance / advance.installment_amount
+            )
+        else:
+            installments_remaining = 1 if advance.remaining_balance > 0 else 0
 
         # Mirrors the real payroll engine's eligibility check (recovery_start_period.start_date
         # <= pay_period.end_date, see PayrollUtils._calculate_monthly_advance_deduction) so the

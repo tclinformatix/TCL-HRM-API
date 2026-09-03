@@ -46,7 +46,8 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
             employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
             employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=employee,year=current_year,leave_policy=leave_policy)
-            pending_leave_days = LeaveRequest.objects.filter(employee=employee,leave_policy=leave_policy,status='Pending').aggregate(total=Sum('leave_days'))['total'] or 0
+            today = timezone.now().date()
+            pending_leave_days = LeaveRequest.objects.filter(employee=employee,leave_policy=leave_policy,status='Pending',leave_start_date__year=current_year,leave_start_date__lt=today).aggregate(total=Sum('leave_days'))['total'] or 0
 
             leave_breakdown = {
                 'annual_leave_entitlement': leave_policy.leave_days_per_year,
@@ -65,7 +66,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
         try:
             year = self.request.query_params.get('year') or timezone.now().year
             employee = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            leave_policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee,year)
+            leave_policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee,year,include_details=True)
             data = []
             for policy in leave_policies:
                 leave_policy_id = policy.get('id')
@@ -170,8 +171,13 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             service_leave_management.create_leave_balance(employee,data['leave_start_date'],leave_policy)
             service_leave_management.create_leave_balance(employee,data['leave_end_date'],leave_policy)
 
+            try:
+                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                logged_in_user  = None
+
             serializer.is_valid(raise_exception=True)
-            leave_request = serializer.save()                    
+            leave_request = serializer.save(created_by=logged_in_user)
             documents = self.request.FILES.getlist('documents')
 
             for doc in documents:
@@ -179,13 +185,6 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                     leave_request = leave_request,
                     document = doc
                 )
-            try:
-                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except EmployeeBasicInformation.DoesNotExist:
-                logged_in_user  = None
-
-            leave_request.created_by = logged_in_user
-            leave_request.save()
             link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
             
             employee_title = "Leave Request Submitted"

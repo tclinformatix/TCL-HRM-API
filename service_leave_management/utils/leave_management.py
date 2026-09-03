@@ -17,6 +17,20 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.db.models import Sum
 
+class _RequestProxy:
+    """Wraps the real DRF request but swaps in a custom `data` payload so the
+    per-item approve/reject service helpers (which read `request.data['comments']`)
+    can be reused from the bulk flow. Everything else delegates to the real
+    request (`user`, `META`, `build_absolute_uri`, ...)."""
+
+    def __init__(self, request, data):
+        self._request = request
+        self.data = data
+
+    def __getattr__(self, item):
+        return getattr(self._request, item)
+
+
 class LeaveManagement(AuditLogMixin):
 
     def __init__(self,request):
@@ -65,7 +79,8 @@ class LeaveManagement(AuditLogMixin):
             leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
             employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=employee,year=current_year,leave_policy=leave_policy)
-            pending_leave_days = LeaveRequest.objects.filter(employee=employee,leave_policy=leave_policy,status='Pending').aggregate(total=Sum('leave_days'))['total'] or 0
+            today = timezone.now().date()
+            pending_leave_days = LeaveRequest.objects.filter(employee=employee,leave_policy=leave_policy,status='Pending',leave_start_date__year=current_year,leave_start_date__lt=today).aggregate(total=Sum('leave_days'))['total'] or 0
 
             leave_breakdown = {
                 'annual_leave_entitlement': leave_policy.leave_days_per_year,
@@ -188,21 +203,19 @@ class LeaveManagement(AuditLogMixin):
             service_leave_management.create_leave_balance(employee,data['leave_start_date'],company_leave_policy)
             service_leave_management.create_leave_balance(employee,data['leave_end_date'],company_leave_policy)
             
+            try:
+                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                logged_in_user  = None
+
             serializer.is_valid(raise_exception=True)
-            leave_request = serializer.save()
+            leave_request = serializer.save(created_by=logged_in_user)
             documents = self.request.FILES.getlist('documents')
             for doc in documents:
                 LeaveRequestDocuments.objects.create(
                     leave_request=leave_request,
                     document=doc
                 )
-            try:
-                logged_in_user = EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
-            except:
-                logged_in_user  = None
-
-            leave_request.created_by = logged_in_user
-            leave_request.save()
 
             # Send confirmation to employee
             link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
@@ -385,6 +398,139 @@ class LeaveManagement(AuditLogMixin):
         service = ServiceLeaveManagementUtils()
         return service.override_reject_leave(self.request, current_employee, pk)
 
-    
+    # ------------------------------------------------------------------
+    # Bulk approve / reject
+    # ------------------------------------------------------------------
+    def _highest_layer_row(self, leave_request, employee):
+        """The pending-or-decided signatory approval row that `employee` holds in
+        the highest signatory layer of this request, or None."""
+        for approval in leave_request.approvals.filter(signatory_employee=employee):
+            if approval.signatory_layer and approval.signatory_layer.is_highest_layer():
+                return approval
+        return None
 
-    
+    def _bulk_one(self, service, current_employee, leave_request_id, action, comments):
+        try:
+            leave_request = LeaveRequest.objects.filter(pk=leave_request_id).first()
+            if not leave_request:
+                return {'leave_request_id': leave_request_id, 'success': False,
+                        'message': 'Leave request not found'}
+
+            base = {
+                'leave_request_id': leave_request.pk,
+                'employee_id': leave_request.employee.employee_id,
+                'employee_name': leave_request.employee.employee_full_name(),
+            }
+
+            highest_row = self._highest_layer_row(leave_request, current_employee)
+            is_highest = highest_row is not None
+
+            proxy_comments = comments
+            if proxy_comments is None and action == 'approve':
+                proxy_comments = 'Approved'
+            proxy = _RequestProxy(self.request, {'comments': proxy_comments})
+
+            leave_status = leave_request.status
+
+            with transaction.atomic():
+                if leave_status == 'Pending':
+                    turn_approval = get_current_turn_approval(leave_request, current_employee)
+                    if turn_approval is not None:
+                        # It is genuinely this user's turn (this also covers the
+                        # highest layer jumping the queue - its turn check always
+                        # passes - which then cascades as an override).
+                        if action == 'approve':
+                            payload, code = service.approve_leave(proxy, current_employee, turn_approval.pk)
+                        else:
+                            payload, code = service.reject_leave(proxy, current_employee, turn_approval.pk)
+                    elif is_highest:
+                        if action == 'approve':
+                            payload, code = service.override_approve_leave(proxy, current_employee, highest_row.pk)
+                        else:
+                            payload, code = service.override_reject_leave(proxy, current_employee, highest_row.pk)
+                    else:
+                        return {**base, 'success': False,
+                                'message': 'It is not your turn to act on this request'}
+
+                elif leave_status in ('Approved', 'Rejected'):
+                    if not is_highest:
+                        return {**base, 'success': False,
+                                'message': f'Leave request already {leave_status}. '
+                                           f'Only the highest layer can override now.'}
+                    if leave_status == 'Rejected' and action == 'approve':
+                        payload, code = service.override_approve_leave(proxy, current_employee, highest_row.pk)
+                    elif leave_status == 'Approved' and action == 'reject':
+                        payload, code = service.override_reject_leave(proxy, current_employee, highest_row.pk)
+                    else:
+                        return {**base, 'success': False,
+                                'message': f'Nothing to override. Leave request is already {leave_status}.'}
+                else:
+                    return {**base, 'success': False,
+                            'message': f'Cannot act on a {leave_status} leave request'}
+
+                success = 200 <= code < 300
+                if not success:
+                    # Roll this item back but keep processing the rest.
+                    transaction.set_rollback(True)
+                message = (payload or {}).get('message') or (payload or {}).get('error') \
+                    or ('Done' if success else 'Failed')
+                return {**base, 'success': success, 'message': message}
+
+        except Exception as e:
+            return {'leave_request_id': leave_request_id, 'success': False, 'message': str(e)}
+
+    def bulk_approve_reject(self):
+        data = self.request.data
+        action = str(data.get('action') or '').lower()
+        leave_request_ids = data.get('leave_request_ids') or []
+        comments = data.get('comments')
+
+        if action not in ('approve', 'reject'):
+            raise ValidationError("`action` must be either 'approve' or 'reject'.")
+        if not isinstance(leave_request_ids, (list, tuple)) or not leave_request_ids:
+            raise ValidationError('`leave_request_ids` must be a non-empty list.')
+        if action == 'reject' and not (comments and str(comments).strip()):
+            raise ValidationError('A comment is required when rejecting.')
+
+        current_employee = self._current_employee()
+        service = ServiceLeaveManagementUtils()
+
+        # De-duplicate while preserving the caller-supplied ids, then always
+        # process oldest leaves first (ascending leave_start_date) so bulk
+        # approve/reject settles older requests before newer ones.
+        seen = set()
+        unique_ids = []
+        for leave_request_id in leave_request_ids:
+            if leave_request_id in seen:
+                continue
+            seen.add(leave_request_id)
+            unique_ids.append(leave_request_id)
+
+        ordered_ids = list(
+            LeaveRequest.objects.filter(id__in=unique_ids)
+            .order_by('leave_start_date', 'id')
+            .values_list('id', flat=True)
+        )
+        # Keep any ids that did not resolve to a row so _bulk_one can report them.
+        resolved = {str(i) for i in ordered_ids}
+        ordered_ids += [i for i in unique_ids if str(i) not in resolved]
+
+        results = []
+        for leave_request_id in ordered_ids:
+            results.append(self._bulk_one(service, current_employee, leave_request_id, action, comments))
+
+        succeeded = [r for r in results if r['success']]
+        self.log_action(
+            request=self.request,
+            action='UPDATE',
+            model_name='LeaveRequest',
+            record_id=','.join(str(r['leave_request_id']) for r in succeeded) or 'none',
+            changes={'bulk_action': action, 'results': results},
+        )
+        return {
+            'action': action,
+            'total': len(results),
+            'succeeded': len(succeeded),
+            'failed': len(results) - len(succeeded),
+            'results': results,
+        }

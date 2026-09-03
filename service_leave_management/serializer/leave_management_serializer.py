@@ -197,23 +197,40 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                 except Exception:
                     can_act_now = False
 
-            can_approve = can_act_now and leave_status == 'Pending'
-            can_reject = can_act_now and leave_status == 'Pending'
+            # Last layer jumping the queue: request still Pending but the lower
+            # layers haven't all approved yet. Surface this as an override rather
+            # than a normal approve/reject so the frontend can flag it.
+            is_partial_pending = (
+                is_last_layer
+                and leave_status == 'Pending'
+                and not last_layer_turn_reached
+            )
+
+            can_approve = (
+                can_act_now and leave_status == 'Pending' and not is_partial_pending
+            )
+            can_reject = (
+                can_act_now and leave_status == 'Pending' and not is_partial_pending
+            )
 
             can_override_approve = (
                 is_current_user
                 and is_last_layer
                 and approval_record is not None
-                and leave_status == 'Rejected'
-                and row_status in ('Pending', 'Rejected')
+                and (
+                    (leave_status == 'Rejected' and row_status in ('Pending', 'Rejected'))
+                    or is_partial_pending
+                )
             )
 
             can_override_reject = (
                 is_current_user
                 and is_last_layer
                 and approval_record is not None
-                and leave_status == 'Approved'
-                and row_status in ('Pending', 'Approved')
+                and (
+                    (leave_status == 'Approved' and row_status in ('Pending', 'Approved'))
+                    or is_partial_pending
+                )
             )
 
             return {
@@ -287,7 +304,6 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                 'type': 'Signatory',
                 'number': layer.signatory_layer,
                 'layer': layer,
-                'signatories': layer.signatories.all(),
                 'approvals': layer_approvals,
             })
 
@@ -296,6 +312,17 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
         # Last layer = last actual workflow layer
         # ---------------------------------------------------------
         last_layer_index = len(workflow_layers) - 1
+
+        # Has the workflow actually reached the last layer's turn? True when no
+        # approval row outside the last layer is still Pending. When False and
+        # the request is still Pending, the last layer can only act via override.
+        last_layer_turn_reached = True
+        if 0 <= last_layer_index < len(workflow_layers):
+            last_layer_obj = workflow_layers[last_layer_index].get('layer')
+            if last_layer_obj is not None:
+                last_layer_turn_reached = not all_approvals.filter(
+                    status='Pending'
+                ).exclude(signatory_layer=last_layer_obj).exists()
 
         # ---------------------------------------------------------
         # Process Line Manager / Department Head / Signatory layers
@@ -318,96 +345,70 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                 who_rejected = None
                 layer_status = 'Pending'
 
-                all_line_managers = workflow_layer['managers']
                 layer_approvals = workflow_layer['approvals']
 
-                for line_manager in all_line_managers:
+                # Drive from the snapshotted approval records, not the employee's
+                # current line managers (which may have changed since creation).
+                for approval_record in layer_approvals.select_related(
+                    'line_manager', 'line_manager__employee_designation'
+                ):
 
-                    approval_record = layer_approvals.filter(
-                        line_manager=line_manager
-                    ).first()
+                    line_manager = approval_record.line_manager
+                    if line_manager is None:
+                        continue
 
-                    if approval_record:
+                    status = approval_record.status
 
-                        status = approval_record.status
+                    is_auto_approved = (
+                        'Auto-approved' in
+                        (approval_record.comments or '')
+                    )
 
-                        is_auto_approved = (
-                            'Auto-approved' in
-                            (approval_record.comments or '')
-                        )
+                    is_auto_rejected = (
+                        'Auto-rejected' in
+                        (approval_record.comments or '')
+                    )
 
-                        is_auto_rejected = (
-                            'Auto-rejected' in
-                            (approval_record.comments or '')
-                        )
+                    permissions = get_action_permissions(
+                        signatory_employee=line_manager,
+                        approval_record=approval_record,
+                        is_last_layer=is_last_layer
+                    )
 
-                        permissions = get_action_permissions(
-                            signatory_employee=line_manager,
-                            approval_record=approval_record,
-                            is_last_layer=is_last_layer
-                        )
+                    signatory_data = {
+                        'approval_id': approval_record.id,
+                        'employee_id': line_manager.employee_id,
+                        'employee_name': line_manager.employee_full_name(),
+                        'designation': (
+                            line_manager.employee_designation.title
+                            if line_manager.employee_designation
+                            else None
+                        ),
+                        'status': status,
+                        'comments': approval_record.comments,
+                        'action_date': (
+                            approval_record.updated_at
+                            if approval_record.action_taker
+                            else None
+                        ),
+                        'is_auto_approved': is_auto_approved,
+                        'is_auto_rejected': is_auto_rejected,
 
-                        signatory_data = {
-                            'approval_id': approval_record.id,
-                            'employee_id': line_manager.employee_id,
-                            'employee_name': line_manager.employee_full_name(),
-                            'designation': (
-                                line_manager.employee_designation.title
-                                if line_manager.employee_designation
-                                else None
-                            ),
-                            'status': status,
-                            'comments': approval_record.comments,
-                            'action_date': (
-                                approval_record.updated_at
-                                if approval_record.action_taker
-                                else None
-                            ),
-                            'is_auto_approved': is_auto_approved,
-                            'is_auto_rejected': is_auto_rejected,
+                        # Permissions
+                        **permissions,
+                    }
 
-                            # Permissions
-                            **permissions,
-                        }
+                    if status == 'Approved':
+                        layer_status = 'Approved'
 
-                        if status == 'Approved':
-                            layer_status = 'Approved'
+                        if not is_auto_approved:
+                            who_approved = signatory_data.copy()
 
-                            if not is_auto_approved:
-                                who_approved = signatory_data.copy()
+                    elif status == 'Rejected':
+                        layer_status = 'Rejected'
 
-                        elif status == 'Rejected':
-                            layer_status = 'Rejected'
-
-                            if not is_auto_rejected:
-                                who_rejected = signatory_data.copy()
-
-                    else:
-
-                        permissions = get_action_permissions(
-                            signatory_employee=line_manager,
-                            approval_record=None,
-                            is_last_layer=is_last_layer
-                        )
-
-                        signatory_data = {
-                            'approval_id': None,
-                            'employee_id': line_manager.employee_id,
-                            'employee_name': line_manager.employee_full_name(),
-                            'designation': (
-                                line_manager.employee_designation.title
-                                if line_manager.employee_designation
-                                else None
-                            ),
-                            'status': 'Pending',
-                            'comments': None,
-                            'action_date': None,
-                            'is_auto_approved': False,
-                            'is_auto_rejected': False,
-
-                            # Permissions
-                            **permissions,
-                        }
+                        if not is_auto_rejected:
+                            who_rejected = signatory_data.copy()
 
                     line_manager_signatories.append(signatory_data)
 
@@ -443,96 +444,70 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                 who_rejected = None
                 layer_status = 'Pending'
 
-                all_dept_heads = workflow_layer['managers']
                 layer_approvals = workflow_layer['approvals']
 
-                for dept_head in all_dept_heads:
+                # Drive from the snapshotted approval records, not the employee's
+                # current department heads (which may have changed since creation).
+                for approval_record in layer_approvals.select_related(
+                    'department_lead', 'department_lead__employee_designation'
+                ):
 
-                    approval_record = layer_approvals.filter(
-                        department_lead=dept_head
-                    ).first()
+                    dept_head = approval_record.department_lead
+                    if dept_head is None:
+                        continue
 
-                    if approval_record:
+                    status = approval_record.status
 
-                        status = approval_record.status
+                    is_auto_approved = (
+                        'Auto-approved' in
+                        (approval_record.comments or '')
+                    )
 
-                        is_auto_approved = (
-                            'Auto-approved' in
-                            (approval_record.comments or '')
-                        )
+                    is_auto_rejected = (
+                        'Auto-rejected' in
+                        (approval_record.comments or '')
+                    )
 
-                        is_auto_rejected = (
-                            'Auto-rejected' in
-                            (approval_record.comments or '')
-                        )
+                    permissions = get_action_permissions(
+                        signatory_employee=dept_head,
+                        approval_record=approval_record,
+                        is_last_layer=is_last_layer
+                    )
 
-                        permissions = get_action_permissions(
-                            signatory_employee=dept_head,
-                            approval_record=approval_record,
-                            is_last_layer=is_last_layer
-                        )
+                    signatory_data = {
+                        'approval_id': approval_record.id,
+                        'employee_id': dept_head.employee_id,
+                        'employee_name': dept_head.employee_full_name(),
+                        'designation': (
+                            dept_head.employee_designation.title
+                            if dept_head.employee_designation
+                            else None
+                        ),
+                        'status': status,
+                        'comments': approval_record.comments,
+                        'action_date': (
+                            approval_record.updated_at
+                            if approval_record.action_taker
+                            else None
+                        ),
+                        'is_auto_approved': is_auto_approved,
+                        'is_auto_rejected': is_auto_rejected,
 
-                        signatory_data = {
-                            'approval_id': approval_record.id,
-                            'employee_id': dept_head.employee_id,
-                            'employee_name': dept_head.employee_full_name(),
-                            'designation': (
-                                dept_head.employee_designation.title
-                                if dept_head.employee_designation
-                                else None
-                            ),
-                            'status': status,
-                            'comments': approval_record.comments,
-                            'action_date': (
-                                approval_record.updated_at
-                                if approval_record.action_taker
-                                else None
-                            ),
-                            'is_auto_approved': is_auto_approved,
-                            'is_auto_rejected': is_auto_rejected,
+                        # Permissions
+                        **permissions,
+                    }
 
-                            # Permissions
-                            **permissions,
-                        }
+                    if status == 'Approved':
+                        layer_status = 'Approved'
 
-                        if status == 'Approved':
-                            layer_status = 'Approved'
+                        if not is_auto_approved:
+                            who_approved = signatory_data.copy()
 
-                            if not is_auto_approved:
-                                who_approved = signatory_data.copy()
+                    elif status == 'Rejected':
+                        layer_status = 'Rejected'
 
-                        elif status == 'Rejected':
-                            layer_status = 'Rejected'
-
-                            if not is_auto_rejected:
-                                who_rejected = signatory_data.copy()
-
-                    else:
-
-                        permissions = get_action_permissions(
-                            signatory_employee=dept_head,
-                            approval_record=None,
-                            is_last_layer=is_last_layer
-                        )
-
-                        signatory_data = {
-                            'approval_id': None,
-                            'employee_id': dept_head.employee_id,
-                            'employee_name': dept_head.employee_full_name(),
-                            'designation': (
-                                dept_head.employee_designation.title
-                                if dept_head.employee_designation
-                                else None
-                            ),
-                            'status': 'Pending',
-                            'comments': None,
-                            'action_date': None,
-                            'is_auto_approved': False,
-                            'is_auto_rejected': False,
-
-                            # Permissions
-                            **permissions,
-                        }
+                        if not is_auto_rejected:
+                            who_rejected = signatory_data.copy()
 
                     dept_signatories.append(signatory_data)
 
@@ -563,7 +538,6 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
             elif layer_type == 'Signatory':
 
                 layer = workflow_layer['layer']
-                all_layer_signatories = workflow_layer['signatories']
                 layer_approvals = workflow_layer['approvals']
 
                 signatories = []
@@ -572,99 +546,74 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                 who_rejected = None
                 layer_status = 'Pending'
 
-                for signatory_employee in all_layer_signatories:
+                # Drive from the approval records snapshotted at leave-request
+                # creation time - NOT from the layer's current signatories, which
+                # may have been changed since and would hide the real approver.
+                for approval_record in layer_approvals.select_related(
+                    'signatory_employee',
+                    'signatory_employee__employee_designation',
+                ):
 
-                    approval_record = layer_approvals.filter(
-                        signatory_employee=signatory_employee
-                    ).first()
+                    signatory_employee = approval_record.signatory_employee
+                    if signatory_employee is None:
+                        continue
 
-                    if approval_record:
+                    status = approval_record.status
 
-                        status = approval_record.status
+                    is_auto_approved = (
+                        'Auto-approved' in
+                        (approval_record.comments or '')
+                    )
 
-                        is_auto_approved = (
-                            'Auto-approved' in
-                            (approval_record.comments or '')
-                        )
+                    is_auto_rejected = (
+                        'Auto-rejected' in
+                        (approval_record.comments or '')
+                    )
 
-                        is_auto_rejected = (
-                            'Auto-rejected' in
-                            (approval_record.comments or '')
-                        )
+                    permissions = get_action_permissions(
+                        signatory_employee=signatory_employee,
+                        approval_record=approval_record,
+                        is_last_layer=is_last_layer
+                    )
 
-                        permissions = get_action_permissions(
-                            signatory_employee=signatory_employee,
-                            approval_record=approval_record,
-                            is_last_layer=is_last_layer
-                        )
+                    signatory_data = {
+                        'approval_id': approval_record.id,
+                        'employee_id': signatory_employee.employee_id,
+                        'employee_name': (
+                            signatory_employee.employee_full_name()
+                        ),
+                        'designation': (
+                            signatory_employee.employee_designation.title
+                            if signatory_employee.employee_designation
+                            else None
+                        ),
+                        'status': status,
+                        'comments': approval_record.comments,
+                        'action_date': (
+                            approval_record.updated_at
+                            if approval_record.action_taker
+                            else None
+                        ),
+                        'is_auto_approved': is_auto_approved,
+                        'is_auto_rejected': is_auto_rejected,
 
-                        signatory_data = {
-                            'approval_id': approval_record.id,
-                            'employee_id': signatory_employee.employee_id,
-                            'employee_name': (
-                                signatory_employee.employee_full_name()
-                            ),
-                            'designation': (
-                                signatory_employee.employee_designation.title
-                                if signatory_employee.employee_designation
-                                else None
-                            ),
-                            'status': status,
-                            'comments': approval_record.comments,
-                            'action_date': (
-                                approval_record.updated_at
-                                if approval_record.action_taker
-                                else None
-                            ),
-                            'is_auto_approved': is_auto_approved,
-                            'is_auto_rejected': is_auto_rejected,
+                        # Permissions
+                        **permissions,
+                    }
 
-                            # Permissions
-                            **permissions,
-                        }
+                    if status == 'Approved':
 
-                        if status == 'Approved':
+                        layer_status = 'Approved'
 
-                            layer_status = 'Approved'
+                        if not is_auto_approved:
+                            who_approved = signatory_data.copy()
 
-                            if not is_auto_approved:
-                                who_approved = signatory_data.copy()
+                    elif status == 'Rejected':
 
-                        elif status == 'Rejected':
+                        layer_status = 'Rejected'
 
-                            layer_status = 'Rejected'
-
-                            if not is_auto_rejected:
-                                who_rejected = signatory_data.copy()
-
-                    else:
-
-                        permissions = get_action_permissions(
-                            signatory_employee=signatory_employee,
-                            approval_record=None,
-                            is_last_layer=is_last_layer
-                        )
-
-                        signatory_data = {
-                            'approval_id': None,
-                            'employee_id': signatory_employee.employee_id,
-                            'employee_name': (
-                                signatory_employee.employee_full_name()
-                            ),
-                            'designation': (
-                                signatory_employee.employee_designation.title
-                                if signatory_employee.employee_designation
-                                else None
-                            ),
-                            'status': 'Pending',
-                            'comments': None,
-                            'action_date': None,
-                            'is_auto_approved': False,
-                            'is_auto_rejected': False,
-
-                            # Permissions
-                            **permissions,
-                        }
+                        if not is_auto_rejected:
+                            who_rejected = signatory_data.copy()
 
                     signatories.append(signatory_data)
 

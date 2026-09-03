@@ -2969,6 +2969,22 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         if value.status in ['CLOSED', 'FINALIZED']:
             raise serializers.ValidationError("Cannot set recovery for a closed or finalized pay period.")
 
+        # Recovery can only start in a pay period that comes strictly after the
+        # latest approved/paid payroll run's period. Anything on or before an
+        # already-processed period cannot be recovered.
+        from .models import PayrollRun
+        last_processed_end_date = (
+            PayrollRun.objects
+            .filter(company_id=value.company_id, status__in=['APPROVED', 'PAID'])
+            .order_by('-pay_period__end_date')
+            .values_list('pay_period__end_date', flat=True)
+            .first()
+        )
+        if last_processed_end_date and value.start_date <= last_processed_end_date:
+            raise serializers.ValidationError(
+                "Recovery start period must be after the latest approved payroll run's pay period."
+            )
+
         return value
     
     def validate(self, data):
@@ -2976,14 +2992,9 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             employee = data.get('employee')
             if SalaryAdvance.objects.filter(employee=employee, status='PENDING').exists():
                 raise serializers.ValidationError('Pending Advance already exists')
-            # LIVE_STATUSES — a disbursed advance must still block a second one, which the
-            # literal ['APPROVED', 'PAID'] stopped doing once DISBURSED existed.
-            if SalaryAdvance.objects.filter(
-                employee=employee, status__in=SalaryAdvance.LIVE_STATUSES
-            ).exists():
-                raise serializers.ValidationError(
-                    'Employee already has an approved or paid advance. Cannot create a new advance until it is fully recovered or cancelled.'
-                )
+            # Multiple concurrent advances are allowed (advances have no "type", so there is
+            # no allow_multiple flag to gate on). Only a still-pending request blocks a new
+            # one. Payroll recovers them oldest-first, mirroring loans.
         return data
 
     def get_employee_details(self,obj):

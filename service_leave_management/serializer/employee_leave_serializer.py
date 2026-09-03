@@ -153,51 +153,38 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
                 who_rejected = None
                 layer_status = 'Pending'
                 
-                # Get all line managers
-                all_line_managers = obj.get_line_managers()
-                
-                if all_line_managers:
-                    for line_manager in all_line_managers:
-                        # Find matching approval record
-                        approval_record = line_manager_approvals.filter(line_manager=line_manager).first()
-                        
-                        if approval_record:
-                            signatory_data = {
-                                'approval_id': approval_record.id,
-                                'employee_id': line_manager.employee_id,
-                                'employee_name': line_manager.employee_full_name(),
-                                'designation': line_manager.employee_designation.title if line_manager.employee_designation else None,
-                                'status': approval_record.status,
-                                'comments': approval_record.comments,
-                                'action_date': approval_record.updated_at if approval_record.action_taker else None,
-                                'is_auto_approved': 'Auto-approved' in (approval_record.comments or ''),
-                                'is_auto_rejected': 'Auto-rejected' in (approval_record.comments or '')
-                            }
-                            
-                            # Track who manually acted
-                            if approval_record.status == 'Approved':
-                                layer_status = 'Approved'
-                                if not signatory_data['is_auto_approved']:
-                                    who_approved = signatory_data
-                            elif approval_record.status == 'Rejected':
-                                layer_status = 'Rejected'
-                                if not signatory_data['is_auto_rejected']:
-                                    who_rejected = signatory_data
-                        else:
-                            # Line manager exists but no approval record
-                            signatory_data = {
-                                'approval_id': None,
-                                'employee_id': line_manager.employee_id,
-                                'employee_name': line_manager.employee_full_name(),
-                                'designation': line_manager.employee_designation.title if line_manager.employee_designation else None,
-                                'status': 'Pending',
-                                'comments': None,
-                                'action_date': None,
-                                'is_auto_approved': False,
-                                'is_auto_rejected': False
-                            }
-                        
-                        line_manager_signatories.append(signatory_data)
+                # Drive from the approval records snapshotted at creation time,
+                # not the employee's current line managers (which may have changed).
+                for approval_record in line_manager_approvals.select_related(
+                    'line_manager', 'line_manager__employee_designation'
+                ):
+                    line_manager = approval_record.line_manager
+                    if line_manager is None:
+                        continue
+
+                    signatory_data = {
+                        'approval_id': approval_record.id,
+                        'employee_id': line_manager.employee_id,
+                        'employee_name': line_manager.employee_full_name(),
+                        'designation': line_manager.employee_designation.title if line_manager.employee_designation else None,
+                        'status': approval_record.status,
+                        'comments': approval_record.comments,
+                        'action_date': approval_record.updated_at if approval_record.action_taker else None,
+                        'is_auto_approved': 'Auto-approved' in (approval_record.comments or ''),
+                        'is_auto_rejected': 'Auto-rejected' in (approval_record.comments or '')
+                    }
+
+                    # Track who manually acted
+                    if approval_record.status == 'Approved':
+                        layer_status = 'Approved'
+                        if not signatory_data['is_auto_approved']:
+                            who_approved = signatory_data
+                    elif approval_record.status == 'Rejected':
+                        layer_status = 'Rejected'
+                        if not signatory_data['is_auto_rejected']:
+                            who_rejected = signatory_data
+
+                    line_manager_signatories.append(signatory_data)
                 
                 approval_layers.append({
                     'layer_type': 'Line Manager',
@@ -222,51 +209,38 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
                 who_rejected = None
                 layer_status = 'Pending'
                 
-                # Get all department heads
-                all_dept_heads = obj.get_department_head()
-                
-                if all_dept_heads:
-                    for dept_head in all_dept_heads:
-                        # Find matching approval record
-                        approval_record = dept_head_approvals.filter(department_lead=dept_head).first()
-                        
-                        if approval_record:
-                            signatory_data = {
-                                'approval_id': approval_record.id,
-                                'employee_id': dept_head.employee_id,
-                                'employee_name': dept_head.employee_full_name(),
-                                'designation': dept_head.employee_designation.title if dept_head.employee_designation else None,
-                                'status': approval_record.status,
-                                'comments': approval_record.comments,
-                                'action_date': approval_record.updated_at if approval_record.action_taker else None,
-                                'is_auto_approved': 'Auto-approved' in (approval_record.comments or ''),
-                                'is_auto_rejected': 'Auto-rejected' in (approval_record.comments or '')
-                            }
-                            
-                            # Track who manually acted
-                            if approval_record.status == 'Approved':
-                                layer_status = 'Approved'
-                                if not signatory_data['is_auto_approved']:
-                                    who_approved = signatory_data
-                            elif approval_record.status == 'Rejected':
-                                layer_status = 'Rejected'
-                                if not signatory_data['is_auto_rejected']:
-                                    who_rejected = signatory_data
-                        else:
-                            # Department head exists but no approval record
-                            signatory_data = {
-                                'approval_id': None,
-                                'employee_id': dept_head.employee_id,
-                                'employee_name': dept_head.employee_full_name(),
-                                'designation': dept_head.employee_designation.title if dept_head.employee_designation else None,
-                                'status': 'Pending',
-                                'comments': None,
-                                'action_date': None,
-                                'is_auto_approved': False,
-                                'is_auto_rejected': False
-                            }
-                        
-                        dept_signatories.append(signatory_data)
+                # Drive from the approval records snapshotted at creation time,
+                # not the employee's current department heads (which may have changed).
+                for approval_record in dept_head_approvals.select_related(
+                    'department_lead', 'department_lead__employee_designation'
+                ):
+                    dept_head = approval_record.department_lead
+                    if dept_head is None:
+                        continue
+
+                    signatory_data = {
+                        'approval_id': approval_record.id,
+                        'employee_id': dept_head.employee_id,
+                        'employee_name': dept_head.employee_full_name(),
+                        'designation': dept_head.employee_designation.title if dept_head.employee_designation else None,
+                        'status': approval_record.status,
+                        'comments': approval_record.comments,
+                        'action_date': approval_record.updated_at if approval_record.action_taker else None,
+                        'is_auto_approved': 'Auto-approved' in (approval_record.comments or ''),
+                        'is_auto_rejected': 'Auto-rejected' in (approval_record.comments or '')
+                    }
+
+                    # Track who manually acted
+                    if approval_record.status == 'Approved':
+                        layer_status = 'Approved'
+                        if not signatory_data['is_auto_approved']:
+                            who_approved = signatory_data
+                    elif approval_record.status == 'Rejected':
+                        layer_status = 'Rejected'
+                        if not signatory_data['is_auto_rejected']:
+                            who_rejected = signatory_data
+
+                    dept_signatories.append(signatory_data)
                 
                 approval_layers.append({
                     'layer_type': 'Department Head',
@@ -304,50 +278,40 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
             who_approved = None
             who_rejected = None
             layer_status = 'Pending'
-            
-            # Get ALL signatories in this layer
-            all_layer_signatories = layer.signatories.all()
-            
-            for signatory_employee in all_layer_signatories:
-                # Find matching approval record for this signatory
-                approval_record = layer_approvals.filter(signatory_employee=signatory_employee).first()
-                
-                if approval_record:
-                    signatory_data = {
-                        'approval_id': approval_record.id,
-                        'employee_id': signatory_employee.employee_id,
-                        'employee_name': signatory_employee.employee_full_name(),
-                        'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
-                        'status': approval_record.status,
-                        'comments': approval_record.comments,
-                        'action_date': approval_record.updated_at if approval_record.action_taker else None,
-                        'is_auto_approved': 'Auto-approved' in (approval_record.comments or ''),
-                        'is_auto_rejected': 'Auto-rejected' in (approval_record.comments or '')
-                    }
-                    
-                    # Track who manually acted
-                    if approval_record.status == 'Approved':
-                        layer_status = 'Approved'
-                        if not signatory_data['is_auto_approved']:
-                            who_approved = signatory_data
-                    elif approval_record.status == 'Rejected':
-                        layer_status = 'Rejected'
-                        if not signatory_data['is_auto_rejected']:
-                            who_rejected = signatory_data
-                else:
-                    # Signatory exists in layer but no approval record yet
-                    signatory_data = {
-                        'approval_id': None,
-                        'employee_id': signatory_employee.employee_id,
-                        'employee_name': signatory_employee.employee_full_name(),
-                        'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
-                        'status': 'Pending',
-                        'comments': None,
-                        'action_date': None,
-                        'is_auto_approved': False,
-                        'is_auto_rejected': False
-                    }
-                
+
+            # Drive from the approval records that were snapshotted when this
+            # leave request was created - NOT from layer.signatories.all(), which
+            # reflects the current (possibly changed) layer membership and would
+            # hide the real approver if the signatory was swapped afterwards.
+            for approval_record in layer_approvals.select_related(
+                'signatory_employee', 'signatory_employee__employee_designation'
+            ):
+                signatory_employee = approval_record.signatory_employee
+                if signatory_employee is None:
+                    continue
+
+                signatory_data = {
+                    'approval_id': approval_record.id,
+                    'employee_id': signatory_employee.employee_id,
+                    'employee_name': signatory_employee.employee_full_name(),
+                    'designation': signatory_employee.employee_designation.title if signatory_employee.employee_designation else None,
+                    'status': approval_record.status,
+                    'comments': approval_record.comments,
+                    'action_date': approval_record.updated_at if approval_record.action_taker else None,
+                    'is_auto_approved': 'Auto-approved' in (approval_record.comments or ''),
+                    'is_auto_rejected': 'Auto-rejected' in (approval_record.comments or '')
+                }
+
+                # Track who manually acted
+                if approval_record.status == 'Approved':
+                    layer_status = 'Approved'
+                    if not signatory_data['is_auto_approved']:
+                        who_approved = signatory_data
+                elif approval_record.status == 'Rejected':
+                    layer_status = 'Rejected'
+                    if not signatory_data['is_auto_rejected']:
+                        who_rejected = signatory_data
+
                 signatories.append(signatory_data)
             
             approval_layers.append({
