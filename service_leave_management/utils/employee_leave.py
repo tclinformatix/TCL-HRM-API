@@ -185,7 +185,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                     leave_request = leave_request,
                     document = doc
                 )
-            link = notification_service.generate_link(f'leave-management/employee-leave?id={leave_request.pk}')
+            link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
             
             employee_title = "Leave Request Submitted"
             employee_notification = notification_service.create_notification(
@@ -211,7 +211,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 for approval in pending_line_mgr_approvals:
                     description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as Line Manager."
                     
-                    link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
+                    link = notification_service.generate_link(f'leave-management/employee-leave-management/{leave_request.id}?company={leave_request.employee.employee_company.id}')
                     
                     notification = notification_service.create_notification(
                         title=title,
@@ -238,7 +238,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 for approval in pending_dept_approvals:
                     description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval as Department Head."
                     
-                    link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
+                    link = notification_service.generate_link(f'leave-management/employee-leave-management/{leave_request.id}?company={leave_request.employee.employee_company.id}')
                     
                     notification = notification_service.create_notification(
                         title=title,
@@ -287,7 +287,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                         layer = approval.signatory_layer
                         signatory_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) requires your approval at layer {first_layer_num}."
                         
-                        signatory_link = notification_service.generate_link(f'leave-management/leave-approval?id={approval.pk}')
+                        signatory_link = notification_service.generate_link(f'leave-management/employee-leave-management/{leave_request.id}?company={leave_request.employee.employee_company.id}')
                             
                         signatory_notification = notification_service.create_notification(
                             title=signatory_title,

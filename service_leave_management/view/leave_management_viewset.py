@@ -15,7 +15,7 @@ from datetime import datetime
 class LeaveManagementViewset(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "leave-management"
+    permission_name = "employee-leave-management"
 
     @property
     def leave_management(self):

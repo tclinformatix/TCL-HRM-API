@@ -406,7 +406,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 if all_approvals_complete or is_highest_in_any:
                     try:
                         self.bypass_leave_approvals(all_approvals)
-                        link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
+                        link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
                         
                         title = "Your Leave Request has been Approved"
                         description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) has been approved."
@@ -504,7 +504,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                                 
                                 description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days, {leave_request.leave_start_date} to {leave_request.leave_end_date}) is now ready for your approval."
                                 
-                                notification_link = notification_service.generate_link(f'leave-management/leave-approval?id={next_approval.pk}')
+                                notification_link = notification_service.generate_link(f'leave-management/employee-leave-management/{leave_request.id}?company={leave_request.employee.employee_company.id}')
                                 
                                 notification = notification_service.create_notification(
                                     title=title,
@@ -629,7 +629,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     title = "Leave Request Rejected"
                     description = f"Your leave request from {leave_dates} for {leave_request.leave_policy.leave_type} has been rejected by {rejector_name} ({rejector_type}). Reason: {comments}"
                     
-                    link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
+                    link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
                     
                     notification = notification_service.create_notification(
                         title=title,
@@ -860,7 +860,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             leave_request.leave_start_date = leave_start_date
             leave_request.leave_end_date = leave_end_date
             leave_request.save()
-            link = notification_service.generate_link(f'leave-management/employee-leave?id={approval.leave_request.pk}')
+            link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
             notification = notification_service.create_notification(
                 title=title,
                 description=description,
