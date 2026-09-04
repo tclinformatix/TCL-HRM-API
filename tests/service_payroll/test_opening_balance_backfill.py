@@ -44,6 +44,10 @@ class _FakeERPClient:
 
     The real client is an HTTP call; these tests are about which rows are selected and for how
     much, which is decided entirely before it is made.
+
+    Speaks the **batch** protocol, which is what the backfill uses: one request carrying every
+    candidate of a kind, and one voucher back for the lot. ``loan_calls`` therefore holds batch
+    payloads, each with an ``items`` list, not one payload per loan.
     """
 
     def __init__(self, refuse_for=()):
@@ -52,12 +56,13 @@ class _FakeERPClient:
         self.refuse_for = set(refuse_for)
         self._serial = 0
 
-    def _respond(self, payload, calls):
+    def _respond(self, payload, calls, kind, id_key):
         calls.append(payload)
-        # Keyed by kind as well as id: loan 1 and advance 1 are both '1'.
-        key = ('loan', payload['loan_id']) if 'loan_id' in payload \
-            else ('advance', payload['advance_id'])
-        if key in self.refuse_for:
+        items = payload.get('items') or []
+        # Keyed by kind as well as id: loan 1 and advance 1 are both '1'. A batch is one
+        # voucher, so one bad member refuses the whole request — which is what the real
+        # endpoint does, because an entry is either written or it is not.
+        if any((kind, item[id_key]) in self.refuse_for for item in items):
             from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
                 ERPAccountingError,
             )
@@ -68,13 +73,23 @@ class _FakeERPClient:
             'voucher_no': f'JV-OB-{self._serial:04d}',
             'journal_entry_id': f'entry-{self._serial}',
             'status': 'SUBMITTED',
+            'items': [
+                {
+                    'id': item[id_key],
+                    'employee_id': item['employee_id'],
+                    'amount': item['amount'],
+                    'outcome': 'POSTED',
+                    'detail': '',
+                }
+                for item in items
+            ],
         }
 
-    def post_loan_opening_balance(self, payload):
-        return self._respond(payload, self.loan_calls)
+    def post_loan_opening_balance_batch(self, payload):
+        return self._respond(payload, self.loan_calls, 'loan', 'loan_id')
 
-    def post_advance_opening_balance(self, payload):
-        return self._respond(payload, self.advance_calls)
+    def post_advance_opening_balance_batch(self, payload):
+        return self._respond(payload, self.advance_calls, 'advance', 'advance_id')
 
 
 class _BackfillFixture(TestCase):
@@ -283,21 +298,68 @@ class BackfillRunTests(_BackfillFixture):
             self.company, as_of=self.today, client=client, **kwargs)
         return client, backfill.run()
 
-    def test_it_posts_one_voucher_per_candidate_and_records_the_reference(self):
+    def test_it_posts_one_voucher_per_kind_and_records_a_reference_per_candidate(self):
         client, results = self._run()
 
+        # One request per kind, not one per loan — that is the whole point of batching.
         self.assertEqual(len(client.loan_calls), 1)
         self.assertEqual(len(client.advance_calls), 1)
-        self.assertEqual(client.loan_calls[0]['loan_id'], str(self.legacy_loan.pk))
-        self.assertEqual(client.loan_calls[0]['amount'], '60000.00')
+
+        items = client.loan_calls[0]['items']
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['loan_id'], str(self.legacy_loan.pk))
+        self.assertEqual(items[0]['amount'], '60000.00')
         self.assertEqual(client.loan_calls[0]['as_of_date'], self.today.isoformat())
 
+        # A reference row per candidate all the same, so HRM can still answer "has this loan
+        # been brought forward?" one loan at a time — and so unique_together keeps being the
+        # HRM-side guard against sending the same loan up twice.
         reference = ERPVoucherReference.objects.get(
             source_type=ERPVoucherReference.SOURCE_EMP_LOAN_OPENING,
             source_id=str(self.legacy_loan.pk),
         )
         self.assertEqual(reference.status, 'SUBMITTED')
         self.assertEqual(summarise(results)['posted'], 2)
+
+    def test_every_candidate_of_a_kind_lands_on_the_same_voucher(self):
+        """
+        The behaviour this module exists for. A company with four hundred legacy loans used to
+        get four hundred vouchers, all SUBMITTED into the same approval queue, for what is one
+        accounting event.
+        """
+        second = self._loan(self._employee('OB010'), '80000.00', '80000.00', status='ACTIVE')
+        third = self._loan(self._employee('OB011'), '25000.00', '25000.00', status='ACTIVE')
+
+        client, results = self._run()
+
+        self.assertEqual(len(client.loan_calls), 1, 'three loans must be one request')
+        item_ids = {item['loan_id'] for item in client.loan_calls[0]['items']}
+        self.assertEqual(
+            item_ids, {str(self.legacy_loan.pk), str(second.pk), str(third.pk)},
+        )
+
+        vouchers = set(
+            ERPVoucherReference.objects
+            .filter(source_type=ERPVoucherReference.SOURCE_EMP_LOAN_OPENING)
+            .values_list('voucher_no', flat=True)
+        )
+        self.assertEqual(len(vouchers), 1, 'all three must name the same voucher')
+        self.assertEqual(summarise(results)['posted'], 4)
+
+    def test_chunk_size_bounds_one_voucher(self):
+        """
+        A company large enough that one request would time out gets several vouchers — which
+        is still a world away from one per employee.
+        """
+        self._loan(self._employee('OB012'), '80000.00', '80000.00', status='ACTIVE')
+        self._loan(self._employee('OB013'), '25000.00', '25000.00', status='ACTIVE')
+
+        client, _ = self._run(chunk_size=2)
+
+        self.assertEqual(len(client.loan_calls), 2)
+        self.assertEqual(
+            [len(call['items']) for call in client.loan_calls], [2, 1],
+        )
 
     def test_the_voucher_is_left_submitted_not_posted(self):
         """A backfill is a set of ordinary vouchers finance still approves, not a privileged
@@ -334,10 +396,11 @@ class BackfillRunTests(_BackfillFixture):
         self.assertEqual(client.advance_calls, [], 'advances must not have been posted at all')
         self.assertTrue(all(r.kind == 'loan' for r in results))
 
-    def test_one_refusal_does_not_stop_the_rest(self):
+    def test_a_refused_batch_does_not_stop_the_other_kind(self):
         """
-        Each voucher stands alone, so an employee with no cost centre should cost that
-        employee's voucher and nobody else's.
+        A batch is one voucher, so an employee with no cost centre costs their whole batch —
+        an entry is written or it is not. It must not cost the *other* kind's voucher, which
+        is a separate entry and separately valid.
         """
         client = _FakeERPClient(refuse_for={('loan', str(self.legacy_loan.pk))})
         _, results = self._run(client=client)
@@ -349,6 +412,30 @@ class BackfillRunTests(_BackfillFixture):
 
         failed = next(r for r in results if r.outcome == OpeningBalanceResult.FAILED)
         self.assertIn('cost center', failed.detail)
+
+    def test_a_member_erp_skips_is_reported_as_skipped_not_posted(self):
+        """
+        ERP drops any member already covered by a voucher that still stands — its own
+        double-post guard, independent of HRM's reference rows. HRM must record what came
+        back rather than assuming the whole batch landed.
+        """
+        class _SkippingClient(_FakeERPClient):
+            def _respond(self, payload, calls, kind, id_key):
+                response = super()._respond(payload, calls, kind, id_key)
+                for item in response['items']:
+                    item['outcome'] = 'SKIPPED'
+                    item['detail'] = 'Already covered by a voucher that still stands.'
+                return response
+
+        _, results = self._run(client=_SkippingClient())
+
+        totals = summarise(results)
+        self.assertEqual(totals['posted'], 0)
+        self.assertEqual(totals['skipped'], 2)
+        self.assertFalse(
+            ERPVoucherReference.objects.exists(),
+            'a skipped member must not be recorded as posted on this voucher',
+        )
 
     def test_a_settled_loan_is_skipped_rather_than_posted_at_zero(self):
         settled = self._loan(self._employee('OB008'), '20000.00', '0.00', status='ACTIVE')

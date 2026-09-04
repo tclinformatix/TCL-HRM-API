@@ -262,6 +262,10 @@ def _employee_accrual_row(record, payroll_run, line_items_by_type):
 
     return {
         'employee_id': employee_id,
+        # The payslip this row was built from. ERP tags it on the voucher so a consolidated
+        # accrual can name the HRM documents it covers, rather than being four hundred
+        # employee-tagged lines with nothing to open behind them.
+        'payroll_record_id': str(record.pk),
         'base_salary': str(base_salary),
         'overtime': str(overtime),
         'bonus': str(bonus),
@@ -387,6 +391,9 @@ def build_disbursement_payload(payroll_run, records, instruction, payment_date,
         method, bank_id, cash_id = instruction.for_employee(record.employee)
         employees.append({
             'employee_id': record.employee.employee_id,
+            # As on the accrual: the payslip behind this payment, so the voucher can name
+            # the documents it settles.
+            'payroll_record_id': str(record.pk),
             'net_salary': str(money(record.net_salary)),
             'payment_method': method,
             # Only sent when this employee is funded from somewhere other than the batch

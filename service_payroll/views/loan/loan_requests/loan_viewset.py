@@ -304,6 +304,43 @@ class LoanViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['loan-management'],['disburse'])
+    @action(detail=False, methods=['post'], url_path='disburse-batch')
+    def disburse_batch(self, request):
+        """
+        Pay out several approved loans together, on a single ERP voucher.
+
+        Body: ``items`` — ``[{id, disbursed_amount?, payment_method?, cheque?, ...}]`` — plus
+        the batch-wide defaults each item falls back to (``payment_method``,
+        ``erp_bank_account_id``, ``erp_cash_account_id``, ``disbursement_date``, ``cheque``).
+
+        The per-loan ``disburse`` above is unchanged and remains right for a single payment.
+        This exists because paying out an approved batch through it raised one voucher per
+        employee — a hundred loans, a hundred vouchers awaiting approval, for one act of
+        paying people.
+
+        All or nothing: the voucher is one entry, so a refusal rolls back every disbursement
+        row with it rather than leaving HRM and the ledger disagreeing about the rest.
+        """
+        try:
+            disbursements, response = LoanDisbursementUtils(request).disburse_batch(
+                request.data.get('items') or [], request.data,
+            )
+            return Response({
+                'message': f'{len(disbursements)} loan(s) disbursed on one voucher.',
+                'count': len(disbursements),
+                'disbursement_ids': [str(d.pk) for d in disbursements],
+                'voucher_no': response.get('voucher_no'),
+                'voucher_status': response.get('status'),
+                'journal_entry_id': response.get('journal_entry_id'),
+                'items': response.get('items') or [],
+            }, status=status.HTTP_201_CREATED)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['loan-management'],['disburse'])
     @action(detail=True, methods=['post'], url_path='void-disbursement')
     def void_disbursement(self, request, pk=None):
         """

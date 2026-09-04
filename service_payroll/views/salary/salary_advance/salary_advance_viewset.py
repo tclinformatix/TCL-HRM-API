@@ -236,6 +236,41 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['salary-advance-management'],['disburse'])
+    @action(detail=False, methods=['post'], url_path='disburse-batch')
+    def disburse_batch(self, request):
+        """
+        Pay out several approved advances together, on a single ERP voucher.
+
+        Body: ``items`` — ``[{id, disbursed_amount?, payment_method?, cheque?, ...}]`` — plus
+        the batch-wide defaults each item falls back to (``payment_method``,
+        ``erp_bank_account_id``, ``erp_cash_account_id``, ``disbursement_date``, ``cheque``).
+
+        The per-advance ``disburse`` above is unchanged. This exists so that paying out a
+        batch produces one voucher for the batch instead of one per employee.
+
+        All or nothing: the voucher is one entry, so a refusal rolls back every disbursement
+        row with it.
+        """
+        try:
+            disbursements, response = AdvanceDisbursementUtils(request).disburse_batch(
+                request.data.get('items') or [], request.data,
+            )
+            return Response({
+                'message': f'{len(disbursements)} salary advance(s) disbursed on one voucher.',
+                'count': len(disbursements),
+                'disbursement_ids': [str(d.pk) for d in disbursements],
+                'voucher_no': response.get('voucher_no'),
+                'voucher_status': response.get('status'),
+                'journal_entry_id': response.get('journal_entry_id'),
+                'items': response.get('items') or [],
+            }, status=status.HTTP_201_CREATED)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['salary-advance-management'],['disburse'])
     @action(detail=True, methods=['post'], url_path='void-disbursement')
     def void_disbursement(self, request, pk=None):
         """

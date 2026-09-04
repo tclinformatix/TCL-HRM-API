@@ -98,6 +98,58 @@ def record_posted(*, source_type, source_id, response, company=None):
     return reference
 
 
+def record_posted_batch(*, source_type, response, company=None):
+    """
+    Store one reference row per member of a consolidated voucher, all naming that voucher.
+
+    ERP now folds a whole backfill into a single voucher, but HRM still asks its questions
+    one loan at a time — "has this loan been brought forward?", "which voucher was that?".
+    Keeping a row per member answers both without a schema change, and keeps
+    ``unique_together('source_type', 'source_id')`` doing its job: it remains the HRM-side
+    guarantee that a loan is never sent up twice, which matters more now that the voucher's
+    own key is a digest of the batch rather than the loan's id.
+
+    Members ERP skipped (already covered by a standing voucher) are left exactly as they
+    are: their existing row already names the voucher that covers them, and overwriting it
+    with this batch's voucher number would point them at the wrong entry.
+
+    Returns ``{'posted': [ids], 'skipped': [ids]}``.
+    """
+    items = response.get('items') or []
+    posted, skipped = [], []
+
+    for item in items:
+        source_id = item.get('id')
+        if not source_id:
+            continue
+        if item.get('outcome') != 'POSTED':
+            skipped.append(str(source_id))
+            continue
+        record_posted(
+            source_type=source_type,
+            source_id=source_id,
+            # The voucher's own facts, with this member's share as the amount — the batch
+            # total would be wrong on every one of four hundred rows.
+            response={**response, 'amount': item.get('amount') or 0},
+            company=company,
+        )
+        posted.append(str(source_id))
+
+    return {'posted': posted, 'skipped': skipped}
+
+
+def references_for_journal_entry(journal_entry_id):
+    """
+    Every reference row naming one ERP voucher.
+
+    A consolidated voucher has one row per member, so undoing it has to reach all of them —
+    reversing the entry and marking a single row would leave the rest claiming to be live.
+    """
+    return ERPVoucherReference.objects.filter(
+        journal_entry_id=str(journal_entry_id or ''),
+    ).exclude(journal_entry_id='')
+
+
 def record_failed(*, source_type, source_id, error, company=None, attempts=None):
     """
     Store a failed attempt, keeping ERP's message verbatim.

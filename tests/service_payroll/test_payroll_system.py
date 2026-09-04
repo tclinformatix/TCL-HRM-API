@@ -620,8 +620,17 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         )
         self.assertEqual(families, Decimal(response.data['total_deductions']))
 
-    def test_bulk_action_approve(self):
-        """Test bulk approve action"""
+    def test_bulk_action_approve_is_refused(self):
+        """
+        Bulk approve is refused, and that is the fix rather than a regression.
+
+        It used to set ``status='APPROVED'`` and nothing else.
+        ``PayrollApprovalUtil._process_financial_updates`` — which decrements every loan and
+        advance, writes the LoanRepayment / AdvanceRecovery rows, marks overtime and bonuses
+        paid, and queues the accrual voucher — never ran. So a run read as approved while
+        HRM's balances and ERP's ledger both still said it had not happened, and the
+        signatory chain that actually approves a payroll was bypassed entirely.
+        """
         payroll_run1 = PayrollRun.objects.create(
             company=self.company,
             pay_period=self.pay_period,
@@ -656,14 +665,17 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
 
         response = self.client.post(url, data, format='json')
 
+        # A refusal per run, and nothing updated.
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['updated_count'], 2)
+        self.assertEqual(response.data['updated_count'], 0)
+        self.assertEqual(len(response.data['errors']), 2)
+        self.assertIn('signatory chain', response.data['errors'][0])
 
-        # Verify both payroll runs are approved
+        # Both runs are left exactly where they were.
         payroll_run1.refresh_from_db()
         payroll_run2.refresh_from_db()
-        self.assertEqual(payroll_run1.status, 'APPROVED')
-        self.assertEqual(payroll_run2.status, 'APPROVED')
+        self.assertEqual(payroll_run1.status, 'CALCULATED')
+        self.assertEqual(payroll_run2.status, 'CALCULATED')
 
 
 class PayrollRecordViewSetTestCase(BasePayrollTestCase):

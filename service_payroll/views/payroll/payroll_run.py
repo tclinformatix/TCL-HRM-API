@@ -46,6 +46,7 @@ from service_payroll.utils._utils_erp_accounting.utils_lookup_proxy import (
     PayrollERPLookupMixin,
 )
 from ...utils.utils_payroll.utils_payroll_reversal_workflow import PayrollReversalUtils
+from ...utils.utils_payroll.utils_payroll_status_guard import unwind_if_regressing
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
 from ...utils.utils_payroll import summary
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
@@ -901,19 +902,44 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     for payroll_run in payroll_runs:
                         try:
                             if action == 'APPROVE':
-                                if payroll_run.status == 'CALCULATED':
-                                    approved_by = get_object_or_404(EmployeeBasicInformation, employee_id=approved_by_id)
-                                    payroll_run.status = 'APPROVED'
-                                    payroll_run.approved_by = approved_by
-                                    payroll_run.approved_at = timezone.now()
-                                    payroll_run.notes = notes
-                                    payroll_run.save()
-                                    updated_count += 1
-                                else:
-                                    errors.append(f"Payroll run {payroll_run.id} is not in CALCULATED status")
+                                # Refused, not performed. Approving a run is not a status
+                                # flip: `PayrollApprovalUtil._process_financial_updates`
+                                # decrements every loan and advance, writes the recovery
+                                # rows, marks overtime and bonuses paid, and queues the
+                                # accrual voucher. Setting APPROVED here did none of that,
+                                # so the run read as approved while HRM's balances and ERP's
+                                # ledger both still said it had not happened — and the
+                                # signatory chain, which is the thing that actually approves
+                                # a payroll, was bypassed entirely.
+                                errors.append(
+                                    f"Payroll run {payroll_run.id} cannot be approved in "
+                                    f"bulk. Approval runs the financial updates and raises "
+                                    f"the accrual voucher, so it goes through the signatory "
+                                    f"chain on the run itself."
+                                )
 
                             elif action == 'FINALIZE':
                                 if payroll_run.status == 'APPROVED':
+                                    # APPROVED → FINALIZED is a step *backwards*: an approved
+                                    # run has an accrual voucher in ERP and a finalized one
+                                    # is not supposed to. This used to flip the status and
+                                    # leave the voucher standing, so the ledger went on
+                                    # carrying a month of salary payable for a run that no
+                                    # longer claimed to be approved, and the control account
+                                    # never cleared. The keys are released because the point
+                                    # of un-finalising is to send the run back round the
+                                    # approval chain, which must be able to post afresh.
+                                    summary = unwind_if_regressing(
+                                        payroll_run, 'FINALIZED',
+                                        reason=notes or (
+                                            f"Payroll run {payroll_run.id} returned to "
+                                            f"FINALIZED"
+                                        ),
+                                        release_key=True,
+                                        request=request,
+                                    )
+                                    if summary:
+                                        errors.extend(summary.get('needs_attention') or [])
                                     payroll_run.status = 'FINALIZED'
                                     payroll_run.finalized_at = timezone.now()
                                     payroll_run.save()

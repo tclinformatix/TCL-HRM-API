@@ -142,6 +142,25 @@ class ERPAccountingClient:
         """Pay out an approved salary advance. Idempotent on ``advance_disbursement_id``."""
         return self._call('post', 'post-advance-disbursement/', data=payload)
 
+    def post_loan_disbursement_batch(self, payload):
+        """
+        Pay out several approved loans on **one** voucher.
+
+        The single-disbursement call above is unchanged and remains right for one payment
+        made deliberately; this is for paying out a batch, where a voucher each would mean
+        hundreds of vouchers for one act of paying people. Employees are grouped by what
+        actually pays them, so a batch mixing bank and cash credits each account correctly.
+
+        ``payload``: the batch-wide method, account, cheque book and date, plus ``items[]``
+        of per-disbursement payloads. The response's ``items`` carries each member's outcome
+        and whatever instrument was created for it.
+        """
+        return self._call('post', 'post-loan-disbursement-batch/', data=payload)
+
+    def post_advance_disbursement_batch(self, payload):
+        """The advance counterpart, keyed on ``advance_disbursement_id``."""
+        return self._call('post', 'post-advance-disbursement-batch/', data=payload)
+
     def post_loan_opening_balance(self, payload):
         """
         Bring a legacy loan's outstanding principal onto the ledger. Idempotent on ``loan_id``.
@@ -156,18 +175,48 @@ class ERPAccountingClient:
         """Same for a legacy advance. Idempotent on ``advance_id``."""
         return self._call('post', 'post-advance-opening-balance/', data=payload)
 
-    def reverse_voucher(self, company_reference_id, source_type, hrm_object_id,
-                        batch_seq=None, reversal_date=None, reason=None, release_key=False):
+    def post_loan_opening_balance_batch(self, payload):
+        """
+        Bring a batch of legacy loans onto the ledger in **one** voucher.
+
+        What the backfill actually calls. The single-loan endpoint posted a voucher per loan,
+        which for a company of any size meant hundreds of them arriving in the same approval
+        queue for what is one accounting event.
+
+        ``payload``: ``{company_reference_id, as_of_date, reference?, batch_id?,
+        items: [{loan_id, employee_id, amount, reference?}, ...]}``.
+
+        Idempotent on a digest of the batch's members, and every member is additionally
+        checked against the vouchers already standing — so neither a retry of this batch nor
+        an overlapping one can bring the same loan forward twice. The response carries the
+        per-member outcome in ``items``.
+        """
+        return self._call('post', 'post-loan-opening-balance-batch/', data=payload)
+
+    def post_advance_opening_balance_batch(self, payload):
+        """The advance counterpart, keyed on ``advance_id``."""
+        return self._call('post', 'post-advance-opening-balance-batch/', data=payload)
+
+    def reverse_voucher(self, company_reference_id, source_type=None, hrm_object_id=None,
+                        batch_seq=None, reversal_date=None, reason=None, release_key=False,
+                        journal_entry_id=None):
         """
         Undo a posted voucher by posting its mirror.
 
-        Returns ``outcome`` as one of REVERSED / DELETED / ALREADY_REVERSED. The last is not
-        an error: HRM retries, and a second reversal request should confirm rather than fail.
+        Returns ``outcome`` as one of REVERSED / CANCELLED / DELETED / ALREADY_REVERSED. The
+        last is not an error: HRM retries, and a second reversal request should confirm
+        rather than fail.
+
+        Address the voucher either by ``(source_type, hrm_object_id)`` — how a per-object
+        voucher is named — or by ``journal_entry_id``, which is the only way to name a
+        consolidated one: its key is a digest of its members, so no single member id
+        identifies it, and it comes off the ledger as a whole in any case.
         """
         return self._call('post', 'reverse-voucher/', data={
             'company_reference_id': str(company_reference_id),
             'source_type': source_type,
-            'hrm_object_id': str(hrm_object_id),
+            'hrm_object_id': str(hrm_object_id) if hrm_object_id else None,
+            'journal_entry_id': str(journal_entry_id) if journal_entry_id else None,
             'batch_seq': batch_seq,
             'reversal_date': reversal_date,
             'reason': reason,
