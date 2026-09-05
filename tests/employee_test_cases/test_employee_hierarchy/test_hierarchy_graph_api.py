@@ -360,7 +360,20 @@ class HierarchyGraphQueryBudgetTest(HierarchyAPITestBase):
             employee = self._employee(f'BULK{index:03d}', 'Bulk', str(index))
             self._line(employee, self.lead, level=1, primary=True)
 
+    def _warm_permission_cache(self, url):
+        """
+        Take one un-measured request first.
+
+        `@require_permission` is served from the cached effective-permission set
+        (`manage_permissions/cache.py`), which is populated on first use. Without
+        this, the FIRST measurement pays for building that set and the second
+        does not, so the two counts differ by three for a reason that has nothing
+        to do with org size -- the very thing these tests exist to isolate.
+        """
+        self.client.get(url)
+
     def test_company_graph_query_count_does_not_grow_with_the_org(self):
+        self._warm_permission_cache(self.scoped('graph/'))
         small = self._count_queries(self.scoped('graph/'))
 
         self._build_wide_org(40)
@@ -372,6 +385,7 @@ class HierarchyGraphQueryBudgetTest(HierarchyAPITestBase):
         )
 
     def test_employee_graph_query_count_does_not_grow_with_the_org(self):
+        self._warm_permission_cache(self.scoped('graph/', employee_id='EMP001'))
         small = self._count_queries(self.scoped('graph/', employee_id='EMP001'))
 
         self._build_wide_org(40)

@@ -67,6 +67,11 @@ INSTALLED_APPS = [
     'mess_fooding',
     'channels',
     'bulk_operations',
+    # The analytics workspace. Previously URL-included only, which was fine
+    # while it had no models; it now owns `UserDashboardPreference` and a
+    # startup check that the widget catalogue matches the provider registry,
+    # both of which need the app to be installed.
+    'dashboard',
 ]
 
 # Service Authentication
@@ -110,7 +115,13 @@ MIDDLEWARE = [
 ROOT_URLCONF = 'tcl_hrm_api.urls'
 
 CORS_ALLOW_ALL_ORIGINS = True
-CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Custom-Header"]
+# The frontend is a different origin, so a response header it is not listed here
+# is invisible to browser JS even though the server sends it. `Link` and
+# `Deprecation` are what the retired dashboard endpoints use to name their
+# successor (dashboard/views/hr_dashboard_views.py); without these two entries
+# the 410's headers are readable by curl and by a server-side consumer, and
+# silently null in the browser.
+CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Custom-Header", "Link", "Deprecation"]
 
 # CORS Configuration
 CORS_ALLOW_CREDENTIALS = True
