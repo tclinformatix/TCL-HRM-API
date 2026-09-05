@@ -17,6 +17,10 @@ What it exists to prevent, all of which the dashboard it replaces did:
   became working days and everyone looked absent. :class:`HolidayCalendar`
   documents this verbatim and is the fixed reader.
 - **A query per employee per day.** The calendar is loaded once for the range.
+- **A denominator containing next week.** The range a dashboard asks for is
+  usually "this month", which on the 10th is two-thirds in the future. Counting
+  those shifts as owed both depressed the rate and produced a warning telling
+  the employee that twenty days of attendance were missing. `as_of` bounds it.
 
 The rate itself is `attendance.metrics.attendance_rate`, which returns ``None``
 -- not ``0.0`` -- for a period with no working days, because a month of nothing
@@ -60,16 +64,23 @@ class AttendanceWindow:
     One employee's attendance over one range, with every number reconcilable.
 
     `working_days` is the denominator: days that were neither a holiday nor a
-    weekly off *and* on which the employee had a shift. `unscheduled_days` is
-    reported beside it rather than folded into it -- an employee with no work
-    schedule owes no attendance, and quietly counting those days either way
-    turns a data-entry gap into a performance figure.
+    weekly off, on which the employee had a shift, *and which have already
+    happened*. `unscheduled_days` and `scheduled_ahead` are reported beside it
+    rather than folded into it -- an employee with no work schedule owes no
+    attendance, and neither does one whose shift is next Tuesday. Quietly
+    counting either turns a calendar fact into a performance figure.
+
+    `as_of` is where "already happened" stops. It defaults to today, so the
+    common case -- a dashboard asking for the current month -- measures the part
+    of the month that has been lived rather than the whole of it.
     """
 
     start: dt.date
     end: dt.date
+    as_of: dt.date = None
     working_days: int = 0
     unscheduled_days: int = 0
+    scheduled_ahead: int = 0
     off_days: int = 0
     counts: dict = field(default_factory=dict)
 
@@ -115,12 +126,17 @@ class AttendanceWindow:
     @property
     def unrecorded_days(self):
         """
-        Working days with no attendance row at all.
+        ELAPSED working days with no attendance row at all.
 
         Not the same as absent: absence is a recorded judgement, this is a gap.
         The old HR dashboard added the absent count only `if total_records > 0`,
         so a day nobody synced reported zero absences instead of everybody
         missing -- which is the failure this number makes visible.
+
+        Elapsed, because `working_days` excludes anything after `as_of`. Before
+        that clamp existed, asking for "this month" on the 10th reported the
+        remaining twenty shifts as unrecorded and told the employee to go and
+        ask HR about attendance that had not been owed yet.
         """
         recorded = sum(
             count for status, count in self.counts.items()
@@ -132,8 +148,13 @@ class AttendanceWindow:
         return {
             'from': self.start.isoformat(),
             'to': self.end.isoformat(),
+            'as_of': self.as_of.isoformat() if self.as_of else None,
             'working_days': self.working_days,
             'unscheduled_days': self.unscheduled_days,
+            # Scheduled shifts still in the future. Reported so the UI can say
+            # "20 days still to come" as a neutral fact, rather than leaving the
+            # reader to wonder why a full month shows eight working days.
+            'scheduled_ahead': self.scheduled_ahead,
             'off_days': self.off_days,
             'present': self.present,
             'late': self.late,
@@ -149,16 +170,22 @@ class AttendanceWindow:
         }
 
 
-def build_window(employee, start, end, calendar=None):
+def build_window(employee, start, end, calendar=None, as_of=None):
     """
     Two queries: the status counts, and the schedule rows.
 
     (Plus whatever the shared :class:`HolidayCalendar` costs, which is why the
     caller may pass one in -- a provider covering several employees or several
     ranges builds it once.)
+
+    `as_of` defaults to today and bounds what the window treats as owed. Callers
+    with a request-scoped clock pass `context.as_of` so that a report run against
+    a historical date reproduces the numbers of that date.
     """
     if end < start:
         start, end = end, start
+    if as_of is None:
+        as_of = dt.date.today()
 
     if calendar is None:
         calendar = HolidayCalendar(
@@ -178,7 +205,7 @@ def build_window(employee, start, end, calendar=None):
     ranges = scheduled_ranges(employee)
     location = employee.employee_working_location
 
-    window = AttendanceWindow(start=start, end=end, counts=counts)
+    window = AttendanceWindow(start=start, end=end, as_of=as_of, counts=counts)
     for date in _iter_dates(start, end):
         if calendar.is_off_for(employee, date, location):
             window.off_days += 1
@@ -187,6 +214,13 @@ def build_window(employee, start, end, calendar=None):
             # No shift on this date. Not a working day, and reported separately
             # so the gap is visible rather than absorbed into the percentage.
             window.unscheduled_days += 1
+            continue
+        if date > as_of:
+            # A shift that has not come round yet. Counted separately for the
+            # same reason as an unscheduled day: nothing is owed, so folding it
+            # into the denominator would report an attendance problem that is
+            # really just a calendar.
+            window.scheduled_ahead += 1
             continue
         window.working_days += 1
 
@@ -223,7 +257,7 @@ def _calendars_for(employees, start, end):
     return calendars
 
 
-def build_windows(employees, start, end):
+def build_windows(employees, start, end, as_of=None):
     """
     An :class:`AttendanceWindow` per employee, in a fixed number of queries.
 
@@ -240,6 +274,8 @@ def build_windows(employees, start, end):
         return {}
     if end < start:
         start, end = end, start
+    if as_of is None:
+        as_of = dt.date.today()
 
     counts = {}
     for row in (AttendanceRecord.objects
@@ -262,7 +298,7 @@ def build_windows(employees, start, end):
     windows = {}
     for employee in employees:
         window = AttendanceWindow(
-            start=start, end=end, counts=counts.get(employee.pk, {}),
+            start=start, end=end, as_of=as_of, counts=counts.get(employee.pk, {}),
         )
         calendar = calendars.get(getattr(employee.employee_company, 'pk', None))
         scheduled = ranges.get(employee.pk, [])
@@ -274,6 +310,9 @@ def build_windows(employees, start, end):
                 continue
             if not any(low <= date <= high for low, high in scheduled):
                 window.unscheduled_days += 1
+                continue
+            if date > as_of:
+                window.scheduled_ahead += 1
                 continue
             window.working_days += 1
 
@@ -295,6 +334,7 @@ def aggregate(windows):
         'employees': len(windows),
         'working_days': sum(w.working_days for w in windows),
         'unscheduled_days': sum(w.unscheduled_days for w in windows),
+        'scheduled_ahead': sum(w.scheduled_ahead for w in windows),
         'off_days': sum(w.off_days for w in windows),
         'present': sum(w.present for w in windows),
         'late': sum(w.late for w in windows),

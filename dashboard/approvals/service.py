@@ -14,6 +14,12 @@ department leads and a highest-layer override.
 
 The prefilter is what keeps that cheap. An approver is named on tens of rows,
 not thousands, so `is_current_approver` runs over a small set.
+
+Still read-only. Rows now carry an `actions` block naming the owning module's own
+approve and reject endpoints, so the panel can offer the buttons -- but the
+approval itself is performed by that module, inside its own transaction, with its
+own guards re-run. Naming an endpoint is not reimplementing it, and this service
+holds no approval logic of its own.
 """
 import logging
 
@@ -201,7 +207,14 @@ class ApprovalCenterService:
                 workflow.deep_link.format(parent_pk=getattr(parent, 'pk', ''))
                 if parent is not None else None
             ),
-            'actions': {},
+            # Where Approve and Reject post to, matching the shape ERP's half
+            # already emits so the panel has one contract across both services.
+            # These are the owning module's own endpoints: this service names
+            # them, it does not perform the approval, so the layer rules and the
+            # re-authorisation still happen exactly where they always did.
+            'actions': workflow.actions.serialize(
+                approval_pk=row.pk, parent_pk=getattr(parent, 'pk', ''),
+            ),
             **workflow.extra,
         }
 

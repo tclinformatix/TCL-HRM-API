@@ -198,7 +198,10 @@ class AttendanceSummaryProvider(HRProvider):
         employees = list(self.employees().select_related(
             'employee_company', 'employee_working_location',
         ))
-        windows = build_windows(employees, self.context.date_from, self.context.date_to)
+        windows = build_windows(
+            employees, self.context.date_from, self.context.date_to,
+            as_of=self.context.as_of,
+        )
         totals = aggregate(windows.values())
 
         return {
@@ -257,7 +260,9 @@ class AttendanceSeriesProvider(HRProvider):
 
         points = []
         for start, end in buckets:
-            totals = aggregate(build_windows(employees, start, end).values())
+            totals = aggregate(
+                build_windows(employees, start, end, as_of=self.context.as_of).values()
+            )
             points.append({
                 'bucket': periods.bucket_label(start, self.context.granularity),
                 'from': start.isoformat(),
@@ -303,7 +308,10 @@ class AttendanceBreakdownProvider(HRProvider):
         employees = list(self.employees().select_related(
             'employee_company', 'employee_working_location', 'employee_department',
         ))
-        windows = build_windows(employees, self.context.date_from, self.context.date_to)
+        windows = build_windows(
+            employees, self.context.date_from, self.context.date_to,
+            as_of=self.context.as_of,
+        )
 
         grouped = {}
         for employee in employees:

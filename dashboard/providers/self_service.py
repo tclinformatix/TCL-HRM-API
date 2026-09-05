@@ -12,14 +12,20 @@ endpoint it replaces, whose fallback branch would serve *an arbitrary other
 employee's* calendar to anyone whose own profile was missing.
 """
 import datetime as dt
+from decimal import Decimal
 
 from django.db.models import Count, Sum
+from django.utils import timezone
 
+from attendance.holiday_calendar import HolidayCalendar
+from attendance.metrics import ATTENDED_STATUSES
+from attendance.models import AttendanceRecord
 from dashboard.core import features as F
 from dashboard.core.attendance_math import build_window
 from dashboard.core.errors import BadParameter
 from dashboard.core.provider import AnalyticsProvider, register
 from dashboard.core import params as param_utils
+from employee.models import EmployeeReportingHierarchy, EmployeeWorkSchedule
 from employee.utils.utils_employee_hierarchy.utils_hierarchy_graph import HierarchyGraphBuilder
 from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
 from service_leave_management.utils.utils_service_leavel_management import (
@@ -30,6 +36,50 @@ from service_payroll.models import EmployeeLoan, PayrollRecord, SalaryAdvance
 from . import calendar_events
 
 WORKSPACE = 'workspace'
+
+#: Statuses that mean the person was actually at work, for the punctuality split.
+#: Taken from `attendance.metrics` rather than listed here, so "did they attend"
+#: has one definition in this codebase and the workspace shares it.
+_ATTENDED_STATUSES = frozenset(ATTENDED_STATUSES)
+
+
+def _local_clock(value):
+    """A stored datetime as `HH:MM` in the viewer's timezone, or `None`."""
+    return timezone.localtime(value).strftime('%H:%M') if value else None
+
+
+def _minutes_of(clock):
+    """`'09:35'` -> 575. Minutes-since-midnight, so times can be averaged."""
+    hours, minutes = clock.split(':')
+    return int(hours) * 60 + int(minutes)
+
+
+def _clock_of(minutes):
+    """The mean of a list of minute counts, back as `HH:MM`. `None` if empty."""
+    if not minutes:
+        return None
+    total = round(sum(minutes) / len(minutes))
+    return f'{total // 60:02d}:{total % 60:02d}'
+
+
+def _expected_hours(shift):
+    """
+    Contracted hours in a day, from the shift, net of the unpaid break.
+
+    `None` when there is no shift to read, and every consumer treats that as
+    "no baseline" rather than as zero -- a chart that draws an expected line at
+    zero says the employee owes nothing, which is not what a missing schedule
+    means.
+    """
+    if not shift or not shift.get('start_time') or not shift.get('end_time'):
+        return None
+    start, end = _minutes_of(shift['start_time']), _minutes_of(shift['end_time'])
+    span = end - start
+    if span <= 0:
+        # A night shift crosses midnight, and a start equal to the end is the
+        # model's own 24-hour case.
+        span += 24 * 60
+    return round((span - (shift.get('break_minutes') or 0)) / 60, 2)
 
 
 class SelfServiceProvider(AnalyticsProvider):
@@ -55,7 +105,91 @@ class SelfServiceProvider(AnalyticsProvider):
         return employee
 
 
-def _person(employee):
+def _photo_url(employee, request=None):
+    """
+    An absolute URL for the employee's photo, or `None`.
+
+    Absolute because the workspace is served from a different origin to the API:
+    a bare `/media/...` path would resolve against the Next host and 404. The
+    field is nullable and the file may be missing from storage, so `.url` is
+    guarded rather than assumed.
+    """
+    photo = getattr(employee, 'employee_photo', None)
+    if not photo:
+        return None
+    try:
+        url = photo.url
+    except (ValueError, AttributeError):
+        return None
+    if request is not None:
+        return request.build_absolute_uri(url)
+    return url
+
+
+def _current_shift(employee, as_of):
+    """
+    The shift covering `as_of`, as a label plus its hours.
+
+    Read from the same `EmployeeWorkSchedule` rows `attendance_math` uses for the
+    denominator, so the card cannot say "General 09:00-18:00" on a day the rate
+    treats as unscheduled. Nulls on either bound are unbounded, matching
+    `scheduled_ranges`.
+    """
+    rows = (EmployeeWorkSchedule.objects
+            .filter(employee=employee, workshift__isnull=False)
+            .select_related('workshift')
+            .order_by('-effective_from'))
+    for row in rows:
+        low = row.effective_from or dt.date.min
+        high = row.effective_to or dt.date.max
+        if low <= as_of <= high:
+            shift = row.workshift
+            return {
+                'name': shift.name,
+                'start_time': shift.start_time.strftime('%H:%M') if shift.start_time else None,
+                'end_time': shift.end_time.strftime('%H:%M') if shift.end_time else None,
+                'break_minutes': shift.break_duration_minutes,
+                'grace_minutes': shift.grace_period_minutes,
+                'is_night_shift': shift.is_night_shift,
+            }
+    return None
+
+
+def _line_manager(employee):
+    """
+    The manager of record, or the lowest-level one if none is marked primary.
+
+    `EmployeeReportingHierarchy` is deliberately multi-row -- an employee reports
+    to several managers at different levels and approvals fan out to all of them
+    -- so this picks the one the org chart draws as the solid edge rather than
+    implying there is only ever one.
+    """
+    row = (EmployeeReportingHierarchy.objects
+           .filter(employee=employee, is_active=True, manager__isnull=False)
+           .select_related('manager', 'manager__employee_designation')
+           .order_by('-is_primary', 'hierarchy_level')
+           .first())
+    if row is None:
+        return None
+    return {
+        'employee_id': row.manager.employee_id,
+        'name': row.manager.employee_full_name(),
+        'designation': getattr(row.manager.employee_designation, 'title', None),
+        'is_primary': row.is_primary,
+    }
+
+
+def _person(employee, request=None, as_of=None):
+    """
+    Who the caller is, for the workspace's identity card.
+
+    Everything here is already on the employee row or one join away; the two
+    extra queries (shift, line manager) buy the card its two most useful lines
+    and are paid once per request, not per widget -- `me.summary` is the only
+    provider that builds the full version.
+    """
+    as_of = as_of or dt.date.today()
+    joining = employee.employee_joining_date
     return {
         'employee_id': employee.employee_id,
         'name': employee.employee_full_name(),
@@ -63,6 +197,83 @@ def _person(employee):
         'designation': getattr(employee.employee_designation, 'title', None),
         'company': getattr(employee.employee_company, 'name', None),
         'location': getattr(employee.employee_working_location, 'name', None),
+        'photo_url': _photo_url(employee, request),
+        'employment_status': employee.employee_status,
+        'joining_date': joining.isoformat() if joining else None,
+        # Whole months, because "1 year 3 months" is how people describe tenure
+        # and a day count invites the reader to do arithmetic to get there.
+        'tenure_months': (
+            (as_of.year - joining.year) * 12 + (as_of.month - joining.month)
+            - (1 if as_of.day < joining.day else 0)
+            if joining and joining <= as_of else None
+        ),
+        'shift': _current_shift(employee, as_of),
+        'line_manager': _line_manager(employee),
+    }
+
+
+def leave_balances(employee, year):
+    """
+    Balances for one year, per policy and in total.
+
+    `get_available_balance()` is the model's own arithmetic and differs by policy
+    kind (earned, special, ordinary); reimplementing it here is how the dashboard
+    and the leave module would come to disagree about how many days someone has
+    left.
+
+    Module-level rather than a method because two providers need it -- the
+    summary tile and the leave section -- and a second copy is how the tile and
+    the section it links to start quoting different numbers.
+    """
+    balances = EmployeeLeaveBalance.objects.filter(
+        employee=employee, year=year,
+        leave_policy__is_active=True,
+        leave_policy__is_special_leave=False,
+    ).select_related('leave_policy')
+
+    utils = ServiceLeaveManagementUtils()
+    earned_eligible = None
+    rows, total = [], 0
+
+    for balance in balances:
+        if balance.leave_policy.include_earned_leave:
+            # Evaluated once: the eligibility rule reads the employee's joining
+            # date, and asking per policy repeats the same query.
+            if earned_eligible is None:
+                earned_eligible = utils.employee_earned_leave_eligibility(employee)
+            if not earned_eligible:
+                continue
+        available = balance.get_available_balance()
+        total += available
+        rows.append({
+            'leave_policy_id': balance.leave_policy_id,
+            'leave_type': balance.leave_policy.leave_type,
+            'available': available,
+            'allocated': balance.leave_policy.leave_days_per_year,
+            'used': balance.total_used_days,
+            'carry_forward': balance.carry_forward_balance,
+            'is_paid': balance.leave_policy.is_paid,
+        })
+
+    if rows:
+        return {'year': year, 'total_available': total, 'policies': rows,
+                'basis': 'balances'}
+
+    # No balance rows yet -- typically a new joiner, or a year whose balances
+    # have not been opened. The entitlement is knowable from the company's
+    # policies even though nothing has been allocated, and saying so is more
+    # useful than a bare zero. `basis` is on the response so the UI can label it
+    # rather than presenting an entitlement as a balance.
+    entitlement = CompanyLeavePolicy.objects.filter(
+        company=employee.employee_company, is_active=True,
+    ).aggregate(total=Sum('leave_days_per_year'))['total'] or 0
+    return {
+        'year': year,
+        'total_available': entitlement,
+        'policies': [],
+        'basis': 'entitlement',
+        'note': 'No leave balance has been opened for you this year; this is '
+                'your company\'s total annual entitlement.',
     }
 
 
@@ -85,7 +296,9 @@ class MySummaryProvider(SelfServiceProvider):
     def build(self):
         employee = self.employee
         return {
-            'employee': _person(employee),
+            'employee': _person(
+                employee, request=self.context.request, as_of=self.context.as_of,
+            ),
             'period': {
                 'from': self.context.date_from.isoformat(),
                 'to': self.context.date_to.isoformat(),
@@ -93,70 +306,44 @@ class MySummaryProvider(SelfServiceProvider):
             },
             'attendance': build_window(
                 employee, self.context.date_from, self.context.date_to,
+                as_of=self.context.as_of,
             ).serialize(),
+            # Today specifically, beside the window, because the identity card
+            # asks a different question from the period tiles: "am I marked in
+            # right now" is not answerable from a month's counts.
+            'today': self._today(employee, self.context.as_of or dt.date.today()),
             'leave': self._leave(employee),
             'pay': self._pay(employee),
             'obligations': self._obligations(employee),
         }
 
-    def _leave(self, employee):
+    @staticmethod
+    def _today(employee, as_of):
         """
-        Balances for the current year, per policy and in total.
+        The caller's attendance row for today, or `None`.
 
-        `get_available_balance()` is the model's own arithmetic and differs by
-        policy kind (earned, special, ordinary); reimplementing it here is how
-        the dashboard and the leave module would come to disagree about how many
-        days someone has left.
+        One indexed lookup. `None` is a real answer -- before the first punch of
+        the day there is nothing to report, and inventing an 'absent' for a
+        morning that has not finished is the same class of mistake as counting
+        next week's shifts as owed.
         """
-        year = self.context.date_to.year
-        balances = EmployeeLeaveBalance.objects.filter(
-            employee=employee, year=year,
-            leave_policy__is_active=True,
-            leave_policy__is_special_leave=False,
-        ).select_related('leave_policy')
-
-        utils = ServiceLeaveManagementUtils()
-        earned_eligible = None
-        rows, total = [], 0
-
-        for balance in balances:
-            if balance.leave_policy.include_earned_leave:
-                # Evaluated once: the eligibility rule reads the employee's
-                # joining date, and asking per policy repeats the same query.
-                if earned_eligible is None:
-                    earned_eligible = utils.employee_earned_leave_eligibility(employee)
-                if not earned_eligible:
-                    continue
-            available = balance.get_available_balance()
-            total += available
-            rows.append({
-                'leave_type': balance.leave_policy.leave_type,
-                'available': available,
-                'allocated': balance.leave_policy.leave_days_per_year,
-                'used': balance.total_used_days,
-                'carry_forward': balance.carry_forward_balance,
-            })
-
-        if rows:
-            return {'year': year, 'total_available': total, 'policies': rows,
-                    'basis': 'balances'}
-
-        # No balance rows yet -- typically a new joiner, or a year whose
-        # balances have not been opened. The entitlement is knowable from the
-        # company's policies even though nothing has been allocated, and saying
-        # so is more useful than a bare zero. `basis` is on the response so the
-        # UI can label it rather than presenting an entitlement as a balance.
-        entitlement = CompanyLeavePolicy.objects.filter(
-            company=employee.employee_company, is_active=True,
-        ).aggregate(total=Sum('leave_days_per_year'))['total'] or 0
+        record = AttendanceRecord.objects.filter(employee=employee, date=as_of).first()
+        if record is None:
+            return {'date': as_of.isoformat(), 'status': None}
         return {
-            'year': year,
-            'total_available': entitlement,
-            'policies': [],
-            'basis': 'entitlement',
-            'note': 'No leave balance has been opened for you this year; this is '
-                    'your company\'s total annual entitlement.',
+            'date': as_of.isoformat(),
+            'status': record.status,
+            'check_in': _local_clock(record.check_in_time),
+            'check_out': _local_clock(record.check_out_time),
+            'work_hours': float(record.workhours) if record.workhours is not None else None,
+            'late_minutes': record.late_minutes or 0,
+            'is_regularized': record.is_regularized,
         }
+
+    def _leave(self, employee):
+        # Shared with `me.leave`, so the headline tile and the leave section can
+        # never quote different numbers for the same year.
+        return leave_balances(employee, self.context.date_to.year)
 
     @staticmethod
     def _pay(employee):
@@ -234,7 +421,9 @@ class MyCalendarProvider(SelfServiceProvider):
 
         events = calendar_events.gather(employee, start, end, types)
         return {
-            'employee': _person(employee),
+            'employee': _person(
+                employee, request=self.context.request, as_of=self.context.as_of,
+            ),
             'period': {
                 'from': start.isoformat(),
                 'to': end.isoformat(),
@@ -300,16 +489,23 @@ class MyRequestsProvider(SelfServiceProvider):
     me", this is "what am I waiting on". Both were previously invisible -- an
     employee had to open each module to find out whether their leave had been
     approved.
+
+    Every `deep_link` here is a route that exists. The three this shipped with
+    (`/leave-management/leave-request`, `/payroll/employee-loan`,
+    `/payroll/salary-advance`) were all invented: the self-service pages are
+    `my-leave-requests`, `loan/my-loans` and `salary/my-advances`, so the Open
+    button on every row in this panel led to a 404.
     """
 
     key = 'me.requests'
     widget = 'me.requests'
-    cache_domains = ('leave', 'payroll', 'approval', 'employee')
+    cache_domains = ('attendance', 'leave', 'payroll', 'approval', 'employee')
 
     def build(self):
         employee = self.employee
         rows = []
         rows.extend(self._leave(employee))
+        rows.extend(self._regularizations(employee))
         rows.extend(self._loans(employee))
         rows.extend(self._advances(employee))
         rows.sort(key=lambda row: row['submitted_at'] or '', reverse=True)
@@ -341,10 +537,41 @@ class MyRequestsProvider(SelfServiceProvider):
             'subtitle': f"{leave.leave_start_date:%d %b} - {leave.leave_end_date:%d %b %Y}",
             'state': leave.status,
             'submitted_at': leave.created_at.isoformat() if getattr(leave, 'created_at', None) else None,
-            'deep_link': f'/leave-management/leave-request?id={leave.pk}',
+            'deep_link': f'/leave-management/my-leave-requests/{leave.pk}',
         } for leave in LeaveRequest.objects.filter(
             employee=employee, status='Pending',
         ).select_related('leave_policy').order_by('-pk')[:50]]
+
+    @staticmethod
+    def _regularizations(employee):
+        """
+        Attendance corrections the caller has submitted and not had answered.
+
+        Missing from this panel entirely until now, which made it the one kind of
+        request an employee could raise and then have no way to follow: the
+        Approval Center shows it to the approver, and nothing showed it back to
+        the person who asked.
+
+        `draft` is excluded on purpose -- a draft is not waiting on anybody but
+        the caller, and this panel is "what am I waiting on".
+        """
+        from attendance.models import AttendanceRegularizationRequest
+
+        return [{
+            'module': 'Attendance',
+            'kind': 'attendance_regularization',
+            'label': 'Regularization',
+            'record_id': row.pk,
+            'title': f"Attendance correction for {row.date:%d %b %Y}",
+            'subtitle': (row.reason or '').strip()[:80] or (
+                row.get_requested_status_display() if row.requested_status else ''
+            ),
+            'state': row.get_status_display(),
+            'submitted_at': row.created_at.isoformat() if row.created_at else None,
+            'deep_link': f'/attendance/my-regularization-request/{row.pk}',
+        } for row in AttendanceRegularizationRequest.objects.filter(
+            employee=employee, status='pending',
+        ).order_by('-pk')[:50]]
 
     @staticmethod
     def _loans(employee):
@@ -357,7 +584,7 @@ class MyRequestsProvider(SelfServiceProvider):
             'subtitle': f"{loan.loan_amount} over {loan.total_installments} installments",
             'state': loan.get_status_display(),
             'submitted_at': loan.loan_date.isoformat() if loan.loan_date else None,
-            'deep_link': f'/payroll/employee-loan?id={loan.pk}',
+            'deep_link': f'/loan/my-loans/{loan.pk}',
         } for loan in EmployeeLoan.objects.filter(
             employee=employee, status='PENDING',
         ).select_related('loan_type').order_by('-pk')[:50]]
@@ -373,7 +600,7 @@ class MyRequestsProvider(SelfServiceProvider):
             'subtitle': f"Recovered over {advance.recovery_installments} installments",
             'state': advance.get_status_display(),
             'submitted_at': advance.advance_date.isoformat() if advance.advance_date else None,
-            'deep_link': f'/payroll/salary-advance?id={advance.pk}',
+            'deep_link': f'/salary/my-advances/{advance.pk}',
         } for advance in SalaryAdvance.objects.filter(
             employee=employee, status='PENDING',
         ).order_by('-pk')[:50]]
@@ -423,3 +650,557 @@ class MyOrgGraphProvider(SelfServiceProvider):
         graph['focus_employee_id'] = employee.employee_id
         graph['scope'] = {'kind': 'self', 'direction': direction, 'depth': depth}
         return graph
+
+
+@register
+class MyAttendanceProvider(SelfServiceProvider):
+    """
+    The caller's attendance over ANY range, day by day.
+
+    `attendance-records/my-{daily,weekly,monthly}-report/` already exist, are
+    gated the same way and are self-scoped, so this does not replace them -- the
+    monthly one still backs the detail table. What none of them can do is answer
+    for an arbitrary window, because each takes a fixed period shape: a `date`,
+    a week ending on a `date`, or a `YYYY-MM`. A workspace whose range control
+    offers "this week", "this month" and a custom span needs one endpoint that
+    takes `date_from`/`date_to`, and that is this.
+
+    Two queries plus a holiday calendar. `build_window` supplies the totals, so
+    the rate here is the same number `me.summary` shows and is produced by the
+    same code -- not a second implementation that agrees today and drifts later.
+    """
+
+    key = 'me.attendance'
+    widget = 'me.attendance'
+    cache_domains = ('attendance', 'holiday', 'employee')
+
+    def build(self):
+        employee = self.employee
+        start, end = self.context.date_from, self.context.date_to
+        as_of = self.context.as_of or dt.date.today()
+
+        calendar = HolidayCalendar(
+            employee.employee_company, start, end,
+            locations=([employee.employee_working_location]
+                       if employee.employee_working_location else None),
+        ) if employee.employee_company is not None else None
+        if calendar is not None:
+            calendar.load_employee_specific([employee])
+
+        window = build_window(employee, start, end, calendar=calendar, as_of=as_of)
+
+        records = {
+            record.date: record
+            for record in AttendanceRecord.objects.filter(
+                employee=employee, date__gte=start, date__lte=end,
+            ).order_by('date')
+        }
+
+        series = self._series(employee, start, end, as_of, calendar, records)
+
+        shift = _current_shift(employee, as_of)
+        expected = _expected_hours(shift)
+
+        return {
+            'period': {
+                'from': start.isoformat(),
+                'to': end.isoformat(),
+                'as_of': as_of.isoformat(),
+                'label': self.context.period_label(),
+            },
+            'totals': window.serialize(),
+            'today': self._day(records.get(as_of), as_of, calendar, employee, as_of),
+            'shift': shift,
+            'expected_hours_per_day': expected,
+            'series': series,
+            'punctuality': self._punctuality(series),
+            # Derived here rather than in the browser so every chart in the
+            # section is reading the same arithmetic, and so a second consumer of
+            # this endpoint cannot reach a different answer from the same rows.
+            'by_status': self._by_status(series),
+            'by_weekday': self._by_weekday(series),
+            'late_buckets': self._late_buckets(series),
+            'cumulative': self._cumulative(series, expected),
+        }
+
+    @staticmethod
+    def _by_status(series):
+        """
+        Recorded days per status, for the split donut and the composition bar.
+
+        Days with no record are counted under `no_record` rather than dropped:
+        the whole point of showing this to an employee is that a gap in the data
+        should be visible to them, not quietly rounded away.
+        """
+        counts = {}
+        for row in series:
+            if row['is_future']:
+                continue
+            if row['status']:
+                counts[row['status']] = counts.get(row['status'], 0) + 1
+            elif row['is_off']:
+                counts['off'] = counts.get('off', 0) + 1
+            else:
+                counts['no_record'] = counts.get('no_record', 0) + 1
+        return counts
+
+    @staticmethod
+    def _by_weekday(series):
+        """
+        Average hours and lateness per weekday, Monday first.
+
+        The one view that shows a *habit* rather than an incident: a Monday that
+        is reliably twenty minutes late is a different conversation from one late
+        Monday, and neither the day table nor the trend line can show it.
+        """
+        order = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        buckets = {name: {'hours': [], 'late': [], 'days': 0} for name in order}
+        for row in series:
+            if row['is_future'] or row['status'] is None:
+                continue
+            bucket = buckets.get(row['weekday'])
+            if bucket is None:
+                continue
+            bucket['days'] += 1
+            if row['work_hours'] is not None:
+                bucket['hours'].append(row['work_hours'])
+            bucket['late'].append(row['late_minutes'] or 0)
+        return [{
+            'weekday': name,
+            'days': buckets[name]['days'],
+            'avg_work_hours': (
+                round(sum(buckets[name]['hours']) / len(buckets[name]['hours']), 2)
+                if buckets[name]['hours'] else None
+            ),
+            'avg_late_minutes': (
+                round(sum(buckets[name]['late']) / len(buckets[name]['late']), 1)
+                if buckets[name]['late'] else None
+            ),
+        } for name in order]
+
+    @staticmethod
+    def _late_buckets(series):
+        """
+        How late, when late -- five buckets rather than a single "late days" count.
+
+        A month with six one-minute overruns and a month with six hour-long ones
+        both read as "6 late days"; they are not the same month.
+        """
+        edges = [(0, 0, 'On time'), (1, 15, '1-15 min'), (16, 30, '16-30 min'),
+                 (31, 60, '31-60 min'), (61, None, '60+ min')]
+        counts = {label: 0 for _, _, label in edges}
+        for row in series:
+            # Only days somebody actually turned up on. An absence has no
+            # arrival time, so counting it in the zero-minutes bucket would
+            # report a month of absences as a month of perfect punctuality --
+            # which is what it did before this guard.
+            if row['is_future'] or row['status'] not in _ATTENDED_STATUSES:
+                continue
+            minutes = row['late_minutes'] or 0
+            for low, high, label in edges:
+                if minutes >= low and (high is None or minutes <= high):
+                    counts[label] += 1
+                    break
+        return [{'bucket': label, 'days': counts[label]} for _, _, label in edges]
+
+    @staticmethod
+    def _cumulative(series, expected_per_day):
+        """
+        Hours worked against hours expected, running to date.
+
+        Answers "am I ahead or behind" in one line, which no per-day bar can:
+        the reader would otherwise have to sum thirty columns by eye. Stops at
+        today rather than running to the end of the range -- projecting the
+        expected line into days nobody has worked would draw a deficit that has
+        not happened.
+        """
+        rows = []
+        worked = expected = 0.0
+        for row in series:
+            if row['is_future']:
+                break
+            worked += row['work_hours'] or 0
+            if not row['is_off'] and expected_per_day:
+                expected += expected_per_day
+            rows.append({
+                'date': row['date'],
+                'worked': round(worked, 2),
+                'expected': round(expected, 2) if expected_per_day else None,
+            })
+        return rows
+
+    def _series(self, employee, start, end, as_of, calendar, records):
+        rows = []
+        date = start
+        while date <= end:
+            rows.append(self._day(records.get(date), date, calendar, employee, as_of))
+            date += dt.timedelta(days=1)
+        return rows
+
+    @staticmethod
+    def _day(record, date, calendar, employee, as_of):
+        """
+        One day, whether or not anything was recorded for it.
+
+        A day with no row is not automatically an absence: it may be a holiday, a
+        weekly off, or simply not have happened yet. Those three are distinct
+        states on the wire (`is_off`, `is_future`, `status: None`) rather than
+        collapsed into one, because a calendar that paints them the same colour
+        is how "you were absent 19 times this month" gets shown to somebody who
+        was absent none.
+        """
+        is_off = bool(calendar and calendar.is_off_for(employee, date, employee.employee_working_location))
+        payload = {
+            'date': date.isoformat(),
+            'weekday': date.strftime('%a'),
+            'is_off': is_off,
+            'is_future': date > as_of,
+            'is_today': date == as_of,
+            'status': None,
+            'check_in': None,
+            'check_out': None,
+            'work_hours': None,
+            'overtime_hours': None,
+            'late_minutes': 0,
+            'is_regularized': False,
+        }
+        if record is None:
+            return payload
+
+        payload.update({
+            'status': record.status,
+            'check_in': _local_clock(record.check_in_time),
+            'check_out': _local_clock(record.check_out_time),
+            'work_hours': float(record.workhours) if record.workhours is not None else None,
+            'overtime_hours': (
+                float(record.overtime_hours) if record.overtime_hours is not None else None
+            ),
+            'late_minutes': record.late_minutes or 0,
+            'is_regularized': record.is_regularized,
+        })
+        return payload
+
+    @staticmethod
+    def _punctuality(series):
+        """
+        Average arrival, departure and hours, over days that actually have them.
+
+        Averaged over recorded days only. Including a day with no punch as a zero
+        would drag the average arrival time towards midnight and make a data gap
+        look like an early start.
+        """
+        check_ins, check_outs, hours, overtime = [], [], [], []
+        late_days = punctual_days = 0
+
+        for row in series:
+            if row['check_in']:
+                check_ins.append(_minutes_of(row['check_in']))
+            if row['check_out']:
+                check_outs.append(_minutes_of(row['check_out']))
+            if row['work_hours'] is not None:
+                hours.append(row['work_hours'])
+            if row['overtime_hours']:
+                overtime.append(row['overtime_hours'])
+            if row['status'] is None:
+                continue
+            if row['late_minutes']:
+                late_days += 1
+            elif row['status'] in _ATTENDED_STATUSES:
+                punctual_days += 1
+
+        judged = late_days + punctual_days
+        return {
+            'avg_check_in': _clock_of(check_ins),
+            'avg_check_out': _clock_of(check_outs),
+            'avg_work_hours': round(sum(hours) / len(hours), 2) if hours else None,
+            'total_work_hours': round(sum(hours), 2) if hours else 0,
+            'total_overtime_hours': round(sum(overtime), 2) if overtime else 0,
+            'late_days': late_days,
+            'on_time_days': punctual_days,
+            # `None`, not 0, when nobody turned up in either column: a range with
+            # no attended day has no punctuality, and 0% reads as "always late".
+            'on_time_rate': round(punctual_days / judged * 100, 1) if judged else None,
+        }
+
+
+@register
+class MyLeaveProvider(SelfServiceProvider):
+    """
+    The caller's leave: balances, how they were spent, and what is booked next.
+
+    Balances come from `leave_balances`, the same function `me.summary` uses, so
+    the tile and this section cannot disagree. Everything else is one
+    `LeaveRequest` query over the year.
+    """
+
+    key = 'me.leave'
+    widget = 'me.leave'
+    cache_domains = ('leave', 'employee')
+
+    def build(self):
+        from service_leave_management.models import LeaveRequest
+
+        employee = self.employee
+        as_of = self.context.as_of or dt.date.today()
+        year = self.context.date_to.year
+
+        requests = list(
+            LeaveRequest.objects.filter(
+                employee=employee, leave_start_date__year=year,
+            ).select_related('leave_policy').order_by('leave_start_date')
+        )
+
+        by_status = {}
+        by_month = [0] * 12
+        by_policy = {}
+        for row in requests:
+            by_status[row.status] = by_status.get(row.status, 0) + 1
+            if row.status in ('Approved', 'Pending'):
+                by_month[row.leave_start_date.month - 1] += float(row.leave_days or 0)
+                name = row.leave_policy.leave_type if row.leave_policy else 'Other'
+                by_policy[name] = by_policy.get(name, 0) + float(row.leave_days or 0)
+
+        upcoming = [{
+            'record_id': row.pk,
+            'leave_type': row.leave_policy.leave_type if row.leave_policy else 'Leave',
+            'from': row.leave_start_date.isoformat(),
+            'to': row.leave_end_date.isoformat(),
+            'days': float(row.leave_days or 0),
+            'status': row.status,
+            'starts_in_days': (row.leave_start_date - as_of).days,
+            'deep_link': f'/leave-management/my-leave-requests/{row.pk}',
+        } for row in requests
+            if row.leave_end_date >= as_of and row.status in ('Approved', 'Pending')][:10]
+
+        return {
+            'balances': leave_balances(employee, year),
+            'year': year,
+            'by_status': by_status,
+            'usage_by_month': [
+                {'month': dt.date(year, index + 1, 1).strftime('%b'), 'days': round(value, 2)}
+                for index, value in enumerate(by_month)
+            ],
+            'usage_by_policy': [
+                {'leave_type': name, 'days': round(value, 2)}
+                for name, value in sorted(by_policy.items(), key=lambda pair: -pair[1])
+            ],
+            'upcoming': upcoming,
+            'apply_link': '/leave-management/my-leave-requests',
+        }
+
+
+@register
+class MyPayForecastProvider(SelfServiceProvider):
+    """
+    What this period's attendance is on course to be worth, and what will be
+    recovered from it.
+
+    The self-service twin of HR's `payroll-settings/attendance-rules/preview/`.
+    That endpoint could not simply be reused: it is gated on `payroll-settings`,
+    which an ordinary employee does not hold, and it takes an `employee_id`,
+    which an employee-facing endpoint must not accept. This one is gated
+    `analytics:view` and forces the subject to `self.employee` -- the same
+    reasoning that already lets `me.summary` return the caller's own net salary.
+
+    What it does NOT do is recompute anything. Every number below comes from the
+    functions the real payroll run calls:
+
+      * `PayrollUtils._calculate_working_data`          -- the day counts
+      * `attendance_rules.resolve_rules`                -- which rules are in force
+      * `attendance_rules.build_attendance_line_items`  -- what they cost
+      * `attendance_rules.daily_rate`                   -- the divisor
+      * `PayrollUtils._calculate_{loan,advance}_deductions` -- the recoveries
+
+    so a figure shown here and the figure the run produces can only differ if the
+    inputs changed, never because the workspace holds its own opinion.
+
+    It is deliberately incomplete, and says so on the wire. `excludes` names what
+    is missing -- tax, statutory deductions, allowances, bonuses -- because a
+    number labelled "your pay" that quietly omits tax is worse than no number.
+    """
+
+    key = 'me.pay_forecast'
+    widget = 'me.pay_forecast'
+    cache_domains = ('attendance', 'payroll', 'employee')
+
+    def build(self):
+        from service_payroll.models import PayPeriod
+        from service_payroll.utils.utils_payroll import attendance_rules
+        from service_payroll.utils.utils_payroll.employment_period import (
+            get_salary_structure_for_period,
+        )
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+
+        employee = self.employee
+        company = employee.employee_company
+        if company is None:
+            raise BadParameter('Your profile has no company, so no pay can be forecast.')
+
+        pay_period = self._pay_period(PayPeriod, company)
+        if pay_period is None:
+            return self._nothing_to_forecast(
+                'No pay period covers this date yet, so there is nothing to '
+                'forecast against. Your payroll team opens these in advance.'
+            )
+
+        structure = get_salary_structure_for_period(employee, pay_period)
+        if structure is None:
+            # The same condition HR's preview raises 400 on. Here it is a state,
+            # not an error: an employee with no salary structure has done nothing
+            # wrong, and a red box tells them nothing they can act on.
+            return self._nothing_to_forecast(
+                'You have no salary structure covering this pay period, so there '
+                'is no daily wage to price your attendance against.',
+                pay_period=pay_period,
+            )
+
+        working_data = PayrollUtils._calculate_working_data(employee, pay_period)
+        location, department = attendance_rules.scope_for_employee(employee)
+        rules = attendance_rules.resolve_rules(
+            company, location, department, pay_period.start_date,
+        )
+        rate = attendance_rules.daily_rate(employee, structure, pay_period)
+        line_items = attendance_rules.build_attendance_line_items(
+            rate, working_data, rules, pay_period,
+        )
+        attendance_total = sum((item['amount'] for item in line_items), Decimal('0'))
+
+        recoveries = self._recoveries(PayrollUtils, employee, pay_period)
+        gross = Decimal(structure.salary_amount or 0)
+
+        return {
+            'pay_period': {
+                'id': pay_period.pk,
+                'name': pay_period.period_name,
+                'from': pay_period.start_date.isoformat(),
+                'to': pay_period.end_date.isoformat(),
+                'payment_date': (
+                    pay_period.payment_date.isoformat() if pay_period.payment_date else None
+                ),
+                'status': pay_period.status,
+            },
+            'has_forecast': True,
+            'gross': float(gross),
+            'daily_wage': float(rate),
+            'scope': {
+                'location': location.name if location else None,
+                'department': department.name if department else None,
+            },
+            'day_counts': attendance_rules.counts_for_rules(working_data),
+            'rules_in_force': [
+                {
+                    'status': status,
+                    'summary': getattr(rule, 'summary', None) or str(rule),
+                    'mode': rule.mode,
+                    'is_active': rule.is_active,
+                }
+                for status, rule in rules.items()
+            ],
+            # Each line item keeps the engine's own `explanation` and `formula`,
+            # so the employee can see WHY a deduction exists rather than only
+            # that it does. That text is written by the pricing engine, not here.
+            'attendance_deductions': [
+                {**item,
+                 'amount': float(item['amount']),
+                 'created_at': item['created_at'].isoformat()}
+                for item in line_items
+            ],
+            'attendance_deduction_total': float(attendance_total),
+            'upcoming_recoveries': recoveries,
+            'projected_before_tax': float(
+                gross - attendance_total - Decimal(str(recoveries['total']))
+            ),
+            'excludes': ['tax', 'statutory_deductions', 'allowances', 'bonuses'],
+            'disclaimer': (
+                'An estimate from your attendance and current salary structure. '
+                'It does not include tax, statutory deductions, allowances or '
+                'bonuses, and your payslip is the final figure.'
+            ),
+        }
+
+    def _pay_period(self, PayPeriod, company):
+        """
+        The period being forecast: the one asked for, else the one we are in.
+
+        `?pay_period_id=` is validated against the caller's own company rather
+        than trusted -- it is the only parameter this provider takes, and a bare
+        pk is exactly the kind of thing that turns a self-service endpoint into
+        somebody else's payroll calendar.
+        """
+        requested = param_utils.get_int(self.context.request.query_params, 'pay_period_id')
+        if requested is not None:
+            period = PayPeriod.objects.filter(pk=requested, company=company).first()
+            if period is None:
+                raise BadParameter('That pay period does not exist for your company.')
+            return period
+
+        as_of = self.context.as_of or dt.date.today()
+        return (
+            PayPeriod.objects.filter(
+                company=company, start_date__lte=as_of, end_date__gte=as_of,
+            ).order_by('-start_date').first()
+            # Nothing covers today -- a gap between periods, or the next one not
+            # opened yet. Fall back to the most recent, so the section shows the
+            # last thing that WAS true rather than an empty card.
+            or PayPeriod.objects.filter(company=company).order_by('-start_date').first()
+        )
+
+    @staticmethod
+    def _recoveries(PayrollUtils, employee, pay_period):
+        """
+        Loan and advance instalments due out of this run.
+
+        Read-only: both helpers compute the instalment and return line items.
+        Neither writes a repayment row -- that happens in the run, through
+        `_create_loan_repayment_record`, which is not on this path.
+        """
+        loans = PayrollUtils._calculate_loan_deductions(employee, pay_period)
+        advances = PayrollUtils._calculate_advance_deductions(employee, pay_period)
+
+        def rows(result, kind, base_link):
+            out = []
+            for item in result.get('line_items', []):
+                record = item.get('loan') or item.get('advance')
+                out.append({
+                    'kind': kind,
+                    'description': item.get('description') or kind.title(),
+                    'amount': float(item['amount']),
+                    'record_id': getattr(record, 'pk', None),
+                    'remaining_balance': (
+                        float(record.remaining_balance)
+                        if record is not None and record.remaining_balance is not None
+                        else None
+                    ),
+                    'deep_link': (
+                        f'{base_link}/{record.pk}' if record is not None else base_link
+                    ),
+                })
+            return out
+
+        loan_rows = rows(loans, 'loan', '/loan/my-loans')
+        advance_rows = rows(advances, 'advance', '/salary/my-advances')
+        total = (
+            Decimal(loans.get('loan_deductions') or 0)
+            + Decimal(advances.get('advance_deductions') or 0)
+        )
+        return {
+            'loans': loan_rows,
+            'advances': advance_rows,
+            'loan_total': float(loans.get('loan_deductions') or 0),
+            'advance_total': float(advances.get('advance_deductions') or 0),
+            'total': float(total),
+        }
+
+    @staticmethod
+    def _nothing_to_forecast(reason, pay_period=None):
+        return {
+            'has_forecast': False,
+            'reason': reason,
+            'pay_period': {
+                'id': pay_period.pk,
+                'name': pay_period.period_name,
+                'from': pay_period.start_date.isoformat(),
+                'to': pay_period.end_date.isoformat(),
+                'status': pay_period.status,
+            } if pay_period is not None else None,
+        }

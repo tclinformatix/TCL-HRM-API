@@ -35,6 +35,58 @@ WORKFLOWS = {}
 
 
 @dataclass(frozen=True)
+class WorkflowActions:
+    """
+    Where a row's Approve and Reject buttons post to.
+
+    These are the OWNING MODULE'S OWN endpoints, named rather than reimplemented.
+    Every one of them re-runs its layer rules inside its own transaction and
+    re-authorises the caller, so the dashboard is a launcher for an approval, not
+    a second implementation of one -- which is the only way inline approval is
+    safe across seven engines with seven different sets of guards.
+
+    Each path takes the APPROVAL ROW's pk, which is what the queue already emits
+    as `approval_id`. Verified per workflow: leave's
+    `approve_leave` does `get_object_or_404(LeaveRequestApproval, pk=pk)`,
+    encashment's `approve_encashment_request` does
+    `EncashmentSignatoryApprovalLayer.objects.get(pk=approve_id)`, and so on.
+
+    `requires_form` marks a workflow whose approve endpoint takes decisions this
+    panel does not collect. Salary increment is the case: it accepts a
+    recommended salary structure, designation, location and department, and
+    posting it with those blank would record an approval that silently threw the
+    recommendation away. Such a row gets no Approve button -- it gets a link.
+    """
+
+    approve: str = None
+    reject: str = None
+    method: str = 'POST'
+    # `comments` is in the body of every one of these; some reject endpoints
+    # reject an empty one, so the UI asks for it before it posts.
+    comment_required_on_reject: bool = True
+    requires_form: bool = False
+
+    def serialize(self, **substitutions):
+        # `requires_form` still ships with no paths: the panel has to be able to
+        # tell "this workflow offers no inline action" from "this workflow needs
+        # a decision form", because the first renders a bare Open link and the
+        # second renders one that says why.
+        if not self.approve and not self.reject and not self.requires_form:
+            return {}
+        payload = {
+            'service': 'hrm',
+            'method': self.method,
+            'comment_required_on_reject': self.comment_required_on_reject,
+            'requires_form': self.requires_form,
+        }
+        if self.approve and not self.requires_form:
+            payload['approve'] = self.approve.format(**substitutions)
+        if self.reject and not self.requires_form:
+            payload['reject'] = self.reject.format(**substitutions)
+        return payload
+
+
+@dataclass(frozen=True)
 class WorkflowDescriptor:
     """One approval workflow, described rather than coded."""
 
@@ -63,6 +115,9 @@ class WorkflowDescriptor:
     # Relative frontend path. `{parent_pk}` is substituted.
     deep_link: str
 
+    # Approve/reject endpoints for this workflow. Empty means link-only.
+    actions: WorkflowActions = field(default_factory=WorkflowActions)
+
     status_field: str = 'status'
     pending_values: tuple = ('Pending',)
     created_path: str = 'created_at'
@@ -77,6 +132,16 @@ class WorkflowDescriptor:
     select_related: tuple = ()
     prefetch_related: tuple = ()
 
+    # (feature, action) pairs, OR'd, deciding whether this workflow appears in
+    # the Approval Center at all.
+    #
+    # The default is HR's grant, and every descriptor overrides it to ALSO name
+    # the module's own approval feature. Without that override the panel was
+    # empty for exactly the people it is for: a line manager approving their
+    # team's leave holds `leave-approval`, not `hr-dashboard`, so the queue
+    # computed their rows correctly and then filtered every one of them away.
+    # Widening here is safe because it is not what protects the data -- the row
+    # filter is, and it only ever returns rows the caller is personally named on.
     requires: tuple = ((F.HR_DASHBOARD, F.VIEW),)
 
     extra: dict = field(default_factory=dict)

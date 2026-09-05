@@ -19,6 +19,7 @@ which is why that section of the HR dashboard had quietly been empty.
 Importing this module registers everything; `dashboard/approvals/__init__.py`
 does that, and the service imports the package.
 """
+from dashboard.core import features as F
 from employee.models import (
     EmployeeWorkingLocationTransferSignatoryApprovalLayer,
     InvestmentSignatoryApproval,
@@ -31,12 +32,32 @@ from service_leave_management.models import (
 )
 
 from .registry import (
+    WorkflowActions,
     WorkflowDescriptor,
     layer_people_gate,
     permission_gate,
     register,
     row_method_gate,
 )
+
+# Approval features that already exist, one per workflow. Named here rather than
+# inline so the widening is auditable in one place: every slug below is a real
+# `Feature` row today, granted to the people who approve that kind of request.
+LEAVE_APPROVAL = 'leave-approval'
+ENCASHMENT_APPROVAL = 'encashment-approval'
+INVESTMENT_APPROVAL = 'investment-approval'
+TRANSFER_APPROVAL = 'employee-working-location-transfer-approval'
+INCREMENT_APPROVAL = 'salary-increment-approval'
+TERMINATION_APPROVAL = 'termination-approval'
+
+
+def _seen_by(*features):
+    """HR's grant, plus the module's own -- view or approve is enough."""
+    pairs = [(F.HR_DASHBOARD, F.VIEW)]
+    for feature in features:
+        pairs.append((feature, F.VIEW))
+        pairs.append((feature, F.APPROVE))
+    return tuple(pairs)
 
 
 def _name(employee):
@@ -59,7 +80,12 @@ register(WorkflowDescriptor(
     # manager, the department lead or a signatory row is live, and
     # `_can_user_act_now` already encodes all of it.
     is_current_approver=row_method_gate('_can_user_act_now'),
-    deep_link='/leave-management/leave-request?id={parent_pk}',
+    deep_link='/leave-management/employee-leave-management/{parent_pk}',
+    requires=_seen_by(LEAVE_APPROVAL),
+    actions=WorkflowActions(
+        approve='/api/service_leave_management/approvals/{approval_pk}/approve/',
+        reject='/api/service_leave_management/approvals/{approval_pk}/reject/',
+    ),
     select_related=(
         'leave_request', 'leave_request__employee', 'leave_request__leave_policy',
         'signatory_employee', 'line_manager', 'department_lead',
@@ -84,7 +110,12 @@ register(WorkflowDescriptor(
     is_current_approver=layer_people_gate(
         EncashmentSignatoryApprovalLayer, 'encashment_request',
     ),
-    deep_link='/leave-management/encashment-request?id={parent_pk}',
+    deep_link='/leave-management/encashment-approval?id={parent_pk}',
+    requires=_seen_by(ENCASHMENT_APPROVAL),
+    actions=WorkflowActions(
+        approve='/api/service_leave_management/encashment-approve/{approval_pk}/approve/',
+        reject='/api/service_leave_management/encashment-approve/{approval_pk}/reject/',
+    ),
     select_related=('encashment_request', 'encashment_request__employee', 'signatory'),
     title=lambda row: f"{_name(row.encashment_request.employee)} - Encashment",
     subtitle=lambda row: (
@@ -101,7 +132,12 @@ register(WorkflowDescriptor(
     subject_path='investment__employee',
     approver_paths=('signatory_layer__signatory_employee',),
     is_current_approver=layer_people_gate(InvestmentSignatoryApproval, 'investment'),
-    deep_link='/investment/employee-investment?id={parent_pk}',
+    deep_link='/investment/investment-approval?id={parent_pk}',
+    requires=_seen_by(INVESTMENT_APPROVAL),
+    actions=WorkflowActions(
+        approve='/api/employee/investments/{approval_pk}/approve/',
+        reject='/api/employee/investments/{approval_pk}/reject/',
+    ),
     # `approval_status`, not `status` -- and both cases exist in the table,
     # because the field default is lowercase while the choices are capitalised.
     status_field='approval_status',
@@ -123,7 +159,14 @@ register(WorkflowDescriptor(
     is_current_approver=layer_people_gate(
         EmployeeWorkingLocationTransferSignatoryApprovalLayer, 'transfer_request',
     ),
-    deep_link='/employees/working-location-transfer?id={parent_pk}',
+    deep_link='/employees/employee-working-location-transfer-approval?id={parent_pk}',
+    requires=_seen_by(TRANSFER_APPROVAL),
+    actions=WorkflowActions(
+        approve='/api/employee/employee-working-location-transfer-signatory-approval-layer/'
+                '{approval_pk}/approve/',
+        reject='/api/employee/employee-working-location-transfer-signatory-approval-layer/'
+               '{approval_pk}/reject/',
+    ),
     select_related=('transfer_request', 'transfer_request__employee', 'signatory'),
     title=lambda row: f"{_name(row.transfer_request.employee)} - Transfer",
     subtitle=lambda row: str(getattr(row.transfer_request, 'transfer_date', '') or ''),
@@ -142,7 +185,14 @@ register(WorkflowDescriptor(
     is_current_approver=layer_people_gate(
         SalaryIncrementSignatoryApprovalLayer, 'salary_increment_request',
     ),
-    deep_link='/salary-appraisal/salary-increment-request?id={parent_pk}',
+    deep_link='/salary-appraisal/salary-increment-approval?id={parent_pk}',
+    requires=_seen_by(INCREMENT_APPROVAL),
+    # Link-only, deliberately. `SalaryIncrementSignatoryApprovalLayerViewSet.approve`
+    # accepts a recommended salary structure, increment percentage, designation,
+    # working location and department. A dashboard button posting none of those
+    # would record an approval that threw the approver's recommendation away
+    # silently -- so this row opens the page that can collect them.
+    actions=WorkflowActions(requires_form=True),
     select_related=(
         'salary_increment_request', 'salary_increment_request__employee', 'signatory',
     ),
@@ -167,7 +217,14 @@ register(WorkflowDescriptor(
     # and marked as such in the payload so the UI does not imply a personal
     # assignment that does not exist.
     is_current_approver=permission_gate('employee-resignation', 'approve'),
-    deep_link='/employees/resignation?id={parent_pk}',
+    deep_link='/employees/termination-approval?id={parent_pk}',
+    requires=_seen_by(TERMINATION_APPROVAL),
+    # PATCH, not POST -- this viewset predates the others and never moved.
+    actions=WorkflowActions(
+        approve='/api/employee/termination-approval/{approval_pk}/approve/',
+        reject='/api/employee/termination-approval/{approval_pk}/reject/',
+        method='PATCH',
+    ),
     status_field='approval_status',
     pending_values=('pending',),
     select_related=(

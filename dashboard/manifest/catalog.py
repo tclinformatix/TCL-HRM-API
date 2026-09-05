@@ -31,7 +31,7 @@ from dashboard.core import features as F
 # Bumped whenever this file changes shape. Combined with the permission version
 # into the manifest ETag, so a catalogue edit invalidates every client's copy
 # without touching the permission counter.
-CATALOG_VERSION = 10
+CATALOG_VERSION = 12
 
 HRM = 'hrm'
 ERP = 'erp'
@@ -217,7 +217,7 @@ PAY_PERIOD = 'pay_period'
 
 WORKSPACE = Tab(
     key='workspace',
-    label='My Workspace',
+    label='Employee Workspace',
     icon='solar:user-id-broken',
     service=HRM,
     order=10,
@@ -252,6 +252,66 @@ WORKSPACE = Tab(
             order=20,
         ),
         Widget(
+            key='me.attendance',
+            label='My attendance',
+            kind='chart',
+            provider='me.attendance',
+            endpoint='/api/dashboard/me/attendance/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='Your attendance day by day, with punctuality and hours, '
+                        'over any range you choose.',
+            # Uncached server-side like every self-service provider, so a short
+            # client poll is cheap and keeps the day's punches current.
+            refresh_seconds=120,
+            filters=(DATE_RANGE,),
+            drilldown='/attendance/record-attendance',
+            order=15,
+        ),
+        Widget(
+            key='me.leave',
+            label='My leave',
+            kind='chart',
+            provider='me.leave',
+            endpoint='/api/dashboard/me/leave/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='Your balance per policy, how you have used it, and what '
+                        'is booked next.',
+            refresh_seconds=300,
+            filters=(),
+            drilldown='/leave-management/my-leave-requests',
+            order=25,
+        ),
+        Widget(
+            key='me.pay_forecast',
+            label='My pay estimate',
+            kind='cards',
+            provider='me.pay_forecast',
+            endpoint='/api/dashboard/me/pay-forecast/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='What this period is on course to pay, from your '
+                        'attendance rules, and what will be recovered from it.',
+            refresh_seconds=300,
+            filters=(),
+            order=28,
+        ),
+        Widget(
+            key='me.payroll_export',
+            label='My payroll statement',
+            kind='table',
+            # Not a `report_engine` report, so it cannot go through `Export`:
+            # this is a direct file endpoint that resolves the employee from
+            # `request.user` and is already gated `analytics:view`, which is why
+            # an employee can download their own statement and nobody else's.
+            reuses='payroll-runs/export-my-payroll-doc/, gated analytics:view '
+                   'and self-scoped from request.user',
+            endpoint='/api/service_payroll/payroll-runs/export-my-payroll-doc/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='Download your own payroll statement as PDF or Excel.',
+            refresh_seconds=0,
+            filters=(),
+            order=29,
+        ),
+        Widget(
             key='me.calendar',
             label='My calendar',
             kind='calendar',
@@ -263,24 +323,13 @@ WORKSPACE = Tab(
             filters=(DATE_RANGE,),
             order=30,
         ),
-        Widget(
-            key='me.attendance_report',
-            label='My attendance report',
-            kind='table',
-            # Not a new endpoint. `attendance-records/my-*-report/` already
-            # exist, are gated `analytics:view`, and resolve the employee from
-            # `request.user` -- so they are self-scoped by construction and there
-            # is nothing for an analytics provider to add.
-            reuses='attendance-records/my-{daily,weekly,monthly}-report/, '
-                   'gated analytics:view and self-scoped from request.user',
-            endpoint='/api/service_attendance/attendance-records/my-monthly-report/',
-            requires=((F.ANALYTICS, F.VIEW),),
-            description='Your daily, weekly and monthly attendance detail.',
-            refresh_seconds=300,
-            filters=(),
-            drilldown='/attendance/attendance-records',
-            order=35,
-        ),
+        # `me.attendance_report` was here, pointing at
+        # `attendance-records/my-monthly-report/`. It is gone rather than kept
+        # beside `me.attendance`, because that endpoint answers only for a whole
+        # `YYYY-MM` and the section that replaced it answers for any range --
+        # so offering both would put two tables on the tab that disagree
+        # whenever the reader picks a window that is not exactly one month.
+        # The day-by-day detail it provided is now inside `me.attendance`.
         Widget(
             key='me.org_graph',
             label='My reporting line',

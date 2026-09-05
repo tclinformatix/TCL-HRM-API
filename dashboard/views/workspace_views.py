@@ -1,7 +1,7 @@
 """
 My Workspace endpoints.
 
-Four actions, four providers, no logic. `AnalyticsViewSetMixin.serve` builds the
+Seven actions, seven providers, no logic. `AnalyticsViewSetMixin.serve` builds the
 context, re-checks the provider's own `requires`, runs it and wraps failures in
 a safe envelope -- so the exception handling that the six legacy dashboard
 actions each got wrong (returning `str(e)` and the model names inside it to the
@@ -40,6 +40,37 @@ class WorkspaceViewSet(AnalyticsViewSetMixin, viewsets.ViewSet):
     @action(detail=False, methods=['GET'], url_path='requests')
     def requests(self, request):
         return self.serve('me.requests')
+
+    @require_permission([F.ANALYTICS], [F.VIEW])
+    @action(detail=False, methods=['GET'], url_path='attendance')
+    def attendance(self, request):
+        """
+        The caller's attendance over the requested window, day by day.
+
+        Takes `date_from`/`date_to` like every other analytics endpoint, which is
+        what the three `attendance-records/my-*-report/` endpoints cannot do:
+        each of those is fixed to one period shape.
+        """
+        return self.serve('me.attendance')
+
+    @require_permission([F.ANALYTICS], [F.VIEW])
+    @action(detail=False, methods=['GET'], url_path='leave')
+    def leave(self, request):
+        return self.serve('me.leave')
+
+    @require_permission([F.ANALYTICS], [F.VIEW])
+    @action(detail=False, methods=['GET'], url_path='pay-forecast')
+    def pay_forecast(self, request):
+        """
+        The caller's own attendance-pay estimate.
+
+        Deliberately not gated on `payroll-settings`, which is what HR's
+        equivalent preview carries: an employee does not hold it and never
+        should. What makes this safe is the provider, which forces the subject to
+        `request.user`'s employee and accepts no `employee_id` -- the same
+        argument as `org_graph` below.
+        """
+        return self.serve('me.pay_forecast')
 
     @require_permission([F.ANALYTICS], [F.VIEW])
     @action(detail=False, methods=['GET'], url_path='org-graph')

@@ -47,6 +47,9 @@ SUMMARY = '/api/dashboard/me/summary/'
 CALENDAR = '/api/dashboard/me/calendar/'
 REQUESTS = '/api/dashboard/me/requests/'
 ORG_GRAPH = '/api/dashboard/me/org-graph/'
+ATTENDANCE = '/api/dashboard/me/attendance/'
+LEAVE = '/api/dashboard/me/leave/'
+PAY_FORECAST = '/api/dashboard/me/pay-forecast/'
 
 # A full working week inside July 2026: Monday 6th to Friday 10th.
 WEEK_START = dt.date(2026, 7, 6)
@@ -172,6 +175,53 @@ class AttendanceMathTest(WorkspaceBase):
         self.assertEqual(window.working_days, 5)
         self.assertEqual(window.off_days, 0)
         self.assertEqual(window.unscheduled_days, 0)
+
+    def test_shifts_that_have_not_happened_yet_are_not_owed(self):
+        """
+        The defect that told employees to ask HR about attendance for next week.
+
+        Asking for a range that runs past today -- which "this month" does on
+        every day but the last -- counted every remaining shift as a working day.
+        That both depressed the rate (the denominator held days nobody could yet
+        have attended) and produced `unrecorded_days` for them, which the
+        workspace rendered as "N working day(s) with no attendance recorded. Ask
+        HR if this looks wrong."
+
+        Here two of the week's five days have happened. Only those two are owed.
+        """
+        window = build_window(
+            self.alice_employee, WEEK_START, WEEK_END,
+            as_of=dt.date(2026, 7, 7),
+        )
+
+        self.assertEqual(window.working_days, 2)
+        self.assertEqual(window.scheduled_ahead, 3)
+        # The three future days are not a data-quality problem, so they must not
+        # be counted as one.
+        self.assertEqual(window.unrecorded_days, 2)
+
+    def test_a_future_day_is_not_reported_as_a_missing_record(self):
+        """A fully-attended range to date reports no gap, mid-range."""
+        for day in (dt.date(2026, 7, 6), dt.date(2026, 7, 7)):
+            self.attendance(self.alice_employee, day, AttendanceStatus.PRESENT)
+
+        window = build_window(
+            self.alice_employee, WEEK_START, WEEK_END,
+            as_of=dt.date(2026, 7, 7),
+        )
+
+        self.assertEqual(window.unrecorded_days, 0)
+        self.assertEqual(window.rate, 100.0)
+        self.assertEqual(window.serialize()['scheduled_ahead'], 3)
+
+    def test_a_range_wholly_in_the_past_is_unaffected_by_the_clamp(self):
+        window = build_window(
+            self.alice_employee, WEEK_START, WEEK_END,
+            as_of=dt.date(2026, 8, 1),
+        )
+
+        self.assertEqual(window.working_days, 5)
+        self.assertEqual(window.scheduled_ahead, 0)
 
     def test_a_company_wide_holiday_applies_to_an_employee_with_a_location(self):
         """
@@ -535,7 +585,8 @@ class EndpointGateTest(WorkspaceBase):
         # cannot borrow Alice's.
         ungranted = self.user('nobody', self.employee(self.alpha, self.alpha_hq))
 
-        for url in (SUMMARY, CALENDAR, REQUESTS, ORG_GRAPH):
+        for url in (SUMMARY, CALENDAR, REQUESTS, ORG_GRAPH,
+                    ATTENDANCE, LEAVE, PAY_FORECAST):
             with self.subTest(url=url):
                 self.assertEqual(self.api(ungranted).get(url).status_code, 403)
 
@@ -549,8 +600,8 @@ class EndpointGateTest(WorkspaceBase):
 
         self.assertEqual(
             set(widgets),
-            {'me.summary', 'me.requests', 'me.calendar', 'me.attendance_report',
-             'me.org_graph'},
+            {'me.summary', 'me.requests', 'me.calendar', 'me.org_graph',
+             'me.attendance', 'me.leave', 'me.pay_forecast', 'me.payroll_export'},
         )
         for widget in widgets.values():
             self.assertTrue(widget['endpoint'], f"{widget['key']} has no endpoint to call")
