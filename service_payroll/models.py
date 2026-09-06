@@ -3657,7 +3657,7 @@ class BankAdviceLine(models.Model):
         return f'{self.advice.reference_no} #{self.serial} — {self.employee_name}'
     
 
-class PayrollPaymentCollectionRequest(models.Model):
+class PayrollPaymentCollection(models.Model):
     STATUS_CHOICES = [
         ('DRAFT','Draft'),
         ('PENDING', 'Pending Approval'),
@@ -3676,6 +3676,11 @@ class PayrollPaymentCollectionRequest(models.Model):
     updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
                                    null=True, blank=True,
                                    related_name='payment_collection_requests_updated')
+
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='payment_collection_requests_approved')
 
     class Meta:
         verbose_name = 'Payroll Payment Collection Request'
