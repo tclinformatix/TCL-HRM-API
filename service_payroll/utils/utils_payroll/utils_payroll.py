@@ -1810,6 +1810,15 @@ class PayrollUtils(AuditLogMixin):
                         f"than the {working_data['total_working_days']} working days in this pay period."
                     )
 
+                # The sixth bucket is derived, never edited: an operator accounting for more
+                # of the period by hand is exactly an operator recording days the sync never
+                # covered, so the unrecorded count has to move down as they do. Taking it
+                # from the calculated dict instead would leave the identity broken the moment
+                # anyone touched a day count.
+                working_data['days_unrecorded'] = max(
+                    0, working_data['total_working_days'] - day_total,
+                )
+
                 # ============================================================================
                 # STEP 1: RECALCULATE ORIGINAL DEDUCTION AMOUNTS FROM FRESH DATA
                 # ============================================================================
@@ -2361,6 +2370,7 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.days_on_leave = working_data['days_on_leave']
                 payroll_record.leave_breakdown = working_data['leave_breakdown']
                 payroll_record.days_present = working_data['days_present']
+                payroll_record.days_unrecorded = working_data['days_unrecorded']
                 payroll_record.days_late = working_data['days_late']
                 payroll_record.days_half_day = working_data['days_half_day']
                 payroll_record.overtime_hours = overtime_hours
@@ -2925,6 +2935,7 @@ class PayrollUtils(AuditLogMixin):
                     'days_on_leave': working_data['days_on_leave'],
                     'leave_breakdown': working_data['leave_breakdown'],
                     'days_present': working_data['days_present'],
+                    'days_unrecorded': working_data['days_unrecorded'],
                     'days_late': working_data['days_late'],
                     'days_half_day': working_data['days_half_day'],
                     'overtime_hours': overtime_data['overtime_hours'],
@@ -3008,14 +3019,18 @@ class PayrollUtils(AuditLogMixin):
             total_working_days + weekly_holidays + special_holidays + unpaid_days
                 == total_days_in_the_month
             days_present + days_late + days_half_day + days_on_leave + days_absent
-                == total_working_days
+                + days_unrecorded == total_working_days
             sum(leave_breakdown.values()) == days_on_leave
 
         Absent, late, half day and leave are counted from actual attendance records;
-        present is the remainder. Deducting pay needs positive evidence, so a working day
-        the attendance sync never covered is paid rather than penalised - see the comment
-        at the counting step for why deriving *absent* as the remainder instead would
-        zero the salary of anyone with no attendance data.
+        present is the remainder *of the days that have a record*, and ``days_unrecorded``
+        is everything else. Deducting pay needs positive evidence, so a working day the
+        attendance sync never covered is still paid rather than penalised - no attendance
+        rule prices ``days_unrecorded`` - see the comment at the counting step for why
+        deriving *absent* as the remainder instead would zero the salary of anyone with no
+        attendance data. What ``days_unrecorded`` changes is only the *claim*: a month
+        nobody recorded attendance for used to report every employee present for every
+        working day, and now reports what it actually knows, which is nothing.
 
         The previous implementation summed four independent terms - stored 'absent'
         records, a loop over days not yet reached, days before joining and days after
@@ -3153,14 +3168,30 @@ class PayrollUtils(AuditLogMixin):
         days_on_leave_unpaid = min(days_on_leave_unpaid, days_on_leave)
         days_on_leave_paid = days_on_leave - days_on_leave_unpaid
 
-        # Present is the remainder, so the parts always add up to the working days.
-        # Each of the counts above is taken from a distinct date inside `working_dates`
-        # (one record per employee per date, enforced by a unique constraint), so their
-        # sum can never exceed the working days and this cannot go negative.
+        # One record per employee per date (a unique constraint), and only dates inside
+        # `working_dates` were counted above, so this is exactly the working days the
+        # attendance module has an opinion about.
+        recorded_days = sum(counts.values())
+
+        # Present is the remainder *of the recorded days*, not of the period. It still
+        # absorbs the statuses with no counter of their own (holiday, exchanged leave),
+        # which is what `counts_for_rules` subtracts back out.
+        #
+        # It used to be the remainder of `total_working_days`, which made every working
+        # day nobody had recorded anything for read as present: a month the attendance
+        # sync never covered reported all 63 employees present for all 22 working days,
+        # on no evidence whatsoever.
         days_present = max(
             0,
-            total_working_days - days_absent - days_late - days_half_day - days_on_leave,
+            recorded_days - days_absent - days_late - days_half_day - days_on_leave,
         )
+
+        # The working days no attendance record covers. Not present - nobody has said
+        # anybody was there - and deliberately not absent either: deducting pay needs
+        # positive evidence, and no attendance rule prices this bucket, so a period the
+        # sync missed still pays in full exactly as it did before. Splitting these out of
+        # `days_present` is what stops an unrecorded month from claiming attendance.
+        days_unrecorded = total_working_days - recorded_days
         days_worked = days_present + days_late + days_half_day
 
         # Built from `on_leave_dates`, so it sums to `days_on_leave` by construction. It is
@@ -3180,6 +3211,7 @@ class PayrollUtils(AuditLogMixin):
             'days_absent': days_absent,
             'days_on_leave': days_on_leave,
             'days_present': days_present,
+            'days_unrecorded': days_unrecorded,
             'days_half_day': days_half_day,
             'days_late': days_late,
             'days_on_leave_paid': days_on_leave_paid,
@@ -3289,6 +3321,7 @@ class PayrollUtils(AuditLogMixin):
             'days_absent': 0,
             'days_on_leave': 0,
             'days_present': 0,
+            'days_unrecorded': 0,
             'days_half_day': 0,
             'days_late': 0,
             'days_on_leave_paid': 0,
