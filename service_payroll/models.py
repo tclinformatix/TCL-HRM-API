@@ -3655,3 +3655,32 @@ class BankAdviceLine(models.Model):
 
     def __str__(self):
         return f'{self.advice.reference_no} #{self.serial} — {self.employee_name}'
+    
+
+class PayrollPaymentCollectionRequest(models.Model):
+    STATUS_CHOICES = [
+        ('DRAFT','Draft'),
+        ('PENDING', 'Pending Approval'),
+        ('APPROVED', 'Approved'),
+        ('REJECTED','Rejected')
+    ]
+
+    payroll_run = models.OneToOneField(PayrollRun, on_delete=models.CASCADE, related_name='payment_collection_request')
+    employee = models.OneToOneField(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='payment_collection_request')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='payment_collection_requests_created')
+    updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='payment_collection_requests_updated')
+
+    class Meta:
+        verbose_name = 'Payroll Payment Collection Request'
+        verbose_name_plural = 'Payroll Payment Collection Requests'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Payment Collection Request for {self.payroll_run.run_name} by {self.employee.employee_full_name()}({self.employee.employee_id})'
