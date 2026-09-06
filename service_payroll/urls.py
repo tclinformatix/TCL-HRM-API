@@ -477,6 +477,7 @@ payroll_run_routes = [
     # warn that ERP was unconfigured, which is most of why the integration looked absent.
     path('<int:pk>/erp-vouchers/', PayrollRunViewSet.as_view({'get': 'erp_vouchers'}), name='payroll-run-erp-vouchers'),
     path('<int:pk>/reverse-vouchers/', PayrollRunViewSet.as_view({'post': 'reverse_vouchers'}), name='payroll-run-reverse-vouchers'),
+    path('<int:pk>/retry-vouchers/', PayrollRunViewSet.as_view({'post': 'retry_vouchers'}), name='payroll-run-retry-vouchers'),
     path('erp-bank-accounts/', PayrollRunViewSet.as_view({'get': 'erp_bank_accounts'}), name='payroll-run-erp-bank-accounts'),
     path('erp-accounting-status/', PayrollRunViewSet.as_view({'get': 'erp_accounting_status'}), name='payroll-run-erp-accounting-status'),
     # The rest of the disbursement modal's pickers, from PayrollERPLookupMixin. A payroll
@@ -660,6 +661,8 @@ bank_advice_template_routes = [
 bank_advice_routes = [
     path('', BankAdviceViewSet.as_view({'get': 'fetch_all'}), name='bank-advices'),
     path('generate/', BankAdviceViewSet.as_view({'post': 'generate'}), name='bank-advice-generate'),
+    path('eligible-employees/', BankAdviceViewSet.as_view({'get': 'eligible_employees'}), name='bank-advice-eligible-employees'),
+    path('erp-bank-accounts/', BankAdviceViewSet.as_view({'get': 'erp_bank_accounts'}), name='bank-advice-erp-bank-accounts'),
     path('templates/', BankAdviceViewSet.as_view({'get': 'templates'}), name='bank-advice-template-options'),
     path('<int:pk>/', BankAdviceViewSet.as_view({'get': 'fetch_one', 'patch': 'update_advice', 'delete': 'delete_advice'}), name='bank-advice-detail'),
     path('<int:pk>/pdf/', BankAdviceViewSet.as_view({'get': 'download'}), name='bank-advice-pdf'),

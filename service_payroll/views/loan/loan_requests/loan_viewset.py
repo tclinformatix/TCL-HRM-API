@@ -304,6 +304,43 @@ class LoanViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['loan-management'],['disburse'])
+    @action(detail=False, methods=['post'], url_path='disburse-batch')
+    def disburse_batch(self, request):
+        """
+        Pay out several approved loans together, on a single ERP voucher.
+
+        Body: ``items`` — ``[{id, disbursed_amount?, payment_method?, cheque?, ...}]`` — plus
+        the batch-wide defaults each item falls back to (``payment_method``,
+        ``erp_bank_account_id``, ``erp_cash_account_id``, ``disbursement_date``, ``cheque``).
+
+        The per-loan ``disburse`` above is unchanged and remains right for a single payment.
+        This exists because paying out an approved batch through it raised one voucher per
+        employee — a hundred loans, a hundred vouchers awaiting approval, for one act of
+        paying people.
+
+        All or nothing: the voucher is one entry, so a refusal rolls back every disbursement
+        row with it rather than leaving HRM and the ledger disagreeing about the rest.
+        """
+        try:
+            disbursements, response = LoanDisbursementUtils(request).disburse_batch(
+                request.data.get('items') or [], request.data,
+            )
+            return Response({
+                'message': f'{len(disbursements)} loan(s) disbursed on one voucher.',
+                'count': len(disbursements),
+                'disbursement_ids': [str(d.pk) for d in disbursements],
+                'voucher_no': response.get('voucher_no'),
+                'voucher_status': response.get('status'),
+                'journal_entry_id': response.get('journal_entry_id'),
+                'items': response.get('items') or [],
+            }, status=status.HTTP_201_CREATED)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['loan-management'],['disburse'])
     @action(detail=True, methods=['post'], url_path='void-disbursement')
     def void_disbursement(self, request, pk=None):
         """
@@ -346,23 +383,8 @@ class LoanViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
             return Response({"error": flatten_error(e)},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['loan-management'],['disburse'])
-    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
-    def erp_bank_accounts(self, request):
-        """Bank accounts a loan may be paid from — proxies ERP, which owns the list."""
-        try:
-            company_id = request.query_params.get('company_id')
-            if not company_id:
-                return Response({'error': 'company_id is required'},
-                                status=status.HTTP_400_BAD_REQUEST)
-            PrivateUserData.can_action(self.request, company_id)
-            return Response(ERPAccountingClient().bank_accounts(company_id),
-                            status=status.HTTP_200_OK)
-        except ERPAccountingError as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({"error": flatten_error(e)},
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    # ``erp_bank_accounts`` comes from ERPDisbursementLookupMixin, alongside the three
+    # sibling pickers it is always used with.
 
     @require_permission(['loan-management'],['view'])
     @action(detail=False, methods=['get'])

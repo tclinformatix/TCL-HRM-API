@@ -472,3 +472,35 @@ def build_attendance_line_items(daily_rate, working_data, rules, pay_period,
         })
 
     return line_items
+
+
+def daily_rate(employee, structure, pay_period):
+    """
+    The daily wage the rules are priced against.
+
+    The divisor is a company setting: `use_fixed_30_days` means every month is
+    treated as thirty days regardless of its length, which is how a February
+    absence and a March absence cost the same. Otherwise it is the pay period's
+    own length.
+
+    Lives here, next to the rules that consume it, because three callers need the
+    same answer: the payroll run, HR's rule preview, and the employee's own pay
+    forecast on their workspace. When it was a private helper on the preview
+    viewset, the forecast could only have got it by copying it -- and a forecast
+    that divides by a different number than the run is worse than no forecast,
+    because it is wrong in a way nobody can see.
+    """
+    from ...models import PayrollSettings
+
+    settings_row = PayrollSettings.objects.filter(
+        company=employee.employee_company,
+    ).first()
+    if settings_row is not None and settings_row.use_fixed_30_days:
+        divisor = 30
+    else:
+        divisor = (pay_period.end_date - pay_period.start_date).days + 1
+    if divisor <= 0:
+        return Decimal('0')
+    return Decimal(structure.salary_amount / divisor).quantize(
+        Decimal('1'), rounding=ROUND_HALF_UP,
+    )

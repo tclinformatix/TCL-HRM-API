@@ -17,6 +17,7 @@ Two rules are load-bearing here:
   contradicts.
 """
 
+import logging
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
@@ -24,6 +25,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils.timezone import localtime, now
 
+from employee.models import EmployeeBankInformation
 from report_engine.formatting import (
     FORMAT_SOUTH_ASIAN, ZERO, amount_in_words, to_decimal,
 )
@@ -32,6 +34,11 @@ from ...models import (
     BankAdvice, BankAdviceLine, PaymentMethod, PayrollDisbursementSettings,
     PayrollRecord,
 )
+from .._utils_erp_accounting.utils_bank_account_lookup import (
+    fill_bank_block, resolve_bank_account,
+)
+
+logger = logging.getLogger(__name__)
 
 #: The states a run must be in before its salary can be advised to a bank. An
 #: advice for an unapproved run is an instruction to pay figures that may still
@@ -108,32 +115,275 @@ def _effective_location(employee):
     return employee.employee_salary_location or employee.employee_working_location
 
 
-def _bank_account_numbers(employee_ids):
-    """``{employee_pk: account_number}`` in one query.
+def _primary_payment_methods(employee_ids):
+    """``{employee_pk: {'method_type': str, 'account_number': str}}`` in two queries.
 
-    Ordered so the primary method wins and a non-bank method never overwrites a
-    bank one: an employee may hold a cash method marked primary and still have
-    bank details the advice needs.
+    Two fields answering two different questions, and deliberately resolved by two
+    different rules:
+
+    * ``method_type`` is the *primary* method — how the employee is actually paid.
+      That is what tells the picker a cash-paid employee has no business on a bank
+      letter, which no amount of account-number hunting would reveal.
+    * ``account_number`` is the first one found, so a cash method marked primary
+      never hides the bank details the advice needs.
+
+    **An account number lives in either of two places, and both count.**
+    :class:`PaymentMethod` is payroll's own record of how somebody is paid, and its
+    ``credentials`` carry an account number for BANK methods. But the bank details HR
+    actually captures live on the employee profile, in
+    :class:`~employee.models.EmployeeBankInformation` — its own tab, its own CRUD
+    endpoints, its own bulk import. Reading only the first meant every employee whose
+    account was entered the ordinary way came back with nothing, and the advice screen
+    flagged a fully bankable workforce as having no account numbers.
+
+    Payroll's own record wins where both exist: it is the more specific statement of
+    how *this* salary is paid, and it is what the disbursement instruction posts on.
     """
-    numbers = {}
+    resolved = {}
     methods = (PaymentMethod.objects
                .filter(employee_id__in=employee_ids, is_active=True)
                .order_by('employee_id', '-is_primary', 'pk'))
     for method in methods:
-        if method.employee_id in numbers:
-            continue
-        account = (method.credentials or {}).get('account_number')
-        if account:
-            numbers[method.employee_id] = str(account)
-    return numbers
+        entry = resolved.setdefault(
+            method.employee_id,
+            {'method_type': method.method_type or '', 'account_number': ''})
+        if not entry['account_number']:
+            account = (method.credentials or {}).get('account_number')
+            if account:
+                entry['account_number'] = str(account)
+
+    # Fill the gaps from the employee's own bank details.
+    missing = [employee_id for employee_id in employee_ids
+               if not resolved.get(employee_id, {}).get('account_number')]
+    if missing:
+        profiles = (EmployeeBankInformation.objects
+                    .filter(employee_id__in=missing)
+                    .exclude(account_number__isnull=True)
+                    .exclude(account_number='')
+                    .values_list('employee_id__employee_id', 'account_number'))
+        for employee_pk, account_number in profiles:
+            entry = resolved.setdefault(
+                employee_pk, {'method_type': '', 'account_number': ''})
+            entry['account_number'] = str(account_number).strip()
+
+    return resolved
+
+
+def _bank_account_numbers(employee_ids):
+    """``{employee_pk: account_number}`` for employees who have one.
+
+    Employees with no number at all are absent rather than present-and-empty, which
+    is what lets the schedule builder fall back with ``accounts.get(pk, '')``.
+    """
+    return {employee_pk: entry['account_number']
+            for employee_pk, entry in _primary_payment_methods(employee_ids).items()
+            if entry['account_number']}
+
+
+#: Why an employee cannot, or probably should not, go on this letter.
+#:
+#: Hard flags describe people :func:`generate_advice` would drop anyway, so the picker
+#: refuses to tick them rather than letting somebody select a row that silently vanishes.
+#: Soft flags are shown, unticked, and tickable — a company that pays a cash employee by
+#: bank this once is doing something legitimate, and hiding the row would leave them no
+#: way to tell an omission from an absence.
+HARD_FLAGS = ('ALREADY_PAID', 'ZERO_NET')
+
+FLAG_LABELS = {
+    'ALREADY_PAID': 'Already paid in this run',
+    'ZERO_NET': 'No net salary to pay',
+    'NO_ACCOUNT': 'No bank account number on record',
+    'NON_BANK_METHOD': 'Paid by a method other than bank transfer',
+    'ALREADY_ADVISED': 'Already on another advice for this run',
+    'NO_LOCATION': 'No salary or working location',
+}
+
+
+def advised_employee_pks(payroll_run, *, exclude_advice=None):
+    """``{employee_pk: {'advice_id', 'reference_no', 'status'}}`` for this run.
+
+    Cancelled advices are excluded: one that was withdrawn is not an instruction the
+    bank holds, so an employee on it is free to be advised again. ``exclude_advice``
+    lets an advice ask who *else* covers its people without matching itself.
+    """
+    lines = (BankAdviceLine.objects
+             .filter(advice__payroll_run=payroll_run)
+             .exclude(advice__status=BankAdvice.STATUS_CANCELLED)
+             .select_related('advice')
+             .order_by('advice__pk'))
+    if exclude_advice is not None:
+        lines = lines.exclude(advice=exclude_advice)
+
+    # Latest advice wins — if somebody is on two, the most recent is the one they
+    # will ask about.
+    return {line.employee_id: {'advice_id': line.advice_id,
+                               'reference_no': line.advice.reference_no,
+                               'status': line.advice.status}
+            for line in lines}
+
+
+def selection_options(payroll_run):
+    """Who this run *could* be advised for, with the reasons they might not be.
+
+    Built from :class:`PayrollRecord` — the same source :func:`select_records` reads,
+    with the same location rule and the same ordering — because a picker that
+    disagreed with the generator is how somebody ends up selecting forty people and
+    raising a letter for thirty-one. The flags are computed here rather than in the
+    browser for the same reason: one implementation of the rule, on the side that
+    owns it.
+
+    Returns ``(employees, locations, totals)``.
+    """
+    records = (PayrollRecord.objects
+               .filter(payroll_run=payroll_run)
+               .select_related('employee',
+                               'employee__employee_designation',
+                               'employee__employee_salary_location',
+                               'employee__employee_working_location')
+               .order_by('employee__employee_id'))
+    records = sorted(
+        records,
+        key=lambda record: (
+            (_effective_location(record.employee).name
+             if _effective_location(record.employee) else 'zzz'),
+            record.employee.employee_id or ''))
+
+    methods = _primary_payment_methods([record.employee_id for record in records])
+    advised = advised_employee_pks(payroll_run)
+
+    employees = []
+    for record in records:
+        employee = record.employee
+        location = _effective_location(employee)
+        method = methods.get(employee.pk, {})
+        account_number = method.get('account_number', '')
+        method_type = method.get('method_type', '')
+        net_salary = to_decimal(record.net_salary).quantize(Decimal('0.01'))
+        advised_on = advised.get(employee.pk)
+
+        flags = []
+        if record.is_paid:
+            flags.append('ALREADY_PAID')
+        if net_salary <= ZERO:
+            flags.append('ZERO_NET')
+        if not account_number:
+            flags.append('NO_ACCOUNT')
+        if method_type and method_type != PaymentMethod.MethodType.BANK:
+            flags.append('NON_BANK_METHOD')
+        if advised_on:
+            flags.append('ALREADY_ADVISED')
+        if location is None:
+            flags.append('NO_LOCATION')
+
+        eligible = not any(flag in HARD_FLAGS for flag in flags)
+        employees.append({
+            'employee_id': employee.employee_id or '',
+            'employee_pk': employee.pk,
+            'name': employee.employee_full_name(),
+            'designation': getattr(employee.employee_designation, 'title', '') or '',
+            'location_id': getattr(location, 'id', None),
+            'location_name': getattr(location, 'name', '') or 'Unassigned',
+            'location_short_name': getattr(location, 'short_name', '') or '',
+            'net_salary': str(net_salary),
+            'is_paid': record.is_paid,
+            'account_number': account_number,
+            'payment_method': method_type,
+            'eligible': eligible,
+            'selectable': eligible and not flags,
+            'flags': flags,
+            'flag_labels': [FLAG_LABELS[flag] for flag in flags],
+            'advised_on': advised_on,
+        })
+
+    locations = _location_rollup(employees)
+    totals = {
+        'roster_count': payroll_run.employees.count(),
+        'record_count': len(employees),
+        'eligible_count': sum(1 for row in employees if row['eligible']),
+        'selectable_count': sum(1 for row in employees if row['selectable']),
+        'eligible_total': str(_sum_of(employees, lambda row: row['eligible'])),
+        'selectable_total': str(_sum_of(employees, lambda row: row['selectable'])),
+    }
+    return employees, locations, totals
+
+
+def _sum_of(employees, predicate):
+    return sum((to_decimal(row['net_salary']) for row in employees if predicate(row)),
+               ZERO).quantize(Decimal('0.01'))
+
+
+def _location_rollup(employees):
+    """One row per location, in the order the employees are already sorted into."""
+    buckets = {}
+    for row in employees:
+        key = row['location_id']
+        bucket = buckets.get(key)
+        if bucket is None:
+            bucket = buckets[key] = {
+                'id': key, 'name': row['location_name'],
+                'short_name': row['location_short_name'],
+                'employee_count': 0, 'eligible_count': 0, 'selectable_count': 0,
+                'flagged_count': 0, 'selectable_total': ZERO,
+            }
+        bucket['employee_count'] += 1
+        bucket['eligible_count'] += 1 if row['eligible'] else 0
+        if row['selectable']:
+            bucket['selectable_count'] += 1
+            bucket['selectable_total'] += to_decimal(row['net_salary'])
+        elif row['eligible']:
+            # Eligible but held back by a soft flag — the number the "show flagged"
+            # toggle is counting.
+            bucket['flagged_count'] += 1
+
+    rollup = list(buckets.values())
+    for bucket in rollup:
+        bucket['selectable_total'] = str(bucket['selectable_total'].quantize(
+            Decimal('0.01')))
+    return rollup
+
+
+def resolve_employee_ids(payroll_run, employee_ids):
+    """Validate a selection of employee codes against this run's payroll records.
+
+    ``EmployeeBasicInformation.employee_id`` is a ``CharField(primary_key=True)`` — the
+    code *is* the primary key, so there is only ever one id space here, not two to
+    reconcile.
+
+    This exists to raise rather than filter silently. Filtering silently is what
+    produced the bug this closes: a selection that matched nothing fell through to
+    "none of the selected employees has a net salary to pay", which sent whoever was
+    debugging it looking at salaries instead of at the ids.
+
+    Checked against this run's *payroll records* rather than its employee roster —
+    the same set :func:`select_records` reads — so a match here is guaranteed to have
+    a record to pay. Somebody added to the run but never calculated has no record, and
+    is correctly reported as not in it.
+    """
+    tokens = [str(value).strip() for value in employee_ids if str(value).strip()]
+    if not tokens:
+        return []
+
+    in_run = set(PayrollRecord.objects.filter(payroll_run=payroll_run)
+                 .values_list('employee_id', flat=True))
+    unknown = [token for token in tokens if token not in in_run]
+    if unknown:
+        raise ValidationError(
+            f"These employees are not in this payroll run: {', '.join(unknown)}. "
+            f"Refresh the selection — the run may have changed since it was opened.")
+    return tokens
 
 
 def select_records(payroll_run, *, location_ids=None, employee_ids=None):
     """The payroll records this advice covers, ordered location then employee id.
 
-    ``employee_ids`` are employee *codes* (``EmployeeBasicInformation.employee_id``)
-    because that is what the disbursement modal and every payroll endpoint pass
-    around; ``location_ids`` are primary keys.
+    ``employee_ids`` are employee codes (``EmployeeBasicInformation.employee_id``,
+    which is that model's primary key), checked against this run by
+    :func:`resolve_employee_ids` before the filter runs. ``location_ids`` are
+    :class:`CompanyLocation` primary keys.
+
+    An employee selection wins over a location one. Both together is a caller bug
+    rather than an intersection, so it is logged and the employees are honoured: they
+    are the narrower and more deliberate of the two.
     """
     records = (PayrollRecord.objects
                .filter(payroll_run=payroll_run)
@@ -144,7 +394,12 @@ def select_records(payroll_run, *, location_ids=None, employee_ids=None):
                .order_by('employee__employee_id'))
 
     if employee_ids:
-        records = records.filter(employee__employee_id__in=list(employee_ids))
+        if location_ids:
+            logger.warning(
+                'Bank advice selection for run %s carried both employee_ids and '
+                'location_ids; honouring the employees.', payroll_run.pk)
+        records = records.filter(
+            employee_id__in=resolve_employee_ids(payroll_run, employee_ids))
     elif location_ids:
         ids = [int(value) for value in location_ids]
         # Salary location first: an employee who has one is paid against it, so
@@ -169,28 +424,49 @@ def select_records(payroll_run, *, location_ids=None, employee_ids=None):
             record.employee.employee_id or ''))
 
 
-@transaction.atomic
-def generate_advice(payroll_run, *, company, template=None, location_ids=None,
-                    employee_ids=None, bank_name='', bank_short='', branch_name='',
-                    branch_city='', recipient_designation='The Manager',
-                    company_account_no='', erp_bank_account_id='',
-                    signatory_name='', signatory_designation='', purpose='Salary',
-                    advice_date=None, reference_no='', notes='', actor=None):
+def generate_advice(payroll_run, *, company, erp_bank_account_id='', **fields):
     """
     Create one :class:`BankAdvice` with its schedule, and return it.
 
-    Zero-net employees are dropped rather than listed at 0.00 — a bank rejects a
-    nil credit instruction, and a schedule the bank sends back is worse than one
-    that is a row shorter.
+    The bank block is derived from the ERP bank account the company pays salary from —
+    named, or configured as the payroll-disbursement default, or ERP's own default —
+    and only the fields the caller left blank are filled in. If ERP cannot be reached
+    the letter is still raised from whatever was typed.
+
+    Resolution happens **here, outside the transaction** that :func:`_generate_advice`
+    opens. It makes an HTTP call, and a slow accounting service must not hold a payroll
+    write transaction open for the length of its timeout.
     """
     if payroll_run.status not in ADVISABLE_RUN_STATUSES:
         raise ValidationError(
             f'A bank advice can only be raised for an approved payroll run. '
             f'"{payroll_run.run_name}" is {payroll_run.get_status_display()}.')
 
-    if not bank_name:
-        raise ValidationError('The bank this advice is addressed to is required.')
+    row, resolved_id, note = resolve_bank_account(company, erp_bank_account_id)
+    fields = fill_bank_block(row, fields)
+    if not fields.get('bank_name'):
+        raise ValidationError(
+            'Choose the ERP bank account this salary is paid from, or type the '
+            f'bank\'s name.{" " + note if note else ""}')
 
+    return _generate_advice(payroll_run, company=company,
+                            erp_bank_account_id=resolved_id, **fields)
+
+
+@transaction.atomic
+def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
+                     employee_ids=None, bank_name='', bank_short='', branch_name='',
+                     branch_city='', recipient_designation='The Manager',
+                     company_account_no='', erp_bank_account_id='',
+                     signatory_name='', signatory_designation='', purpose='Salary',
+                     advice_date=None, reference_no='', notes='', actor=None):
+    """
+    The write half: everything that has to happen in one transaction.
+
+    Zero-net employees are dropped rather than listed at 0.00 — a bank rejects a
+    nil credit instruction, and a schedule the bank sends back is worse than one
+    that is a row shorter.
+    """
     advice_date = advice_date or _default_advice_date(payroll_run)
     bank_short = bank_short or bank_short_code(bank_name)
 
@@ -267,6 +543,20 @@ def _default_advice_date(payroll_run):
     """
     period = getattr(payroll_run, 'pay_period', None)
     return getattr(period, 'end_date', None) or localtime(now()).date()
+
+
+def duplicate_advice_warnings(advice):
+    """Lines on this advice that another live advice for the same run also covers.
+
+    A warning rather than a refusal. Raising a second advice for somebody is
+    occasionally right — a first letter was cancelled at the branch, or a location was
+    split across two letters on the bank's own instruction — and the generator has no
+    way to tell that from a mistake. What it can do is say so, before the letter is
+    issued rather than when the bank pays twice.
+    """
+    others = advised_employee_pks(advice.payroll_run, exclude_advice=advice)
+    return [(line, others[line.employee_id]) for line in advice.lines.all()
+            if line.employee_id in others]
 
 
 def missing_account_numbers(advice):

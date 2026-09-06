@@ -9,7 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
-from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery
+from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery, ERPVoucherReference
 from django.db.models import Q
 from system_manager.utils.private_user_data import PrivateUserData
 from django.http import HttpResponse
@@ -33,8 +33,12 @@ from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client imp
     ERPAccountingClient, ERPAccountingError,
 )
 from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
+    failed_references_for_payroll_run,
+    refresh_payroll_run_statuses,
+    refusal_reason,
     vouchers_for_payroll_run,
 )
+from service_payroll.tasks import post_payroll_accrual
 from service_payroll.utils._utils_erp_accounting.utils_payroll_reversal import (
     reverse_payroll_run_vouchers,
 )
@@ -42,6 +46,7 @@ from service_payroll.utils._utils_erp_accounting.utils_lookup_proxy import (
     PayrollERPLookupMixin,
 )
 from ...utils.utils_payroll.utils_payroll_reversal_workflow import PayrollReversalUtils
+from ...utils.utils_payroll.utils_payroll_status_guard import unwind_if_regressing
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
 from ...utils.utils_payroll import summary
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
@@ -503,28 +508,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['payroll-run-management'], ['mark-as-pay'])
-    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
-    def erp_bank_accounts(self, request):
-        """
-        Bank accounts salary may be paid from, for the payment screen's picker.
-
-        Proxies ERP rather than duplicating the list in HRM: the accounts and their GL
-        tagging are ERP's to own, and a stale local copy would offer an account that cannot
-        be posted to.
-        """
-        try:
-            company_id = request.query_params.get('company_id')
-            if not company_id:
-                return Response({'error': 'company_id is required'},
-                                status=status.HTTP_400_BAD_REQUEST)
-            return Response(ERPAccountingClient().bank_accounts(company_id),
-                            status=status.HTTP_200_OK)
-        except ERPAccountingError as e:
-            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'error': flatten_error(e)},
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    # ``erp_bank_accounts`` comes from PayrollERPLookupMixin, alongside the three sibling
+    # pickers the payment screen uses it with. The shared version also checks the caller
+    # may act on the company, which the copy that lived here did not.
 
     @require_permission(['payroll-run-management'], ['view'])
     @action(detail=True, methods=['get'], url_path='erp-vouchers')
@@ -536,10 +522,18 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         call). Each carries the journal entry id so the run's detail page can link straight
         through to the voucher in ERP, and its status, so a FAILED accrual is visible here
         rather than only in a Celery log nobody reads.
+
+        Statuses are reconciled against ERP first. HRM records a voucher's status when it
+        posts one, but a payroll voucher is raised SUBMITTED and posted by a finance user
+        later — in ERP, with nothing sent back. Without this the page reported "awaiting
+        posting" for a voucher that had been in the ledger for weeks, and reloading did not
+        help because the stale value was in HRM's own table. The refresh never raises: if
+        ERP is unreachable the stored statuses are returned as they were.
         """
         try:
             payroll_run = PayrollRun.objects.select_related('company').get(pk=pk)
             PrivateUserData.can_action(self.request, payroll_run.company.pk)
+            refresh_payroll_run_statuses(payroll_run.pk, company=payroll_run.company)
             return Response(vouchers_for_payroll_run(payroll_run.pk),
                             status=status.HTTP_200_OK)
         except PayrollRun.DoesNotExist:
@@ -547,6 +541,110 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    # 'finalize' rather than 'reverse': a retry completes a posting the approval already
+    # authorised, it does not undo one. Anyone allowed to drive a run into the ledger is
+    # allowed to drive it there again after the reason it was refused has been fixed.
+    @require_permission(['payroll-run-management'], ['finalize'])
+    @action(detail=True, methods=['post'], url_path='retry-vouchers')
+    def retry_vouchers(self, request, pk=None):
+        """
+        Re-attempt a voucher this run failed to post.
+
+        The accrual is posted asynchronously, so nobody is watching when ERP refuses it. It
+        retries automatically five times over about eighty minutes and then stops — which
+        covers a transport blip, but not "no GL account is mapped for this deduction", the
+        kind of refusal somebody fixes the next morning. Without this the run was stuck: a
+        FAILED row, a correct configuration, and no way to join the two up short of
+        cancelling and re-approving the whole run.
+
+        **This cannot double-post.** Three independent things stop it:
+
+        1. only a FAILED reference is eligible here — a POSTED or SUBMITTED voucher already
+           stands in ERP and is refused with the reason why (see ``refusal_reason``);
+        2. the task re-checks ``is_already_posted`` before it crosses the wire;
+        3. ERP keys every voucher on a unique ``external_id`` and *returns* the existing
+           entry for a repeat rather than raising, so even a simultaneous double retry
+           settles on one voucher.
+
+        A run that is no longer APPROVED is refused outright: accruing salary for a run
+        somebody has since un-approved would put a liability in the ledger nobody authorised.
+        """
+        try:
+            payroll_run = PayrollRun.objects.select_related('company').get(pk=pk)
+            PrivateUserData.can_action(self.request, payroll_run.company.pk)
+
+            # The task refuses this too, but silently and after the fact. Refusing here
+            # tells the person who pressed the button why nothing happened.
+            if payroll_run.status not in ('APPROVED', 'PAID'):
+                return Response(
+                    {'error': f'This run is {payroll_run.status}. Only an approved run '
+                              f'accrues to the ledger, so there is nothing to retry — '
+                              f'approve it again and the accrual is queued automatically.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            failures = failed_references_for_payroll_run(payroll_run.pk)
+            if not failures:
+                existing = vouchers_for_payroll_run(payroll_run.pk)
+                accrual = existing.get('accrual')
+                reason = refusal_reason(
+                    ERPVoucherReference.objects.filter(
+                        source_type=ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
+                        source_id=str(payroll_run.pk),
+                    ).first()
+                ) if accrual else 'This run has no failed voucher to retry.'
+                return Response(
+                    {'message': reason, 'queued': [], 'refused': []},
+                    status=status.HTTP_200_OK,
+                )
+
+            queued, refused = [], []
+            for reference in failures:
+                if reference.source_type == ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL:
+                    # Queued, not called inline: posting is a blocking ERP round trip, and
+                    # this is the same task the approval path uses, so a retry and an
+                    # approval cannot post by two different routes.
+                    post_payroll_accrual.delay(
+                        str(payroll_run.pk), None, reference.attempts or 0,
+                    )
+                    queued.append({
+                        'source_type': reference.source_type,
+                        'attempts_so_far': reference.attempts,
+                        'last_error': reference.last_error or None,
+                    })
+                else:
+                    # A disbursement voucher is posted synchronously as part of paying a
+                    # batch — there is no queued job to re-run, and re-posting one without
+                    # its payment instruction would invent the batch it settled. The
+                    # disbursement itself is the retry.
+                    refused.append({
+                        'source_type': reference.source_type,
+                        'reason': 'Re-run the payment for this batch from the disbursement '
+                                  'screen; its voucher is posted as part of that, not '
+                                  'separately.',
+                    })
+
+            self.log_action(
+                request=request, action='UPDATE', model_name='PayrollRun',
+                record_id=str(pk),
+                changes={'action': 'RETRY_VOUCHERS',
+                         'queued': queued, 'refused': refused},
+            )
+            return Response(
+                {'message': (f'{len(queued)} voucher posting queued. The run page shows the '
+                             f'result once ERP answers.') if queued else
+                            'Nothing could be retried automatically.',
+                 'queued': queued,
+                 'refused': refused},
+                status=status.HTTP_200_OK,
+            )
+        except PayrollRun.DoesNotExist:
+            return Response({'error': f'No payroll run found with id {pk}.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({'error': flatten_error(e)},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['payroll-run-management'], ['reverse'])
@@ -804,19 +902,44 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     for payroll_run in payroll_runs:
                         try:
                             if action == 'APPROVE':
-                                if payroll_run.status == 'CALCULATED':
-                                    approved_by = get_object_or_404(EmployeeBasicInformation, employee_id=approved_by_id)
-                                    payroll_run.status = 'APPROVED'
-                                    payroll_run.approved_by = approved_by
-                                    payroll_run.approved_at = timezone.now()
-                                    payroll_run.notes = notes
-                                    payroll_run.save()
-                                    updated_count += 1
-                                else:
-                                    errors.append(f"Payroll run {payroll_run.id} is not in CALCULATED status")
+                                # Refused, not performed. Approving a run is not a status
+                                # flip: `PayrollApprovalUtil._process_financial_updates`
+                                # decrements every loan and advance, writes the recovery
+                                # rows, marks overtime and bonuses paid, and queues the
+                                # accrual voucher. Setting APPROVED here did none of that,
+                                # so the run read as approved while HRM's balances and ERP's
+                                # ledger both still said it had not happened — and the
+                                # signatory chain, which is the thing that actually approves
+                                # a payroll, was bypassed entirely.
+                                errors.append(
+                                    f"Payroll run {payroll_run.id} cannot be approved in "
+                                    f"bulk. Approval runs the financial updates and raises "
+                                    f"the accrual voucher, so it goes through the signatory "
+                                    f"chain on the run itself."
+                                )
 
                             elif action == 'FINALIZE':
                                 if payroll_run.status == 'APPROVED':
+                                    # APPROVED → FINALIZED is a step *backwards*: an approved
+                                    # run has an accrual voucher in ERP and a finalized one
+                                    # is not supposed to. This used to flip the status and
+                                    # leave the voucher standing, so the ledger went on
+                                    # carrying a month of salary payable for a run that no
+                                    # longer claimed to be approved, and the control account
+                                    # never cleared. The keys are released because the point
+                                    # of un-finalising is to send the run back round the
+                                    # approval chain, which must be able to post afresh.
+                                    summary = unwind_if_regressing(
+                                        payroll_run, 'FINALIZED',
+                                        reason=notes or (
+                                            f"Payroll run {payroll_run.id} returned to "
+                                            f"FINALIZED"
+                                        ),
+                                        release_key=True,
+                                        request=request,
+                                    )
+                                    if summary:
+                                        errors.extend(summary.get('needs_attention') or [])
                                     payroll_run.status = 'FINALIZED'
                                     payroll_run.finalized_at = timezone.now()
                                     payroll_run.save()

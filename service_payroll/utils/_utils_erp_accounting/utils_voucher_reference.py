@@ -16,7 +16,43 @@ from django.utils import timezone
 
 from service_payroll.models import ERPVoucherReference
 
+from .utils_erp_accounting_client import ERPAccountingClient
+
 logger = logging.getLogger(__name__)
+
+
+#: ERP's ``JournalEntry.STATUS`` vocabulary, mapped onto ours.
+#:
+#: The two are deliberately different sizes. ERP distinguishes stages of getting a voucher
+#: *ready* — DRAFT, RESUBMITTED, SUBMITTED — which HRM has no use for: from here they are
+#: one fact, "raised but not in anyone's balance". ARCHIVED is ERP's word for a voucher
+#: withdrawn before it ever posted, which is exactly our CANCELLED.
+#:
+#: Every value ERP can send must appear here. It used to be checked against our own
+#: ``STATUS_CHOICES`` instead, which meant DRAFT — the JournalEntry default — matched
+#: nothing and fell through to POSTED, telling every HRM screen the money had moved when
+#: the voucher had not even been submitted.
+ERP_STATUS_MAP = {
+    'DRAFT': ERPVoucherReference.STATUS_SUBMITTED,
+    'RESUBMITTED': ERPVoucherReference.STATUS_SUBMITTED,
+    'SUBMITTED': ERPVoucherReference.STATUS_SUBMITTED,
+    'POSTED': ERPVoucherReference.STATUS_POSTED,
+    'REVERSED': ERPVoucherReference.STATUS_REVERSED,
+    'ARCHIVED': ERPVoucherReference.STATUS_CANCELLED,
+}
+
+
+def map_erp_status(raw, *, default=ERPVoucherReference.STATUS_SUBMITTED):
+    """
+    One of our statuses for whatever ERP called it.
+
+    An unrecognised value resolves to SUBMITTED, not POSTED. Both are guesses, but only one
+    of them is safe: "raised, awaiting posting" understates a voucher that is actually in
+    the ledger, while "posted" claims a GL movement that may not exist and invites somebody
+    to reconcile against it.
+    """
+    status = str(raw or '').strip().upper()
+    return ERP_STATUS_MAP.get(status, default)
 
 
 def disbursement_source_id(payroll_run_id, batch_seq):
@@ -34,12 +70,17 @@ def record_posted(*, source_type, source_id, response, company=None):
 
     The status is taken from ERP's answer rather than assumed to be POSTED. Payroll
     vouchers are raised SUBMITTED and posted by hand later, so recording POSTED here would
-    tell every HRM screen that money had moved when none had. An older ERP that does not
-    send a status is treated as POSTED, which is what it used to do.
+    tell every HRM screen that money had moved when none had.
+
+    ERP's vocabulary is wider than ours, so the answer goes through :func:`map_erp_status`
+    rather than being tested for membership in our own choices. A voucher ERP calls DRAFT
+    used to match nothing and fall through to POSTED — the one reading that is both wrong
+    and reassuring. Only a *missing* status still means POSTED, which is what an ERP old
+    enough not to send one used to do.
     """
-    status = str(response.get('status') or '').upper()
-    if status not in dict(ERPVoucherReference.STATUS_CHOICES):
-        status = ERPVoucherReference.STATUS_POSTED
+    raw_status = response.get('status')
+    status = (map_erp_status(raw_status) if raw_status
+              else ERPVoucherReference.STATUS_POSTED)
 
     reference, _ = ERPVoucherReference.objects.update_or_create(
         source_type=source_type,
@@ -55,6 +96,58 @@ def record_posted(*, source_type, source_id, response, company=None):
         },
     )
     return reference
+
+
+def record_posted_batch(*, source_type, response, company=None):
+    """
+    Store one reference row per member of a consolidated voucher, all naming that voucher.
+
+    ERP now folds a whole backfill into a single voucher, but HRM still asks its questions
+    one loan at a time — "has this loan been brought forward?", "which voucher was that?".
+    Keeping a row per member answers both without a schema change, and keeps
+    ``unique_together('source_type', 'source_id')`` doing its job: it remains the HRM-side
+    guarantee that a loan is never sent up twice, which matters more now that the voucher's
+    own key is a digest of the batch rather than the loan's id.
+
+    Members ERP skipped (already covered by a standing voucher) are left exactly as they
+    are: their existing row already names the voucher that covers them, and overwriting it
+    with this batch's voucher number would point them at the wrong entry.
+
+    Returns ``{'posted': [ids], 'skipped': [ids]}``.
+    """
+    items = response.get('items') or []
+    posted, skipped = [], []
+
+    for item in items:
+        source_id = item.get('id')
+        if not source_id:
+            continue
+        if item.get('outcome') != 'POSTED':
+            skipped.append(str(source_id))
+            continue
+        record_posted(
+            source_type=source_type,
+            source_id=source_id,
+            # The voucher's own facts, with this member's share as the amount — the batch
+            # total would be wrong on every one of four hundred rows.
+            response={**response, 'amount': item.get('amount') or 0},
+            company=company,
+        )
+        posted.append(str(source_id))
+
+    return {'posted': posted, 'skipped': skipped}
+
+
+def references_for_journal_entry(journal_entry_id):
+    """
+    Every reference row naming one ERP voucher.
+
+    A consolidated voucher has one row per member, so undoing it has to reach all of them —
+    reversing the entry and marking a single row would leave the rest claiming to be live.
+    """
+    return ERPVoucherReference.objects.filter(
+        journal_entry_id=str(journal_entry_id or ''),
+    ).exclude(journal_entry_id='')
 
 
 def record_failed(*, source_type, source_id, error, company=None, attempts=None):
@@ -168,6 +261,18 @@ def as_link(reference):
         'source_type': reference.source_type,
         'batch_seq': batch_seq or None,
         'last_error': reference.last_error or None,
+        # How many times ERP has been asked for this voucher, across the automatic retries
+        # and any manual ones. Shown next to the error so a run that has been refused a
+        # dozen times reads differently from one that has just failed for the first time.
+        'attempts': reference.attempts,
+        # Whether the run page should offer a retry. Only an accrual is re-postable on its
+        # own — a disbursement voucher is raised as part of paying its batch, so the retry
+        # for one is to run the payment again. The endpoint enforces this independently;
+        # this is only what decides whether the button is drawn.
+        'can_retry': (
+            reference.status == RETRYABLE_STATUS
+            and reference.source_type == ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL
+        ),
     }
 
 
@@ -233,6 +338,87 @@ def attach_period_vouchers(rows, collected_key='collected', period_key='pay_peri
     return rows
 
 
+def refresh_statuses(references, *, company=None):
+    """
+    Re-read these vouchers' statuses from ERP and persist whatever changed.
+
+    HRM stores a voucher's status at the moment it posts one, and that is the moment it is
+    *least* likely to be final: a payroll voucher is raised SUBMITTED and posted by a
+    finance user later, in ERP, with nothing sent back to us. The run page was therefore
+    reporting "awaiting posting" for vouchers that had been in the ledger for weeks, and
+    reloading could not help — the stale value was in our own table.
+
+    Returns the number of rows whose status changed.
+
+    **Never raises.** This runs on a read path, and a page that shows a slightly stale
+    status is worth having; one that 500s because the accounting service is restarting is
+    not. An unreachable ERP (including a tripped circuit breaker) leaves every row as it
+    was, which is exactly the behaviour that existed before this function.
+    """
+    candidates = [
+        reference for reference in references
+        if reference.journal_entry_id
+        # Only rows that can still move. A REVERSED, CANCELLED or FAILED voucher is
+        # finished as far as HRM is concerned, and asking about it every page load would
+        # be a network call to be told nothing.
+        and reference.status in ERPVoucherReference.LIVE_STATUSES
+    ]
+    if not candidates:
+        return 0
+
+    company_id = getattr(company, 'pk', company)
+    if company_id is None:
+        company_id = next((reference.company_id for reference in candidates
+                           if reference.company_id), None)
+    if company_id is None:
+        # Nothing to scope the lookup to. Pre-dates the company column being populated.
+        return 0
+
+    try:
+        payload = ERPAccountingClient().voucher_status(
+            company_id, [reference.journal_entry_id for reference in candidates]) or {}
+    except Exception as e:
+        logger.warning('Voucher status refresh for company %s failed: %s', company_id, e)
+        return 0
+
+    live = {str(row.get('journal_entry_id')): row
+            for row in (payload.get('vouchers') or [])}
+
+    changed = []
+    for reference in candidates:
+        row = live.get(str(reference.journal_entry_id))
+        # Absent means ERP no longer has it. Left alone deliberately: a voucher that
+        # vanished is a discrepancy for a person to look at, not something to quietly
+        # rewrite the status of.
+        if row is None:
+            continue
+        status = map_erp_status(row.get('status'), default=reference.status)
+        voucher_no = row.get('voucher_no') or reference.voucher_no
+        if status == reference.status and voucher_no == reference.voucher_no:
+            continue
+        reference.status = status
+        # A voucher gets its number when ERP posts it, so this is often blank until now.
+        reference.voucher_no = voucher_no
+        changed.append(reference)
+
+    if changed:
+        ERPVoucherReference.objects.bulk_update(
+            changed, ['status', 'voucher_no', 'updated_at'])
+    return len(changed)
+
+
+def refresh_payroll_run_statuses(payroll_run_id, *, company=None):
+    """Reconcile every voucher this run produced against ERP. See :func:`refresh_statuses`."""
+    run_id = str(payroll_run_id)
+    references = list(ERPVoucherReference.objects.filter(
+        source_type__in=[ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
+                         ERPVoucherReference.SOURCE_PAYROLL_DISB],
+    ).filter(
+        models.Q(source_id=run_id) | models.Q(source_id__startswith=f"{run_id}:")
+    ))
+    return refresh_statuses(references, company=company)
+
+
 def vouchers_for_payroll_run(payroll_run_id):
     """
     Every voucher posted for one payroll run: the accrual, plus a row per payment batch.
@@ -273,6 +459,14 @@ def vouchers_for_payroll_run(payroll_run_id):
         'has_failure': any(
             r.status == ERPVoucherReference.STATUS_FAILED for r in references
         ),
+        # Whether anything here can actually be re-posted, which is not the same question as
+        # `has_failure`: a failed *disbursement* is retried by paying its batch again, not
+        # from the voucher panel. Lets the run page offer a retry only when there is one.
+        'can_retry_any': any(
+            r.status == RETRYABLE_STATUS
+            and r.source_type == ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL
+            for r in references
+        ),
     }
 
 
@@ -292,3 +486,72 @@ def is_already_posted(source_type, source_id):
         source_type=source_type, source_id=str(source_id),
         status__in=ERPVoucherReference.LIVE_STATUSES,
     ).exists()
+
+
+# =============================================================================
+# RETRYING A FAILED POSTING
+# =============================================================================
+
+# The only status a posting may be re-attempted from. Everything else either already
+# occupies ERP's idempotency key or represents a deliberate decision not to have a voucher:
+#
+#   POSTED / SUBMITTED  a voucher stands in the ledger (SUBMITTED is raised and balanced,
+#                       just awaiting a human to post it). Re-posting would be a duplicate.
+#   REVERSED            posted, then deliberately undone. Getting it back is a re-approval,
+#                       not a retry — the reversal released or occupied the key on purpose.
+#   CANCELLED           the run was cancelled. There is nothing to post.
+#
+# FAILED is the only state where HRM asked ERP for a voucher and ERP produced none, so a
+# second ask cannot duplicate anything.
+RETRYABLE_STATUS = ERPVoucherReference.STATUS_FAILED
+
+_REFUSAL_BY_STATUS = {
+    ERPVoucherReference.STATUS_POSTED: (
+        'This voucher is already posted in the ledger. There is nothing to retry.'
+    ),
+    ERPVoucherReference.STATUS_SUBMITTED: (
+        'This voucher is already raised in ERP and is waiting for finance to post it. '
+        'Retrying would ask for a second voucher for the same run.'
+    ),
+    ERPVoucherReference.STATUS_REVERSED: (
+        'This voucher was posted and then reversed. Re-posting it is a re-approval of the '
+        'run, not a retry.'
+    ),
+    ERPVoucherReference.STATUS_CANCELLED: (
+        'This run was cancelled, so it has no voucher to post.'
+    ),
+}
+
+
+def failed_references_for_payroll_run(payroll_run_id):
+    """Every FAILED voucher reference belonging to one payroll run.
+
+    Matches the same keys ``vouchers_for_payroll_run`` reads: the accrual keys on the run id
+    alone, a disbursement on ``"<run>:<batch>"``.
+    """
+    run_id = str(payroll_run_id)
+    return list(
+        ERPVoucherReference.objects
+        .filter(
+            source_type__in=[ERPVoucherReference.SOURCE_PAYROLL_ACCRUAL,
+                             ERPVoucherReference.SOURCE_PAYROLL_DISB],
+            status=RETRYABLE_STATUS,
+        )
+        .filter(models.Q(source_id=run_id) | models.Q(source_id__startswith=f"{run_id}:"))
+    )
+
+
+def refusal_reason(reference):
+    """Why this reference may not be retried, or None when it may.
+
+    Returned rather than raised so the caller can report every voucher's verdict in one
+    response instead of stopping at the first.
+    """
+    if reference is None:
+        return 'There is no voucher record to retry.'
+    if reference.status == RETRYABLE_STATUS:
+        return None
+    return _REFUSAL_BY_STATUS.get(
+        reference.status,
+        f'A voucher in {reference.status} status cannot be retried.',
+    )

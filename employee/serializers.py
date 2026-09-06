@@ -1004,163 +1004,265 @@ class TerminationSignatoryLayerSerializer(serializers.ModelSerializer):
 
 class EmployeeReportingHierarchySerializer(serializers.ModelSerializer):
     """
-    Serializer for Employee Reporting Hierarchy with complete validation
+    A single reporting line, with the validation the whole module funnels through.
+
+    `create` and `update` on the viewset AND every row of a bulk assign are
+    validated here -- the bulk path used to write rows directly with
+    `get_or_create`, which is how it could create cycles and duplicate levels that
+    the single-record endpoint rejected.
     """
-    employee_full_name=serializers.SerializerMethodField()
+    employee_full_name = serializers.SerializerMethodField()
     manager_full_name = serializers.SerializerMethodField()
-    
+    employee_designation = serializers.SerializerMethodField()
+    manager_designation = serializers.SerializerMethodField()
+    department_name = serializers.SerializerMethodField()
+
     class Meta:
         model = EmployeeReportingHierarchy
         fields = [
             'id', 'employee', 'manager', 'hierarchy_level', 'is_active',
-            'employee_full_name', 'manager_full_name'
+            'company', 'is_primary', 'effective_from', 'effective_to',
+            'employee_full_name', 'manager_full_name',
+            'employee_designation', 'manager_designation', 'department_name',
+            'created_at', 'updated_at',
         ]
+        read_only_fields = ['created_at', 'updated_at']
+        extra_kwargs = {
+            # Derived from the employee in `Model.save`; accepting it from the
+            # client would let a caller file a reporting line under a company the
+            # employee does not belong to, which is precisely what the scoping
+            # this column exists for is meant to prevent.
+            'company': {'required': False, 'read_only': True},
+        }
+        # DRF derives a UniqueTogetherValidator from each of the model's
+        # UniqueConstraints. Both of ours are conditional on `is_active`, and that
+        # is a problem twice over:
+        #
+        #   * the generated validator runs before `validate()` and reports
+        #     "The fields employee, hierarchy_level must make a unique set",
+        #     where `validate()` says which manager holds that level already;
+        #   * a conditional constraint makes DRF require its condition field in
+        #     the payload, so any PATCH that omits `is_active` fails outright.
+        #
+        # `validate()` below covers the same ground with usable messages, and the
+        # database constraints remain the actual guarantee, so the generated ones
+        # add nothing but the two failure modes above.
+        validators = []
 
-
-
-
+    # `obj.employee` and `obj.manager` are already loaded objects. The previous
+    # implementation issued `EmployeeBasicInformation.objects.get(...)` for each
+    # of these on every row -- two extra queries per record in every list.
     def get_employee_full_name(self, obj):
-        """Get employee full name"""
-        if obj.employee:
-            employee=EmployeeBasicInformation.objects.get(employee_id=obj.employee)
-            return employee.employee_full_name()
-        else:
-            return str(obj.employee)
-        
+        return obj.employee.employee_full_name() if obj.employee else None
+
     def get_manager_full_name(self, obj):
-        """Get manager full name"""
-        if obj.manager:
-            manager=EmployeeBasicInformation.objects.get(employee_id=obj.manager)
-            return manager.employee_full_name()
-        else:
-            return str(obj.manager)
-    
+        return obj.manager.employee_full_name() if obj.manager else None
+
+    def get_employee_designation(self, obj):
+        if obj.employee and obj.employee.employee_designation:
+            return obj.employee.employee_designation.title
+        return None
+
+    def get_manager_designation(self, obj):
+        if obj.manager and obj.manager.employee_designation:
+            return obj.manager.employee_designation.title
+        return None
+
+    def get_department_name(self, obj):
+        if obj.employee and obj.employee.employee_department:
+            return obj.employee.employee_department.name
+        return None
+
     def validate(self, data):
-        """
-        Validate the reporting hierarchy data
-        """
-        employee = data.get('employee')
-        manager = data.get('manager')
-        hierarchy_level = data.get('hierarchy_level', 1)
-        
-        # Employee cannot report to themselves
-        if manager and employee and manager.employee_id == employee.employee_id:
-            raise serializers.ValidationError("Employee cannot report to themselves")
-        
-        # Hierarchy level validation (basic validation only)
-        if hierarchy_level < 1:
-            raise serializers.ValidationError("Hierarchy level must be at least 1")
-        
-        # Check for circular reporting relationships
-        if manager and self._would_create_circular_reporting(employee, manager):
-            raise serializers.ValidationError("This reporting relationship would create a circular dependency")
-        
+        from employee.utils.utils_employee_hierarchy.utils_hierarchy_graph import HierarchyGraphBuilder
+
+        # On a PATCH only the changed keys arrive, so fall back to the instance.
+        instance = self.instance
+        employee = data.get('employee', getattr(instance, 'employee', None))
+        manager = data.get('manager', getattr(instance, 'manager', None))
+        hierarchy_level = data.get('hierarchy_level', getattr(instance, 'hierarchy_level', 1))
+        is_active = data.get('is_active', getattr(instance, 'is_active', True))
+        is_primary = data.get('is_primary', getattr(instance, 'is_primary', False))
+        effective_from = data.get('effective_from', getattr(instance, 'effective_from', None))
+        effective_to = data.get('effective_to', getattr(instance, 'effective_to', None))
+
+        if employee is None:
+            raise serializers.ValidationError("An employee is required.")
+
+        if manager and manager.employee_id == employee.employee_id:
+            raise serializers.ValidationError("An employee cannot report to themselves.")
+
+        if hierarchy_level is None or hierarchy_level < 1:
+            raise serializers.ValidationError("Hierarchy level must be at least 1.")
+
+        if effective_from and effective_to and effective_to < effective_from:
+            raise serializers.ValidationError(
+                "The effective-to date cannot be earlier than the effective-from date."
+            )
+
+        if manager and employee.employee_company_id and manager.employee_company_id \
+                and manager.employee_company_id != employee.employee_company_id:
+            raise serializers.ValidationError(
+                f"{manager.employee_full_name()} belongs to a different company and "
+                f"cannot manage {employee.employee_full_name()}."
+            )
+
+        if is_active:
+            self._validate_no_active_clash(employee, manager, hierarchy_level, is_primary, instance)
+
+        if manager and HierarchyGraphBuilder.would_create_cycle(
+            employee, manager, exclude_record_id=getattr(instance, 'id', None),
+        ):
+            raise serializers.ValidationError(
+                f"{manager.employee_full_name()} already reports to "
+                f"{employee.employee_full_name()}, directly or indirectly. "
+                f"This reporting line would create a loop."
+            )
+
         return data
-    
-    def _would_create_circular_reporting(self, employee, manager):
+
+    @staticmethod
+    def _validate_no_active_clash(employee, manager, hierarchy_level, is_primary, instance):
         """
-        Check if setting this reporting relationship would create a circular dependency
+        Pre-empt the database constraints with messages a person can act on.
+
+        The constraints are the real guarantee; these checks exist so the user sees
+        "already reports to Jane at level 2" instead of a raw IntegrityError.
         """
-        # Check if the manager reports to the employee (directly or indirectly)
-        current_manager = manager
-        visited = set()
-        
-        while current_manager:
-            if current_manager.employee_id in visited:
-                # Circular dependency detected in existing structure
-                return True
-            
-            if current_manager.employee_id == employee.employee_id:
-                # Manager reports to employee
-                return True
-            
-            visited.add(current_manager.employee_id)
-            
-            # Get the next level manager
-            next_hierarchy = EmployeeReportingHierarchy.objects.filter(
-                employee=current_manager, is_active=True
-            ).first()
-            
-            current_manager = next_hierarchy.manager if next_hierarchy else None
-        
-        return False
+        siblings = EmployeeReportingHierarchy.objects.filter(employee=employee, is_active=True)
+        if instance is not None and instance.pk:
+            siblings = siblings.exclude(pk=instance.pk)
+
+        clash_on_level = siblings.filter(hierarchy_level=hierarchy_level).select_related('manager').first()
+        if clash_on_level:
+            existing = (
+                f"{clash_on_level.manager.employee_full_name()} ({clash_on_level.manager.employee_id})"
+                if clash_on_level.manager else "no manager"
+            )
+            raise serializers.ValidationError(
+                f"{employee.employee_full_name()} already has a reporting line at level "
+                f"{hierarchy_level}, to {existing}. Choose a different level."
+            )
+
+        if manager:
+            clash_on_manager = siblings.filter(manager=manager).first()
+            if clash_on_manager:
+                raise serializers.ValidationError(
+                    f"{employee.employee_full_name()} already reports to "
+                    f"{manager.employee_full_name()} at level "
+                    f"{clash_on_manager.hierarchy_level}. Choose a different manager."
+                )
+
+        if is_primary:
+            clash_on_primary = siblings.filter(is_primary=True).select_related('manager').first()
+            if clash_on_primary:
+                raise serializers.ValidationError(
+                    f"{employee.employee_full_name()} already has a primary line manager "
+                    f"({clash_on_primary.manager.employee_full_name() if clash_on_primary.manager else 'unset'}). "
+                    f"Clear that one first, or file this line as secondary."
+                )
 
 
-class EmployeeReportingHierarchyListSerializer(serializers.ModelSerializer):
+class EmployeeReportingHierarchyListSerializer(EmployeeReportingHierarchySerializer):
     """
-    Simplified serializer for listing reporting hierarchies
+    The list representation.
+
+    Subclasses rather than duplicates the detail serializer: the two previously
+    carried identical field lists and identical (separately buggy) name lookups,
+    so they drifted independently.
     """
-    employee_full_name=serializers.SerializerMethodField()
-    manager_full_name = serializers.SerializerMethodField()
-    
-        
-    class Meta:
-        model = EmployeeReportingHierarchy
+
+    class Meta(EmployeeReportingHierarchySerializer.Meta):
         fields = [
             'id', 'employee', 'manager', 'hierarchy_level', 'is_active',
-            'employee_full_name', 'manager_full_name'
+            'company', 'is_primary', 'effective_from', 'effective_to',
+            'employee_full_name', 'manager_full_name',
+            'employee_designation', 'manager_designation', 'department_name',
         ]
-    
-    def get_employee_full_name(self, obj):
-        """Get employee full name"""
-        if obj.employee:
-            employee=EmployeeBasicInformation.objects.get(employee_id=obj.employee)
-            return employee.employee_full_name()
-        
-    def get_manager_full_name(self, obj):
-        """Get manager full name"""
-        if obj.manager:
-            manager=EmployeeBasicInformation.objects.get(employee_id=obj.manager)
-            return manager.employee_full_name()
 
 
+class HierarchyGraphNodeSerializer(serializers.Serializer):
+    """One employee in a rendered org graph. Documents the flat payload's shape."""
+    id = serializers.CharField()
+    name = serializers.CharField(allow_null=True)
+    photo = serializers.CharField(allow_null=True)
+    status = serializers.CharField(allow_null=True)
+    designation = serializers.CharField(allow_null=True)
+    department = serializers.CharField(allow_null=True)
+    company = serializers.CharField(allow_null=True)
+    working_location = serializers.CharField(allow_null=True)
+    appointment_location = serializers.CharField(allow_null=True)
+    depth = serializers.IntegerField()
+    relation = serializers.ChoiceField(choices=['self', 'manager', 'report'])
+    is_focus = serializers.BooleanField()
+    direct_reports = serializers.IntegerField()
+    total_reports = serializers.IntegerField()
 
-class EmployeeHierarchyTreeSerializer(serializers.Serializer):
-    """
-    Serializer for hierarchical tree structure display
-    """
-    employee_id = serializers.CharField()
-    employee_name = serializers.CharField()
+
+class HierarchyGraphEdgeSerializer(serializers.Serializer):
+    """One reporting line in a rendered org graph."""
+    id = serializers.CharField()
+    source = serializers.CharField()
+    target = serializers.CharField()
     hierarchy_level = serializers.IntegerField()
-    is_active = serializers.BooleanField()
-    subordinates = serializers.ListField(child=serializers.DictField(), read_only=True)
-    total_subordinates = serializers.IntegerField(read_only=True)
+    is_primary = serializers.BooleanField()
+    record_id = serializers.IntegerField()
 
 
-class BulkHierarchyUpdateSerializer(serializers.Serializer):
+class BulkHierarchyAssignRowSerializer(serializers.Serializer):
+    """A single row of a bulk assign."""
+    employee_id = serializers.CharField()
+    manager_id = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    hierarchy_level = serializers.IntegerField(required=False, default=1, min_value=1)
+    is_primary = serializers.BooleanField(required=False, default=False)
+    effective_from = serializers.DateField(required=False, allow_null=True)
+
+
+class BulkHierarchyAssignSerializer(serializers.Serializer):
     """
-    Serializer for bulk hierarchy updates
+    Bulk manager assignment.
+
+    Only shape and referential checks happen here; each row is then run through
+    `EmployeeReportingHierarchySerializer` so bulk and single-record writes cannot
+    diverge in what they accept.
     """
-    hierarchy_updates = serializers.ListField(
-        child=serializers.DictField(),
+    assignments = serializers.ListField(
+        child=BulkHierarchyAssignRowSerializer(),
         allow_empty=False,
-        help_text="List of hierarchy updates with employee_id, manager_id, and hierarchy_level"
+        help_text="Reporting lines to create or update.",
     )
-    
-    def validate_hierarchy_updates(self, value):
-        """
-        Validate bulk hierarchy updates
-        """
-        if not value:
-            raise serializers.ValidationError("At least one hierarchy update is required")
-        
-        for update in value:
-            if 'employee_id' not in update:
-                raise serializers.ValidationError("employee_id is required for each update")
-            
-            # Validate employee exists
-            try:
-                EmployeeBasicInformation.objects.get(pk=update['employee_id'])
-            except EmployeeBasicInformation.DoesNotExist:
-                raise serializers.ValidationError(f"Employee {update['employee_id']} does not exist")
-            
-            # Validate manager exists if provided
-            if update.get('manager_id'):
-                try:
-                    EmployeeBasicInformation.objects.get(pk=update['manager_id'])
-                except EmployeeBasicInformation.DoesNotExist:
-                    raise serializers.ValidationError(f"Manager {update['manager_id']} does not exist")
-        
+
+    def validate_assignments(self, value):
+        seen = set()
+        for row in value:
+            key = (row['employee_id'], row.get('hierarchy_level', 1))
+            if key in seen:
+                raise serializers.ValidationError(
+                    f"Employee {row['employee_id']} appears more than once at level "
+                    f"{row.get('hierarchy_level', 1)} in this request."
+                )
+            seen.add(key)
+
+        employee_ids = {row['employee_id'] for row in value}
+        manager_ids = {row['manager_id'] for row in value if row.get('manager_id')}
+        known = set(
+            EmployeeBasicInformation.objects.filter(
+                employee_id__in=employee_ids | manager_ids,
+            ).values_list('employee_id', flat=True)
+        )
+
+        missing_employees = sorted(employee_ids - known)
+        if missing_employees:
+            raise serializers.ValidationError(
+                f"These employees do not exist: {', '.join(missing_employees)}"
+            )
+
+        missing_managers = sorted(manager_ids - known)
+        if missing_managers:
+            raise serializers.ValidationError(
+                f"These managers do not exist: {', '.join(missing_managers)}"
+            )
+
         return value
 
 

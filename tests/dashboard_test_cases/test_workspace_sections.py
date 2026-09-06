@@ -1,0 +1,229 @@
+"""
+The three workspace sections added when the employee tab was rebuilt:
+`me.attendance`, `me.leave` and `me.pay_forecast`.
+
+What each one is here to pin:
+
+1. **`me.attendance` answers for any range.** The three endpoints it sits beside
+   (`attendance-records/my-{daily,weekly,monthly}-report/`) each take one fixed
+   period shape, so none of them could serve a workspace whose range control
+   offers "this week", "this month" and a custom span. Its totals come from
+   `build_window`, the same function `me.summary` uses, so the two cannot
+   disagree about the same range.
+
+2. **Nothing in the future is owed.** The series marks days ahead rather than
+   scoring them, which is the other half of the fix pinned by
+   `AttendanceMathTest.test_shifts_that_have_not_happened_yet_are_not_owed`.
+
+3. **`me.pay_forecast` prices with payroll's own functions.** It is the
+   self-service twin of HR's `payroll-settings/attendance-rules/preview/`, which
+   an employee cannot call: that one is gated `payroll-settings` and takes an
+   arbitrary `employee_id`. The property worth pinning is not that this endpoint
+   exists but that it forces the subject to the caller and shares the divisor --
+   `attendance_rules.daily_rate` -- with the run, so an estimate cannot quietly
+   be computed against a different day rate than the payslip.
+"""
+import datetime as dt
+from decimal import Decimal
+
+from django.utils import timezone
+
+from attendance.models import AttendanceStatus
+
+from .test_my_workspace import (
+    ATTENDANCE,
+    LEAVE,
+    PAY_FORECAST,
+    WEEK_END,
+    WEEK_START,
+    WorkspaceBase,
+)
+
+
+class MyAttendanceSectionTest(WorkspaceBase):
+
+    def call(self, user, **params):
+        params.setdefault('date_from', WEEK_START.isoformat())
+        params.setdefault('date_to', WEEK_END.isoformat())
+        return self.api(user).get(ATTENDANCE, params)
+
+    def test_a_row_per_day_in_the_range(self):
+        response = self.call(self.granted())
+
+        self.assertEqual(response.status_code, 200)
+        series = response.data['data']['series']
+        self.assertEqual(len(series), 5)
+        self.assertEqual(series[0]['date'], WEEK_START.isoformat())
+        self.assertEqual(series[-1]['date'], WEEK_END.isoformat())
+
+    def test_the_totals_are_the_same_window_the_summary_reports(self):
+        """
+        One definition of the rate, reached two ways.
+
+        Both endpoints build the same `AttendanceWindow` over the same range, so
+        a reader comparing the headline tile with this section must never be
+        shown two different numbers for one question.
+        """
+        for day, status in (
+            (dt.date(2026, 7, 6), AttendanceStatus.PRESENT),
+            (dt.date(2026, 7, 7), AttendanceStatus.LATE),
+            (dt.date(2026, 7, 8), AttendanceStatus.ABSENT),
+        ):
+            self.attendance(self.alice_employee, day, status)
+
+        user = self.granted()
+        section = self.call(user).data['data']['totals']
+        summary = self.summary(user).data['data']['attendance']
+
+        self.assertEqual(section['rate'], summary['rate'])
+        self.assertEqual(section['working_days'], summary['working_days'])
+        self.assertEqual(section['unrecorded_days'], summary['unrecorded_days'])
+
+    def test_days_after_as_of_are_marked_ahead_not_scored(self):
+        data = self.call(
+            self.granted(), as_of=dt.date(2026, 7, 7).isoformat(),
+        ).data['data']
+
+        future = [row['date'] for row in data['series'] if row['is_future']]
+        self.assertEqual(future, ['2026-07-08', '2026-07-09', '2026-07-10'])
+        self.assertEqual(data['totals']['scheduled_ahead'], 3)
+        # Two elapsed days, neither recorded. The three ahead are not counted as
+        # gaps, which is the whole point of the clamp.
+        self.assertEqual(data['by_status'].get('no_record'), 2)
+
+    def test_the_status_split_separates_a_gap_from_an_absence(self):
+        """
+        A day nobody recorded is not a day the employee missed.
+
+        Different claims, different buckets: `absent` is a judgement somebody
+        entered, `no_record` is the absence of one.
+        """
+        self.attendance(self.alice_employee, dt.date(2026, 7, 6), AttendanceStatus.ABSENT)
+
+        data = self.call(self.granted(), as_of=WEEK_END.isoformat()).data['data']
+
+        self.assertEqual(data['by_status'].get('absent'), 1)
+        self.assertEqual(data['by_status'].get('no_record'), 4)
+
+    def test_punctuality_averages_only_over_days_that_have_times(self):
+        """A day with no punch must not drag the average arrival toward midnight."""
+        record = self.attendance(
+            self.alice_employee, dt.date(2026, 7, 6), AttendanceStatus.PRESENT,
+        )
+        record.check_in_time = timezone.make_aware(dt.datetime(2026, 7, 6, 9, 30))
+        record.check_out_time = timezone.make_aware(dt.datetime(2026, 7, 6, 18, 0))
+        record.save()
+
+        punctuality = self.call(self.granted()).data['data']['punctuality']
+
+        self.assertEqual(punctuality['avg_check_in'], '09:30')
+        self.assertEqual(punctuality['avg_check_out'], '18:00')
+
+    def test_absences_are_not_counted_as_punctual(self):
+        """
+        An absence has no arrival time, so it belongs in no lateness bucket.
+
+        Counting it in the zero-minutes bucket reported a month of absences as
+        a month of perfect punctuality -- the chart said "On time: 5" for an
+        employee who had not turned up once.
+        """
+        for day in (dt.date(2026, 7, 6), dt.date(2026, 7, 7)):
+            self.attendance(self.alice_employee, day, AttendanceStatus.ABSENT)
+
+        buckets = self.call(
+            self.granted(), as_of=WEEK_END.isoformat(),
+        ).data['data']['late_buckets']
+
+        self.assertEqual({row['bucket']: row['days'] for row in buckets}['On time'], 0)
+
+    def test_the_weekday_pattern_is_monday_first_and_complete(self):
+        weekdays = self.call(self.granted()).data['data']['by_weekday']
+
+        self.assertEqual(
+            [row['weekday'] for row in weekdays],
+            ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+        )
+
+    def test_expected_hours_come_from_the_shift_net_of_the_break(self):
+        # The fixture shift is 09:00-17:00 with a 60 minute break.
+        data = self.call(self.granted()).data['data']
+
+        self.assertEqual(data['expected_hours_per_day'], 7.0)
+        self.assertEqual(data['shift']['name'], 'General')
+
+
+class MyLeaveSectionTest(WorkspaceBase):
+
+    def test_the_balances_are_the_ones_the_summary_reports(self):
+        user = self.granted()
+
+        section = self.api(user).get(LEAVE).data['data']['balances']
+        summary = self.summary(user).data['data']['leave']
+
+        self.assertEqual(section['total_available'], summary['total_available'])
+        self.assertEqual(section['basis'], summary['basis'])
+
+    def test_usage_by_month_covers_the_whole_year(self):
+        rows = self.api(self.granted()).get(LEAVE).data['data']['usage_by_month']
+
+        self.assertEqual(len(rows), 12)
+        self.assertEqual(rows[0]['month'], 'Jan')
+
+
+class MyPayForecastTest(WorkspaceBase):
+
+    def test_it_explains_itself_rather_than_failing_with_no_structure(self):
+        """
+        No salary structure is a state, not an error.
+
+        HR's preview raises 400 here, which is right for an operator who chose
+        an employee from a list. For the employee themselves a red error box
+        names a problem they cannot act on, so this answers 200 with
+        `has_forecast: false` and a sentence saying why.
+        """
+        response = self.api(self.granted()).get(PAY_FORECAST)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data['data']['has_forecast'])
+        self.assertTrue(response.data['data']['reason'])
+
+    def test_a_pay_period_from_another_company_is_refused(self):
+        """The only parameter this takes, validated rather than trusted."""
+        from service_payroll.models import PayPeriod
+
+        foreign = PayPeriod.objects.create(
+            company=self.beta, period_name='Beta July',
+            start_date=dt.date(2026, 7, 1), end_date=dt.date(2026, 7, 31),
+            payment_date=dt.date(2026, 8, 5),
+        )
+
+        response = self.api(self.granted()).get(
+            PAY_FORECAST, {'pay_period_id': foreign.pk},
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_the_divisor_is_the_one_payroll_uses(self):
+        """
+        `daily_rate` lives in `attendance_rules` precisely so the run, HR's
+        preview and this forecast cannot each derive their own.
+        """
+        from service_payroll.models import PayPeriod, PayrollSettings
+        from service_payroll.utils.utils_payroll import attendance_rules
+
+        period = PayPeriod.objects.create(
+            company=self.alpha, period_name='July',
+            start_date=dt.date(2026, 7, 1), end_date=dt.date(2026, 7, 31),
+            payment_date=dt.date(2026, 8, 5),
+        )
+        PayrollSettings.objects.update_or_create(
+            company=self.alpha, defaults={'use_fixed_30_days': True},
+        )
+
+        class Structure:
+            salary_amount = Decimal('30000')
+
+        self.assertEqual(
+            attendance_rules.daily_rate(self.alice_employee, Structure(), period),
+            Decimal('1000'),
+        )

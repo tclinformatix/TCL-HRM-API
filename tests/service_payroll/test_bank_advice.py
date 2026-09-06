@@ -19,11 +19,15 @@ block-shaped assertion misses.
 from datetime import date, timedelta
 from decimal import Decimal
 
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from rest_framework.test import APITestCase
 
 from business_company.models import Company, CompanyLocation
-from employee.models import EmployeeBasicInformation
+from employee.models import EmployeeBankInformation, EmployeeBasicInformation
 from report_engine.formatting import (
     FORMAT_INTERNATIONAL, FORMAT_SOUTH_ASIAN, amount_in_words, fmt_lakh,
 )
@@ -78,10 +82,16 @@ class AmountInWordsTests(TestCase):
         self.assertEqual(amount_in_words(0), 'Taka Zero Only')
 
 
-class _AdviceFixture(TestCase):
+class _AdviceFixture(APITestCase):
     """A two-location run with one unpayable employee in it."""
 
     def setUp(self):
+        # Superuser so @require_permission short-circuits — this fixture grants no
+        # permissions, and every advice endpoint is wrapped in the decorator.
+        self.user = get_user_model().objects.create_superuser(
+            username='ADVTEST', password='testpass123', email='advtest@test.com')
+        self.client.force_authenticate(user=self.user)
+
         self.company = Company.objects.create(
             name='Tanvir Constructions Ltd', short_name='TCL', company_type='LLC',
             email='advice@test.com', status='ACTIVE')
@@ -423,3 +433,412 @@ class _FakeRequest:
 
     user = None
     query_params = {}
+
+
+# =============================================================================
+# The picker, and the contract between it and the generator
+# =============================================================================
+
+class SelectionContractTests(_AdviceFixture):
+    """
+    Resolving a selection of employees into the records it names.
+
+    The bug these lock: ``select_records`` filtered on the employee *code* only, so a
+    caller passing primary keys matched nothing, fell through to "none of the selected
+    employees has a net salary to pay", and sent everyone looking at salaries instead
+    of at the ids.
+    """
+
+    def test_unknown_ids_are_named_rather_than_blamed_on_salaries(self):
+        with self.assertRaises(ValidationError) as caught:
+            self._generate(location_ids=None, employee_ids=['ADV001', 'NOPE01'])
+        message = str(caught.exception)
+        self.assertIn('NOPE01', message)
+        self.assertNotIn('net salary', message)
+
+    def test_employees_win_over_locations_when_both_are_sent(self):
+        advice = self._generate(location_ids=[self.head_office.pk, self.site.pk],
+                                employee_ids=['ADV002'])
+        self.assertEqual(list(advice.lines.values_list('employee_code', flat=True)),
+                         ['ADV002'])
+
+    def test_an_employee_with_no_record_is_not_in_the_run(self):
+        """Added to the roster but never calculated — there is nothing to pay them."""
+        outsider = EmployeeBasicInformation.objects.create(
+            employee_id='ADV099', employee_first_name='Advice',
+            employee_last_name='ADV099', employee_company=self.company,
+            employee_status='Active', employee_salary_location=self.head_office,
+            employee_joining_date=date.today() - timedelta(days=10))
+        self.run.employees.add(outsider)
+
+        with self.assertRaises(ValidationError) as caught:
+            self._generate(location_ids=None, employee_ids=['ADV099'])
+        self.assertIn('ADV099', str(caught.exception))
+
+
+class SelectionOptionsTests(_AdviceFixture):
+    """What the picker is told, and why somebody is or is not tickable."""
+
+    def _rows(self):
+        employees, locations, totals = generation.selection_options(self.run)
+        return {row['employee_id']: row for row in employees}, locations, totals
+
+    def test_every_record_is_offered_including_the_unpayable_ones(self):
+        rows, _, _ = self._rows()
+        self.assertEqual(set(rows), {'ADV001', 'ADV002', 'ADV003', 'ADV004'})
+
+    def test_amounts_and_locations_come_through(self):
+        rows, _, _ = self._rows()
+        self.assertEqual(rows['ADV001']['net_salary'], '48500.00')
+        self.assertEqual(rows['ADV001']['location_id'], self.head_office.pk)
+        self.assertEqual(rows['ADV001']['location_short_name'], 'HO')
+        self.assertEqual(rows['ADV001']['account_number'], '0021021000123456')
+        self.assertTrue(rows['ADV001']['selectable'])
+        self.assertEqual(rows['ADV001']['flags'], [])
+
+    def test_a_missing_account_is_shown_flagged_and_unticked(self):
+        """Hiding the row would leave no way to tell an omission from an absence."""
+        rows, _, _ = self._rows()
+        row = rows['ADV003']
+        self.assertIn('NO_ACCOUNT', row['flags'])
+        self.assertTrue(row['eligible'], 'still tickable on purpose')
+        self.assertFalse(row['selectable'], 'but not ticked for you')
+
+    def test_zero_net_is_a_hard_flag_because_the_generator_drops_it(self):
+        rows, _, _ = self._rows()
+        row = rows['ADV004']
+        self.assertIn('ZERO_NET', row['flags'])
+        self.assertFalse(row['eligible'])
+
+    def test_a_paid_employee_is_hard_flagged(self):
+        record = PayrollRecord.objects.get(payroll_run=self.run,
+                                           employee=self.ho_employee)
+        record.is_paid = True
+        record.save(update_fields=['is_paid'])
+
+        rows, _, _ = self._rows()
+        self.assertIn('ALREADY_PAID', rows['ADV001']['flags'])
+        self.assertFalse(rows['ADV001']['eligible'])
+
+    def test_a_cash_employee_is_flagged_but_keeps_a_bank_number(self):
+        """A cash method marked primary must not hide bank details the advice needs."""
+        PaymentMethod.objects.create(
+            employee=self.ho_employee, method_type=PaymentMethod.MethodType.CASH,
+            is_primary=True, credentials={})
+
+        rows, _, _ = self._rows()
+        row = rows['ADV001']
+        self.assertEqual(row['payment_method'], PaymentMethod.MethodType.CASH)
+        self.assertIn('NON_BANK_METHOD', row['flags'])
+        self.assertEqual(row['account_number'], '0021021000123456')
+
+    def test_already_advised_is_flagged_and_clears_when_cancelled(self):
+        advice = self._generate(location_ids=[self.head_office.pk])
+
+        rows, _, _ = self._rows()
+        self.assertIn('ALREADY_ADVISED', rows['ADV001']['flags'])
+        self.assertEqual(rows['ADV001']['advised_on']['reference_no'],
+                         advice.reference_no)
+
+        advice.status = BankAdvice.STATUS_CANCELLED
+        advice.save(update_fields=['status'])
+
+        rows, _, _ = self._rows()
+        self.assertNotIn('ALREADY_ADVISED', rows['ADV001']['flags'])
+        self.assertIsNone(rows['ADV001']['advised_on'])
+
+    def test_location_rollups_sum_their_selectable_rows(self):
+        _, locations, totals = self._rows()
+        by_id = {bucket['id']: bucket for bucket in locations}
+
+        head_office = by_id[self.head_office.pk]
+        self.assertEqual(head_office['employee_count'], 2)   # ADV001 + zero-net ADV004
+        self.assertEqual(head_office['selectable_count'], 1)
+        self.assertEqual(head_office['selectable_total'], '48500.00')
+
+        site = by_id[self.site.pk]
+        self.assertEqual(site['selectable_count'], 1)        # ADV003 has no account
+        self.assertEqual(site['flagged_count'], 1)
+        self.assertEqual(site['selectable_total'], '92500.00')
+
+        self.assertEqual(totals['record_count'], 4)
+        self.assertEqual(totals['eligible_count'], 3)
+        self.assertEqual(totals['selectable_count'], 2)
+        self.assertEqual(totals['selectable_total'], '141000.00')
+
+    def test_the_selectable_set_is_exactly_what_generation_would_pay(self):
+        """The whole point: the picker and the generator must not disagree."""
+        rows, _, _ = self._rows()
+        selectable = [code for code, row in rows.items() if row['selectable']]
+
+        advice = self._generate(location_ids=None, employee_ids=selectable)
+        self.assertEqual(set(advice.lines.values_list('employee_code', flat=True)),
+                         set(selectable))
+
+
+# =============================================================================
+# The eligibility endpoint and the ERP account picker's proxy route
+# =============================================================================
+
+class EligibleEmployeesEndpointTests(_AdviceFixture):
+
+    def _get(self, **params):
+        params.setdefault('payroll_run_id', self.run.pk)
+        query = '&'.join(f'{k}={v}' for k, v in params.items())
+        return self.client.get(
+            f'/api/service_payroll/payroll/bank-advice/eligible-employees/?{query}')
+
+    def test_requires_a_payroll_run(self):
+        response = self.client.get(
+            '/api/service_payroll/payroll/bank-advice/eligible-employees/')
+        self.assertEqual(response.status_code, 400)
+
+    def test_returns_every_record_with_totals_and_locations(self):
+        response = self._get()
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+
+        self.assertTrue(body['payroll_run']['can_generate'])
+        self.assertEqual(body['totals']['record_count'], 4)
+        self.assertEqual(body['totals']['selectable_count'], 2)
+        self.assertEqual({row['id'] for row in body['locations']},
+                         {self.head_office.pk, self.site.pk})
+
+        by_code = {row['employee_id']: row for row in body['employees']}
+        self.assertIn('NO_ACCOUNT', by_code['ADV003']['flags'])
+        self.assertFalse(by_code['ADV004']['eligible'])
+
+    def test_draft_run_cannot_generate_and_says_why(self):
+        self.run.status = 'DRAFT'
+        self.run.save(update_fields=['status'])
+
+        body = self._get().json()
+        self.assertFalse(body['payroll_run']['can_generate'])
+        self.assertIn('Draft', body['payroll_run']['reason'])
+
+    def test_a_user_outside_the_company_is_refused(self):
+        outsider = get_user_model().objects.create_user(
+            username='OUTSIDER', password='testpass123', email='out@test.com')
+        self.client.force_authenticate(user=outsider)
+
+        response = self._get()
+        self.assertEqual(response.status_code, 403)
+
+
+class AdviceErpProxyTests(_AdviceFixture):
+    """The advice screen's own ERP bank-account picker."""
+
+    def test_requires_a_company(self):
+        response = self.client.get(
+            '/api/service_payroll/payroll/bank-advice/erp-bank-accounts/')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('company_id', str(response.data))
+
+    def test_a_foreign_company_is_refused(self):
+        other = Company.objects.create(
+            name='Someone Else Ltd', short_name='SEL', company_type='LLC',
+            email='other@test.com', status='ACTIVE')
+        user = get_user_model().objects.create_user(
+            username='LIMITED', password='testpass123', email='limited@test.com')
+        self.client.force_authenticate(user=user)
+
+        response = self.client.get(
+            f'/api/service_payroll/payroll/bank-advice/erp-bank-accounts/'
+            f'?company_id={other.pk}')
+        self.assertEqual(response.status_code, 403)
+
+    def test_the_loan_and_salary_advance_siblings_still_route(self):
+        """
+        Regression lock for the mixin refactor: the three hand-written copies were
+        deleted so ``ERPDisbursementLookupMixin``/``PayrollERPLookupMixin`` could take
+        over. Each URL must still resolve to something other than a 404.
+        """
+        for path in ('/api/service_payroll/loan/erp-bank-accounts/',
+                    '/api/service_payroll/payroll-runs/erp-bank-accounts/'):
+            response = self.client.get(path)
+            self.assertNotEqual(response.status_code, 404, path)
+            self.assertEqual(response.status_code, 400, path)
+            self.assertIn('company_id', str(response.data))
+
+
+# =============================================================================
+# Resolving the ERP bank account at generation time
+# =============================================================================
+
+class ErpBankAccountResolutionTests(_AdviceFixture):
+
+    ROW = {'id': 'acct-1', 'bank_name': 'Trust Bank Ltd',
+          'branch_name': 'Gulshan Corporate Branch', 'branch_city': 'Dhaka',
+          'account_number': '0021-0210-0012-3400', 'bank_short': 'TBL',
+          'is_default': True}
+
+    def _client(self, payload):
+        target = ('service_payroll.utils._utils_erp_accounting'
+                 '.utils_bank_account_lookup.ERPAccountingClient')
+        patcher = patch(target)
+        mock_cls = patcher.start()
+        self.addCleanup(patcher.stop)
+        mock_cls.return_value.bank_accounts.return_value = payload
+        return mock_cls
+
+    def test_a_named_account_fills_the_blank_bank_block(self):
+        self._client({'default_bank_account_id': None, 'bank_accounts': [self.ROW]})
+        advice = self._generate(
+            bank_name='', branch_name='', branch_city='', company_account_no='',
+            erp_bank_account_id='acct-1')
+
+        self.assertEqual(advice.bank_name, 'Trust Bank Ltd')
+        self.assertEqual(advice.branch_name, 'Gulshan Corporate Branch')
+        self.assertEqual(advice.branch_city, 'Dhaka')
+        self.assertEqual(advice.company_account_no, '0021-0210-0012-3400')
+        self.assertEqual(advice.erp_bank_account_id, 'acct-1')
+        # bank_short still derives from bank_name — never from ERP's short_name.
+        self.assertEqual(advice.bank_short, 'TBL')
+
+    def test_a_typed_value_is_never_overwritten(self):
+        self._client({'default_bank_account_id': None, 'bank_accounts': [self.ROW]})
+        advice = self._generate(
+            bank_name='Hand-Typed Bank', branch_name='', branch_city='',
+            company_account_no='', erp_bank_account_id='acct-1')
+        self.assertEqual(advice.bank_name, 'Hand-Typed Bank')
+        self.assertEqual(advice.branch_name, 'Gulshan Corporate Branch')
+
+    def test_falls_back_to_the_disbursement_settings_default(self):
+        PayrollDisbursementSettings.objects.create(
+            company=self.company, default_erp_bank_account_id='acct-1')
+        self._client({'default_bank_account_id': None, 'bank_accounts': [self.ROW]})
+
+        advice = self._generate(bank_name='', branch_name='', branch_city='',
+                                company_account_no='', erp_bank_account_id='')
+        self.assertEqual(advice.bank_name, 'Trust Bank Ltd')
+        self.assertEqual(advice.erp_bank_account_id, 'acct-1')
+
+    def test_falls_back_to_erps_own_default_account(self):
+        self._client({'default_bank_account_id': 'acct-1', 'bank_accounts': [self.ROW]})
+        advice = self._generate(bank_name='', branch_name='', branch_city='',
+                                company_account_no='', erp_bank_account_id='')
+        self.assertEqual(advice.bank_name, 'Trust Bank Ltd')
+
+    def test_erp_unreachable_still_lets_a_typed_letter_through(self):
+        target = ('service_payroll.utils._utils_erp_accounting'
+                 '.utils_bank_account_lookup.ERPAccountingClient')
+        patcher = patch(target)
+        mock_cls = patcher.start()
+        self.addCleanup(patcher.stop)
+        mock_cls.return_value.bank_accounts.side_effect = Exception('breaker open')
+
+        advice = self._generate(bank_name='Hand-Typed Bank')
+        self.assertEqual(advice.bank_name, 'Hand-Typed Bank')
+
+    def test_an_explicitly_named_unknown_account_is_refused(self):
+        self._client({'default_bank_account_id': None, 'bank_accounts': []})
+        with self.assertRaises(ValidationError) as caught:
+            self._generate(bank_name='', erp_bank_account_id='not-a-real-account')
+        self.assertIn('not-a-real-account', str(caught.exception))
+
+    def test_a_stale_default_does_not_block_the_letter(self):
+        PayrollDisbursementSettings.objects.create(
+            company=self.company, default_erp_bank_account_id='long-closed-acct')
+        self._client({'default_bank_account_id': None, 'bank_accounts': []})
+
+        # Does not raise, unlike an *explicitly* named unknown account — a setting
+        # nobody has looked at in a year must not be what stops today's letter.
+        advice = self._generate(bank_name='Hand-Typed Bank', erp_bank_account_id='')
+        self.assertEqual(advice.bank_name, 'Hand-Typed Bank')
+        # The unresolved id is still recorded — it is what was configured, even
+        # though ERP no longer recognises it.
+        self.assertEqual(advice.erp_bank_account_id, 'long-closed-acct')
+
+    def test_still_requires_a_bank_name_when_nothing_resolves(self):
+        self._client({'default_bank_account_id': None, 'bank_accounts': []})
+        with self.assertRaises(ValidationError):
+            self._generate(bank_name='', erp_bank_account_id='')
+
+
+# =============================================================================
+# Warning a duplicate advice, without refusing to raise it
+# =============================================================================
+
+class DuplicateAdviceWarningTests(_AdviceFixture):
+
+    def test_a_second_advice_for_the_same_employee_is_warned_not_blocked(self):
+        first = self._generate(location_ids=[self.head_office.pk])
+        second = self._generate(location_ids=[self.head_office.pk])
+
+        duplicates = generation.duplicate_advice_warnings(second)
+        self.assertEqual([line.employee_code for line, _ in duplicates], ['ADV001'])
+        self.assertEqual(duplicates[0][1]['reference_no'], first.reference_no)
+
+    def test_a_cancelled_advice_is_not_a_duplicate(self):
+        first = self._generate(location_ids=[self.head_office.pk])
+        first.status = BankAdvice.STATUS_CANCELLED
+        first.save(update_fields=['status'])
+
+        second = self._generate(location_ids=[self.head_office.pk])
+        self.assertEqual(generation.duplicate_advice_warnings(second), [])
+
+
+class BankAccountSourceTests(_AdviceFixture):
+    """
+    Where an employee's account number is allowed to come from.
+
+    Two places hold one: payroll's own :class:`PaymentMethod`, and the bank tab on the
+    employee profile (:class:`EmployeeBankInformation`) — which has its own CRUD
+    endpoints and its own bulk import, and is where HR actually enters them. Reading
+    only the first flagged a fully bankable workforce as having no account numbers,
+    and unticked all of them in the advice picker.
+    """
+
+    def _bank_profile(self, employee, account_number):
+        return EmployeeBankInformation.objects.create(
+            employee_id=employee, bank_name='Trust Bank Ltd',
+            branch_name='Gulshan', account_number=account_number)
+
+    def test_an_account_on_the_employee_profile_counts(self):
+        # ADV003 has no PaymentMethod at all — only profile bank details.
+        self._bank_profile(self.no_account, '0021021000555444')
+
+        rows = {row['employee_id']: row
+                for row in generation.selection_options(self.run)[0]}
+        row = rows['ADV003']
+
+        self.assertEqual(row['account_number'], '0021021000555444')
+        self.assertNotIn('NO_ACCOUNT', row['flags'])
+        self.assertTrue(row['selectable'], 'was being unticked for no reason')
+
+    def test_the_number_reaches_the_letter_not_just_the_picker(self):
+        self._bank_profile(self.no_account, '0021021000555444')
+
+        advice = self._generate()
+        by_code = {line.employee_code: line for line in advice.lines.all()}
+        self.assertEqual(by_code['ADV003'].account_number, '0021021000555444')
+        self.assertEqual(generation.missing_account_numbers(advice), [])
+
+    def test_payrolls_own_record_wins_where_both_exist(self):
+        """The more specific statement of how *this* salary is paid."""
+        self._bank_profile(self.ho_employee, '9999999999')
+
+        rows = {row['employee_id']: row
+                for row in generation.selection_options(self.run)[0]}
+        self.assertEqual(rows['ADV001']['account_number'], '0021021000123456')
+
+    def test_a_blank_profile_number_is_not_mistaken_for_one(self):
+        self._bank_profile(self.no_account, '')
+
+        rows = {row['employee_id']: row
+                for row in generation.selection_options(self.run)[0]}
+        self.assertIn('NO_ACCOUNT', rows['ADV003']['flags'])
+
+    def test_a_cash_primary_still_finds_the_profile_account(self):
+        """Flagged as non-bank, but the number is there if somebody ticks them."""
+        PaymentMethod.objects.create(
+            employee=self.no_account, method_type=PaymentMethod.MethodType.CASH,
+            is_primary=True, credentials={})
+        self._bank_profile(self.no_account, '0021021000555444')
+
+        rows = {row['employee_id']: row
+                for row in generation.selection_options(self.run)[0]}
+        row = rows['ADV003']
+        self.assertEqual(row['account_number'], '0021021000555444')
+        self.assertNotIn('NO_ACCOUNT', row['flags'])
+        self.assertIn('NON_BANK_METHOD', row['flags'])

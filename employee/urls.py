@@ -13,7 +13,7 @@ from .views.views import (
     EmployeeEmergencyContactInformationViewSet
 )
 from .views import employee_export_data_viewset
-from employee.views.employee_reporting_hierarchy_viewset import EmployeeReportingHierarchyViewSet
+from employee.views.employee_hierarchy_viewset import EmployeeHierarchyViewSet
 from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
 from .employee_resignation_viewset import EmployeeResignationViewset,CompanyTerminationViewset,TerminationSignatoryLayerViewSet,TerminationApprovalViewSet
@@ -175,24 +175,46 @@ termination_approval_routes=[
 ]
 # Employee Reporting Hierarchy routes
 employee_hierarchy_routes = [
+    # Metadata for the filter bar and the create/edit forms
+    path('utils/', EmployeeHierarchyViewSet.as_view({'get': 'utils'}), name='employee-hierarchy-utils'),
+
     # Basic CRUD operations
-    path('fetch-all/', EmployeeReportingHierarchyViewSet.as_view({'get': 'fetch_all'}), name='employee-hierarchy-fetch-all'),
-    path('<int:pk>/fetch-hierarchy/', EmployeeReportingHierarchyViewSet.as_view({'get': 'fetch_hierarchy'}), name='employee-hierarchy-fetch'),
-    path('fetch-by-employee/', EmployeeReportingHierarchyViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-hierarchy-by-employee'),
-    path('create/', EmployeeReportingHierarchyViewSet.as_view({'post': 'create_hierarchy'}), name='employee-hierarchy-create'),
-    path('<int:pk>/update/', EmployeeReportingHierarchyViewSet.as_view({'put': 'update_hierarchy'}), name='employee-hierarchy-update'),
-    path('<int:pk>/delete/', EmployeeReportingHierarchyViewSet.as_view({'delete': 'delete_hierarchy'}), name='employee-hierarchy-delete'),
-    
+    path('fetch-all/', EmployeeHierarchyViewSet.as_view({'get': 'fetch_all'}), name='employee-hierarchy-fetch-all'),
+    path('<int:pk>/fetch/', EmployeeHierarchyViewSet.as_view({'get': 'fetch_hierarchy'}), name='employee-hierarchy-fetch'),
+    path('fetch-by-employee/', EmployeeHierarchyViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-hierarchy-by-employee'),
+    path('create/', EmployeeHierarchyViewSet.as_view({'post': 'create_hierarchy'}), name='employee-hierarchy-create'),
+    path('<int:pk>/update/', EmployeeHierarchyViewSet.as_view({'patch': 'update_hierarchy', 'put': 'update_hierarchy'}), name='employee-hierarchy-update'),
+    path('<int:pk>/delete/', EmployeeHierarchyViewSet.as_view({'delete': 'delete_hierarchy'}), name='employee-hierarchy-delete'),
+    path('<int:pk>/deactivate/', EmployeeHierarchyViewSet.as_view({'post': 'deactivate_hierarchy'}), name='employee-hierarchy-deactivate'),
+
     # Hierarchy-specific operations
-    path('fetch-subordinates/', EmployeeReportingHierarchyViewSet.as_view({'get': 'fetch_subordinates'}), name='employee-hierarchy-subordinates'),
-    path('hierarchy-tree/', EmployeeReportingHierarchyViewSet.as_view({'get': 'hierarchy_tree'}), name='employee-hierarchy-tree'),
-    path('bulk-update/', EmployeeReportingHierarchyViewSet.as_view({'post': 'bulk_update_hierarchy'}), name='employee-hierarchy-bulk-update'),
-    path('deactivate/', EmployeeReportingHierarchyViewSet.as_view({'post': 'deactivate_hierarchy'}), name='employee-hierarchy-deactivate'),
-    
+    path('fetch-subordinates/', EmployeeHierarchyViewSet.as_view({'get': 'fetch_subordinates'}), name='employee-hierarchy-subordinates'),
+    path('employees-by-level/', EmployeeHierarchyViewSet.as_view({'get': 'employees_by_level'}), name='employee-hierarchy-by-level'),
+    path('bulk-assign/', EmployeeHierarchyViewSet.as_view({'post': 'bulk_assign'}), name='employee-hierarchy-bulk-assign'),
+    path('reassign-manager/', EmployeeHierarchyViewSet.as_view({'post': 'reassign_manager'}), name='employee-hierarchy-reassign-manager'),
+
+    # Graph. One endpoint for the company, department and per-employee views --
+    # they select different subsets of the same graph, so they are one route with
+    # query parameters rather than three that drift apart.
+    path('graph/', EmployeeHierarchyViewSet.as_view({'get': 'graph'}), name='employee-hierarchy-graph'),
+
     # Analytics and reporting
-    path('analytics/', EmployeeReportingHierarchyViewSet.as_view({'get': 'hierarchy_analytics'}), name='employee-hierarchy-analytics'),
-    path('employees-by-level/', EmployeeReportingHierarchyViewSet.as_view({'get': 'employees_by_level'}), name='employee-hierarchy-by-level'),
-    path('filter-hierarchy/',EmployeeReportingHierarchyViewSet.as_view({'get':'filtered_hierarchy_tree'}), name='employee-hierarchy-filter')
+    path('analytics/', EmployeeHierarchyViewSet.as_view({'get': 'analytics'}), name='employee-hierarchy-analytics'),
+    path('integrity/', EmployeeHierarchyViewSet.as_view({'get': 'integrity'}), name='employee-hierarchy-integrity'),
+
+    # Audit
+    path('<int:pk>/history/', EmployeeHierarchyViewSet.as_view({'get': 'get_history'}), name='employee-hierarchy-history'),
+    path('model-history/', EmployeeHierarchyViewSet.as_view({'get': 'get_model_history'}), name='employee-hierarchy-model-history'),
+
+    # Legacy routes. Kept for one release so anything outside this repo still
+    # pointing at the old paths gets an answer rather than a 404. `hierarchy-tree`
+    # and `filter-hierarchy` both map onto `graph`, which is what they were: the
+    # unfiltered and filtered halves of the same query.
+    path('hierarchy-tree/', EmployeeHierarchyViewSet.as_view({'get': 'graph'}), name='employee-hierarchy-tree'),
+    path('filter-hierarchy/', EmployeeHierarchyViewSet.as_view({'get': 'graph'}), name='employee-hierarchy-filter'),
+    path('<int:pk>/fetch-hierarchy/', EmployeeHierarchyViewSet.as_view({'get': 'fetch_hierarchy'}), name='employee-hierarchy-fetch-legacy'),
+    path('bulk-update/', EmployeeHierarchyViewSet.as_view({'post': 'bulk_assign'}), name='employee-hierarchy-bulk-update'),
+    path('deactivate/', EmployeeHierarchyViewSet.as_view({'post': 'deactivate_hierarchy'}), name='employee-hierarchy-deactivate-legacy'),
 ]
 
 investments = [
@@ -326,7 +348,10 @@ router.register('employee/salary-structure', EmployeeSalaryStructureViewSet_,bas
 
 
 # Combine all routes under their respective paths
+from .reports.urls import employee_report_routes
+
 urlpatterns = [
+    path('reports/', include(employee_report_routes)),
 
     # TODO: REMOVE LEGACY ENDPOINTS
     path('external-scripts/', include(external_scripts_routes)),
