@@ -9,6 +9,7 @@ class MetadataBuilder:
         self.user_companies,self.user_locations = PrivateUserData._get_user_company_and_location(self.request)
         self.location_ids = [loc.id for loc in self.user_locations]
         self.company_id = None
+        self.employee_id = None
         self.data = {}
 
     def add_choices(self, key, choices):
@@ -68,6 +69,17 @@ class MetadataBuilder:
         if str(self.company_id) not in {str(c.id) for c in self.user_companies}:
             raise ValidationError("You do not have access to this company.")
         return self.company_id
+
+    def required_employee(self):
+        self.company_id = self.request.query_params.get("company_id")
+        if not self.company_id:
+            raise ValidationError("Company ID is required.")
+        if str(self.company_id) not in {str(c.id) for c in self.user_companies}:
+            raise ValidationError("You do not have access to this company.")
+        self.employee_id = self.request.query_params.get("employee_id")
+        if not self.employee_id:
+            raise ValidationError("Employee ID is required.")
+        return self.employee_id
 
     def require_location(self):
         self.location_id = self.request.query_params.get("location_id")
@@ -222,5 +234,17 @@ class MetadataBuilder:
             values=["id","overtime_name","overtime_code"],
             search=self.request.query_params.get("overtime_type_search"),
             search_fields=["overtime_name","overtime_code"],
+            limit=20
+        )
+
+    def add_workshift(self,key="workshift"):
+        from employee.models import EmployeeWorkSchedule
+        self.required_employee()
+        self.add_queryset(
+            key=key,
+            queryset=EmployeeWorkSchedule.objects.filter(employee__employee_company__id=self.company_id,employee__employee_id=self.employee_id).distinct(),
+            values=["id","workshift__name","workshift__start_time","workshift__end_time"],
+            search=self.request.query_params.get("workshift_search"),
+            search_fields=["workshift__name","workshift__start_time","workshift__end_time"],
             limit=20
         )

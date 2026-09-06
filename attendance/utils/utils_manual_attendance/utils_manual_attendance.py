@@ -136,6 +136,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         department = self.request.query_params.get("department","false")
         employee = self.request.query_params.get("employee","false")
         leave = self.request.query_params.get("leave","false")
+        workshift = self.request.query_params.get("workshift","false")
 
         if static == "true":
             companies,locations = PrivateUserData._get_user_company_and_location(self.request)
@@ -149,6 +150,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             builder.add_employee(status=['Active'],limit=50)
         if leave == "true":
             builder.add_leave()
+        if workshift == "true":
+            builder.add_workshift()
         return builder.build()
 
     def fetch_employees(self):
