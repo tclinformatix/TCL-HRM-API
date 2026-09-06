@@ -18,6 +18,7 @@ from django.db.models import Count, Sum
 from django.utils import timezone
 
 from attendance.holiday_calendar import HolidayCalendar
+from attendance import metrics as attendance_metrics
 from attendance.metrics import ATTENDED_STATUSES
 from attendance.models import AttendanceRecord
 from dashboard.core import features as F
@@ -762,7 +763,11 @@ class MyAttendanceProvider(SelfServiceProvider):
             if bucket is None:
                 continue
             bucket['days'] += 1
-            if row['work_hours'] is not None:
+            # Only a worked day contributes to the hours average. A Monday that
+            # was a public holiday arrives with 0 hours and would otherwise pull
+            # every Monday down, making the weekday pattern -- the whole point
+            # of this chart -- a chart of where the holidays fell.
+            if attendance_metrics.worked_a_day(row['status']) and row['work_hours'] is not None:
                 bucket['hours'].append(row['work_hours'])
             bucket['late'].append(row['late_minutes'] or 0)
         return [{
@@ -888,8 +893,14 @@ class MyAttendanceProvider(SelfServiceProvider):
         Averaged over recorded days only. Including a day with no punch as a zero
         would drag the average arrival time towards midnight and make a data gap
         look like an early start.
+
+        `avg_work_hours` goes further and averages only days that were WORKED --
+        `metrics.average_work_hours` owns that definition, so the dashboard and
+        the PDF cannot disagree about it. A holiday and an approved leave both
+        arrive from the sync as a row carrying 0 hours, and counting those made
+        a full-time employee's average working day read as five hours.
         """
-        check_ins, check_outs, hours, overtime = [], [], [], []
+        check_ins, check_outs, worked, overtime = [], [], [], []
         late_days = punctual_days = 0
 
         for row in series:
@@ -897,8 +908,7 @@ class MyAttendanceProvider(SelfServiceProvider):
                 check_ins.append(_minutes_of(row['check_in']))
             if row['check_out']:
                 check_outs.append(_minutes_of(row['check_out']))
-            if row['work_hours'] is not None:
-                hours.append(row['work_hours'])
+            worked.append((row['status'], row['work_hours']))
             if row['overtime_hours']:
                 overtime.append(row['overtime_hours'])
             if row['status'] is None:
@@ -909,11 +919,18 @@ class MyAttendanceProvider(SelfServiceProvider):
                 punctual_days += 1
 
         judged = late_days + punctual_days
+        average = attendance_metrics.average_work_hours(worked)
+        # The total is every hour recorded in the range, worked day or not: it
+        # answers "how much time is on the books", where the average answers
+        # "how long is a working day". Filtering the total would quietly lose
+        # hours somebody really did put in.
+        total = sum(value for _, value in worked if value is not None)
         return {
             'avg_check_in': _clock_of(check_ins),
             'avg_check_out': _clock_of(check_outs),
-            'avg_work_hours': round(sum(hours) / len(hours), 2) if hours else None,
-            'total_work_hours': round(sum(hours), 2) if hours else 0,
+            'avg_work_hours': round(average, 2) if average is not None else None,
+            'avg_work_hours_label': attendance_metrics.AVERAGE_WORK_HOURS_LABEL,
+            'total_work_hours': round(total, 2),
             'total_overtime_hours': round(sum(overtime), 2) if overtime else 0,
             'late_days': late_days,
             'on_time_days': punctual_days,
@@ -1203,4 +1220,79 @@ class MyPayForecastProvider(SelfServiceProvider):
                 'to': pay_period.end_date.isoformat(),
                 'status': pay_period.status,
             } if pay_period is not None else None,
+        }
+
+
+@register
+class MyPayslipsProvider(SelfServiceProvider):
+    """
+    The pay periods this employee actually has a statement for.
+
+    Exists so the statement download can offer a *choice*. Before it, the
+    workspace read the period off `me.pay_forecast`, which resolves to the
+    period containing today -- the one still being worked. A payroll run for
+    that period does not exist yet, so the download endpoint answered
+    "No payroll records found" every single time it was clicked, and there was
+    no way at all to reach last month's statement.
+
+    Listing what exists rather than offering a free month/year picker is the
+    point: every row here is a period the caller can successfully download, so
+    the control cannot produce a 404.
+
+    Unpaid-but-calculated periods are included and flagged. A run that has been
+    calculated but not yet disbursed is a real statement an employee is entitled
+    to see -- `MySummaryProvider._pay` filters to `is_paid=True` because it
+    answers a different question ("what was I last *paid*").
+    """
+
+    key = 'me.payslips'
+    widget = 'me.payslips'
+    cache_domains = ('payroll', 'employee')
+
+    #: Enough to fill a picker several years deep without an unbounded read.
+    LIMIT = 60
+
+    def build(self):
+        records = (
+            PayrollRecord.objects
+            .filter(employee=self.employee)
+            .select_related('payroll_run', 'payroll_run__pay_period')
+            .order_by('-payroll_run__pay_period__start_date', '-pk')[:self.LIMIT]
+        )
+
+        periods = []
+        seen = set()
+        for record in records:
+            run = record.payroll_run
+            period = run.pay_period if run else None
+            if period is None or period.pk in seen:
+                # A period legitimately holds several runs, and an employee can
+                # appear in more than one of them. The picker names periods, so
+                # the newest run for a period is the one it offers.
+                continue
+            seen.add(period.pk)
+            periods.append({
+                'pay_period_id': period.pk,
+                'payroll_run_id': run.pk,
+                'period_name': period.period_name,
+                'from': period.start_date.isoformat(),
+                'to': period.end_date.isoformat(),
+                'payment_date': (
+                    record.payment_date.isoformat() if record.payment_date
+                    else period.payment_date.isoformat() if period.payment_date
+                    else None
+                ),
+                'net_salary': float(record.net_salary),
+                'is_paid': bool(record.is_paid),
+                'status': period.status,
+                'run_status': run.status,
+            })
+
+        return {
+            'periods': periods,
+            'count': len(periods),
+            # The endpoint the picker posts to, named here rather than hardcoded
+            # in the browser, so the manifest stays the one place a URL is
+            # declared.
+            'download_path': '/api/service_payroll/payroll-runs/export-my-payroll-doc/',
         }

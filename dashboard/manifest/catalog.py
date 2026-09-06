@@ -31,7 +31,7 @@ from dashboard.core import features as F
 # Bumped whenever this file changes shape. Combined with the permission version
 # into the manifest ETag, so a catalogue edit invalidates every client's copy
 # without touching the permission counter.
-CATALOG_VERSION = 12
+CATALOG_VERSION = 13
 
 HRM = 'hrm'
 ERP = 'erp'
@@ -306,7 +306,22 @@ WORKSPACE = Tab(
                    'and self-scoped from request.user',
             endpoint='/api/service_payroll/payroll-runs/export-my-payroll-doc/',
             requires=((F.ANALYTICS, F.VIEW),),
-            description='Download your own payroll statement as PDF or Excel.',
+            description='Download your own payroll statement as a PDF, for any '
+                        'pay period you have one for.',
+            refresh_seconds=0,
+            filters=(),
+            order=29,
+        ),
+        Widget(
+            key='me.payslips',
+            label='My pay periods',
+            kind='table',
+            provider='me.payslips',
+            endpoint='/api/dashboard/me/payslips/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='The pay periods you have a statement for, so the '
+                        'download beside them can offer a choice instead of '
+                        'assuming the period being worked right now.',
             refresh_seconds=0,
             filters=(),
             order=29,

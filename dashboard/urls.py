@@ -51,6 +51,8 @@ workspace_routes = [
          name='dashboard-me-leave'),
     path('me/pay-forecast/', WorkspaceViewSet.as_view({'get': 'pay_forecast'}),
          name='dashboard-me-pay-forecast'),
+    path('me/payslips/', WorkspaceViewSet.as_view({'get': 'payslips'}),
+         name='dashboard-me-payslips'),
     path('me/org-graph/', WorkspaceViewSet.as_view({'get': 'org_graph'}),
          name='dashboard-me-org-graph'),
     # HR Analytics.
