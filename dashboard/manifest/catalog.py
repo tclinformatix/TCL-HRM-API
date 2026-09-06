@@ -31,7 +31,7 @@ from dashboard.core import features as F
 # Bumped whenever this file changes shape. Combined with the permission version
 # into the manifest ETag, so a catalogue edit invalidates every client's copy
 # without touching the permission counter.
-CATALOG_VERSION = 13
+CATALOG_VERSION = 14
 
 HRM = 'hrm'
 ERP = 'erp'
@@ -397,7 +397,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='Headcount, joiners and leavers for the period.',
             refresh_seconds=900,
-            filters=(COMPANY, LOCATION, DATE_RANGE),
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE),
             drilldown='/employees',
             order=10,
             exports=(
@@ -419,6 +419,30 @@ HR = Tab(
             ),
         ),
         Widget(
+            key='hr.headcount_series',
+            label='Headcount over time',
+            kind='chart',
+            provider='hr.headcount_series',
+            endpoint='/api/dashboard/hr/workforce/series/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            description='Headcount at each point in the period, with the joiners '
+                        'and leavers that moved it. Rebuilt from dates, because '
+                        'nothing in this schema records a headcount history.',
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE, GRANULARITY),
+            drilldown='/employees',
+            order=15,
+            exports=(
+                Export(
+                    label='Headcount movement',
+                    service=HRM,
+                    path=EMPLOYEE_REPORT_BASE + 'headcount-movement/',
+                    feature=F.EMPLOYEE_REPORTS,
+                    param_map=WORKFORCE_PERIOD_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
             key='hr.attendance_summary',
             label='Attendance health',
             kind='cards',
@@ -427,7 +451,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='Rate over days actually owed, with the gaps named.',
             refresh_seconds=300,
-            filters=(COMPANY, LOCATION, DATE_RANGE),
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE),
             drilldown='/attendance/attendance-records',
             order=20,
             exports=(
@@ -455,7 +479,7 @@ HR = Tab(
             endpoint='/api/dashboard/hr/attendance/series/',
             requires=((F.HR_DASHBOARD, F.VIEW),),
             refresh_seconds=600,
-            filters=(COMPANY, LOCATION, DATE_RANGE, GRANULARITY),
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE, GRANULARITY),
             order=30,
         ),
         Widget(
@@ -467,7 +491,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='Worst-performing departments or locations first.',
             refresh_seconds=600,
-            filters=(COMPANY, LOCATION, DATE_RANGE),
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE),
             order=40,
             exports=(
                 Export(
@@ -488,7 +512,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='On leave now, returning soon, and awaiting a decision.',
             refresh_seconds=300,
-            filters=(COMPANY, LOCATION),
+            filters=(COMPANY, LOCATION, DEPARTMENT),
             drilldown='/leave-management/leave-request',
             order=50,
             exports=(
@@ -525,7 +549,7 @@ HR = Tab(
             endpoint='/api/dashboard/hr/workforce/breakdown/',
             requires=((F.HR_DASHBOARD, F.VIEW),),
             refresh_seconds=900,
-            filters=(COMPANY, LOCATION),
+            filters=(COMPANY, LOCATION, DEPARTMENT),
             order=60,
             exports=(
                 Export(
@@ -546,7 +570,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='Gaps that will break payroll, attendance or reporting later.',
             refresh_seconds=900,
-            filters=(COMPANY, LOCATION),
+            filters=(COMPANY, LOCATION, DEPARTMENT),
             drilldown='/employees',
             order=70,
             exports=(

@@ -34,6 +34,8 @@ import datetime as dt
 from attendance.models import AttendanceStatus
 from dashboard.core.attendance_math import aggregate, build_windows
 from dashboard.core.provider import PROVIDERS
+from dashboard.manifest import catalog
+from employee.models import EmployeePersonalInformation
 from service_leave_management.models import (
     CompanyLeavePolicy,
     CompanyLeaveSignatoryLayer,
@@ -44,6 +46,7 @@ from .test_my_workspace import WEEK_END, WEEK_START, WorkspaceBase
 
 WORKFORCE = '/api/dashboard/hr/workforce/summary/'
 WORKFORCE_BREAKDOWN = '/api/dashboard/hr/workforce/breakdown/'
+WORKFORCE_SERIES = '/api/dashboard/hr/workforce/series/'
 ATTENDANCE = '/api/dashboard/hr/attendance/summary/'
 ATTENDANCE_SERIES = '/api/dashboard/hr/attendance/series/'
 ATTENDANCE_BREAKDOWN = '/api/dashboard/hr/attendance/breakdown/'
@@ -298,6 +301,223 @@ class NullLocationTest(HRBase):
         self.assertNotIn('Unassigned', {row['key'] for row in rows['rows']})
 
 
+class HeadcountSeriesTest(HRBase):
+    """
+    The headcount curve, and the one guarantee it has to keep.
+
+    `employee_status` is a current-state column with no history behind it, so
+    the line is rebuilt from joining and departure dates. The risk that creates
+    is a chart quietly disagreeing with the tiles above it, and the tests below
+    are about the seam rather than about the arithmetic.
+    """
+
+    def day(self, offset):
+        return WEEK_START + dt.timedelta(days=offset)
+
+    def series(self, **params):
+        params.setdefault('granularity', 'day')
+        return self.hr_api(WORKFORCE_SERIES, **params).data['data']
+
+    def test_movement_sums_to_the_same_numbers_as_the_headcount_tile(self):
+        """
+        The guarantee. Two figures answering the same question with different
+        totals is the failure this whole module was rewritten to stop, so the
+        series counts joiners and leavers with the summary's predicates rather
+        than with its own.
+        """
+        joiner = self.worker(self.alpha, self.alpha_hq)
+        joiner.employee_joining_date = self.day(1)
+        joiner.save()
+
+        leaver = self.worker(self.alpha, self.alpha_hq)
+        leaver.employee_status = 'Resigned'
+        leaver.employee_resigned_date = self.day(3)
+        leaver.save()
+
+        movement = self.hr_api(WORKFORCE).data['data']['movement']
+        points = self.series()['points']
+
+        self.assertEqual(sum(p['joiners'] for p in points), movement['joiners'])
+        self.assertEqual(sum(p['leavers'] for p in points), movement['leavers'])
+
+    def test_a_leaver_leaves_the_line_in_the_bucket_that_reports_them(self):
+        leaver = self.worker(self.alpha, self.alpha_hq)
+        leaver.employee_status = 'Resigned'
+        leaver.employee_resigned_date = self.day(2)
+        leaver.save()
+
+        by_bucket = {p['from']: p for p in self.series()['points']}
+
+        self.assertEqual(by_bucket[self.day(2).isoformat()]['leavers'], 1)
+        # The line is a stock at the CLOSE of the bucket, so the day that
+        # reports the departure is the day they are already off it. Carrying
+        # them one day further would report the leaver in one bucket and remove
+        # them in the next, and the identity below would stop holding.
+        self.assertEqual(
+            by_bucket[self.day(1).isoformat()]['headcount'], self.baseline_headcount + 1,
+        )
+        self.assertEqual(
+            by_bucket[self.day(2).isoformat()]['headcount'], self.baseline_headcount,
+        )
+
+    def test_the_line_moves_by_exactly_the_net_of_the_columns(self):
+        """
+        `headcount(n) - headcount(n-1) == net(n)`, which is the property that
+        makes it safe to draw the columns and the line on one chart.
+
+        It holds only while everybody is placeable -- the movement columns count
+        the whole population and the line only the part that can be placed in
+        time -- so the fixtures here are deliberately clean, and the drift when
+        they are not is what `basis.unplaceable` reports.
+        """
+        joiner = self.worker(self.alpha, self.alpha_hq)
+        joiner.employee_joining_date = self.day(1)
+        joiner.save()
+        leaver = self.worker(self.alpha, self.alpha_hq)
+        leaver.employee_status = 'Resigned'
+        leaver.employee_resigned_date = self.day(3)
+        leaver.save()
+
+        body = self.series()
+        self.assertEqual(body['basis']['unplaceable'], 0)
+
+        points = body['points']
+        for previous, current in zip(points, points[1:]):
+            with self.subTest(bucket=current['bucket']):
+                self.assertEqual(
+                    current['headcount'] - previous['headcount'], current['net'],
+                )
+
+    def test_somebody_gone_with_no_departure_date_is_excluded_and_declared(self):
+        """
+        `Inactive` is in neither the employed nor the departed status list, and
+        carries no date. There is no moment to remove such a person at, so
+        including them would show them employed forever -- which is what put the
+        last point of this series above the headcount tile beside it.
+        """
+        ghost = self.worker(self.alpha, self.alpha_hq)
+        ghost.employee_status = 'Inactive'
+        ghost.save()
+
+        body = self.series()
+
+        self.assertEqual(body['basis']['gone_without_a_date'], 1)
+        self.assertEqual(body['basis']['unplaceable'], 1)
+        for point in body['points']:
+            self.assertEqual(point['headcount'], self.baseline_headcount)
+
+    def test_another_company_never_reaches_the_curve(self):
+        outsider = self.worker(self.beta, self.beta_hq)
+        outsider.employee_joining_date = self.day(1)
+        outsider.save()
+
+        body = self.series()
+
+        self.assertEqual(sum(p['joiners'] for p in body['points']), 0)
+        for point in body['points']:
+            self.assertEqual(point['headcount'], self.baseline_headcount)
+
+    def test_too_many_buckets_is_refused_rather_than_walked(self):
+        response = self.hr_api(
+            WORKFORCE_SERIES, granularity='day',
+            date_from='2020-01-01', date_to=WEEK_END.isoformat(),
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+
+class DemographicBreakdownTest(HRBase):
+    """
+    The three dimensions no column holds: gender, age band and tenure band.
+
+    Each has to total to headcount. A demographic chart whose bars do not add up
+    to the number on the tile is worse than no chart, because the missing people
+    are invisible rather than merely uncounted.
+    """
+
+    def personal(self, employee, gender='female', born=dt.date(1990, 1, 1)):
+        return EmployeePersonalInformation.objects.create(
+            employee_id=employee, employee_gender=gender,
+            employee_fathers_name='F', employee_mothers_name='M',
+            employee_marital_status='Single', employee_date_of_birth=born,
+        )
+
+    def rows_by(self, dimension):
+        # `as_of` is pinned, because age and tenure are measured against it and
+        # it otherwise defaults to the real today -- which would make these
+        # assertions quietly start failing on a date nobody chose.
+        body = self.hr_api(
+            WORKFORCE_BREAKDOWN, by=dimension, as_of=WEEK_END.isoformat(),
+        ).data['data']
+        return body, {row['key']: row['value'] for row in body['rows']}
+
+    def test_gender_totals_to_headcount_with_the_unrecorded_named(self):
+        self.personal(self.worker(self.alpha, self.alpha_hq), gender='female')
+        self.personal(self.worker(self.alpha, self.alpha_hq), gender='male')
+        # No personal record at all -- the population `_label` exists for.
+        self.worker(self.alpha, self.alpha_hq)
+
+        body, counts = self.rows_by('gender')
+
+        self.assertEqual(counts.get('Female'), 1)
+        self.assertEqual(counts.get('Male'), 1)
+        # Alice has no personal record either, so the unknowns are her and the
+        # third worker.
+        self.assertEqual(counts.get('Unknown'), self.baseline_headcount + 1)
+        self.assertEqual(body['total'], self.baseline_headcount + 3)
+
+    def test_age_is_banded_from_the_date_of_birth(self):
+        self.personal(self.worker(self.alpha, self.alpha_hq), born=dt.date(2010, 1, 1))
+        self.personal(self.worker(self.alpha, self.alpha_hq), born=dt.date(1960, 1, 1))
+
+        _, counts = self.rows_by('age_band')
+
+        self.assertEqual(counts.get('Under 25'), 1)
+        self.assertEqual(counts.get('55+'), 1)
+
+    def test_tenure_is_banded_from_the_joining_date(self):
+        recent = self.worker(self.alpha, self.alpha_hq)
+        recent.employee_joining_date = WEEK_START - dt.timedelta(days=30)
+        recent.save()
+        veteran = self.worker(self.alpha, self.alpha_hq)
+        veteran.employee_joining_date = WEEK_START - dt.timedelta(days=365 * 11)
+        veteran.save()
+
+        _, counts = self.rows_by('tenure_band')
+
+        self.assertEqual(counts.get('Under 1 year'), 1)
+        self.assertEqual(counts.get('10+ years'), 1)
+
+    def test_a_year_of_service_to_the_day_is_not_under_one_year(self):
+        """
+        The boundary `_completed_years` exists for. Days-over-365.25 puts a leap
+        year's worth of people who have been here exactly a year in the wrong
+        band, and "under 1 year" is the band retention questions are asked about.
+
+        Alice joined a year and four days before `as_of`, so she sits in
+        `1-2 years` too and is counted here rather than being a surprise.
+        """
+        exactly = self.worker(self.alpha, self.alpha_hq)
+        exactly.employee_joining_date = WEEK_END.replace(year=WEEK_END.year - 1)
+        exactly.save()
+
+        one_day_short = self.worker(self.alpha, self.alpha_hq)
+        one_day_short.employee_joining_date = (
+            WEEK_END.replace(year=WEEK_END.year - 1) + dt.timedelta(days=1)
+        )
+        one_day_short.save()
+
+        _, counts = self.rows_by('tenure_band')
+
+        self.assertEqual(counts.get('1-2 years'), self.baseline_headcount + 1)
+        self.assertEqual(counts.get('Under 1 year'), 1)
+
+    def test_an_unknown_dimension_is_still_rejected(self):
+        self.assertEqual(
+            self.hr_api(WORKFORCE_BREAKDOWN, by='star_sign').status_code, 400,
+        )
+
+
 class LeaveOverlapTest(HRBase):
 
     def leave(self, employee, start, end, status='Approved', company=None, location=None):
@@ -429,8 +649,9 @@ class HierarchyBoardTest(HRBase):
 
 class EndpointGateTest(HRBase):
 
-    URLS = (WORKFORCE, WORKFORCE_BREAKDOWN, ATTENDANCE, ATTENDANCE_SERIES,
-            ATTENDANCE_BREAKDOWN, LEAVE, DATA_QUALITY, HIERARCHY)
+    URLS = (WORKFORCE, WORKFORCE_BREAKDOWN, WORKFORCE_SERIES, ATTENDANCE,
+            ATTENDANCE_SERIES, ATTENDANCE_BREAKDOWN, LEAVE, DATA_QUALITY,
+            HIERARCHY)
 
     def test_every_endpoint_needs_the_hr_permission(self):
         outsider = self.user('outsider', self.employee(self.alpha, self.alpha_hq))
@@ -463,7 +684,13 @@ class EndpointGateTest(HRBase):
             if tab['key'] == 'hr'
         )
 
-        self.assertEqual(len(tab['widgets']), 8)
+        # Against the catalogue rather than a literal. What this is guarding is
+        # that a fully-granted caller is offered every HR widget -- that the
+        # permission filter dropped none of them and the tab is not quietly
+        # short. A hardcoded number guards the same thing for exactly as long as
+        # nobody adds a widget, and then fails for the one reason that is not a
+        # bug.
+        self.assertEqual(len(tab['widgets']), len(catalog.HR.widgets))
         for widget in tab['widgets']:
             self.assertTrue(widget['endpoint'], f"{widget['key']} has no endpoint")
             self.assertIn(widget['provider'], PROVIDERS)

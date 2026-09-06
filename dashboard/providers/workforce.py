@@ -62,6 +62,28 @@ BREAKDOWNS = {
     'status': ('employee_status', 'employee_status'),
 }
 
+#: Dimensions that are not a column on `EmployeeBasicInformation` and so cannot
+#: be grouped by the ORM. Two are derived from a date and one lives on another
+#: table; all three are bucketed in Python by `_derived_breakdown`.
+#:
+#: They are kept in a separate dict rather than given a fake ORM path in
+#: `BREAKDOWNS`, because `?by=` is validated against the union of both and the
+#: build then branches on which dict the name came from -- a single dict would
+#: need a sentinel value meaning "not really a path", which is how the two kinds
+#: end up confused.
+DERIVED_BREAKDOWNS = ('gender', 'age_band', 'tenure_band')
+
+#: (upper bound in years, label). The last entry is open-ended.
+AGE_BANDS = ((25, 'Under 25'), (35, '25-34'), (45, '35-44'), (55, '45-54'), (None, '55+'))
+
+#: (upper bound in years, label). Tenure bands are finer at the bottom because
+#: that is where attrition actually happens -- lumping everyone under two years
+#: together hides the first-year leavers a retention question is asking about.
+TENURE_BANDS = (
+    (1, 'Under 1 year'), (2, '1-2 years'), (5, '2-4 years'),
+    (10, '5-9 years'), (None, '10+ years'),
+)
+
 
 class HRProvider(AnalyticsProvider):
     """Everything on the HR Analytics tab."""
@@ -82,6 +104,32 @@ def _label(value, fallback='Unassigned'):
     saying so -- the totals stopped adding up and nobody could see why.
     """
     return value if value else fallback
+
+
+def _completed_years(start, as_of):
+    """
+    Whole years between two dates, without pulling in a date library.
+
+    `(as_of - start).days / 365.25` is wrong at the boundary often enough to
+    matter here: somebody who joined exactly a year ago belongs in "1-2 years",
+    and the float form puts a leap year's worth of them in "Under 1 year".
+    """
+    if start is None or as_of is None:
+        return None
+    years = as_of.year - start.year
+    if (as_of.month, as_of.day) < (start.month, start.day):
+        years -= 1
+    return years
+
+
+def _band_label(years, bands):
+    """The first band whose upper bound the value falls under; the last is open."""
+    if years is None or years < 0:
+        return None
+    for upper, label in bands:
+        if upper is None or years < upper:
+            return label
+    return bands[-1][1]
 
 
 @register
@@ -141,7 +189,20 @@ class WorkforceSummaryProvider(HRProvider):
 
 @register
 class WorkforceBreakdownProvider(HRProvider):
-    """Headcount split by one dimension."""
+    """
+    Headcount split by one dimension.
+
+    Seven dimensions, served two different ways. Four are columns on
+    `EmployeeBasicInformation` and are grouped by the database. Three --
+    `gender`, `age_band`, `tenure_band` -- are not: gender and date of birth live
+    on `EmployeePersonalInformation`, and both bands are derived from a date
+    rather than stored. Those are counted in Python from a single extra query.
+
+    Whichever path runs, the rows sum to headcount. An employee with no personal
+    record is counted as `Unknown` rather than dropped, for the reason `_label`
+    exists: a ranking whose bars do not add up to the total on the tile beside it
+    is a ranking nobody can act on.
+    """
 
     key = 'hr.workforce_breakdown'
     widget = 'hr.workforce_breakdown'
@@ -151,27 +212,239 @@ class WorkforceBreakdownProvider(HRProvider):
     def dimension(self):
         return param_utils.get_str(
             self.context.request.query_params, 'by',
-            default='department', choices=tuple(BREAKDOWNS),
+            default='department', choices=tuple(BREAKDOWNS) + DERIVED_BREAKDOWNS,
         )
 
     def cache_extra(self):
-        return self.dimension()
+        # `as_of` as well as the dimension, because the age and tenure bands are
+        # computed against it and it is NOT part of the standard cache key. The
+        # column dimensions ignore it; paying one extra key segment for them is
+        # cheaper than a rule about which dimensions may share an entry.
+        as_of = self.context.as_of
+        return f'{self.dimension()}|{as_of.isoformat() if as_of else "na"}'
 
     def build(self):
         by = self.dimension()
-        _, label_path = BREAKDOWNS[by]
+        counts = (
+            self._derived_counts(by) if by in DERIVED_BREAKDOWNS
+            else self._column_counts(by)
+        )
 
-        rows = [
-            {'key': _label(row[label_path]), 'value': row['total']}
-            for row in self.employees()
-            .values(label_path)
-            .annotate(total=Count('employee_id'))
-            .order_by('-total')
-        ]
+        rows = sorted(
+            ({'key': key, 'value': value} for key, value in counts.items()),
+            key=lambda row: -row['value'],
+        )
         return {
             'by': by,
             'rows': rows,
             'total': sum(row['value'] for row in rows),
+        }
+
+    # ------------------------------------------------------------------
+
+    def _column_counts(self, by):
+        """Grouped by the database, for the dimensions that are columns."""
+        _, label_path = BREAKDOWNS[by]
+        return {
+            _label(row[label_path]): row['total']
+            for row in self.employees()
+            .values(label_path)
+            .annotate(total=Count('employee_id'))
+        }
+
+    def _derived_counts(self, by):
+        """
+        Counted in Python, for the dimensions no column holds.
+
+        `tenure_band` needs only the joining date, which is on the employee row
+        already, so it costs no extra query. `gender` and `age_band` need one
+        query against `EmployeePersonalInformation`, filtered by
+        `employee_id__in` -- the relation on that table is a field NAMED
+        `employee_id`, so `employee__in` raises `FieldError`, which is the same
+        trap `DataQualityProvider` documents.
+        """
+        as_of = self.context.as_of or dt.date.today()
+
+        if by == 'tenure_band':
+            joined = self.employees().values_list('employee_joining_date', flat=True)
+            counts = {}
+            for joining_date in joined:
+                label = _band_label(_completed_years(joining_date, as_of), TENURE_BANDS)
+                # No joining date is a real state in this data, and "Unknown" is
+                # the honest label for it -- not zero years, which would report
+                # a missing field as a new hire.
+                counts[label or 'Unknown'] = counts.get(label or 'Unknown', 0) + 1
+            return counts
+
+        employee_ids = set(self.employees().values_list('employee_id', flat=True))
+        if not employee_ids:
+            return {}
+
+        personal = EmployeePersonalInformation.objects.filter(
+            employee_id__in=employee_ids,
+        ).values_list('employee_id', 'employee_gender', 'employee_date_of_birth')
+
+        counts = {}
+        seen = set()
+        for employee_id, gender, date_of_birth in personal:
+            seen.add(employee_id)
+            if by == 'gender':
+                # The column is free text with choices, stored lowercase by the
+                # model default; title-cased here so the chart does not read as
+                # a database dump.
+                label = _label(str(gender).strip().title() if gender else None, 'Unknown')
+            else:
+                label = _band_label(_completed_years(date_of_birth, as_of), AGE_BANDS) or 'Unknown'
+            counts[label] = counts.get(label, 0) + 1
+
+        missing = len(employee_ids - seen)
+        if missing:
+            counts['Unknown'] = counts.get('Unknown', 0) + missing
+        return counts
+
+
+@register
+class HeadcountSeriesProvider(HRProvider):
+    """
+    Headcount, joiners and leavers over time.
+
+    ## Why this is reconstructed rather than read
+
+    `employee_status` is a CURRENT-STATE column. There is no headcount history
+    table anywhere in this schema, so the only way to answer "how many people did
+    we have in January" is to rebuild it from the dates each employee carries:
+    they were here if they had joined by then and had not yet left.
+
+    ## Movement and headcount are counted over different populations, on purpose
+
+    **Joiners and leavers** use exactly the predicates `WorkforceSummaryProvider`
+    uses -- over everybody on file, with no status test, and matching a leaver on
+    ANY of the three departure dates rather than the earliest. So the columns on
+    this chart sum to the numbers on the tiles above it. They have to: two
+    figures answering the same question with different totals is the specific
+    failure this file's docstring was written about.
+
+    **The headcount line** cannot be counted that way, because it needs a moment
+    to add and remove each person at, and two populations have none:
+
+      * somebody not currently employed who carries none of the three departure
+        dates -- there is no moment to remove them at, so including them would
+        show them employed forever. Here that is 52 people, nearly all
+        `Inactive`, a status that is in neither the employed nor the departed
+        list; leaving them in put the last point four above the headcount tile.
+      * somebody with no joining date -- there is no moment to add them at.
+
+    Both are excluded from the line and counted on `basis.unplaceable`.
+
+    A third contradiction is reported but not resolved: an employee whose status
+    says they are employed while carrying a departure date in the past. Dates win
+    on the line, because the line is a function of time and a status column is
+    not -- but the count is named on `basis.employed_with_a_departure_date` so
+    the residual gap against the tile has something to point at rather than
+    looking like an arithmetic error.
+    """
+
+    key = 'hr.headcount_series'
+    widget = 'hr.headcount_series'
+    cache_ttl = TTL_SERIES
+    cache_domains = ('employee',)
+
+    #: The same guard `AttendanceSeriesProvider` carries, for the same reason:
+    #: each bucket is an independent pass, so an unbounded range would let one
+    #: request walk years of days.
+    MAX_BUCKETS = 60
+
+    def build(self):
+        buckets = list(periods.iter_buckets(
+            self.context.date_from, self.context.date_to, self.context.granularity,
+        ))
+        if len(buckets) > self.MAX_BUCKETS:
+            raise BadParameter(
+                f'That range needs {len(buckets)} points at this granularity. '
+                f'Choose a coarser granularity or a shorter range.'
+            )
+
+        # One query. `active_only=False` because a series about departures
+        # cannot be built from a population departures have been filtered out of.
+        people = list(
+            self.employees(active_only=False).values_list(
+                'employee_joining_date',
+                'employee_termination_date',
+                'employee_resigned_date',
+                'employee_retired_date',
+                'employee_status',
+            )
+        )
+
+        # `movement` is everybody, matching the summary tile. `placeable` is the
+        # subset the line can be drawn from. The two lists are built in one pass
+        # rather than by filtering twice, so it is visible here that they differ
+        # and why.
+        movement, placeable = [], []
+        gone_without_a_date = undated_joiners = employed_with_a_departure = 0
+
+        for joining, terminated, resigned, retired, status in people:
+            departures = [date for date in (terminated, resigned, retired) if date]
+            movement.append((joining, departures))
+
+            if departures and status in EMPLOYED_STATUSES:
+                employed_with_a_departure += 1
+            # Tested against EMPLOYED_STATUSES rather than DEPARTED_STATUSES,
+            # because those two do not partition the column: `Inactive` is in
+            # neither, and a rule written the other way round leaves every one of
+            # those people counted as present for the whole series.
+            if not departures and status not in EMPLOYED_STATUSES:
+                gone_without_a_date += 1
+                continue
+            if joining is None:
+                undated_joiners += 1
+                continue
+            placeable.append((joining, min(departures) if departures else None))
+
+        points = []
+        for start, end in buckets:
+            # A stock measured at the CLOSE of the bucket, so somebody who left
+            # during it is already gone from it. That is what makes
+            # `headcount(n) - headcount(n-1)` equal `net(n)`: counting a leaver
+            # as still present on their last day would report a departure in one
+            # bucket and remove them in the next, and the line would stop
+            # agreeing with the columns drawn against it.
+            headcount = sum(
+                1 for joining, left_on in placeable
+                if joining <= end and (left_on is None or left_on > end)
+            )
+            joiners = sum(
+                1 for joining, _ in movement if joining and start <= joining <= end
+            )
+            leavers = sum(
+                1 for _, departures in movement
+                if any(start <= date <= end for date in departures)
+            )
+            points.append({
+                'bucket': periods.bucket_label(start, self.context.granularity),
+                'from': start.isoformat(),
+                'to': end.isoformat(),
+                'headcount': headcount,
+                'joiners': joiners,
+                'leavers': leavers,
+                'net': joiners - leavers,
+            })
+
+        return {
+            'granularity': self.context.granularity,
+            'points': points,
+            'basis': {
+                'method': 'Movement is counted over everybody on file, the same '
+                          'way the headcount tile counts it. The headcount line '
+                          'is rebuilt from joining and departure dates, because '
+                          'nothing in this schema records a headcount history.',
+                'population': len(movement),
+                'placed': len(placeable),
+                'unplaceable': gone_without_a_date + undated_joiners,
+                'gone_without_a_date': gone_without_a_date,
+                'joined_without_a_date': undated_joiners,
+                'employed_with_a_departure_date': employed_with_a_departure,
+            },
         }
 
 
