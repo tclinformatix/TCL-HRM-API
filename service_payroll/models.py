@@ -1979,6 +1979,12 @@ class PayrollRecordSystemGenerated(models.Model):
     days_late = models.IntegerField(default=0)
     days_half_day = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
+    # Working days no attendance record covers at all. Neither present nor absent: nobody
+    # said the employee was there, and deducting pay needs positive evidence, so no
+    # attendance rule prices these. They were folded into `days_present` until this field
+    # existed, which is how a month the attendance sync never ran for reported every
+    # employee present for every working day.
+    days_unrecorded = models.IntegerField(default=0)
     # Working days in the period the employee was not employed for - before joining or
     # after exit. Prorated off the salary, deliberately NOT counted as absence.
     unpaid_days = models.IntegerField(default=0)
@@ -2111,6 +2117,12 @@ class PayrollRecord(models.Model):
     days_late = models.IntegerField(default=0)
     days_half_day = models.IntegerField(default=0)
     days_on_leave = models.IntegerField(default=0)
+    # Working days no attendance record covers at all. Neither present nor absent: nobody
+    # said the employee was there, and deducting pay needs positive evidence, so no
+    # attendance rule prices these. They were folded into `days_present` until this field
+    # existed, which is how a month the attendance sync never ran for reported every
+    # employee present for every working day.
+    days_unrecorded = models.IntegerField(default=0)
     # Working days in the period the employee was not employed for - before joining or
     # after exit. Prorated off the salary, deliberately NOT counted as absence.
     unpaid_days = models.IntegerField(default=0)

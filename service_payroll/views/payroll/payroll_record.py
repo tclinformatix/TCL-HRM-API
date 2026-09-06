@@ -442,6 +442,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'Joining Date',
                 'Total Days',
                 'Work Days',
+                # Derived from the five editable day counts, so an edited sheet's stale
+                # value must never be read back in - the recalculation produces it.
+                'Unrecorded',
                 'Holiday',
                 'Total Benefits',
                 'Overtime Hours',
@@ -620,6 +623,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                             'days_absent': payroll_record.days_absent or 0,
                             'days_on_leave': payroll_record.days_on_leave or 0,
                             'days_present': payroll_record.days_present or 0,
+                            'days_unrecorded': payroll_record.days_unrecorded or 0,
                             'days_late': payroll_record.days_late or 0,
                             'days_half_day': payroll_record.days_half_day or 0,
                             'remarks': payroll_record.remarks or '',
@@ -1255,6 +1259,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data['Half Day'] = record.days_half_day or 0
                 row_data['Late'] = record.days_late or 0
                 row_data['Absent'] = record.days_absent or 0
+                # Working days with no attendance record. Read-only, and absent from the
+                # import column map on purpose: it is derived from the five editable counts.
+                row_data['Unrecorded'] = record.days_unrecorded or 0
                 row_data['Holiday'] = (record.weekly_holidays or 0) + (record.special_holidays or 0)
                 if export_settings['include_overtime']:
                     row_data['Overtime Hours'] = float(record.overtime_hours or 0)

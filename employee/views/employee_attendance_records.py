@@ -1,4 +1,3 @@
-from django.http import HttpResponse
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 from rest_framework import viewsets, status
@@ -9,19 +8,24 @@ from audit.utils import AuditLogMixin
 from attendance.models import AttendanceRecord
 from attendance.serializers.attendance_record_serializer import AttendanceRecordSerializer
 from datetime import datetime, timedelta
-import pandas as pd
-import io,os
-from reportlab.lib.pagesizes import letter, A4
-from reportlab.lib import colors
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-from reportlab.lib.units import inch
-import csv
 from attendance.models import AttendanceSettings
 from manage_permissions.manage_permission_decorators import require_permission
-from system_manager.utils.numbered_canvas import NumberedCanvas
-from reportlab.platypus import Image
-from reportlab.lib.enums import TA_LEFT
+from report_engine.formatting import build_report_filename, company_display_name
+from report_engine.pdf_export_utils import SectionReportPDFExportUtil
+from report_engine.sections import (
+    FMT_DATE,
+    FMT_INT,
+    FMT_NUMBER,
+    FMT_TEXT,
+    card,
+    cards_section,
+    column,
+    info_section,
+    note_section,
+    table_section,
+)
+from attendance import metrics
+from dashboard.core.attendance_math import build_window
 
 class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
 
@@ -101,7 +105,15 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             raise ValidationError("Invalid period. Must be one of: daily, weekly, monthly, yearly")
 
     def get_attendance_summary(self, records):
-        """Generate summary statistics for attendance records"""
+        """
+        Summary statistics for a set of attendance records.
+
+        `average_work_hours` divides by the days actually WORKED, not by every
+        row in the range. `metrics.average_work_hours` owns that definition and
+        the workspace dashboard reads the same one, so the number on screen and
+        the number in the PDF cannot disagree -- which is the exact class of
+        drift `attendance/metrics.py` was created to end.
+        """
         total_records = len(records)
         if total_records == 0:
             return {
@@ -113,7 +125,9 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
                 'leave_days': 0,
                 'total_work_hours': 0,
                 'total_overtime_hours': 0,
-                'average_work_hours': 0,
+                'worked_days': 0,
+                'worked_hours': 0,
+                'average_work_hours': None,
                 'regularized_days': 0
             }
         
@@ -121,20 +135,29 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         total_work_hours = 0
         total_overtime_hours = 0
         regularized_count = 0
-        
+        worked = []
+
         for record in records:
             # Count by status
             status_counts[record.status] = status_counts.get(record.status, 0) + 1
-            
+
             # Sum hours
             if record.workhours:
                 total_work_hours += float(record.workhours)
             if record.overtime_hours:
                 total_overtime_hours += float(record.overtime_hours)
-            
+
+            # Kept as (status, hours) pairs so the shared definition decides
+            # which of them belongs in the average.
+            worked.append((record.status, record.workhours))
+
             # Count regularized
             if record.is_regularized:
                 regularized_count += 1
+
+        average = metrics.average_work_hours(worked)
+        worked_days = sum(1 for status, _ in worked if metrics.worked_a_day(status))
+        hours_on_worked_days = metrics.worked_hours(worked)
         
         return {
             'total_days': total_records,
@@ -145,7 +168,9 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             'leave_days': status_counts.get('on_leave', 0),
             'total_work_hours': round(total_work_hours, 2),
             'total_overtime_hours': round(total_overtime_hours, 2),
-            'average_work_hours': round(total_work_hours / total_records if total_records > 0 else 0, 2),
+            'worked_days': worked_days,
+            'worked_hours': round(hours_on_worked_days, 2),
+            'average_work_hours': round(average, 2) if average is not None else None,
             'regularized_days': regularized_count
         }
 
@@ -242,10 +267,15 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         """
         Download attendance report in various formats
     
+        PDF only. This is an employee's own personal record, not a dataset --
+        the Excel and CSV branches this used to carry were removed rather than
+        left as options nobody should be choosing for a payslip-class document.
+
         Query Parameters:
         - period: daily, weekly, monthly, yearly (required)
         - date: YYYY-MM-DD format (optional, defaults to today)
-        - format: excel, csv, pdf (required)
+        - file_format: pdf (optional, and the only accepted value). NOT
+          `format`, which DRF reserves for content negotiation.
         """
         # Check authentication first
         if not request.user.is_authenticated:
@@ -278,17 +308,24 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
         # Get query parameters
         period = request.query_params.get('period')
         reference_date = request.query_params.get('date')
-        file_type = request.query_params.get('file_format', '').lower()
-        
+        # `file_format`, and deliberately NOT `format`.
+        #
+        # The workspace dashboard used to send `?format=pdf`, which is why this
+        # download never once worked. `format` is DRF's own content-negotiation
+        # override (`URL_FORMAT_OVERRIDE`), so the request was rejected with a
+        # 404 during renderer selection and never reached this method at all --
+        # no alias here could rescue it. The caller must use `file_format`.
+        file_type = (request.query_params.get('file_format') or 'pdf').lower()
+
         if not period:
             return Response(
                 {'error': 'Period parameter is required (daily, weekly, monthly, yearly)'}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
-        if file_type not in ['excel', 'csv', 'pdf']:
+
+        if file_type != 'pdf':
             return Response(
-                {'error': 'Format parameter is required (excel, csv, pdf)'}, 
+                {'error': 'This report is available as PDF only.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -306,356 +343,180 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             # Generate summary
             summary = self.get_attendance_summary(attendance_records)
             
-            # Generate filename
-            filename = f"Attendance_Report_{employee.employee_id}_{period}_{start_date}_to_{end_date}"
-            
-            if file_type == 'excel':
-                return self._generate_excel_report(attendance_records, summary, employee, period, start_date, end_date, filename)
-            elif file_type == 'csv':
-                return self._generate_csv_report(attendance_records, summary, employee, period, start_date, end_date, filename)
-            elif file_type == 'pdf':
-                return self._generate_pdf_report(attendance_records, summary, employee, period, start_date, end_date, filename)
-                
+            # The rate comes from the same window the workspace dashboard
+            # reads, not from a second count made here. `attendance/metrics.py`
+            # exists because the screen and the file used to disagree about the
+            # same employee and the same month -- 0% on one, ~100% on the other.
+            window = build_window(employee, start_date, end_date)
+
+            # The house download-name convention, so this file is named like
+            # every other report the two services hand out.
+            filename = build_report_filename(
+                employee.employee_company, f'My-Attendance-Report-{period}',
+            )
+
+            return self._generate_pdf_report(
+                attendance_records, summary, employee, period,
+                start_date, end_date, filename, window,
+            )
+
         except ValidationError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({'error': f'An error occurred: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    def _generate_excel_report(self, records, summary, employee, period, start_date, end_date, filename):
-        """Generate Excel report"""
-        output = io.BytesIO()
+    #: The day table's columns, in reading order: when, what kind of day, the
+    #: punches, then what came of them. `width` is a share of the page, so the
+    #: engine sizes them against the page rather than against a guess.
+    PDF_COLUMNS = (
+        column('date', 'Date', fmt=FMT_DATE, width=0.9),
+        column('weekday', 'Day', align='center', width=0.55),
+        column('status', 'Status', width=0.95),
+        column('check_in', 'In', align='center', width=0.7),
+        column('check_out', 'Out', align='center', width=0.7),
+        column('work_hours', 'Worked (h)', fmt=FMT_NUMBER, width=0.8),
+        column('overtime_hours', 'OT (h)', fmt=FMT_NUMBER, width=0.65),
+        column('late_minutes', 'Late (min)', fmt=FMT_INT, width=0.7),
+        column('method_in', 'Method In', width=0.85),
+        column('method_out', 'Method Out', width=0.85),
+        column('regularized', 'Fixed', align='center', width=0.6),
+    )
 
+    def _generate_pdf_report(self, records, summary, employee, period, start_date,
+                             end_date, filename, window=None):
+        """
+        The employee's attendance for a period, as a PDF.
+
+        Built from `report_engine` sections rather than hand-placed flowables.
+        The version this replaces positioned its own tables: an employee block
+        and a summary block side by side at fixed inch widths that came to 5.5in
+        of a 7.5in page, so the two of them sat short of the day table beneath
+        and nothing lined up with anything. Widths, column shares, the header
+        band, page numbering and the footer all come from the engine now, which
+        is the same code behind the twenty-seven other reports in this service --
+        so this one is aligned by construction and stays aligned when the house
+        style changes.
+
+        The order answers the questions in the order they get asked: how did the
+        period go (cards), whose period was it (parameters), what happened on
+        each day (table), and how to read the two figures that need explaining
+        (note).
+        """
+        company = employee.employee_company
         status_choices = dict(AttendanceRecord.ATTENDANCE_STATUS)
         method_choices = dict(AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
 
-        data = []
+        rows = []
         for record in records:
-            local_check_in = self.to_local_time(record.check_in_time)
-            local_check_out = self.to_local_time(record.check_out_time)
-            if local_check_in and local_check_out:
-                work_duration = local_check_out - local_check_in
-                work_hours = round(work_duration.total_seconds() / 3600, 1)
-            else:
-                work_hours = 0
-            data.append({
-                'Date': record.date.strftime('%d/%m/%y'),
-                'Status': status_choices.get(record.status, record.status).replace('_', ' ').title(),
-                'Check In': local_check_in.strftime('%H:%M:%S') if local_check_in else '-',
-                'Check Out': local_check_out.strftime('%H:%M:%S') if local_check_out else '-',
-                'Work Hrs': work_hours or '-',
-                'OT Hrs': record.overtime_hours or '-',
-                'Method In': method_choices.get(record.check_in_method, record.check_in_method or '-'),
-                'Method Out': method_choices.get(record.check_out_method, record.check_out_method or '-'),
-                'Regularized': 'Yes' if record.is_regularized else 'No',
+            local_in = self.to_local_time(record.check_in_time)
+            local_out = self.to_local_time(record.check_out_time)
+            rows.append({
+                'date': record.date,
+                'weekday': record.date.strftime('%a'),
+                'status': status_choices.get(record.status, record.status or '')
+                          .replace('_', ' ').title(),
+                'check_in': local_in.strftime('%H:%M') if local_in else '—',
+                'check_out': local_out.strftime('%H:%M') if local_out else '—',
+                'work_hours': float(record.workhours) if record.workhours else None,
+                'overtime_hours': (
+                    float(record.overtime_hours) if record.overtime_hours else None
+                ),
+                'late_minutes': record.late_minutes or None,
+                'method_in': method_choices.get(
+                    record.check_in_method, record.check_in_method or '—'),
+                'method_out': method_choices.get(
+                    record.check_out_method, record.check_out_method or '—'),
+                'regularized': 'Yes' if record.is_regularized else '—',
             })
 
-        df = pd.DataFrame(data)
+        rate_display = window.serialize()['rate_display'] if window is not None else 'N/A'
+        average = summary.get('average_work_hours')
 
-        with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-            workbook = writer.book
+        sections = [
+            # Twelve cards, which the engine lays out four to a row -- so the
+            # three rows are three questions, in the order they get asked, and
+            # none of them is left with a stray card of its own.
+            cards_section([
+                # Row 1: where you stand. Owed comes first because every
+                # percentage here is measured against it, and a reader who does
+                # not know the denominator cannot check any of them.
+                card('Working Days Owed',
+                     window.working_days if window is not None else '—', fmt=FMT_INT),
+                card('Days Worked', summary.get('worked_days', 0), fmt=FMT_INT),
+                card('Attendance Rate', rate_display, fmt=FMT_TEXT),
+                card('Absent', summary.get('absent_days', 0), fmt=FMT_INT),
 
-            # --- Formats ---
-            header_fmt = workbook.add_format({
-                'bold': True, 'bg_color': '#808080', 'font_color': '#FFFFFF',
-                'border': 1, 'align': 'center', 'valign': 'vcenter'
-            })
-            label_fmt = workbook.add_format({
-                'bold': True, 'bg_color': '#D3D3D3', 'border': 1,
-                'align': 'left', 'valign': 'vcenter'
-            })
-            value_fmt = workbook.add_format({
-                'border': 1, 'align': 'left', 'valign': 'vcenter'
-            })
-            row_odd_fmt = workbook.add_format({
-                'bg_color': '#FFFFFF', 'border': 1, 'align': 'center', 'valign': 'vcenter'
-            })
-            row_even_fmt = workbook.add_format({
-                'bg_color': '#F2F2F2', 'border': 1, 'align': 'center', 'valign': 'vcenter'
-            })
-            summary_header_fmt = workbook.add_format({
-                'bold': True, 'bg_color': '#808080', 'font_color': '#FFFFFF',
-                'border': 1, 'align': 'left', 'valign': 'vcenter'
-            })
+                # Row 2: how the days broke down.
+                card('Present', summary.get('present_days', 0), fmt=FMT_INT),
+                card('Late', summary.get('late_days', 0), fmt=FMT_INT),
+                card('Half Days', summary.get('half_days', 0), fmt=FMT_INT),
+                card('On Leave', summary.get('leave_days', 0), fmt=FMT_INT),
 
-            # --- Employee Info Sheet ---
-            info_sheet = workbook.add_worksheet('Employee Info')
-            info_rows = [
-                ('Employee ID', str(employee.employee_id)),
-                ('Name', employee.employee_full_name()),
-                ('Department', employee.employee_department.name if employee.employee_department else 'N/A'),
-                ('Designation', employee.employee_designation.title if employee.employee_designation else 'N/A'),
-                ('Period', period.title()),
-                ('Start Date', str(start_date)),
-                ('End Date', str(end_date)),
-                ('Generated', timezone.now().strftime('%Y-%m-%d %H:%M')),
-            ]
-            info_sheet.set_column(0, 0, 20)
-            info_sheet.set_column(1, 1, 35)
-            for row_idx, (label, value) in enumerate(info_rows):
-                info_sheet.write(row_idx, 0, label, label_fmt)
-                info_sheet.write(row_idx, 1, value, value_fmt)
+                # Row 3: the hours. The first two reconcile against Days Worked
+                # above -- hours / days = average. Putting the all-rows total
+                # next to the average instead invited the reader to divide two
+                # numbers that never shared a denominator.
+                card('Hours on Days Worked', summary.get('worked_hours', 0)),
+                card('Avg Hours / Day Worked',
+                     f'{average:.2f}' if average is not None else 'N/A', fmt=FMT_TEXT),
+                card('Total Overtime Hours', summary.get('total_overtime_hours', 0)),
+                # Every hour on the books, worked day or not, so hours recorded
+                # against a holiday or a leave day are not silently dropped --
+                # they are usually a data problem worth seeing.
+                card('Total Hours Recorded', summary.get('total_work_hours', 0)),
+            ], header='This Period'),
 
-            # --- Summary Sheet ---
-            summary_sheet = workbook.add_worksheet('Summary')
-            summary_sheet.set_column(0, 0, 28)
-            summary_sheet.set_column(1, 1, 15)
-            summary_sheet.write(0, 0, 'Metric', summary_header_fmt)
-            summary_sheet.write(0, 1, 'Value', summary_header_fmt)
-            for row_idx, (key, value) in enumerate(summary.items(), start=1):
-                fmt = row_even_fmt if row_idx % 2 == 0 else row_odd_fmt
-                summary_sheet.write(row_idx, 0, key.replace('_', ' ').title(), fmt)
-                summary_sheet.write(row_idx, 1, str(value), fmt)
+            info_section({
+                'Employee ID': str(employee.employee_id),
+                'Name': employee.employee_full_name(),
+                'Department': (employee.employee_department.name
+                               if employee.employee_department else 'N/A'),
+                'Designation': (employee.employee_designation.title
+                                if employee.employee_designation else 'N/A'),
+                'Period': f'{period.title()} — {start_date} to {end_date}',
+                'Records': str(len(rows)),
+                # A count of corrections, not a headline figure -- it belongs
+                # with the parameters rather than in the grid above.
+                'Regularized Days': str(summary.get('regularized_days', 0)),
+            }, header='Report Parameters'),
 
-            # --- Attendance Records Sheet ---
-            if not df.empty:
-                rec_sheet = workbook.add_worksheet('Attendance Records')
-                col_widths = [12, 14, 10, 10, 10, 10, 16, 16, 12]
-                for col_idx, (col_name, width) in enumerate(zip(df.columns, col_widths)):
-                    rec_sheet.set_column(col_idx, col_idx, width)
-                    rec_sheet.write(0, col_idx, col_name, header_fmt)
-                for row_idx, row in enumerate(df.itertuples(index=False), start=1):
-                    fmt = row_even_fmt if row_idx % 2 == 0 else row_odd_fmt
-                    for col_idx, value in enumerate(row):
-                        rec_sheet.write(row_idx, col_idx, value, fmt)
+            table_section(
+                header='Day by Day',
+                columns=list(self.PDF_COLUMNS),
+                rows=rows,
+                totals={'work_hours': 'sum', 'overtime_hours': 'sum'},
+                empty_text='No attendance was recorded in this period.',
+            ),
 
-        output.seek(0)
-        response = HttpResponse(
-            output.getvalue(),
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        )
-        response['Content-Disposition'] = f'attachment; filename="{filename}.xlsx"'
-        return response
-
-    def _generate_csv_report(self, records, summary, employee, period, start_date, end_date, filename):
-        """Generate CSV report"""
-        response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = f'attachment; filename="{filename}.csv"'
-        
-        writer = csv.writer(response)
-        
-        # Create status display mapping
-        status_choices = dict(AttendanceRecord.ATTENDANCE_STATUS)
-        method_choices = dict(AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
-        
-        # Employee info
-        writer.writerow(['Employee Information'])
-        writer.writerow(['Employee ID', employee.employee_id])
-        writer.writerow(['Name', employee.employee_full_name()])
-        writer.writerow(['Department', employee.employee_department.name if employee.employee_department else ''])
-        writer.writerow(['Designation', employee.employee_designation.title if employee.employee_designation else ''])
-        writer.writerow(['Period', period.title()])
-        writer.writerow(['Start Date', start_date])
-        writer.writerow(['End Date', end_date])
-        writer.writerow(['Report Generated On', timezone.now().strftime('%Y-%m-%d %H:%M:%S')])
-        writer.writerow([])
-        
-        # Summary
-        writer.writerow(['Summary'])
-        for key, value in summary.items():
-            writer.writerow([key.replace('_', ' ').title(), value])
-        writer.writerow([])
-        
-        # Attendance records
-        writer.writerow(['Attendance Records'])
-        writer.writerow([
-            'Date', 'Status', 'Check In Time', 'Check Out Time',
-            'Check In Location', 'Check Out Location', 'Work Hours', 'Overtime Hours',
-            'Check In Method', 'Check Out Method', 'Regularized', 'Notes'
-        ])
-        
-        for record in records:
-            writer.writerow([
-                record.date,
-                status_choices.get(record.status, record.status),
-                record.check_in_time.strftime('%H:%M:%S') if record.check_in_time else '',
-                record.check_out_time.strftime('%H:%M:%S') if record.check_out_time else '',
-                record.check_in_location,
-                record.check_out_location,
-                record.workhours or 0,
-                record.overtime_hours or 0,
-                method_choices.get(record.check_in_method, record.check_in_method),
-                method_choices.get(record.check_out_method, record.check_out_method),
-                'Yes' if record.is_regularized else 'No',
-                record.notes or ''
-            ])
-        
-        return response
-
-    def _generate_pdf_report(self, records, summary, employee, period, start_date, end_date, filename):
-        """Generate PDF report"""
-        buffer = io.BytesIO()
-        doc = SimpleDocTemplate(
-            buffer,
-            pagesize=A4,
-            leftMargin=0.4*inch,
-            rightMargin=0.4*inch,
-            topMargin=0.4*inch,
-            bottomMargin=0.8*inch
-        )
-        styles = getSampleStyleSheet()
-        story = []
-
-        status_choices = dict(AttendanceRecord.ATTENDANCE_STATUS)
-
-        company_logo_cell = ''
-        if employee.employee_company and employee.employee_company.logo:
-            try:
-                logo_path = employee.employee_company.logo.path
-                if os.path.exists(logo_path):
-                    company_logo = Image(logo_path, width=80, height=120)
-                    company_logo.hAlign = 'LEFT'
-                    company_logo_cell = company_logo
-            except Exception:
-                pass
-
-        nexora_logo_cell = NumberedCanvas.get_nexora_logo(width=50, height=40)
-
-        title_style = ParagraphStyle(
-            'HeaderTitle',
-            parent=styles['Heading1'],
-            fontSize=13,
-            alignment=1,
-            fontName='Helvetica-Bold',
-            spaceAfter=0,
-        )
-
-        cell_style = ParagraphStyle(
-            'Helvetica',
-            parent=styles["Normal"],
-            fontSize=8,
-            leading=11,
-            alignment=TA_LEFT
-        )
-        title_para = Paragraph(f"Attendance Report<br/><font size=9>{period.title()}: {start_date} to {end_date}</font>", title_style)
-
-        header_table = Table(
-            [[company_logo_cell, title_para, nexora_logo_cell]],
-            colWidths=[1.2*inch, None, 1.0*inch]
-        )
-        header_table.setStyle(TableStyle([
-            ('ALIGN', (0, 0), (0, 0), 'LEFT'),
-            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
-            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('LEFTPADDING', (0, 0), (-1, -1), 0),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-        ]))
-        story.append(header_table)
-        story.append(Spacer(1, 8))
-
-        emp_data = [
-            [Paragraph('<b>Employee ID:</b>', cell_style), Paragraph(str(employee.employee_id), cell_style)],
-            [Paragraph('<b>Name:</b>', cell_style), Paragraph(employee.employee_full_name(), cell_style)],
-            [Paragraph('<b>Department:</b>', cell_style), Paragraph(employee.employee_department.name if employee.employee_department else 'N/A', cell_style)],
-            [Paragraph('<b>Designation:</b>', cell_style), Paragraph(employee.employee_designation.title if employee.employee_designation else 'N/A', cell_style)],
+            note_section(
+                f'{metrics.ATTENDANCE_RATE_LABEL}: approved leave counts toward '
+                'attendance, because sanctioned leave is not absence, and the '
+                'denominator is the days you were actually scheduled to work -- '
+                'holidays, weekly offs and days with no shift on your schedule '
+                'are not in it. '
+                f'{metrics.AVERAGE_WORK_HOURS_LABEL}: averaged over the days you '
+                'worked, not over every day in the period, because a holiday and '
+                'an approved leave are not zero-hour working days. "Hours on Days '
+                'Worked" divided by "Days Worked" is that average. "Total Hours '
+                'Recorded" is every hour on the books including any recorded '
+                'against a day off, so the two totals can differ.',
+                header='How to read this',
+            ),
         ]
-        emp_table = Table(emp_data, colWidths=[1.1*inch, 1.6*inch])
-        emp_table.setStyle(TableStyle([
-            ('FONTSIZE', (0, 0), (-1, -1), 8),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('LEFTPADDING', (0, 0), (-1, -1), 3),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 3),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
-            ('BACKGROUND', (0, 0), (0, -1), colors.lightgrey),
-        ]))
 
-        summary_data = [[Paragraph('<b>Metric</b>', cell_style), Paragraph('<b>Value</b>', cell_style)]]
-        for key, value in summary.items():
-            summary_data.append([
-                Paragraph(key.replace('_', ' ').title(), cell_style),
-                Paragraph(str(value), cell_style)
-            ])
-        summary_table = Table(summary_data, colWidths=[1.6*inch, 0.8*inch])
-        summary_table.setStyle(TableStyle([
-            ('FONTSIZE', (0, 0), (-1, -1), 8),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('LEFTPADDING', (0, 0), (-1, -1), 3),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 3),
-            ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.Color(0.95, 0.95, 0.95)]),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
-        ]))
+        exporter = SectionReportPDFExportUtil(
+            request=self.request,
+            company=company,
+            company_name=company_display_name(company) or 'NEXORA',
+            report_title='My Attendance Report',
+            sub_title=f'{period.title()}: {start_date} to {end_date}',
+            # Portrait: this is one person's own document, not a workforce
+            # register, and eleven narrow columns fit the page.
+            is_landscape=False,
+        )
+        return exporter.render(sections, filename)
 
-        # Place emp info and summary side by side
-        two_col = Table([[emp_table, summary_table]], colWidths=[2.9*inch, 2.6*inch])
-        two_col.setStyle(TableStyle([
-            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ('LEFTPADDING', (0, 0), (-1, -1), 0),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-        ]))
-        story.append(two_col)
-        story.append(Spacer(1, 8))
-
-        # --- Attendance Records Table ---
-        if records:
-            header_style = ParagraphStyle('TH', parent=styles['Normal'], fontSize=7, fontName='Helvetica-Bold', alignment=1)
-            cell_style = ParagraphStyle('TD', parent=styles['Normal'], fontSize=7, alignment=1)
-
-            table_data = [[
-                Paragraph('Date', header_style),
-                Paragraph('Status', header_style),
-                Paragraph('Check In', header_style),
-                Paragraph('Check Out', header_style),
-                Paragraph('Work Hrs', header_style),
-                Paragraph('OT Hrs', header_style),
-                Paragraph('Method In', header_style),
-                Paragraph('Method Out', header_style),
-                Paragraph('Regularized', header_style),
-            ]]
-
-            method_choices = dict(AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
-
-            for record in records:
-                local_check_in = self.to_local_time(record.check_in_time)
-                local_check_out = self.to_local_time(record.check_out_time)
-                if local_check_in and local_check_out:
-                    work_duration = local_check_out - local_check_in
-                    work_hours = round(work_duration.total_seconds() / 3600, 1)
-                else:
-                    work_hours = 0
-                table_data.append([
-                    Paragraph(record.date.strftime('%d/%m/%y'), cell_style),
-                    Paragraph(status_choices.get(record.status, record.status).replace('_', ' ').title(), cell_style),
-                    Paragraph(local_check_in.strftime('%H:%M:%S') if local_check_in else '-', cell_style),
-                    Paragraph(local_check_out.strftime('%H:%M:%S') if local_check_out else '-', cell_style),
-                    Paragraph(str(work_hours or '-'), cell_style),
-                    Paragraph(str(record.overtime_hours or '-'), cell_style),
-                    Paragraph(method_choices.get(record.check_in_method, record.check_in_method or '-'), cell_style),
-                    Paragraph(method_choices.get(record.check_out_method, record.check_out_method or '-'), cell_style),
-                    Paragraph('Yes' if record.is_regularized else 'No', cell_style),
-                ])
-
-            page_width, _ = A4
-            usable_width = page_width - (doc.leftMargin + doc.rightMargin)
-            weights = [1.0, 0.9, 0.8, 0.9, 0.8, 0.7, 1.0, 1.1, 0.9]
-            total_weight = sum(weights)
-
-            col_widths = [(w / total_weight) * usable_width for w in weights]
-            records_table = Table(table_data, colWidths=col_widths, repeatRows=1)
-            records_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('FONTSIZE', (0, 0), (-1, -1), 7),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-                ('TOPPADDING', (0, 0), (-1, -1), 3),
-                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.Color(0.95, 0.95, 0.95)]),
-                ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
-            ]))
-            story.append(records_table)
-
-        doc.build(story, canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=self.request, **kwargs))
-        buffer.seek(0)
-
-        response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="{filename}.pdf"'
-        return response
-    
-    def to_local_time(self,dt):
+    def to_local_time(self, dt):
         if not dt:
             return None
         

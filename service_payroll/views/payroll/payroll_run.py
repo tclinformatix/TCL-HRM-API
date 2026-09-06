@@ -9,7 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
-from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery, ERPVoucherReference
+from service_payroll.models import PayrollSignatoryLayer, PayrollSignatoryApprovalLayer,AdvanceRecovery, ERPVoucherReference, PayPeriod
 from django.db.models import Q
 from system_manager.utils.private_user_data import PrivateUserData
 from django.http import HttpResponse
@@ -4935,42 +4935,69 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     @require_permission(['analytics'],['view'])
     @action(detail=False, methods=['get'])
     def export_my_payroll_doc(self, request):
-        """Export individual payroll statements as PDF or Excel files"""
+        """
+        The caller's own payroll statement, as a PDF.
+
+        The period may be named three ways, in this order of precedence:
+        `payroll_run_id`, `pay_period_id`, or `month` + `year`. `pay_period_id`
+        is what the workspace picker sends, because that is what
+        `me.payslips` lists -- and listing periods that exist is why the picker
+        cannot ask for a statement that was never produced. `month`/`year` is
+        kept because older callers send it.
+
+        PDF only. This is an employee's own personal document; the Excel branch
+        was removed rather than left as an option.
+        """
         try:
             # Get parameters
             month = request.query_params.get('month')
             year = request.query_params.get('year')
             payroll_run_id = request.query_params.get('payroll_run_id')
-            file_format = request.query_params.get('file_format', 'pdf')
+            pay_period_id = request.query_params.get('pay_period_id')
+            file_format = (request.query_params.get('file_format') or 'pdf').lower()
 
-            employee_id = request.user.employee_profile.employee_id
-            company_id = request.user.employee_profile.employee_company.pk
-            location_id = request.user.employee_profile.employee_working_location.pk
-            department_id = request.user.employee_profile.employee_department.pk
+            profile = request.user.employee_profile
+            employee_id = profile.employee_id
+            company = getattr(profile, 'employee_company', None)
+            company_id = company.pk if company else None
+            # `getattr`, not `.pk`: both fields are nullable on the model, and
+            # dereferencing them unguarded turned "this employee has no working
+            # location on file" into a 500 on their own payslip.
+            location_id = getattr(profile.employee_working_location, 'pk', None)
+            department_id = getattr(profile.employee_department, 'pk', None)
 
-            # Validate required parameters
-            if not all([month, year, company_id]):
+            if not company_id:
                 return Response(
-                    {"error": "month, year, and company parameters are required"},
+                    {"error": "Your employee profile has no company, so there is "
+                              "no payroll to export. Please contact HR."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
-            if file_format not in ['pdf', 'excel']:
+
+            if file_format != 'pdf':
                 return Response(
-                    {"error": "file_format must be either 'pdf' or 'excel'"},
+                    {"error": "Your payroll statement is available as PDF only."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            
-            try:
-                month = int(month)
-                year = int(year)
-                if month < 1 or month > 12:
-                    raise ValueError()
-            except ValueError:
+
+            names_a_period = bool(payroll_run_id or pay_period_id)
+            if not names_a_period and not all([month, year]):
                 return Response(
-                    {"error": "Invalid month or year format"},
+                    {"error": "Name a period: pay_period_id, payroll_run_id, or "
+                              "month and year."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
+
+            if not names_a_period:
+                try:
+                    month = int(month)
+                    year = int(year)
+                    if month < 1 or month > 12:
+                        raise ValueError()
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid month or year format"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
             
             # Get user's accessible companies and locations
             companies, user_locations = PrivateUserData._get_user_company_and_location(request)
@@ -4994,11 +5021,26 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 try:
                     payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company)
                     query = Q(payroll_run=payroll_run)
+                    period = payroll_run.pay_period
+                    if period is not None:
+                        month, year = period.start_date.month, period.start_date.year
                 except PayrollRun.DoesNotExist:
                     return Response(
                         {"error": "Payroll run not found"},
                         status=status.HTTP_404_NOT_FOUND
                     )
+            elif pay_period_id:
+                # Scoped to the caller's own company, so an id from elsewhere
+                # resolves to nothing rather than to somebody else's period.
+                try:
+                    pay_period = PayPeriod.objects.get(id=pay_period_id, company=company)
+                except (PayPeriod.DoesNotExist, ValueError):
+                    return Response(
+                        {"error": "Pay period not found"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+                query = Q(payroll_run__pay_period=pay_period)
+                month, year = pay_period.start_date.month, pay_period.start_date.year
             else:
                 # Otherwise, filter by month/year (may return multiple runs)
                 query = Q(

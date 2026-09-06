@@ -25,7 +25,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from attendance.metrics import attendance_rate, format_rate
+from attendance.metrics import attendance_rate, average_work_hours, format_rate
 from attendance.models import (
     AttendanceRecord,
     AttendanceSettings,
@@ -69,6 +69,61 @@ class AttendanceRateTest(TestCase):
         """
         self.assertIsNone(attendance_rate(present=0, working_days=0))
         self.assertEqual(format_rate(None), 'N/A')
+
+
+class AverageWorkHoursTest(TestCase):
+    """
+    The denominator was every row in the range, not every day worked.
+
+    A holiday, an approved leave and an absence all arrive from the sync as an
+    attendance row carrying 0 hours. Dividing by all of them made a full-time
+    employee's "average work hours" read as five, on both the dashboard and the
+    PDF, for a month in which every day they actually worked was a full eight.
+    """
+
+    def test_a_holiday_does_not_drag_the_average_down(self):
+        rows = [(AttendanceStatus.PRESENT, 8)] * 20 + [(AttendanceStatus.HOLIDAY, 0)] * 10
+        self.assertEqual(average_work_hours(rows), 8.0)
+
+    def test_approved_leave_does_not_drag_the_average_down(self):
+        rows = [(AttendanceStatus.PRESENT, 8)] * 15 + [(AttendanceStatus.ON_LEAVE, 0)] * 5
+        self.assertEqual(average_work_hours(rows), 8.0)
+
+    def test_an_absence_does_not_drag_the_average_down(self):
+        """An absent day has no working day to be short of; it is not a 0-hour one."""
+        rows = [(AttendanceStatus.PRESENT, 8)] * 18 + [(AttendanceStatus.ABSENT, 0)] * 2
+        self.assertEqual(average_work_hours(rows), 8.0)
+
+    def test_late_and_half_days_are_worked_days(self):
+        """Half a day is worked, and its hours are real hours."""
+        rows = [
+            (AttendanceStatus.PRESENT, 8),
+            (AttendanceStatus.LATE, 7),
+            (AttendanceStatus.HALF_DAY, 4),
+        ]
+        self.assertAlmostEqual(average_work_hours(rows), 19 / 3)
+
+    def test_a_holiday_that_was_actually_worked_counts(self):
+        """
+        Judged on the status, not the calendar. Somebody who came in on a public
+        holiday has a PRESENT row with real hours on it, and those hours are as
+        real as any other -- what must not count is a holiday nobody worked.
+        """
+        rows = [(AttendanceStatus.PRESENT, 8)] * 4 + [(AttendanceStatus.PRESENT, 6)]
+        self.assertAlmostEqual(average_work_hours(rows), 7.6)
+
+    def test_a_range_with_no_worked_day_has_no_average(self):
+        """
+        `None`, never 0.0. A fortnight of approved leave has no average working
+        day, and 0.0h reads as "turned up and did nothing".
+        """
+        self.assertIsNone(average_work_hours([(AttendanceStatus.ON_LEAVE, 0)] * 10))
+        self.assertIsNone(average_work_hours([]))
+
+    def test_a_worked_day_with_no_hours_recorded_is_not_a_zero(self):
+        """A missing punch-out is a gap, not a zero-hour day."""
+        rows = [(AttendanceStatus.PRESENT, 8), (AttendanceStatus.PRESENT, None)]
+        self.assertEqual(average_work_hours(rows), 8.0)
 
 
 class ReportFixtureMixin:

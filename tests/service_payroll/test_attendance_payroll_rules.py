@@ -422,10 +422,14 @@ class UnpaidLeaveTests(AttendanceRuleTestCase):
         self.assertEqual(data['days_on_leave'], 5)
         self.assertEqual(data['days_on_leave_unpaid'], 3)
         self.assertEqual(data['days_on_leave_paid'], 2)
+        # Leave is the only thing recorded here, so nothing is present and every other
+        # working day is unrecorded.
+        self.assertEqual(data['days_present'], 0)
+        self.assertEqual(data['days_unrecorded'], data['total_working_days'] - 5)
         # The identity the payroll record sheet validates a row against.
         self.assertEqual(
             data['days_present'] + data['days_late'] + data['days_half_day']
-            + data['days_on_leave'] + data['days_absent'],
+            + data['days_on_leave'] + data['days_absent'] + data['days_unrecorded'],
             data['total_working_days'])
 
     def test_paid_leave_is_never_deducted(self):

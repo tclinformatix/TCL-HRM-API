@@ -48,6 +48,9 @@ NON_WORKING_STATUSES = (
 #: description cannot drift apart.
 ATTENDANCE_RATE_LABEL = 'Attendance ((P + L + Half + Leave)/ Working Days) %'
 
+#: The label for the hours average, for the same reason.
+AVERAGE_WORK_HOURS_LABEL = 'Average Work Hours (per day worked)'
+
 
 def credited_days(present=0, late=0, half_day=0, on_leave=0, exchanged_leave=0):
     """Days that count toward the attendance rate's numerator."""
@@ -84,3 +87,58 @@ def rate_or_zero(rate):
     distinction between "0%" and "no working days" is visible to a reader.
     """
     return 0.0 if rate is None else rate
+
+
+def worked_a_day(status):
+    """
+    Whether this status means the employee was at work and put hours in.
+
+    ``ATTENDED_STATUSES``, phrased as a question, so the hours average and the
+    headcount question share one answer. A half day counts: half a day is worked,
+    and its hours are real hours.
+    """
+    return status in ATTENDED_STATUSES
+
+
+def worked_hours(rows):
+    """
+    Total hours recorded on the days that were actually WORKED.
+
+    The companion to :func:`average_work_hours`, and the reason it exists: a
+    report showing "41 total hours, 3 days worked, 8.33 average" invites the
+    reader to divide 41 by 3, get 13.7, and conclude one of the three is wrong.
+    This is the numerator the average really used, so the pair reconciles and
+    the difference from the all-rows total stays visible as its own figure.
+    """
+    return sum(
+        float(value) for status, value in rows
+        if worked_a_day(status) and value is not None
+    )
+
+
+def average_work_hours(rows):
+    """
+    Mean hours over the days that were ACTUALLY WORKED.
+
+    ``rows`` is an iterable of ``(status, hours)``.
+
+    The denominator is the thing that was wrong everywhere. Every caller used to
+    divide total hours by *every* row in the range, and a holiday, an approved
+    leave and an absence all arrive from the sync as a row carrying ``0``
+    hours -- so an employee who worked eight hours on each of their twenty
+    working days, in a month holding eight weekend rows and two holidays,
+    averaged ``160 / 30 = 5.3`` and read as chronically short-houred. The days
+    nobody was expected to work do not belong in an average of how long the
+    working days were.
+
+    Returns ``None``, never ``0.0``, when no day in the range was worked: a
+    fortnight of approved leave has no average working day, and 0.0h reads as
+    "turned up and did nothing".
+    """
+    hours = [
+        float(value) for status, value in rows
+        if worked_a_day(status) and value is not None
+    ]
+    if not hours:
+        return None
+    return sum(hours) / len(hours)
