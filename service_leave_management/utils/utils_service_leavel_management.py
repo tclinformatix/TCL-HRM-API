@@ -321,6 +321,74 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
         return {'success': 'Attendance updated for leave period.'}
     
+    @staticmethod
+    def _approval_stage_index(approval):
+        """Position of an approval row in the overall approval chain:
+        line manager first, then department head, then signatory layers in order."""
+        if approval.line_manager_id:
+            return 0
+        if approval.department_lead_id:
+            return 1
+        if approval.signatory_layer_id:
+            return 2 + approval.signatory_layer.signatory_layer
+        return 999
+
+    def _cascade_consecutive_self_approvals(self, leave_request, current_employee, comments):
+        """When one person sits in several consecutive layers of the same request
+        (e.g. line manager AND department head), approving the lowest layer they
+        hold should also approve the layers directly above it that they hold, as
+        long as there is no other person's layer in between.
+
+        Returns the list of extra approval rows that were auto-approved.
+        """
+        from ..models import LeaveRequestApproval
+
+        all_approvals = list(
+            LeaveRequestApproval.objects.filter(leave_request=leave_request)
+            .select_related('signatory_layer')
+        )
+        if not all_approvals:
+            return []
+
+        # Distinct, ordered stages that actually exist for this request.
+        stages = sorted({self._approval_stage_index(a) for a in all_approvals})
+
+        # Rows the current user holds, grouped by stage.
+        mine_by_stage = {}
+        for approval in all_approvals:
+            if current_employee.pk in (
+                approval.signatory_employee_id,
+                approval.department_lead_id,
+                approval.line_manager_id,
+            ):
+                mine_by_stage.setdefault(self._approval_stage_index(approval), []).append(approval)
+
+        acted_stages = [
+            stage for stage, rows in mine_by_stage.items()
+            if any(r.status == 'Approved' for r in rows)
+        ]
+        if not acted_stages:
+            return []
+
+        cascaded = []
+        idx = stages.index(min(acted_stages))
+        while idx + 1 < len(stages):
+            next_stage = stages[idx + 1]
+            pending_rows = [r for r in mine_by_stage.get(next_stage, []) if r.status == 'Pending']
+            if not pending_rows:
+                # A layer held by someone else (or nothing of ours) breaks the chain.
+                break
+            for row in pending_rows:
+                row.status = 'Approved'
+                row.comments = comments or 'Approved'
+                row.action_taker = True
+                row.save()  # runs the same model-level cascade as a manual approval
+                row.refresh_from_db()
+                if row.status == 'Approved':
+                    cascaded.append(row)
+            idx += 1
+        return cascaded
+
     def approve_leave(self,request,current_employee,pk):
         from ..models import (
             LeaveRequestApproval, 
@@ -391,7 +459,13 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 approval.status = 'Approved'
                 approval.comments = comments
                 approval.save()  # This triggers model-level logic
-                
+
+                # If this user also holds the layers directly above the one they
+                # just approved, approve those too (consecutive-layer cascade).
+                cascaded_approvals = self._cascade_consecutive_self_approvals(
+                    leave_request, current_employee, comments
+                )
+
                 # Check if ALL approvals are now complete
                 all_approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
                 pending_approvals = all_approvals.filter(status='Pending')
@@ -542,6 +616,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     "leave_status": "Approved" if all_approvals_complete else "Pending",
                     "approved_by": approver_type,
                     "is_final_approval": all_approvals_complete,
+                    "cascaded_layers": len(cascaded_approvals),
                     "approver": approver_name,
                     "pending_approvals": pending_approvals.count(),
                     'leave_request_id': approval.leave_request.pk,
