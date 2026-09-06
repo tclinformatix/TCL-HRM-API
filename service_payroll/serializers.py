@@ -3590,6 +3590,212 @@ class PayrollRecordDetailSerializer(PayrollRecordSerializer):
         }
 
 
+class PayrollPaymentCollectionListSerializer(serializers.ModelSerializer):
+    """Compact row for the employee's list of payment collection requests."""
+
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField(read_only=True)
+    payroll_run_name = serializers.CharField(source='payroll_run.run_name', read_only=True)
+    pay_period_name = serializers.CharField(source='payroll_run.pay_period.period_name', read_only=True)
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PayrollPaymentCollection
+        fields = [
+            'id', 'employee_id', 'employee_name', 'payroll_run', 'payroll_run_name',
+            'pay_period_name', 'amount', 'status', 'reason',
+            'can_edit', 'can_delete', 'can_submit', 'created_at', 'updated_at',
+        ]
+
+    def get_employee_name(self, obj):
+        return obj.employee.employee_full_name() if obj.employee else None
+
+    def get_can_edit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_delete(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_submit(self, obj):
+        return obj.status == 'DRAFT'
+
+
+class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
+    """Full view of a payment collection request.
+
+    Carries the complete payroll breakdown (allowances, deductions, taxes, net
+    wage and outstanding balances) straight from the employee's PayrollRecord for
+    the run, plus the live ERP signatory strip.
+    """
+    signatory_task_type = 'payroll_payment_collection'
+
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField(read_only=True)
+    employee_details = serializers.SerializerMethodField()
+    payroll_run_name = serializers.CharField(source='payroll_run.run_name', read_only=True)
+    pay_period_name = serializers.CharField(source='payroll_run.pay_period.period_name', read_only=True)
+    payroll_run_status = serializers.CharField(source='payroll_run.status', read_only=True)
+
+    payroll_breakdown = serializers.SerializerMethodField()
+
+    approved_by_name = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+    signatory_details = serializers.SerializerMethodField()
+    signatory_history = serializers.SerializerMethodField()
+    created_by_info = serializers.SerializerMethodField()
+    updated_by_info = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PayrollPaymentCollection
+        fields = [
+            'id', 'employee', 'employee_id', 'employee_name', 'employee_details',
+            'payroll_run', 'payroll_run_name', 'pay_period_name', 'payroll_run_status',
+            'amount', 'reason', 'remarks', 'status',
+            'payroll_breakdown',
+            'approved_at', 'approved_by', 'approved_by_name',
+            'can_edit', 'can_delete', 'can_submit',
+            'signatory_details', 'signatory_history',
+            'created_by_info', 'updated_by_info', 'created_at', 'updated_at',
+        ]
+        read_only_fields = fields
+
+    def get_employee_name(self, obj):
+        return obj.employee.employee_full_name() if obj.employee else None
+
+    def get_employee_details(self, obj):
+        return employee_details(obj.employee) if obj.employee else {}
+
+    def get_approved_by_name(self, obj):
+        return obj.approved_by.employee_full_name() if obj.approved_by else None
+
+    def get_can_edit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_delete(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_submit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_created_by_info(self, obj):
+        return actor_info(obj, 'created_by')
+
+    def get_updated_by_info(self, obj):
+        return actor_info(obj, 'updated_by')
+
+    def get_payroll_breakdown(self, obj):
+        record = obj.payroll_record()
+        if not record:
+            return None
+
+        def _sum(value):
+            total = Decimal('0.00')
+            for v in (value or {}).values():
+                try:
+                    total += Decimal(str(v))
+                except (ValueError, TypeError):
+                    continue
+            return total
+
+        outstanding_total = _sum(record.outstanding_deductions)
+        outstanding_current = _sum(record.outstanding_deductions_for_current_month)
+
+        return {
+            'payroll_record_id': record.id,
+            'base_salary': record.base_salary,
+            'allowances': record.allowances or {},
+            'overtime': record.overtime or {},
+            'overtime_hours': record.overtime_hours,
+            'bonuses': record.bonuses or {},
+            'total_allowances': record.total_allowances,
+            'gross_salary': record.gross_salary,
+            'regular_deductions': record.regular_deductions or {},
+            'tax_deductions': record.tax_deductions or {},
+            'total_tax': _sum(record.tax_deductions),
+            'loan_deductions': record.loan_deductions or {},
+            'advance_deductions': record.advance_deductions or {},
+            'attendance_deductions': record.attendance_deductions or {},
+            'outstanding_deductions': record.outstanding_deductions or {},
+            'outstanding_deductions_for_current_month': record.outstanding_deductions_for_current_month or {},
+            'total_deductions': record.total_deductions,
+            'net_salary': record.net_salary,
+            'outstanding_total': outstanding_total,
+            'outstanding_deducted_this_period': outstanding_current,
+            'outstanding_remaining': outstanding_total - outstanding_current,
+            'is_paid': record.is_paid,
+            'payment_date': record.payment_date,
+        }
+
+
+def _employee_payroll_record_for_run(employee, payroll_run):
+    return PayrollRecord.objects.filter(payroll_run=payroll_run, employee=employee).first()
+
+
+class PayrollPaymentCollectionCreateSerializer(serializers.ModelSerializer):
+    """Create a request in DRAFT. `amount`/`employee`/`status` are server-set."""
+
+    class Meta:
+        model = PayrollPaymentCollection
+        fields = ['id', 'payroll_run', 'reason', 'remarks']
+
+    def validate_payroll_run(self, value):
+        if value.status != 'APPROVED':
+            raise serializers.ValidationError(
+                "Payment can only be collected against an approved payroll run."
+            )
+        return value
+
+    def validate(self, data):
+        request = self.context['request']
+        try:
+            employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+        except EmployeeBasicInformation.DoesNotExist:
+            raise serializers.ValidationError({'employee': 'No employee found for the current user.'})
+
+        payroll_run = data['payroll_run']
+        record = _employee_payroll_record_for_run(employee, payroll_run)
+        if not record:
+            raise serializers.ValidationError(
+                "You do not have a payroll record in this payroll run."
+            )
+        if record.is_paid:
+            raise serializers.ValidationError(
+                "This payroll has already been paid; nothing to collect."
+            )
+        if PayrollPaymentCollection.objects.filter(
+            payroll_run=payroll_run, employee=employee,
+        ).exclude(status='REJECTED').exists():
+            raise serializers.ValidationError(
+                "A payment collection request already exists for this payroll run."
+            )
+
+        data['employee'] = employee
+        data['amount'] = record.net_salary
+        data['status'] = 'DRAFT'
+        return data
+
+
+class PayrollPaymentCollectionUpdateSerializer(serializers.ModelSerializer):
+    """Edit a DRAFT request. Only the free-text fields are editable; `amount` is
+    always re-snapshotted from the payroll record on save."""
+
+    class Meta:
+        model = PayrollPaymentCollection
+        fields = ['id', 'reason', 'remarks']
+
+    def validate(self, data):
+        if self.instance.status != 'DRAFT':
+            raise serializers.ValidationError("Only draft requests can be updated.")
+        record = self.instance.payroll_record()
+        if record:
+            data['amount'] = record.net_salary
+        return data
+
+
 class PaymentMethodSerializer(serializers.ModelSerializer):
     """Serializer for PaymentMethod model"""
 
