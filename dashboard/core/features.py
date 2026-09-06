@@ -1,0 +1,67 @@
+"""
+Feature slugs used by the analytics workspace.
+
+These are `manage_permissions.Feature.name` values. They live in one module
+because the same slug is read in three places that must never drift: the
+`@require_permission` decorator on a view, the `requires` tuple on a provider,
+and the widget catalogue that decides whether a tab is offered at all.
+
+Only ANALYTICS and APPROVAL_CENTER are new. Everything else already exists and
+is reused, so a user who can reach a module can reach its dashboard tab without
+anyone granting a second permission.
+"""
+
+# The employee workspace. Every employee holds this today -- it is what the old
+# `/dashboards/analytics` page was gated on.
+ANALYTICS = 'analytics'
+
+# HR analytics. Existing slug, gated the old HR dashboard.
+HR_DASHBOARD = 'hr-dashboard'
+
+# New: the cross-module approval queue. Created by `sync_permissions` from the
+# decorator registry on first run.
+APPROVAL_CENTER = 'approval-center'
+
+# The four workforce report hubs. `leave-reports` already existed -- it gated
+# three older leave summary endpoints on action `generate` -- and is reused
+# rather than duplicated; the other three were created from the menu tree by
+# `sync_menu_features`, which is the only thing that can create an HRM Feature.
+ATTENDANCE_REPORTS = 'attendance-reports'
+LEAVE_REPORTS = 'leave-reports'
+EMPLOYEE_REPORTS = 'employee-reports'
+APPROVAL_REPORTS = 'approval-reports'
+
+# Reused module slugs, for tabs whose data belongs to an existing module.
+EMPLOYEE_HIERARCHY = 'employee-hierarchy'
+PAYROLL_REPORTS = 'payroll-reports'
+# The operator's grant, not the analyst's. The Payroll tab accepts either,
+# because somebody who can open every run in a period can obviously see that
+# period's total -- gating on the report feature alone would blank the tab for
+# the person who actually runs payroll.
+PAYROLL_RUN_MANAGEMENT = 'payroll-run-management'
+PAY_PERIOD = 'pay-period'
+LOAN_REPORTS = 'loan-reports'
+SALARY_ADVANCE_REPORTS = 'salary-advance-reports'
+
+# ERP-owned slugs. HRM does not serve their data, but it does own the permission
+# registry, so the manifest needs the names to decide which ERP tabs to offer.
+PF_DASHBOARD = 'pf-dashboard'
+ACCOUNTING_REPORTS = 'accounting-reports'
+PROCUREMENT_REPORTS = 'procurement-reports'
+INVENTORY_REPORTS = 'inventory-reports'
+STOCK_ANALYTICS = 'stock-analytics'
+WAREHOUSE_MANAGEMENT = 'warehouse-management'
+REQUISITION = 'requisition'
+# The requisition ANALYTICS are gated on `requisition`; its reports carry their
+# own `requisition-reports` x export, which is a separate grant -- so a reader
+# of the tab is not automatically a downloader of the register.
+REQUISITION_REPORTS = 'requisition-reports'
+PROJECT_REPORTS = 'project-reports'
+
+# Actions. `manage_permissions.constants.ACTION_LABELS` is the full vocabulary;
+# these are the ones the workspace uses.
+VIEW = 'view'
+EXPORT = 'export'
+ANALYSIS = 'analysis'
+REFRESH = 'refresh'
+APPROVE = 'approve'

@@ -7,6 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
 from employee.models import EmployeeBasicInformation,EmployeeInvestments,EmployeeBankInformation
+from report_engine.formatting import to_decimal
 from service_payroll.models import (
     PayrollRun, PayrollRecord, PayrollLineItem, PaymentMethod,
     PayPeriod, EmployeeLoan, SalaryAdvance, TaxBracket,EmployeeSalaryStructure,EmployeeAllowance,
@@ -444,11 +445,27 @@ class PayrollUtils(AuditLogMixin):
         PrivateUserData.can_action(self.request, payroll_run.company.pk)
 
         employees = payroll_run.employees.all()
+
+        # What each employee is owed and whether they have been paid. The roster alone
+        # cannot say either, and every screen reading this — the disbursement modal
+        # especially — needs both to tell who is still awaiting payment. Employees added
+        # to the run but not yet calculated simply have no record, and read as 0.00.
+        records = {
+            record.employee_id: record
+            for record in PayrollRecord.objects.filter(payroll_run=payroll_run)
+            .only('employee_id', 'net_salary', 'is_paid', 'payment_method')
+        }
+
         payroll_employee_data = {}
         for employee in employees:
             location = (employee.employee_salary_location
                         or employee.employee_working_location)
+            record = records.get(employee.pk)
             payroll_employee_data[employee.employee_id] = {
+                'net_salary': str(to_decimal(getattr(record, 'net_salary', 0))
+                                  .quantize(Decimal('0.01'))),
+                'is_paid': bool(getattr(record, 'is_paid', False)),
+                'payment_method': getattr(record, 'payment_method', '') or '',
                 'payroll_run': payroll_run.run_name,
                 'pay_period': payroll_run.pay_period.period_name,
                 'employee_full_name': employee.employee_full_name(),

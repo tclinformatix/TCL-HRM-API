@@ -1,6 +1,6 @@
 # payroll/signals.py
 from django.core.exceptions import ValidationError
-from django.db.models.signals import post_save, pre_delete
+from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
 import threading
 
@@ -136,3 +136,47 @@ def payroll_run_pre_delete(sender, instance, **kwargs):
         ERPSignatoryClient().delete_approvals('payroll_run', instance.pk)
     except ERPSignatoryError as e:
         raise ValidationError(f"Cannot delete payroll run: ERP signatory cleanup failed: {e}")
+
+
+@receiver(pre_save, sender=PayrollRun)
+def payroll_run_status_regression_tripwire(sender, instance, **kwargs):
+    """
+    Refuse to move a run out of a voucher-bearing status while its vouchers still stand.
+
+    Every deliberate path already unwinds the ledger before it moves a run backwards. This is
+    here for the paths that do not — ``bulk_action``'s FINALIZE branch flipped an APPROVED run
+    to FINALIZED with a bare ``save()`` and left the accrual voucher in place, so the ledger
+    went on carrying a month of salary payable for a run that no longer claimed to be
+    approved — and for the paths not yet written.
+
+    It refuses rather than repairs, on purpose. A signal is the wrong place to make a
+    blocking call to another service, and a signal that silently reversed a ledger behind
+    someone's back would be a worse surprise than the bug. The message names the guard to
+    call instead. See ``utils_payroll_status_guard``.
+    """
+    if not instance.pk:
+        return
+    update_fields = kwargs.get('update_fields')
+    if update_fields is not None and 'status' not in update_fields:
+        return
+
+    previous_status = (
+        PayrollRun.objects.filter(pk=instance.pk).values_list('status', flat=True).first()
+    )
+    if previous_status is None or previous_status == instance.status:
+        return
+
+    from service_payroll.utils.utils_payroll.utils_payroll_status_guard import (
+        VOUCHER_BEARING_STATUSES, assert_no_live_vouchers,
+    )
+
+    if previous_status not in VOUCHER_BEARING_STATUSES:
+        # Cheap exit before the voucher lookup: only a run that was carrying vouchers can
+        # leave any behind.
+        return
+
+    # assert_no_live_vouchers reads the run's *current* status to decide, and `instance` has
+    # already been mutated to the new one — so it is asked about a stand-in carrying the
+    # status still in the database.
+    probe = PayrollRun(pk=instance.pk, status=previous_status)
+    assert_no_live_vouchers(probe, instance.status)

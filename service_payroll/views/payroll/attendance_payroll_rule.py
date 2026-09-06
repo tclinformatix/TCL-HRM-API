@@ -280,19 +280,14 @@ class AttendancePayrollRuleViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _daily_rate(employee, structure, pay_period):
-        """The same divisor the calculation uses, so a preview cannot disagree with a run."""
-        from decimal import Decimal, ROUND_HALF_UP
+        """
+        The same divisor the calculation uses, so a preview cannot disagree with a run.
 
-        settings_row = PayrollSettings.objects.filter(
-            company=employee.employee_company).first()
-        if settings_row is not None and settings_row.use_fixed_30_days:
-            divisor = 30
-        else:
-            divisor = (pay_period.end_date - pay_period.start_date).days + 1
-        if divisor <= 0:
-            return Decimal('0')
-        return Decimal(structure.salary_amount / divisor).quantize(
-            Decimal('1'), rounding=ROUND_HALF_UP)
+        Delegates to `attendance_rules.daily_rate`, which is where this now lives
+        so that the employee's own pay forecast on the workspace divides by the
+        same number rather than by a copy of it.
+        """
+        return attendance_rules.daily_rate(employee, structure, pay_period)
 
     # ── write ───────────────────────────────────────────────────────────────
     @require_permission(['payroll-settings'], ['create'])

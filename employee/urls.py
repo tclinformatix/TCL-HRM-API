@@ -348,7 +348,10 @@ router.register('employee/salary-structure', EmployeeSalaryStructureViewSet_,bas
 
 
 # Combine all routes under their respective paths
+from .reports.urls import employee_report_routes
+
 urlpatterns = [
+    path('reports/', include(employee_report_routes)),
 
     # TODO: REMOVE LEGACY ENDPOINTS
     path('external-scripts/', include(external_scripts_routes)),

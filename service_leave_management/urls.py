@@ -91,6 +91,8 @@ employee_leave_routes = [
     path('available-types/', EmployeeLeaveViewSet.as_view({'get': 'available_leave_types'}), name='employee-leave-available-types'),
 ]
 
+from .reports.urls import leave_section_report_routes
+
 # Leave Report routes
 leave_report_routes = [
     path('download-request-pdf/', EmployeeLeaveViewSet.as_view({'post': 'download_leave_request_pdf'}), name='download-leave-request-pdf'),
@@ -157,7 +159,9 @@ urlpatterns = [
     path('approvals/', include(leave_approval_routes)),
     path('balances/', include(leave_balance_routes)),
     path('employee/', include(employee_leave_routes)),
-    path('reports/', include(leave_report_routes)),
+    # The older summary/download endpoints and the section-spec report hub share
+    # one prefix; no path collides, and both keep working.
+    path('reports/', include(leave_report_routes + leave_section_report_routes)),
     path('encashment/',include(encashment_routes)),
     path('encashment/hr/',include(encashment_hr_routes)),
     path('encashment-signatory/',include(encashment_signatory_routes)),

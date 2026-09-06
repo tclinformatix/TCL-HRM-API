@@ -83,6 +83,16 @@ class ERPLookupProxyBase:
     # actions below are thin on purpose: what differs between the two mixins is the
     # permission, and nothing else should have to be written twice to say so.
 
+    def _bank_accounts(self, request):
+        """
+        Bank accounts salary may be paid from — proxies ERP, which owns the list.
+
+        Only accounts with a tagged ledger account come back, so an account that cannot
+        be posted to is absent at the moment of choosing rather than a failure at the
+        moment of paying.
+        """
+        return self._proxy(request, lambda cid: ERPAccountingClient().bank_accounts(cid))
+
     def _cash_accounts(self, request):
         """Cash floats this may be paid out of — proxies ERP, which owns the list."""
         return self._proxy(request, lambda cid: ERPAccountingClient().cash_accounts(cid))
@@ -120,7 +130,12 @@ class ERPLookupProxyBase:
 
 
 class ERPDisbursementLookupMixin(ERPLookupProxyBase):
-    """The four pickers, gated on ``disburse``. Loan and salary advance."""
+    """The pickers, gated on ``disburse``. Loan and salary advance."""
+
+    @require_permission(DISBURSING_FEATURES, ['disburse'])
+    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
+    def erp_bank_accounts(self, request):
+        return self._bank_accounts(request)
 
     @require_permission(DISBURSING_FEATURES, ['disburse'])
     @action(detail=False, methods=['get'], url_path='erp-cash-accounts')
@@ -145,7 +160,7 @@ class ERPDisbursementLookupMixin(ERPLookupProxyBase):
 
 class PayrollERPLookupMixin(ERPLookupProxyBase):
     """
-    The same four pickers for the payroll run screen, gated on ``mark-as-pay``.
+    The same pickers for the payroll run screen, gated on ``mark-as-pay``.
 
     ``mark-as-pay`` rather than ``disburse`` because it is the permission that already
     guards ``mark_as_paid`` — the action these lists exist to feed. Introducing a second
@@ -153,6 +168,11 @@ class PayrollERPLookupMixin(ERPLookupProxyBase):
     empty dropdowns until an administrator granted them something new to do what they could
     already do.
     """
+
+    @require_permission(['payroll-run-management'], ['mark-as-pay'])
+    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
+    def erp_bank_accounts(self, request):
+        return self._bank_accounts(request)
 
     @require_permission(['payroll-run-management'], ['mark-as-pay'])
     @action(detail=False, methods=['get'], url_path='erp-cash-accounts')

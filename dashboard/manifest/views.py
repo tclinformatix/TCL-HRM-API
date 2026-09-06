@@ -1,0 +1,193 @@
+"""
+The tab manifest and the user's dashboard preferences.
+
+The manifest is the one call the workspace makes before it can render anything:
+it answers "which tabs do I get, which widgets are in them, where do I fetch
+each one, and what may I download". Everything after that is a widget fetch.
+
+It is served by HRM even for ERP tabs. HRM owns `Feature`, `Action`,
+`Permission` and `Role`; ERP has no permission tables at all and round-trips
+every check back to HRM over HMAC, so an ERP-served manifest would be
+HRM -> HTTP -> HRM. One JWT works on both hosts, so one manifest is enough.
+
+Cost: one Redis GET for the caller's entire permission set, one query each for
+the company and location names, and one for the preference row. Deciding forty
+widgets costs the same as deciding one.
+"""
+import logging
+
+from django.utils.http import quote_etag
+from rest_framework import status, viewsets
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from business_company.models import Company, CompanyDepartment, CompanyLocation
+from manage_permissions.cache import get_version as get_permission_version
+from manage_permissions.manage_permission_decorators import require_permission
+from rest_framework.decorators import action
+
+from dashboard.core import features as F
+from dashboard.core.context import AnalyticsContext
+from dashboard.core.errors import AnalyticsError
+from dashboard.core.services import base_urls
+from dashboard.manifest import catalog
+from dashboard.models import UserDashboardPreference
+
+logger = logging.getLogger(__name__)
+
+
+def _preferences_for(user):
+    return UserDashboardPreference.objects.filter(user=user).first()
+
+
+def _preferences_payload(preference):
+    if preference is None:
+        return {'default_tab': '', 'pinned_widgets': {}, 'saved_filters': {}, 'updated_at': None}
+    return {
+        'default_tab': preference.default_tab,
+        'pinned_widgets': preference.pinned_widgets or {},
+        'saved_filters': preference.saved_filters or {},
+        'updated_at': preference.updated_at.isoformat() if preference.updated_at else None,
+    }
+
+
+class DashboardManifestViewSet(viewsets.ViewSet):
+    """`GET /api/dashboard/manifest/`"""
+
+    permission_classes = [IsAuthenticated]
+
+    @require_permission([F.ANALYTICS], [F.VIEW])
+    @action(detail=False, methods=['GET'], url_path='manifest')
+    def manifest(self, request):
+        try:
+            context = AnalyticsContext.build(request)
+        except AnalyticsError as exc:
+            return Response(exc.as_payload(), status=exc.status_code)
+
+        preference = _preferences_for(request.user)
+
+        # The ETag covers everything that can change the answer: the permission
+        # version (bumped by any role edit, which retires every client's copy at
+        # once), the catalogue version, the selected company, and the caller's
+        # own preference row. A 304 here is the difference between the workspace
+        # costing one Redis GET per navigation and costing a full rebuild.
+        etag = quote_etag(
+            'perm{}-cat{}-c{}-pref{}'.format(
+                get_permission_version(),
+                catalog.CATALOG_VERSION,
+                context.company_id or 'all',
+                preference.updated_at.timestamp() if preference else 0,
+            )
+        )
+        if request.headers.get('If-None-Match') == etag:
+            return Response(status=status.HTTP_304_NOT_MODIFIED, headers={'ETag': etag})
+
+        payload = catalog.serialize(
+            context,
+            base_urls=base_urls(),
+            preferences=_preferences_payload(preference),
+        )
+        payload['user'] = {
+            'employee_id': context.employee_id,
+            'username': getattr(request.user, 'username', None),
+            'is_superuser': context.is_superuser,
+        }
+        payload['scope'] = self._scope_payload(context)
+        payload['preferences'] = _preferences_payload(preference)
+
+        # Introspection for administrators only. Naming a denied tab tells the
+        # caller the feature exists and what its slug is, which is precisely the
+        # inference the scope rules exist to prevent -- so it is gated on the
+        # same `analysis` action the hierarchy module uses for its own
+        # diagnostics endpoints.
+        if request.query_params.get('explain') and context.has(F.ANALYTICS, F.ANALYSIS):
+            visible = {entry['key'] for entry in payload['tabs']}
+            payload['denied_tabs'] = [
+                {'key': tab.key, 'label': tab.label,
+                 'requires': sorted({f'{f}:{a}' for w in tab.widgets for f, a in w.requires})}
+                for tab in catalog.TABS if tab.key not in visible
+            ]
+
+        return Response(payload, headers={'ETag': etag})
+
+    @staticmethod
+    def _scope_payload(context):
+        """
+        The companies and locations the caller may pick between.
+
+        Built from the ids the context already resolved, so the grant is
+        computed once per request. Only permitted rows appear -- an unauthorised
+        company must not be selectable, and must not be namable either.
+        """
+        companies = list(
+            Company.objects.filter(id__in=context.company_ids)
+            .values('id', 'name').order_by('name')
+        ) if context.company_ids else []
+
+        locations = list(
+            CompanyLocation.objects.filter(id__in=context.location_ids)
+            .values('id', 'name', 'company_id').order_by('name')
+        ) if context.location_ids else []
+
+        # Departments are not a permission dimension in NEXORA -- there is no
+        # department grant -- so they are derived from the companies the caller
+        # already holds. Listing them here rather than from a separate endpoint
+        # keeps that derivation in one place: a department of a company outside
+        # the grant is not namable.
+        departments = list(
+            CompanyDepartment.objects.filter(company_id__in=context.company_ids)
+            .values('id', 'name', 'company_id', 'location_id').order_by('name')
+        ) if context.company_ids else []
+
+        return {
+            'companies': companies,
+            'locations': locations,
+            'departments': departments,
+            'selected_company': context.company_id,
+            'selected_location': context.location_id,
+            'default_company': context.company_id or (
+                getattr(getattr(context.employee, 'employee_company', None), 'id', None)
+            ),
+        }
+
+
+class DashboardPreferenceViewSet(viewsets.ViewSet):
+    """
+    `GET|PUT|PATCH /api/dashboard/preferences/`
+
+    Stored server-side rather than in `localStorage` so the landing tab follows
+    the user between devices. The row is created on first write, never on login.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @require_permission([F.ANALYTICS], [F.VIEW])
+    def retrieve(self, request):
+        return Response(_preferences_payload(_preferences_for(request.user)))
+
+    @require_permission([F.ANALYTICS], [F.VIEW])
+    def update(self, request):
+        preference, _ = UserDashboardPreference.objects.get_or_create(user=request.user)
+
+        if 'default_tab' in request.data:
+            preference.default_tab = (request.data.get('default_tab') or '').strip()
+        for field_name in ('pinned_widgets', 'saved_filters'):
+            if field_name in request.data:
+                value = request.data.get(field_name)
+                if not isinstance(value, dict):
+                    return Response(
+                        {'error': f"'{field_name}' must be an object keyed by tab.",
+                         'code': 'BadParameter'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                setattr(preference, field_name, value)
+
+        try:
+            preference.full_clean()
+        except Exception as exc:
+            detail = getattr(exc, 'message_dict', None) or str(exc)
+            return Response({'error': detail, 'code': 'BadParameter'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        preference.save()
+        return Response(_preferences_payload(preference))

@@ -47,6 +47,7 @@ from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
 from ...models import BankAdvice, BankAdviceTemplate, PayrollRun
+from ...utils._utils_erp_accounting.utils_lookup_proxy import ERPLookupProxyBase
 from ...utils.bank_advice_templates import blocks as block_schema
 from ...utils.bank_advice_templates import generation
 from ...utils.bank_advice_templates import placeholders as placeholder_lib
@@ -66,6 +67,14 @@ logger = logging.getLogger(__name__)
 
 TEMPLATE_FEATURES = ['payroll-settings']
 ADVICE_FEATURES = ['bank-advice', 'payroll-run-management']
+
+
+def _name_list(lines, limit=5):
+    """``'Ada Lovelace (E001), Alan Turing (E002) and 3 more'`` — for warnings."""
+    names = ', '.join(f'{line.employee_name} ({line.employee_code})'
+                      for line in lines[:limit])
+    more = f' and {len(lines) - limit} more' if len(lines) > limit else ''
+    return f'{names}{more}'
 
 
 class _AdviceViewSetBase(viewsets.ViewSet):
@@ -301,7 +310,7 @@ def _advice_queryset():
             .prefetch_related('locations'))
 
 
-class BankAdviceViewSet(AuditLogMixin, _AdviceViewSetBase):
+class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
     """Raising, listing, printing and retiring salary advice letters."""
 
     def _advice(self, pk, *, with_lines=False):
@@ -359,6 +368,66 @@ class BankAdviceViewSet(AuditLogMixin, _AdviceViewSetBase):
                 status=STATUS.HTTP_200_OK),
             'bank advice fetch')
 
+    # ── the picker's data ───────────────────────────────────────────────────
+    @require_permission(ADVICE_FEATURES, ['view'])
+    def eligible_employees(self, request):
+        """
+        Who this run could be advised for, with the reasons they might not be.
+
+        Answered from the payroll records, which is the same place ``generate`` reads
+        from — a picker fed by the run's employee roster instead would offer people
+        who have no record to pay and silently drop them at generation.
+        """
+        def run():
+            run_id = (request.query_params.get('payroll_run_id')
+                      or request.query_params.get('payroll_run'))
+            if not run_id:
+                raise ValidationError("'payroll_run_id' is required.")
+
+            payroll_run = (PayrollRun.objects
+                           .select_related('company', 'pay_period')
+                           .filter(pk=run_id).first())
+            if payroll_run is None:
+                raise ValidationError(f'No payroll run found with id {run_id}.')
+            PrivateUserData.can_action(
+                request, payroll_run.company_id,
+                message="You do not have permission to view this run's employees.")
+
+            employees, locations, totals = generation.selection_options(payroll_run)
+            advisable = payroll_run.status in generation.ADVISABLE_RUN_STATUSES
+            return Response({
+                'payroll_run': {
+                    'id': payroll_run.pk,
+                    'run_name': payroll_run.run_name,
+                    'company_id': payroll_run.company_id,
+                    'pay_period_name': getattr(payroll_run.pay_period, 'period_name', ''),
+                    'status': payroll_run.status,
+                    'status_display': payroll_run.get_status_display(),
+                    'can_generate': advisable,
+                    # The generator's own wording, so the modal and the server never
+                    # give two different accounts of the same refusal.
+                    'reason': '' if advisable else (
+                        f'A bank advice can only be raised for an approved payroll '
+                        f'run. "{payroll_run.run_name}" is '
+                        f'{payroll_run.get_status_display()}.'),
+                },
+                'totals': totals,
+                'locations': locations,
+                'employees': employees,
+            }, status=STATUS.HTTP_200_OK)
+        return self._handle(run, 'bank advice eligible employees')
+
+    @require_permission(ADVICE_FEATURES, ['view'])
+    def erp_bank_accounts(self, request):
+        """
+        Bank accounts salary may be paid from, for the letter's account picker.
+
+        Gated on the advice features rather than on ``mark-as-pay``: a finance user who
+        handles bank correspondence and never touches payroll still has to be able to
+        say which account a letter is drawn on.
+        """
+        return self._bank_accounts(request)
+
     # ── generation ──────────────────────────────────────────────────────────
     @require_permission(ADVICE_FEATURES, ['create'])
     def generate(self, request):
@@ -412,14 +481,23 @@ class BankAdviceViewSet(AuditLogMixin, _AdviceViewSetBase):
     @staticmethod
     def _warnings(advice):
         """What a person must know before walking this letter to the branch."""
+        warnings = []
+
         missing = generation.missing_account_numbers(advice)
-        if not missing:
-            return []
-        names = ', '.join(f'{line.employee_name} ({line.employee_code})'
-                          for line in missing[:5])
-        more = f' and {len(missing) - 5} more' if len(missing) > 5 else ''
-        return [f'{len(missing)} employee(s) have no bank account number on record: '
-                f'{names}{more}. The bank cannot credit those rows.']
+        if missing:
+            warnings.append(
+                f'{len(missing)} employee(s) have no bank account number on record: '
+                f'{_name_list(missing)}. The bank cannot credit those rows.')
+
+        duplicates = generation.duplicate_advice_warnings(advice)
+        if duplicates:
+            references = sorted({other['reference_no'] for _, other in duplicates})
+            warnings.append(
+                f'{len(duplicates)} employee(s) are already on another advice for this '
+                f'run ({", ".join(references)}): '
+                f'{_name_list([line for line, _ in duplicates])}. Paying both would '
+                f'credit them twice.')
+        return warnings
 
     # ── amendment ───────────────────────────────────────────────────────────
     @require_permission(ADVICE_FEATURES, ['update'])

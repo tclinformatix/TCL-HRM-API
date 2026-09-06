@@ -25,7 +25,12 @@ router.register('overtime-record',OvertimeRecordViewSet,basename='overtime-recor
 router.register('employee-regularization',EmployeeRegularizationViewSet,basename='employee-regularization')
 router.register('my-regularization-request',MyRegularizationRequestViewSet,basename='my-regularization-request')
 
+from .reports.urls import attendance_report_routes
+
 urlpatterns = [
+    # Mounted before the router so `reports/` cannot be swallowed by a
+    # router-generated detail route.
+    path('reports/', include(attendance_report_routes)),
     path('', include(router.urls)),
 ]
 

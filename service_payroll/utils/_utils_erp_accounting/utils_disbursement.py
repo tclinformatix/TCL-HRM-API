@@ -32,7 +32,7 @@ from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client imp
     ERPAccountingClient,
 )
 from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
-    as_link, get_reference, record_posted, record_reversed,
+    as_link, get_reference, record_posted, record_posted_batch, record_reversed,
 )
 
 logger = logging.getLogger(__name__)
@@ -72,6 +72,9 @@ class DisbursementUtilsBase:
     # ------------------------------------------------------------------ hooks
 
     def erp_post(self, client, payload):
+        raise NotImplementedError
+
+    def erp_post_batch(self, client, payload):
         raise NotImplementedError
 
     def parent_company(self, parent):
@@ -177,6 +180,167 @@ class DisbursementUtilsBase:
             },
         )
         return disbursement, response
+
+    @transaction.atomic
+    def disburse_batch(self, items, data=None):
+        """
+        Pay out several approved loans or advances together, on a single ERP voucher.
+
+        ``disburse`` above is unchanged and still the right shape for one payment somebody
+        makes deliberately. This exists because paying out an approved batch through it meant
+        one voucher per employee — a hundred loans, a hundred vouchers, all of them
+        SUBMITTED into the same approval queue for what the business thinks of as one act of
+        paying people.
+
+        ``items`` is ``[{'id': <loan/advance pk>, 'disbursed_amount'?, 'payment_method'?,
+        'reference_no'?, 'remarks'?, 'erp_*'?, 'cheque'?}, ...]``; ``data`` carries the
+        batch-wide defaults each item falls back to — the method, the account, the cheque
+        book, the date.
+
+        **All or nothing.** The whole thing runs in one transaction and the ERP call is one
+        request producing one voucher, so a refusal rolls back every disbursement row with
+        it. That is the only honest shape available: the voucher is a single entry, and an
+        entry is either written or it is not, so there is no way to let ninety-nine succeed
+        and one fail without the ledger disagreeing with HRM about the ninety-nine.
+
+        Returns ``(disbursements, erp_response)``.
+        """
+        data = data or {}
+        if not items:
+            raise ValidationError("Select at least one approved item to disburse.")
+
+        default_date = data.get('disbursement_date') or timezone.localdate()
+        batch_cheque = data.get('cheque') or {}
+        acting = self._acting_employee()
+
+        company = None
+        rows = []
+        for position, item in enumerate(items, start=1):
+            parent_id = item.get('id') or item.get('pk')
+            if not parent_id:
+                raise ValidationError(f"Item {position} of this batch names no {self.label}.")
+
+            parent = self._get_parent(parent_id)
+            if parent.status not in ('APPROVED', 'DISBURSED'):
+                raise ValidationError(
+                    f"This {self.label} ({parent.pk}) is {parent.status}. Only an approved "
+                    f"{self.label} can be disbursed, so the batch was not paid out."
+                )
+
+            parent_company = self.parent_company(parent)
+            if company is None:
+                company = parent_company
+            elif company.pk != parent_company.pk:
+                # One voucher belongs to one company's ledger. Mixing them would either post
+                # into the wrong books or fail deep inside ERP with a message about a company
+                # snapshot, which is nobody's idea of an explanation.
+                raise ValidationError(
+                    "Every item in a batch must belong to the same company; this selection "
+                    "spans more than one."
+                )
+
+            rows.append((parent, item))
+
+        disbursements = []
+        for parent, item in rows:
+            disbursements.append(self._build_disbursement(
+                parent, item, data, default_date, batch_cheque, acting,
+            ))
+
+        payload = {
+            'company_reference_id': str(company.pk),
+            'disbursement_date': str(default_date),
+            'reference': data.get('reference_no') or '',
+            'payment_method': str(data.get('payment_method') or 'BANK').upper(),
+            'erp_bank_account_id': str(data.get('erp_bank_account_id') or '') or None,
+            'erp_cash_account_id': str(data.get('erp_cash_account_id') or '') or None,
+            'cheque': {
+                'cheque_book_id': str(batch_cheque.get('cheque_book_id') or '') or None,
+                'is_post_dated': bool(batch_cheque.get('is_post_dated')),
+            },
+            'submitted_by_employee_id': getattr(acting, 'employee_id', '') or '',
+            'items': [
+                self._disbursement_payload(parent, disbursement, standalone=False)
+                for (parent, _), disbursement in zip(rows, disbursements)
+            ],
+        }
+
+        response = self.erp_post_batch(ERPAccountingClient(), payload)
+        record_posted_batch(
+            source_type=self.source_type, response=response, company=company,
+        )
+
+        # What ERP created for each of them — the cheque, the bank movement — so the UI can
+        # link to the instrument rather than only to the voucher that says one exists.
+        by_id = {str(row.get('id')): row for row in (response.get('items') or [])}
+        for disbursement in disbursements:
+            self._record_erp_instruments(disbursement, by_id.get(str(disbursement.pk), {}))
+
+        # Only after ERP has the voucher, and in the same transaction, so a failure above
+        # takes every disbursement row and every status change back with it.
+        for parent, _ in rows:
+            parent.status = 'DISBURSED'
+            parent.save()
+
+        self.audit_logger.log_action(
+            request=self.request, action='CREATE',
+            model_name=self.model.__name__, record_id=str(response.get('journal_entry_id')),
+            changes={
+                'action': 'DISBURSE_BATCH',
+                'count': len(disbursements),
+                'ids': [str(d.pk) for d in disbursements],
+                'voucher_no': response.get('voucher_no'),
+                'voucher_status': response.get('status'),
+                'disbursement_date': str(default_date),
+            },
+        )
+        return disbursements, response
+
+    def _build_disbursement(self, parent, item, data, default_date, batch_cheque, acting):
+        """
+        One validated, saved disbursement row from a batch item and the batch's defaults.
+
+        The precedence is the same one ``DisbursementInstruction`` applies to salary: what
+        the item says, then what the batch says. Amount defaults to the whole outstanding
+        amount, which is what almost every disbursement is.
+        """
+        amount = self._clean_amount(item.get('disbursed_amount'), parent)
+        method = str(
+            item.get('payment_method') or data.get('payment_method') or 'BANK'
+        ).upper()
+        disbursement_date = item.get('disbursement_date') or default_date
+        cheque = {**batch_cheque, **(item.get('cheque') or {})}
+
+        disbursement = self.model(
+            **{self.parent_field: parent},
+            disbursed_amount=amount,
+            disbursement_date=disbursement_date,
+            payment_method=method,
+            reference_no=item.get('reference_no') or data.get('reference_no') or '',
+            remarks=item.get('remarks') or data.get('remarks') or '',
+            disbursed_by=acting,
+
+            erp_bank_account_id=str(
+                item.get('erp_bank_account_id') or data.get('erp_bank_account_id') or ''),
+            erp_cash_account_id=str(
+                item.get('erp_cash_account_id') or data.get('erp_cash_account_id') or ''),
+            erp_cost_center_id=str(
+                item.get('erp_cost_center_id') or data.get('erp_cost_center_id') or ''),
+            erp_project_id=str(
+                item.get('erp_project_id') or data.get('erp_project_id') or ''),
+
+            cheque_book_id=str(cheque.get('cheque_book_id') or ''),
+            cheque_number=str(cheque.get('cheque_number') or ''),
+            cheque_date=(
+                cheque.get('cheque_date') or disbursement_date if method == 'CHEQUE'
+                else None
+            ),
+            payee_name=str(cheque.get('payee_name') or ''),
+            is_post_dated=bool(cheque.get('is_post_dated')) if method == 'CHEQUE' else False,
+        )
+        disbursement.full_clean(exclude=[self.parent_field])
+        disbursement.save()
+        return disbursement
 
     def _record_erp_instruments(self, disbursement, response):
         """Store the ids of whatever ERP created for this method, if anything."""
@@ -357,8 +521,33 @@ class DisbursementUtilsBase:
         return EmployeeBasicInformation.objects.filter(employee_id=username).first()
 
     def _post_to_erp(self, parent, disbursement):
+        response = self.erp_post(
+            ERPAccountingClient(), self._disbursement_payload(parent, disbursement),
+        )
+        record_posted(
+            source_type=self.source_type, source_id=disbursement.pk,
+            response=response, company=self.parent_company(parent),
+        )
+        return response
+
+    def _disbursement_payload(self, parent, disbursement, *, standalone=True):
+        """
+        Everything ERP needs to post one disbursement.
+
+        ``standalone`` distinguishes the two callers. A single disbursement is its own
+        request and carries the company; a member of a batch is one entry in a list, and
+        repeating the company on each of two hundred items would invite them to disagree.
+        """
+        cheque = {
+            'cheque_book_id': disbursement.cheque_book_id or None,
+            'cheque_number': disbursement.cheque_number or None,
+            'cheque_date': (
+                str(disbursement.cheque_date) if disbursement.cheque_date else None
+            ),
+            'payee_name': disbursement.payee_name or '',
+            'is_post_dated': disbursement.is_post_dated,
+        }
         payload = {
-            'company_reference_id': str(self.parent_company(parent).pk),
             self.id_key: str(disbursement.pk),
             # The loan or advance itself. The disbursement is what the voucher keys on, but
             # it has no page of its own — this is what ERP's source link sends a reader to.
@@ -380,22 +569,11 @@ class DisbursementUtilsBase:
             'erp_cash_account_id': disbursement.erp_cash_account_id or None,
             'erp_cost_center_id': disbursement.erp_cost_center_id or None,
             'erp_project_id': disbursement.erp_project_id or None,
-            'cheque': {
-                'cheque_book_id': disbursement.cheque_book_id or None,
-                'cheque_number': disbursement.cheque_number or None,
-                'cheque_date': (
-                    str(disbursement.cheque_date) if disbursement.cheque_date else None
-                ),
-                'payee_name': disbursement.payee_name or '',
-                'is_post_dated': disbursement.is_post_dated,
-            },
+            'cheque': cheque,
         }
-        response = self.erp_post(ERPAccountingClient(), payload)
-        record_posted(
-            source_type=self.source_type, source_id=disbursement.pk,
-            response=response, company=self.parent_company(parent),
-        )
-        return response
+        if standalone:
+            payload['company_reference_id'] = str(self.parent_company(parent).pk)
+        return payload
 
 
 class LoanDisbursementUtilsBase(DisbursementUtilsBase):
@@ -411,6 +589,9 @@ class LoanDisbursementUtilsBase(DisbursementUtilsBase):
     def erp_post(self, client, payload):
         return client.post_loan_disbursement(payload)
 
+    def erp_post_batch(self, client, payload):
+        return client.post_loan_disbursement_batch(payload)
+
 
 class AdvanceDisbursementUtilsBase(DisbursementUtilsBase):
     """Advance half of the contract."""
@@ -424,3 +605,6 @@ class AdvanceDisbursementUtilsBase(DisbursementUtilsBase):
 
     def erp_post(self, client, payload):
         return client.post_advance_disbursement(payload)
+
+    def erp_post_batch(self, client, payload):
+        return client.post_advance_disbursement_batch(payload)

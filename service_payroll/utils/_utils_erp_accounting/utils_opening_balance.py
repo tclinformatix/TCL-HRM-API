@@ -13,7 +13,7 @@ sit at HRM's legacy ``PAID`` status, which ``SalaryAdvance.PAID_STATUSES`` count
 but which has no ``AdvanceDisbursement`` row behind it at all — so no receivable was raised
 for those however recently they were entered.
 
-**What gets posted.** One voucher per loan or advance:
+**What gets posted.** One voucher per batch of loans, and one per batch of advances:
 
     Dr  <control account>  [employee]   outstanding as at the cut-off
         Cr  Opening balance / suspense
@@ -48,7 +48,7 @@ from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client imp
     ERPAccountingClient, ERPAccountingError,
 )
 from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
-    get_reference, record_posted,
+    get_reference, record_posted_batch,
 )
 
 logger = logging.getLogger(__name__)
@@ -179,18 +179,35 @@ def advance_outstanding_at(advance, as_of):
 
 class OpeningBalanceBackfill:
     """
-    Post the opening-balance voucher for every legacy loan and advance in one company.
+    Post the opening balances for every legacy loan and advance in one company.
 
-    Not transactional across the whole run, and that is deliberate: each voucher is
-    independent, so one employee missing a cost center should not throw away the fifty that
-    posted before it. The idempotency key makes re-running after a fix cost nothing.
+    **One voucher per kind, not per loan.** This used to send one HTTP request and raise one
+    voucher for every legacy loan and every legacy advance. For a company of four hundred
+    staff that was eight hundred vouchers, all SUBMITTED, all landing in the same approval
+    queue, for what is a single accounting event: here is the debt we are carrying in from
+    the old system. Nobody reviews eight hundred vouchers, and the ledger was no more
+    accurate for having them. Now the candidates are collected, chunked, and sent as batches;
+    ERP builds one voucher per batch with an employee-tagged debit line per loan, so the
+    subsidiary ledger is exactly as detailed as it was before.
+
+    Not transactional across the run, and that is still deliberate: each batch is
+    independent, so one chunk refused for a missing cost center should not throw away the
+    chunks that already posted. Re-running after the fix costs nothing — ERP skips every
+    member already covered by a standing voucher.
+
+    ``chunk_size`` bounds one request and one voucher. Five hundred keeps a voucher readable
+    and a request well inside ERP's 45-second write timeout; a company large enough to need
+    more gets several vouchers, which is a far cry from one per employee.
     """
 
     #: What ``kind`` may ask for. 'both' is the ordinary rollout; the single-kind values
     #: exist because loans and advances are usually configured — and go wrong — separately.
     KINDS = ('loan', 'advance', 'both')
 
-    def __init__(self, company, as_of=None, client=None, dry_run=False, kind='both'):
+    DEFAULT_CHUNK_SIZE = 500
+
+    def __init__(self, company, as_of=None, client=None, dry_run=False, kind='both',
+                 chunk_size=None):
         if kind not in self.KINDS:
             raise ValueError(f"kind must be one of {self.KINDS}, got {kind!r}.")
         self.company = company
@@ -198,91 +215,154 @@ class OpeningBalanceBackfill:
         self.client = client or ERPAccountingClient()
         self.dry_run = dry_run
         self.kind = kind
+        self.chunk_size = int(chunk_size or self.DEFAULT_CHUNK_SIZE)
+        if self.chunk_size < 1:
+            raise ValueError(f"chunk_size must be at least 1, got {self.chunk_size!r}.")
 
     # ------------------------------------------------------------------ public
 
     def run(self):
         """Returns a list of :class:`OpeningBalanceResult`, in the order attempted."""
         results = []
-        for loan in (legacy_loans(self.company, self.as_of)
-                     if self.kind in ('loan', 'both') else ()):
-            results.append(self._settle(
+        if self.kind in ('loan', 'both'):
+            results.extend(self._settle_kind(
                 kind='loan',
-                obj=loan,
+                candidates=legacy_loans(self.company, self.as_of),
                 source_type=ERPVoucherReference.SOURCE_EMP_LOAN_OPENING,
-                amount=loan_outstanding_at(loan, self.as_of),
+                outstanding=lambda loan: loan_outstanding_at(loan, self.as_of),
                 id_key='loan_id',
-                poster=self.client.post_loan_opening_balance,
-                # Neither model carries a human document number, so the voucher's reference
-                # is built from the kind, the id and the date the debt was taken on. That is
+                poster=self.client.post_loan_opening_balance_batch,
+                # Neither model carries a human document number, so each item's reference is
+                # built from the kind, the id and the date the debt was taken on. That is
                 # what someone matching a ledger line back to a loan actually has to hand.
-                reference=f'LOAN-{loan.pk} ({loan.loan_date})',
+                reference=lambda loan: f'LOAN-{loan.pk} ({loan.loan_date})',
             ))
-        for advance in (legacy_advances(self.company, self.as_of)
-                        if self.kind in ('advance', 'both') else ()):
-            results.append(self._settle(
+        if self.kind in ('advance', 'both'):
+            results.extend(self._settle_kind(
                 kind='advance',
-                obj=advance,
+                candidates=legacy_advances(self.company, self.as_of),
                 source_type=ERPVoucherReference.SOURCE_EMP_ADV_OPENING,
-                amount=advance_outstanding_at(advance, self.as_of),
+                outstanding=lambda adv: advance_outstanding_at(adv, self.as_of),
                 id_key='advance_id',
-                poster=self.client.post_advance_opening_balance,
-                reference=f'ADV-{advance.pk} ({advance.advance_date})',
+                poster=self.client.post_advance_opening_balance_batch,
+                reference=lambda adv: f'ADV-{adv.pk} ({adv.advance_date})',
             ))
         return results
 
     # ---------------------------------------------------------------- internal
 
-    def _settle(self, *, kind, obj, source_type, amount, id_key, poster, reference):
-        employee_id = obj.employee.employee_id
+    def _settle_kind(self, *, kind, candidates, source_type, outstanding, id_key, poster,
+                     reference):
+        """
+        Screen one kind's candidates, then post what is left in chunks.
 
-        if amount <= ZERO:
-            return OpeningBalanceResult(
-                kind, obj, employee_id, amount, OpeningBalanceResult.SKIPPED,
-                'Nothing outstanding at the cut-off date.',
-            )
+        Screening happens here rather than in ERP because the two reasons to skip are HRM's
+        own knowledge: nothing outstanding at the cut-off, and a reference row that already
+        names a live voucher. ERP re-checks the second independently — it has to, since HRM
+        is not the only thing that could have posted — but doing it here first keeps the
+        request to what actually needs posting.
+        """
+        results = []
+        pending = []
 
-        existing = get_reference(source_type, obj.pk)
-        if existing and existing.status in ERPVoucherReference.LIVE_STATUSES:
-            return OpeningBalanceResult(
-                kind, obj, employee_id, amount, OpeningBalanceResult.SKIPPED,
-                f'Already brought forward on voucher {existing.voucher_no}.',
-                voucher_no=existing.voucher_no,
-            )
+        for obj in candidates:
+            employee_id = obj.employee.employee_id
+            amount = outstanding(obj)
 
-        if self.dry_run:
-            return OpeningBalanceResult(
-                kind, obj, employee_id, amount, OpeningBalanceResult.POSTED,
-                'Would post (dry run).',
-            )
+            if amount <= ZERO:
+                results.append(OpeningBalanceResult(
+                    kind, obj, employee_id, amount, OpeningBalanceResult.SKIPPED,
+                    'Nothing outstanding at the cut-off date.',
+                ))
+                continue
 
+            existing = get_reference(source_type, obj.pk)
+            if existing and existing.status in ERPVoucherReference.LIVE_STATUSES:
+                results.append(OpeningBalanceResult(
+                    kind, obj, employee_id, amount, OpeningBalanceResult.SKIPPED,
+                    f'Already brought forward on voucher {existing.voucher_no}.',
+                    voucher_no=existing.voucher_no,
+                ))
+                continue
+
+            if self.dry_run:
+                results.append(OpeningBalanceResult(
+                    kind, obj, employee_id, amount, OpeningBalanceResult.POSTED,
+                    'Would post (dry run).',
+                ))
+                continue
+
+            pending.append((obj, employee_id, amount))
+
+        for start in range(0, len(pending), self.chunk_size):
+            results.extend(self._post_chunk(
+                kind=kind, chunk=pending[start:start + self.chunk_size],
+                source_type=source_type, id_key=id_key, poster=poster,
+                reference=reference,
+            ))
+
+        return results
+
+    def _post_chunk(self, *, kind, chunk, source_type, id_key, poster, reference):
+        """Send one chunk as a single voucher and turn ERP's answer into result rows."""
         payload = {
             'company_reference_id': str(self.company.pk),
-            id_key: str(obj.pk),
-            'employee_id': employee_id,
-            'amount': str(amount),
             'as_of_date': self.as_of.isoformat(),
-            'reference': reference or str(obj.pk),
+            'reference': f"{kind.upper()}-OPENING {self.as_of.isoformat()}",
+            'items': [
+                {
+                    id_key: str(obj.pk),
+                    'employee_id': employee_id,
+                    'amount': str(amount),
+                    'reference': reference(obj),
+                }
+                for obj, employee_id, amount in chunk
+            ],
         }
+
         try:
             response = poster(payload)
         except ERPAccountingError as e:
-            # Reported, not raised. One unconfigured employee should not stop the backfill
-            # for everybody else — and the message ERP wrote names the thing to go and fix.
-            logger.warning("Opening balance for %s %s refused: %s", kind, obj.pk, e)
-            return OpeningBalanceResult(
-                kind, obj, employee_id, amount, OpeningBalanceResult.FAILED, str(e),
+            # Reported, not raised. One misconfigured chunk should not stop the backfill for
+            # the rest — and the message ERP wrote names the thing to go and fix. The whole
+            # chunk fails together because the voucher does: it is one entry, and an entry is
+            # either written or it is not.
+            logger.warning(
+                "Opening balance batch of %s %s(s) refused: %s", len(chunk), kind, e,
             )
+            return [
+                OpeningBalanceResult(
+                    kind, obj, employee_id, amount, OpeningBalanceResult.FAILED, str(e),
+                )
+                for obj, employee_id, amount in chunk
+            ]
 
-        record_posted(
-            source_type=source_type, source_id=obj.pk,
-            response=response, company=self.company,
+        record_posted_batch(
+            source_type=source_type, response=response, company=self.company,
         )
-        return OpeningBalanceResult(
-            kind, obj, employee_id, amount, OpeningBalanceResult.POSTED,
-            f"Voucher {response.get('voucher_no') or ''} ({response.get('status') or ''}).",
-            voucher_no=response.get('voucher_no') or '',
-        )
+
+        voucher_no = response.get('voucher_no') or ''
+        voucher_status = response.get('status') or ''
+        # ERP reports each member's fate, because it drops any that a voucher elsewhere
+        # already covers. Absent (an older ERP), everything in the chunk landed.
+        outcomes = {
+            str(item.get('id')): item for item in (response.get('items') or [])
+        }
+        rows = []
+        for obj, employee_id, amount in chunk:
+            item = outcomes.get(str(obj.pk))
+            if item is not None and item.get('outcome') != 'POSTED':
+                rows.append(OpeningBalanceResult(
+                    kind, obj, employee_id, amount, OpeningBalanceResult.SKIPPED,
+                    item.get('detail') or 'Skipped by ERP.',
+                ))
+                continue
+            rows.append(OpeningBalanceResult(
+                kind, obj, employee_id, amount, OpeningBalanceResult.POSTED,
+                f"Voucher {voucher_no} ({voucher_status}).",
+                voucher_no=voucher_no,
+            ))
+        return rows
 
 
 def summarise(results):

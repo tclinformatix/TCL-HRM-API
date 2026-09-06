@@ -1,0 +1,1668 @@
+"""
+The dashboard catalogue: which tabs exist, which widgets they hold, and what
+each one needs to be visible.
+
+This is plain data. Adding a widget is one `Widget(...)`; adding a tab is one
+`Tab(...)`. Nothing here queries anything -- `serialize()` filters the structure
+against a caller's permissions and returns what they may see.
+
+Two properties matter more than the contents:
+
+  * A widget names EITHER a local `provider` (served by this app) or a bare
+    `endpoint` on another service. ERP already has good, permission-gated
+    dashboard endpoints; the catalogue points at them rather than proxying or
+    reimplementing them, so there is no second copy of the inventory valuation
+    rule to drift.
+
+  * `requires` on a widget is the same tuple the provider declares, and
+    `validate()` asserts it. If they could differ, the manifest would either
+    offer a widget the endpoint refuses (a broken tile) or hide one it would
+    have served (an invisible feature). Both have happened in this codebase.
+
+Tabs and widgets the caller cannot see are omitted entirely -- not returned with
+a `permitted: false` flag. A flag would tell them the feature exists and what it
+is called, which is exactly the inference the location rules are meant to
+prevent.
+"""
+from dataclasses import dataclass, field
+
+from dashboard.core import features as F
+
+# Bumped whenever this file changes shape. Combined with the permission version
+# into the manifest ETag, so a catalogue edit invalidates every client's copy
+# without touching the permission counter.
+CATALOG_VERSION = 12
+
+HRM = 'hrm'
+ERP = 'erp'
+
+
+@dataclass(frozen=True)
+class Export:
+    """
+    A download offered by a widget.
+
+    Always points at an existing `report_engine` report. The dashboard generates
+    no files of its own: the report already enforces its own `<domain>-reports`
+    x `export` permission and re-resolves company/location scope from the same
+    helpers the dashboard uses, so an export cannot return a wider population
+    than the chart above it.
+
+    `feature`/`action` are the REPORT's, not the tab's -- export permission is
+    separate from view permission, and a user may hold one without the other.
+    """
+
+    label: str
+    service: str
+    path: str
+    feature: str
+    action: str = F.EXPORT
+    formats: tuple = ('pdf', 'excel')
+    # Dashboard filter name -> report filter name. Anything the report cannot
+    # accept is dropped, and `dropped_filters` says so in the manifest, so the
+    # user is never handed a report covering a different population silently.
+    #
+    # A value may be a TUPLE of names, for a control that expands into several
+    # report parameters. `date_range` is the case and the reason this exists:
+    # it is one control on screen and two parameters on the wire, and while it
+    # had no entry here the tab's chosen period was dropped on the way to the
+    # report, which quietly answered for its own default window instead --
+    # a 90-day commitment report downloaded from under a 6-month chart, with
+    # nothing on either saying they disagreed. The client reads the filter's
+    # value as `{from, to}` and pairs it up positionally.
+    param_map: dict = field(default_factory=dict)
+
+    def serialize(self, dropped):
+        return {
+            'label': self.label,
+            'service': self.service,
+            'path': self.path,
+            'formats': list(self.formats),
+            'param_map': {
+                name: list(target) if isinstance(target, tuple) else target
+                for name, target in self.param_map.items()
+            },
+            'dropped_filters': sorted(dropped),
+        }
+
+
+@dataclass(frozen=True)
+class Widget:
+    """One data-backed tile, chart, table or panel."""
+
+    key: str
+    label: str
+    # 'cards' | 'chart' | 'table' | 'attention' | 'approvals' | 'graph' | 'calendar'
+    kind: str
+    requires: tuple
+    service: str = HRM
+    # Set for widgets this app serves. `None` for a reused endpoint on ERP.
+    provider: str = None
+    endpoint: str = None
+    description: str = ''
+    refresh_seconds: int = 300
+    # Filters this widget actually honours, a subset of its tab's.
+    filters: tuple = ()
+    exports: tuple = ()
+    # Relative frontend path this widget's numbers drill into.
+    drilldown: str = None
+    order: int = 100
+
+    # Dashboard filter name -> the parameter name the widget's OWN endpoint
+    # wants. Empty means "the endpoint speaks the dashboard's vocabulary", which
+    # is true of every provider in this app and of almost nothing on ERP.
+    #
+    # This exists because the two services do not agree on either the names or
+    # the values. The P&F cockpit takes `scope_level`/`scope_ref`, not
+    # `project`; it takes `company_id`, not `company`. And the VALUE differs
+    # too: HRM's `Company` has an integer primary key while ERP's
+    # `CompanyModelSnapShot` has a UUID one, so HRM's `company=1` is not a
+    # narrower filter on ERP, it is a 400. Any widget whose `service` is not
+    # HRM must have its company and location VALUES translated through ERP's
+    # `/api/analytics/scope/` before the call; the client does that once and
+    # reuses it. A filter named here but absent from the map is dropped, and
+    # `dropped_filters` says so, so a widget never renders a company-wide
+    # answer under a filtered heading.
+    param_map: dict = field(default_factory=dict)
+
+    # Fixed query parameters this widget always sends, independent of any
+    # filter. `scope_level=project` is the case: it is not something the user
+    # chooses, it is what the chosen identifier means.
+    extra_params: dict = field(default_factory=dict)
+
+    # Set on a widget that points at an endpoint THIS app already serves through
+    # its own viewset rather than through an analytics provider. The value is a
+    # short note naming what gates it, and it is required rather than optional:
+    # without it, `provider=None` on a local widget is indistinguishable from
+    # somebody forgetting to write the provider, which is exactly the omission
+    # `validate()` exists to catch.
+    reuses: str = ''
+
+    def serialize(self, context, tab_filters):
+        exports = []
+        for export in self.exports:
+            # Export permission is the REPORT's, not the tab's. Someone may hold
+            # `hr-dashboard:view` and not `payroll-reports:export`, and the
+            # download button must disappear for them rather than 403 on click.
+            if not context.has(export.feature, export.action):
+                continue
+            exports.append(
+                export.serialize(dropped=set(tab_filters) - set(export.param_map))
+            )
+        own_filters = list(self.filters or tab_filters)
+        # Only meaningful when a map exists: an empty map means the endpoint
+        # already speaks the dashboard's vocabulary, not that every filter is
+        # dropped.
+        dropped_params = (
+            sorted(set(own_filters) - set(self.param_map)) if self.param_map else []
+        )
+        return {
+            'key': self.key,
+            'label': self.label,
+            'kind': self.kind,
+            'service': self.service,
+            'provider': self.provider,
+            'endpoint': self.endpoint,
+            'description': self.description,
+            'refresh_seconds': self.refresh_seconds,
+            'filters': own_filters,
+            'param_map': dict(self.param_map),
+            'extra_params': dict(self.extra_params),
+            'dropped_filters': dropped_params,
+            'drilldown': self.drilldown,
+            'order': self.order,
+            'reuses': self.reuses,
+            'actions': {'exports': exports},
+        }
+
+
+@dataclass(frozen=True)
+class Tab:
+    key: str
+    label: str
+    icon: str
+    service: str
+    widgets: tuple
+    filters: tuple = ()
+    description: str = ''
+    order: int = 100
+    default: bool = False
+
+    def visible_widgets(self, context):
+        return tuple(w for w in self.widgets if context.has_any(w.requires))
+
+
+# ---------------------------------------------------------------------------
+# Filter vocabulary. The frontend renders a control per name; the backend parses
+# the same names in `core/params.py`.
+
+COMPANY = 'company'
+LOCATION = 'location'
+DEPARTMENT = 'department'
+DATE_RANGE = 'date_range'
+GRANULARITY = 'granularity'
+PROJECT = 'project'
+WAREHOUSE = 'warehouse'
+CATEGORY = 'category'
+STATUS = 'status'
+PAY_PERIOD = 'pay_period'
+
+
+# ---------------------------------------------------------------------------
+# Tabs.
+#
+# Widgets are added to a tab as its phase lands. A tab whose widget list is
+# empty, or all of whose widgets the caller lacks, is simply not emitted -- so a
+# half-built tab is invisible rather than broken.
+
+WORKSPACE = Tab(
+    key='workspace',
+    label='Employee Workspace',
+    icon='solar:user-id-broken',
+    service=HRM,
+    order=10,
+    default=True,
+    description='Your attendance, leave, pay and the things waiting on you.',
+    filters=(DATE_RANGE,),
+    widgets=(
+        Widget(
+            key='me.summary',
+            label='My month',
+            kind='cards',
+            provider='me.summary',
+            endpoint='/api/dashboard/me/summary/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='Attendance, leave balance, last pay and what you still owe.',
+            # Never cached server-side, so a short client refresh is cheap and a
+            # long one only means the tiles lag a punch-in.
+            refresh_seconds=120,
+            filters=(DATE_RANGE,),
+            order=10,
+        ),
+        Widget(
+            key='me.requests',
+            label='My requests',
+            kind='table',
+            provider='me.requests',
+            endpoint='/api/dashboard/me/requests/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='What you have submitted that somebody else still has to act on.',
+            refresh_seconds=120,
+            filters=(),
+            order=20,
+        ),
+        Widget(
+            key='me.attendance',
+            label='My attendance',
+            kind='chart',
+            provider='me.attendance',
+            endpoint='/api/dashboard/me/attendance/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='Your attendance day by day, with punctuality and hours, '
+                        'over any range you choose.',
+            # Uncached server-side like every self-service provider, so a short
+            # client poll is cheap and keeps the day's punches current.
+            refresh_seconds=120,
+            filters=(DATE_RANGE,),
+            drilldown='/attendance/record-attendance',
+            order=15,
+        ),
+        Widget(
+            key='me.leave',
+            label='My leave',
+            kind='chart',
+            provider='me.leave',
+            endpoint='/api/dashboard/me/leave/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='Your balance per policy, how you have used it, and what '
+                        'is booked next.',
+            refresh_seconds=300,
+            filters=(),
+            drilldown='/leave-management/my-leave-requests',
+            order=25,
+        ),
+        Widget(
+            key='me.pay_forecast',
+            label='My pay estimate',
+            kind='cards',
+            provider='me.pay_forecast',
+            endpoint='/api/dashboard/me/pay-forecast/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='What this period is on course to pay, from your '
+                        'attendance rules, and what will be recovered from it.',
+            refresh_seconds=300,
+            filters=(),
+            order=28,
+        ),
+        Widget(
+            key='me.payroll_export',
+            label='My payroll statement',
+            kind='table',
+            # Not a `report_engine` report, so it cannot go through `Export`:
+            # this is a direct file endpoint that resolves the employee from
+            # `request.user` and is already gated `analytics:view`, which is why
+            # an employee can download their own statement and nobody else's.
+            reuses='payroll-runs/export-my-payroll-doc/, gated analytics:view '
+                   'and self-scoped from request.user',
+            endpoint='/api/service_payroll/payroll-runs/export-my-payroll-doc/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='Download your own payroll statement as PDF or Excel.',
+            refresh_seconds=0,
+            filters=(),
+            order=29,
+        ),
+        Widget(
+            key='me.calendar',
+            label='My calendar',
+            kind='calendar',
+            provider='me.calendar',
+            endpoint='/api/dashboard/me/calendar/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='Attendance, leave, holidays, pay and recoveries, by date.',
+            refresh_seconds=300,
+            filters=(DATE_RANGE,),
+            order=30,
+        ),
+        # `me.attendance_report` was here, pointing at
+        # `attendance-records/my-monthly-report/`. It is gone rather than kept
+        # beside `me.attendance`, because that endpoint answers only for a whole
+        # `YYYY-MM` and the section that replaced it answers for any range --
+        # so offering both would put two tables on the tab that disagree
+        # whenever the reader picks a window that is not exactly one month.
+        # The day-by-day detail it provided is now inside `me.attendance`.
+        Widget(
+            key='me.org_graph',
+            label='My reporting line',
+            kind='graph',
+            provider='me.org_graph',
+            endpoint='/api/dashboard/me/org-graph/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='Who you report to and who reports to you.',
+            refresh_seconds=900,
+            filters=(),
+            order=40,
+        ),
+    ),
+)
+
+# The workforce report hubs all read their filters through `AnalyticsContext`,
+# the same value object the dashboard providers are built from -- so they take
+# the dashboard's own parameter names and the map is nearly an identity. The one
+# translation is `company`, which the hub's own filter panel spells `company_id`;
+# the context accepts either, and `company_id` is used here so a manifest URL and
+# a hub URL are the same URL.
+#
+# A report that reads no period is given no period and declares `date_range`
+# dropped, rather than being handed one it would silently ignore. Which reports
+# those are was read off each `build()`, not guessed.
+WORKFORCE_SCOPE = {COMPANY: 'company_id', LOCATION: 'location', DEPARTMENT: 'department'}
+WORKFORCE_PERIOD_PARAMS = {**WORKFORCE_SCOPE, DATE_RANGE: ('date_from', 'date_to')}
+
+ATTENDANCE_REPORT_BASE = '/api/service_attendance/reports/'
+LEAVE_REPORT_BASE = '/api/service_leave_management/reports/'
+EMPLOYEE_REPORT_BASE = '/api/employee/reports/'
+APPROVAL_REPORT_BASE = '/api/dashboard/reports/'
+
+
+HR = Tab(
+    key='hr',
+    label='HR Analytics',
+    icon='solar:users-group-two-rounded-broken',
+    service=HRM,
+    order=20,
+    description='Workforce health, attendance, leave and data quality.',
+    filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE, GRANULARITY),
+    widgets=(
+        Widget(
+            key='hr.workforce_summary',
+            label='Workforce',
+            kind='cards',
+            provider='hr.workforce_summary',
+            endpoint='/api/dashboard/hr/workforce/summary/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            description='Headcount, joiners and leavers for the period.',
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION, DATE_RANGE),
+            drilldown='/employees',
+            order=10,
+            exports=(
+                Export(
+                    label='Employee master',
+                    service=HRM,
+                    path=EMPLOYEE_REPORT_BASE + 'employee-master/',
+                    feature=F.EMPLOYEE_REPORTS,
+                    # A roster is an as-at document, not a period one.
+                    param_map=WORKFORCE_SCOPE,
+                ),
+                Export(
+                    label='Headcount movement',
+                    service=HRM,
+                    path=EMPLOYEE_REPORT_BASE + 'headcount-movement/',
+                    feature=F.EMPLOYEE_REPORTS,
+                    param_map=WORKFORCE_PERIOD_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='hr.attendance_summary',
+            label='Attendance health',
+            kind='cards',
+            provider='hr.attendance_summary',
+            endpoint='/api/dashboard/hr/attendance/summary/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            description='Rate over days actually owed, with the gaps named.',
+            refresh_seconds=300,
+            filters=(COMPANY, LOCATION, DATE_RANGE),
+            drilldown='/attendance/attendance-records',
+            order=20,
+            exports=(
+                Export(
+                    label='Attendance summary',
+                    service=HRM,
+                    path=ATTENDANCE_REPORT_BASE + 'attendance-summary/',
+                    feature=F.ATTENDANCE_REPORTS,
+                    param_map=WORKFORCE_PERIOD_PARAMS,
+                ),
+                Export(
+                    label='Attendance register',
+                    service=HRM,
+                    path=ATTENDANCE_REPORT_BASE + 'attendance-register/',
+                    feature=F.ATTENDANCE_REPORTS,
+                    param_map=WORKFORCE_PERIOD_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='hr.attendance_series',
+            label='Attendance trend',
+            kind='chart',
+            provider='hr.attendance_series',
+            endpoint='/api/dashboard/hr/attendance/series/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            refresh_seconds=600,
+            filters=(COMPANY, LOCATION, DATE_RANGE, GRANULARITY),
+            order=30,
+        ),
+        Widget(
+            key='hr.attendance_breakdown',
+            label='Attendance by group',
+            kind='chart',
+            provider='hr.attendance_breakdown',
+            endpoint='/api/dashboard/hr/attendance/breakdown/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            description='Worst-performing departments or locations first.',
+            refresh_seconds=600,
+            filters=(COMPANY, LOCATION, DATE_RANGE),
+            order=40,
+            exports=(
+                Export(
+                    label='Attendance exceptions',
+                    service=HRM,
+                    path=ATTENDANCE_REPORT_BASE + 'attendance-exception/',
+                    feature=F.ATTENDANCE_REPORTS,
+                    param_map=WORKFORCE_PERIOD_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='hr.leave_summary',
+            label='Who is off',
+            kind='attention',
+            provider='hr.leave_summary',
+            endpoint='/api/dashboard/hr/leave/summary/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            description='On leave now, returning soon, and awaiting a decision.',
+            refresh_seconds=300,
+            filters=(COMPANY, LOCATION),
+            drilldown='/leave-management/leave-request',
+            order=50,
+            exports=(
+                Export(
+                    label='Leave register',
+                    service=HRM,
+                    path=LEAVE_REPORT_BASE + 'leave-register/',
+                    feature=F.LEAVE_REPORTS,
+                    param_map=WORKFORCE_PERIOD_PARAMS,
+                ),
+                Export(
+                    label='Leave balance',
+                    service=HRM,
+                    path=LEAVE_REPORT_BASE + 'leave-balance/',
+                    feature=F.LEAVE_REPORTS,
+                    # A balance is a year snapshot; the tab's period does not
+                    # narrow it and is declared dropped rather than sent.
+                    param_map=WORKFORCE_SCOPE,
+                ),
+                Export(
+                    label='Leave liability',
+                    service=HRM,
+                    path=LEAVE_REPORT_BASE + 'leave-liability/',
+                    feature=F.LEAVE_REPORTS,
+                    param_map=WORKFORCE_SCOPE,
+                ),
+            ),
+        ),
+        Widget(
+            key='hr.workforce_breakdown',
+            label='Workforce composition',
+            kind='chart',
+            provider='hr.workforce_breakdown',
+            endpoint='/api/dashboard/hr/workforce/breakdown/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION),
+            order=60,
+            exports=(
+                Export(
+                    label='Employee roster',
+                    service=HRM,
+                    path=EMPLOYEE_REPORT_BASE + 'employee-master/',
+                    feature=F.EMPLOYEE_REPORTS,
+                    param_map=WORKFORCE_SCOPE,
+                ),
+            ),
+        ),
+        Widget(
+            key='hr.data_quality',
+            label='Records needing attention',
+            kind='attention',
+            provider='hr.data_quality',
+            endpoint='/api/dashboard/hr/data-quality/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            description='Gaps that will break payroll, attendance or reporting later.',
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION),
+            drilldown='/employees',
+            order=70,
+            exports=(
+                Export(
+                    label='Profile completeness',
+                    service=HRM,
+                    path=EMPLOYEE_REPORT_BASE + 'profile-completeness/',
+                    feature=F.EMPLOYEE_REPORTS,
+                    param_map=WORKFORCE_SCOPE,
+                ),
+                Export(
+                    label='Approval workload',
+                    service=HRM,
+                    path=APPROVAL_REPORT_BASE + 'approval-workload/',
+                    feature=F.APPROVAL_REPORTS,
+                    # Pending approvals are a right-now question; a period would
+                    # narrow nothing.
+                    param_map=WORKFORCE_SCOPE,
+                ),
+            ),
+        ),
+        Widget(
+            key='hr.hierarchy',
+            label='Reporting structure',
+            kind='graph',
+            provider='hr.hierarchy',
+            endpoint='/api/dashboard/hr/hierarchy/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            description='Company-wide and department-wise reporting lines.',
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION, DEPARTMENT),
+            drilldown='/employees/employee-hierarchy',
+            order=80,
+            exports=(
+                Export(
+                    label='Org structure',
+                    service=HRM,
+                    path=EMPLOYEE_REPORT_BASE + 'org-structure/',
+                    feature=F.EMPLOYEE_REPORTS,
+                    param_map=WORKFORCE_SCOPE,
+                ),
+            ),
+        ),
+    ),
+)
+
+# Every payroll widget accepts either feature, and the reason is in
+# `PayrollProvider`: `payroll-reports` is the analyst who reads payroll and
+# `payroll-run-management` is the operator who produces it, and gating on the
+# report feature alone would blank the tab for the person who runs it.
+PAYROLL_VIEWERS = ((F.PAYROLL_REPORTS, F.VIEW), (F.PAYROLL_RUN_MANAGEMENT, F.VIEW))
+
+# The payroll reports resolve their population from a pay period or a payroll
+# run and accept no location or department parameter, so those two dashboard
+# filters are dropped from every export here. That is not a gap to paper over --
+# `dropped_filters` carries it to the client so a location-filtered reader is
+# told the download covers the whole company rather than discovering it in the
+# PDF. `payroll-register` is deliberately absent: it requires a
+# `payroll_run_id`, and a period-level widget has no single run to name.
+PAYROLL_EXPORT_PARAMS = {COMPANY: 'company_id', PAY_PERIOD: 'pay_period_id'}
+
+PAYROLL = Tab(
+    key='payroll',
+    label='Payroll',
+    icon='solar:wallet-money-broken',
+    service=HRM,
+    order=30,
+    description='Pay periods, deductions, exceptions and forecast.',
+    filters=(COMPANY, LOCATION, DEPARTMENT, PAY_PERIOD),
+    widgets=(
+        Widget(
+            key='payroll.summary',
+            label='This pay period',
+            kind='cards',
+            provider='payroll.summary',
+            endpoint='/api/dashboard/payroll/summary/',
+            requires=PAYROLL_VIEWERS,
+            description='Cost, disbursement and who is missing from the run.',
+            refresh_seconds=120,
+            filters=(COMPANY, LOCATION, DEPARTMENT, PAY_PERIOD),
+            drilldown='/payroll/payroll-runs',
+            order=10,
+            exports=(
+                Export(
+                    label='Pay period report',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-pay-period/',
+                    feature=F.PAYROLL_REPORTS,
+                    param_map=PAYROLL_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Location summary',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-location-summary/',
+                    feature=F.PAYROLL_REPORTS,
+                    param_map=PAYROLL_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='payroll.exceptions',
+            label='Payroll exceptions',
+            kind='attention',
+            provider='payroll.exceptions',
+            endpoint='/api/dashboard/payroll/exceptions/',
+            requires=PAYROLL_VIEWERS,
+            description=(
+                'Postings ERP rejected, runs that have stopped moving, salaries '
+                'past their payment date and employees with no record.'
+            ),
+            refresh_seconds=120,
+            filters=(COMPANY, LOCATION, DEPARTMENT, PAY_PERIOD),
+            drilldown='/payroll/payroll-runs',
+            order=20,
+            exports=(
+                Export(
+                    label='Disbursement report',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-disbursement/',
+                    feature=F.PAYROLL_REPORTS,
+                    param_map=PAYROLL_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='payroll.periods',
+            label='Cost over time',
+            kind='chart',
+            provider='payroll.periods',
+            endpoint='/api/dashboard/payroll/periods/',
+            requires=PAYROLL_VIEWERS,
+            description='The last twelve periods, and how much of each was paid.',
+            refresh_seconds=600,
+            filters=(COMPANY, LOCATION, DEPARTMENT),
+            order=30,
+        ),
+        Widget(
+            key='payroll.deductions',
+            label='Where the money went',
+            kind='chart',
+            provider='payroll.deductions',
+            endpoint='/api/dashboard/payroll/deductions/',
+            requires=PAYROLL_VIEWERS,
+            description=(
+                'Deduction families in the order payroll applies them -- the '
+                'last one is what goes short when a salary cannot cover it all.'
+            ),
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION, DEPARTMENT, PAY_PERIOD),
+            order=40,
+            exports=(
+                Export(
+                    label='Deduction summary',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-deduction-summary/',
+                    feature=F.PAYROLL_REPORTS,
+                    param_map=PAYROLL_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Tax summary',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-tax-summary/',
+                    feature=F.PAYROLL_REPORTS,
+                    param_map=PAYROLL_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='payroll.forecast',
+            label='Next period',
+            kind='cards',
+            provider='payroll.forecast',
+            endpoint='/api/dashboard/payroll/forecast/',
+            requires=PAYROLL_VIEWERS,
+            description=(
+                'An estimate from the last settled period, with everything it '
+                'does not model named on the response.'
+            ),
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION, DEPARTMENT),
+            order=50,
+        ),
+    ),
+)
+
+# The five per-scope cockpits below all resolve ONE project, program or
+# portfolio; they are drill-downs, not portfolio-wide tiles. `_scope_params`
+# raises "scope (scope_ref) is required." when none is given, so every one of
+# them 400s unless the tab supplies a project. That is why `PROJECT` is in each
+# widget's filters and mapped to `scope_ref`, and why `scope_level` is a fixed
+# parameter rather than a filter: the user picks a project, and `project` is
+# what that identifier means.
+COCKPIT_SCOPE = {PROJECT: 'scope_ref'}
+COCKPIT_LEVEL = {'scope_level': 'project'}
+
+PROJECTS = Tab(
+    key='projects',
+    label='Project Management',
+    icon='solar:diagram-up-broken',
+    service=ERP,
+    order=40,
+    description='Portfolio health, schedule and cost performance, forecast.',
+    filters=(COMPANY, PROJECT),
+    widgets=(
+        Widget(
+            key='projects.portfolio_health',
+            label='Portfolio health',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/project-management/dashboard/cockpit/portfolio-health/',
+            requires=((F.PF_DASHBOARD, F.VIEW),),
+            description='Composite RAG across every portfolio in this company.',
+            refresh_seconds=300,
+            filters=(COMPANY,),
+            # `company_id` is required here -- the endpoint raises without it --
+            # and the value must be ERP's UUID, not HRM's integer.
+            param_map={COMPANY: 'company_id'},
+            drilldown='/planning-forecasting/analytics',
+            order=10,
+        ),
+        Widget(
+            key='projects.kpis',
+            label='Schedule & cost KPIs',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/project-management/dashboard/cockpit/kpis/',
+            requires=((F.PF_DASHBOARD, F.VIEW),),
+            description='SPI, CPI, EAC and variance from the planning engine.',
+            refresh_seconds=300,
+            filters=(PROJECT,),
+            param_map=COCKPIT_SCOPE,
+            extra_params=COCKPIT_LEVEL,
+            drilldown='/planning-forecasting/analytics',
+            order=20,
+        ),
+        Widget(
+            key='projects.financial',
+            label='Budget vs actual',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/project-management/dashboard/cockpit/financial/',
+            requires=((F.PF_DASHBOARD, F.VIEW),),
+            refresh_seconds=600,
+            filters=(PROJECT,),
+            param_map=COCKPIT_SCOPE,
+            extra_params=COCKPIT_LEVEL,
+            drilldown='/planning-forecasting/analytics',
+            order=30,
+        ),
+        Widget(
+            key='projects.risk_quality',
+            label='Risk & quality',
+            kind='attention',
+            service=ERP,
+            endpoint='/api/project-management/dashboard/cockpit/risk-quality/',
+            requires=((F.PF_DASHBOARD, F.VIEW),),
+            refresh_seconds=300,
+            filters=(PROJECT,),
+            param_map=COCKPIT_SCOPE,
+            extra_params=COCKPIT_LEVEL,
+            order=40,
+        ),
+        Widget(
+            key='projects.forecast',
+            label='Forecast',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/project-management/dashboard/cockpit/forecast/',
+            requires=((F.PF_DASHBOARD, F.VIEW),),
+            description='Estimated completion and cost. Forecast, not actual.',
+            refresh_seconds=600,
+            filters=(PROJECT,),
+            param_map=COCKPIT_SCOPE,
+            extra_params=COCKPIT_LEVEL,
+            order=50,
+        ),
+        Widget(
+            key='projects.resource_load',
+            label='Resource load',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/project-management/dashboard/cockpit/resource-load/',
+            requires=((F.PF_DASHBOARD, F.VIEW),),
+            refresh_seconds=600,
+            filters=(PROJECT,),
+            param_map=COCKPIT_SCOPE,
+            extra_params=COCKPIT_LEVEL,
+            order=60,
+        ),
+    ),
+)
+
+# Audited against the endpoints rather than guessed, which is what taking this
+# tab off `PARAM_AUDIT_PENDING` required.
+#
+#   inventory-dashboard/company-summary/    company_id
+#   inventory-dashboard/warehouse-summary/  company_id, warehouse_id (required)
+#   stock/analytics/valuation/              company_id, warehouse, stock_status,
+#                                           has_stock, search, page, page_size
+#   stock/analytics/aging/                  company_id, warehouse
+#   stock/analytics/abc/                    company_id, warehouse, date_from, date_to
+#   analytics/inventory/attention/          company_id, warehouse
+#
+# Note what is NOT there: none of them takes a category. The tab declares
+# `category` because its EXPORTS accept one, and the widgets report it dropped --
+# which is the honest reading, and the one that stops a category filter looking
+# like it narrowed a chart it never touched.
+INVENTORY_PARAMS = {COMPANY: 'company_id', WAREHOUSE: 'warehouse'}
+INVENTORY_PANEL_PARAMS = {COMPANY: 'company_id', WAREHOUSE: 'warehouse_id'}
+INVENTORY_ABC_PARAMS = {
+    COMPANY: 'company_id',
+    WAREHOUSE: 'warehouse',
+    DATE_RANGE: ('date_from', 'date_to'),
+}
+
+# Every inventory report offered here is an as-at position: stock on hand, its
+# value, how it is spread, how long it has sat. None reads a date range, so none
+# claims one. (`turnover` and `abc-analysis` do, and are not offered here.)
+INVENTORY_POSITION_PARAMS = {
+    COMPANY: 'company_id', WAREHOUSE: 'warehouse', CATEGORY: 'category',
+}
+
+STOCK_VIEWERS = ((F.STOCK_ANALYTICS, F.VIEW),)
+
+INVENTORY = Tab(
+    key='inventory',
+    label='Inventory',
+    icon='solar:box-broken',
+    service=ERP,
+    order=70,
+    description='Stock position, valuation, movement and restocking.',
+    filters=(COMPANY, WAREHOUSE, CATEGORY, DATE_RANGE),
+    widgets=(
+        Widget(
+            key='inventory.company_summary',
+            label='Stock overview',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/inventory-management/inventory-dashboard/company-summary/',
+            requires=((F.WAREHOUSE_MANAGEMENT, F.VIEW),),
+            description=(
+                'Value, quantity and distinct items on hand, with quarantined '
+                'and rejected stock called out separately.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY,),
+            param_map={COMPANY: 'company_id'},
+            drilldown='/inventory-management/warehouse-management',
+            order=10,
+            exports=(
+                Export(
+                    label='Stock on hand',
+                    service=ERP,
+                    path='/api/inventory-management/reports/stock-on-hand/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_POSITION_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='inventory.attention',
+            label='What needs doing',
+            kind='attention',
+            service=ERP,
+            endpoint='/api/analytics/inventory/attention/',
+            requires=STOCK_VIEWERS,
+            description=(
+                'Idle stock, shortfalls, expiry and held stock -- and, where a '
+                'check cannot run at all, which input it is missing.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY, WAREHOUSE),
+            param_map=INVENTORY_PARAMS,
+            drilldown='/inventory-management/inventory-reports',
+            order=20,
+            exports=(
+                Export(
+                    label='Slow-moving and dead stock',
+                    service=ERP,
+                    path='/api/inventory-management/reports/dead-stock/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Reorder / below minimum',
+                    service=ERP,
+                    path='/api/inventory-management/reports/reorder/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Batch expiry',
+                    service=ERP,
+                    path='/api/inventory-management/reports/batch-expiry/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_POSITION_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='inventory.warehouse_summary',
+            label='By warehouse',
+            kind='table',
+            service=ERP,
+            endpoint='/api/inventory-management/inventory-dashboard/warehouse-summary/',
+            requires=((F.WAREHOUSE_MANAGEMENT, F.VIEW),),
+            description='One warehouse at a time -- the endpoint requires a warehouse.',
+            refresh_seconds=300,
+            filters=(COMPANY, WAREHOUSE),
+            # `warehouse_id`, not `warehouse`: this is the one endpoint of the
+            # six that spells it differently, and it is required rather than
+            # optional.
+            param_map=INVENTORY_PANEL_PARAMS,
+            drilldown='/inventory-management/warehouse-management',
+            order=30,
+            exports=(
+                Export(
+                    label='Warehouse distribution',
+                    service=ERP,
+                    path='/api/inventory-management/reports/warehouse-distribution/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_POSITION_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='inventory.valuation',
+            label='Valuation',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/inventory-management/stock/analytics/valuation/',
+            requires=STOCK_VIEWERS,
+            description=(
+                'Weighted average, or FIFO where the item category opts in. '
+                'The dashboard reuses the implemented valuation method rather '
+                'than computing a second one.'
+            ),
+            refresh_seconds=600,
+            filters=(COMPANY, WAREHOUSE),
+            param_map=INVENTORY_PARAMS,
+            order=40,
+            exports=(
+                Export(
+                    label='Inventory valuation',
+                    service=ERP,
+                    path='/api/inventory-management/reports/valuation/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_POSITION_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='inventory.aging',
+            label='Stock ageing',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/inventory-management/stock/analytics/aging/',
+            requires=STOCK_VIEWERS,
+            description='Days on hand for available stock.',
+            refresh_seconds=600,
+            filters=(COMPANY, WAREHOUSE),
+            param_map=INVENTORY_PARAMS,
+            order=50,
+            exports=(
+                Export(
+                    label='Ageing',
+                    service=ERP,
+                    path='/api/inventory-management/reports/ageing/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_POSITION_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='inventory.abc',
+            label='ABC analysis',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/inventory-management/stock/analytics/abc/',
+            requires=STOCK_VIEWERS,
+            description=(
+                'By consumption value over the period. The only widget on this '
+                'tab that reads a date range -- the rest are as-at positions.'
+            ),
+            refresh_seconds=900,
+            filters=(COMPANY, WAREHOUSE, DATE_RANGE),
+            param_map=INVENTORY_ABC_PARAMS,
+            order=60,
+        ),
+    ),
+)
+
+# Audited against the endpoints, which is what taking this tab off
+# `PARAM_AUDIT_PENDING` required. Every one of the twelve takes the same five:
+#
+#   date_from, date_to, project, projects, group_by
+#
+# and there is NO company parameter anywhere in the module. These endpoints
+# answer for the company the CALLER belongs to, resolved from their own access
+# record, and cannot be pointed at another one. That is safe -- it is the one
+# scoping that cannot be got wrong -- but it means the dashboard's company
+# selector does not reach them, so `company` is declared dropped on every widget
+# and the response carries a `scope` block naming the company it did cover.
+#
+# The reports are the other way round: they DO take `company_id`, because a
+# report has a letterhead. So the export maps carry it and the widgets do not,
+# which looks inconsistent and is exactly right.
+REQUISITION_PARAMS = {
+    PROJECT: 'project',
+    DATE_RANGE: ('date_from', 'date_to'),
+}
+
+# No exports on this tab, though eleven requisition reports exist and take the
+# filters it has. They are row-per-requisition registers over 15,293
+# requisitions: `ApprovalStatusReport.build()` alone takes 7.5 seconds and
+# returns 6,763 rows before any rendering starts, and neither its PDF nor its
+# Excel finished inside ten minutes. Its date filter changes nothing, because
+# an approval queue has no date window to narrow.
+#
+# A download button that hangs a browser tab and occupies a worker for minutes
+# is worse than no button, so the tab links to the requisition report hub
+# instead -- which is where a reader narrows to one project or one month first,
+# and where these reports are usable. Measured, not assumed; the slowness is
+# the reports' own and predates this dashboard.
+
+REQUISITION_VIEWERS = ((F.REQUISITION, F.VIEW),)
+
+#: Five widgets, one call. `analytics/dashboard/` already bundles status,
+#: priority, pending, item type, top items, trend and order-receive -- and
+#: `useDashboardQuery` shares one in-flight request per (service, endpoint,
+#: params) key, so pointing five widgets at it produces one HTTP request and one
+#: pass over 15,293 requisitions rather than five. Naming the real endpoint on
+#: each widget keeps the manifest honest about what serves it; the client is
+#: what collapses them.
+REQUISITION_BUNDLE = '/api/requisition-management/analytics/dashboard/'
+
+REQUISITION = Tab(
+    key='requisition',
+    label='Requisition',
+    icon='solar:clipboard-list-broken',
+    service=ERP,
+    order=80,
+    description='Requisition flow, approval workload and bottlenecks.',
+    # No STATUS: not one of the twelve endpoints accepts a status parameter, and
+    # the shell has no control to set one. A filter nobody can set and nothing
+    # can honour is noise in the manifest.
+    filters=(COMPANY, PROJECT, DATE_RANGE),
+    widgets=(
+        Widget(
+            key='requisition.summary',
+            label='Requisition overview',
+            kind='cards',
+            service=ERP,
+            endpoint=REQUISITION_BUNDLE,
+            requires=REQUISITION_VIEWERS,
+            description=(
+                'Raised, submitted and approved, with the value behind each and '
+                'the company the figures cover.'
+            ),
+            refresh_seconds=180,
+            filters=(COMPANY, PROJECT, DATE_RANGE),
+            param_map=REQUISITION_PARAMS,
+            drilldown='/requisition-management/requisition-list',
+            order=10,
+        ),
+        Widget(
+            key='requisition.pending_summary',
+            label='Waiting on somebody',
+            kind='attention',
+            service=ERP,
+            endpoint=REQUISITION_BUNDLE,
+            requires=REQUISITION_VIEWERS,
+            description=(
+                'Drafts never submitted, submissions never approved, approvals '
+                'never ordered, and anything already past its required-by date.'
+            ),
+            refresh_seconds=180,
+            filters=(COMPANY, PROJECT, DATE_RANGE),
+            param_map=REQUISITION_PARAMS,
+            drilldown='/requisition-management/requisition-list',
+            order=20,
+        ),
+        Widget(
+            key='requisition.by_status',
+            label='By status',
+            kind='chart',
+            service=ERP,
+            endpoint=REQUISITION_BUNDLE,
+            requires=REQUISITION_VIEWERS,
+            description='Count and value in each state of the lifecycle.',
+            refresh_seconds=180,
+            filters=(COMPANY, PROJECT, DATE_RANGE),
+            param_map=REQUISITION_PARAMS,
+            drilldown='/requisition-management/requisition-list',
+            order=30,
+        ),
+        Widget(
+            key='requisition.trends',
+            label='Volume trend',
+            kind='chart',
+            service=ERP,
+            endpoint=REQUISITION_BUNDLE,
+            requires=REQUISITION_VIEWERS,
+            description='Requisitions raised per month across the period.',
+            refresh_seconds=600,
+            filters=(COMPANY, PROJECT, DATE_RANGE),
+            param_map=REQUISITION_PARAMS,
+            order=40,
+        ),
+        Widget(
+            key='requisition.order_receive',
+            label='Ordered and received',
+            kind='table',
+            service=ERP,
+            endpoint=REQUISITION_BUNDLE,
+            requires=REQUISITION_VIEWERS,
+            description='How far each approved requisition has travelled.',
+            refresh_seconds=300,
+            filters=(COMPANY, PROJECT, DATE_RANGE),
+            param_map=REQUISITION_PARAMS,
+            order=50,
+        ),
+        Widget(
+            key='requisition.by_project',
+            label='By project',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/requisition-management/analytics/by-project/',
+            requires=REQUISITION_VIEWERS,
+            description='Top twenty projects by requisitioned value.',
+            refresh_seconds=600,
+            filters=(COMPANY, PROJECT, DATE_RANGE),
+            param_map=REQUISITION_PARAMS,
+            order=60,
+        ),
+        Widget(
+            key='requisition.by_category',
+            label='By category',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/requisition-management/analytics/by-category/',
+            requires=REQUISITION_VIEWERS,
+            description='What is being requisitioned, by item category.',
+            refresh_seconds=600,
+            filters=(COMPANY, PROJECT, DATE_RANGE),
+            param_map=REQUISITION_PARAMS,
+            order=70,
+        ),
+    ),
+)
+
+# Every accounting report resolves its population from `company_id` plus a date
+# window, and takes no location or department. `date_from`/`date_to` are the
+# tab's own controls rather than shell filters -- no other tab has a financial
+# period -- so they are not listed here and nothing is dropped.
+# The widgets take a company; the tab composes its own period on top.
+FINANCE_PARAMS = {COMPANY: 'company_id'}
+
+# Two maps, because the reports genuinely differ. Every statement here reads
+# `ctx.date_range(params, company)`; `ap-aging` reads none -- it is an as-at
+# position, not a period. Giving the range to a report that ignores it is the
+# same lie as dropping it from one that wants it, just inverted: the manifest
+# would stop naming it in `dropped_filters` and the menu would fall silent,
+# implying a download honours a period it never sees.
+FINANCE_EXPORT_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
+FINANCE_POSITION_PARAMS = {COMPANY: 'company_id'}
+
+FINANCE = Tab(
+    key='finance',
+    label='Finance & Accounting',
+    icon='solar:calculator-minimalistic-broken',
+    service=ERP,
+    order=50,
+    description='Financial position, performance and unposted work.',
+    filters=(COMPANY, DATE_RANGE),
+    widgets=(
+        Widget(
+            key='finance.summary',
+            label='Financial position',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/analytics/finance/summary/',
+            requires=((F.ACCOUNTING_REPORTS, F.VIEW),),
+            description=(
+                'Assets, liabilities, equity and the unclosed result, with the '
+                'balance-sheet identity checked rather than assumed.'
+            ),
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=FINANCE_PARAMS,
+            drilldown='/accounting/reports',
+            order=10,
+            exports=(
+                Export(
+                    label='Trial balance',
+                    service=ERP,
+                    path='/api/accounting/reports/trial-balance/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Balance sheet',
+                    service=ERP,
+                    path='/api/accounting/reports/balance-sheet/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='finance.series',
+            label='Income and expenditure',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/finance/series/',
+            requires=((F.ACCOUNTING_REPORTS, F.VIEW),),
+            description='Month by month across the selected period.',
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=FINANCE_PARAMS,
+            order=20,
+            exports=(
+                Export(
+                    label='Income statement',
+                    service=ERP,
+                    path='/api/accounting/reports/income-statement/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='finance.attention',
+            label='Unposted work',
+            kind='attention',
+            service=ERP,
+            endpoint='/api/analytics/finance/attention/',
+            requires=((F.ACCOUNTING_REPORTS, F.VIEW),),
+            description=(
+                'Vouchers that move no balance yet, so every figure on this tab '
+                'excludes them.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY,),
+            param_map=FINANCE_PARAMS,
+            drilldown='/accounting/journal',
+            order=30,
+            exports=(
+                Export(
+                    label='Voucher pipeline',
+                    service=ERP,
+                    path='/api/accounting/reports/voucher-pipeline/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+                # Payables ageing is offered here and receivables ageing is not,
+                # and that asymmetry is real: vendor bills carry due dates,
+                # nothing in this system records a customer invoice.
+                Export(
+                    label='Payables ageing',
+                    service=ERP,
+                    path='/api/accounting/reports/ap-aging/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_POSITION_PARAMS,
+                ),
+            ),
+        ),
+    ),
+)
+
+# Every procurement report takes `company_id`; none of them speaks the
+# dashboard's `company`. The value must be ERP's UUID, which the client resolves
+# once through `/api/analytics/scope/`.
+PROCUREMENT_PARAMS = {COMPANY: 'company_id'}
+
+# Reports that read `ctx.date_range(params, ...)` get the tab's period; the four
+# that do not are position reports over the whole open book -- the pipeline, the
+# open deliveries, the GR-IR balance and what each vendor is owed. See the
+# finance maps above for why the distinction is declared rather than smoothed.
+PROCUREMENT_EXPORT_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
+PROCUREMENT_POSITION_PARAMS = {COMPANY: 'company_id'}
+
+PROCUREMENT_VIEWERS = ((F.PROCUREMENT_REPORTS, F.VIEW),)
+
+PROCUREMENT = Tab(
+    key='procurement',
+    label='Procurement',
+    icon='solar:cart-large-broken',
+    service=ERP,
+    order=60,
+    description='Requisition-to-PO pipeline, incoming goods, supplier spend.',
+    filters=(COMPANY, DATE_RANGE),
+    widgets=(
+        Widget(
+            key='procurement.summary',
+            label='Purchase pipeline',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/analytics/procurement/summary/',
+            requires=PROCUREMENT_VIEWERS,
+            description=(
+                'Requisitions awaiting an order, orders by status, and the '
+                'ordered-received-billed flow in base currency.'
+            ),
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=PROCUREMENT_PARAMS,
+            drilldown='/procurement/purchase-order',
+            order=10,
+            exports=(
+                Export(
+                    label='Purchase commitment',
+                    service=ERP,
+                    path='/api/procurement/reports/commitment/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='PO status & fulfilment',
+                    service=ERP,
+                    path='/api/procurement/reports/po-status/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Requisition to PO pipeline',
+                    service=ERP,
+                    path='/api/procurement/reports/requisition-pipeline/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_POSITION_PARAMS,
+                ),
+                # Approval lead time is NOT a figure on this tab, because
+                # `PurchaseOrder.approved_at` is null across this deployment.
+                # The report that reasons about vendor performance properly is
+                # offered instead of a number the dashboard cannot stand behind.
+                Export(
+                    label='Vendor performance',
+                    service=ERP,
+                    path='/api/procurement/reports/vendor-performance/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='procurement.series',
+            label='Ordered and received',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/procurement/series/',
+            requires=PROCUREMENT_VIEWERS,
+            description='Month by month, bucketed by when the order was raised.',
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=PROCUREMENT_PARAMS,
+            order=20,
+            # No price-trend export here, though the report exists and the chart
+            # invites it: `price-trend` answers for ONE item and 400s with
+            # `An item must be selected for this report.` without one. This tab
+            # has no item filter to give it, so offering the download would hand
+            # the reader a button that always fails. Found by clicking it.
+            exports=(
+                Export(
+                    label='Spend analysis',
+                    service=ERP,
+                    path='/api/procurement/reports/spend-analysis/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='procurement.attention',
+            label='Waiting on somebody',
+            kind='attention',
+            service=ERP,
+            endpoint='/api/analytics/procurement/attention/',
+            requires=PROCUREMENT_VIEWERS,
+            description=(
+                'Late deliveries, unapproved orders, and receipts that never '
+                'produced an accounting record.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY,),
+            param_map=PROCUREMENT_PARAMS,
+            drilldown='/procurement/purchase-order',
+            order=30,
+            exports=(
+                Export(
+                    label='Open deliveries',
+                    service=ERP,
+                    path='/api/procurement/reports/open-deliveries/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_POSITION_PARAMS,
+                ),
+                Export(
+                    label='GR-IR reconciliation',
+                    service=ERP,
+                    path='/api/procurement/reports/gr-ir-reconciliation/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Vendor outstanding',
+                    service=ERP,
+                    path='/api/procurement/reports/vendor-outstanding/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_POSITION_PARAMS,
+                ),
+            ),
+        ),
+    ),
+)
+
+
+TABS = (WORKSPACE, HR, PAYROLL, PROJECTS, FINANCE, PROCUREMENT, INVENTORY, REQUISITION)
+
+
+# ---------------------------------------------------------------------------
+# Reads
+
+
+def tab_keys():
+    return tuple(tab.key for tab in TABS)
+
+
+def get_tab(key):
+    for tab in TABS:
+        if tab.key == key:
+            return tab
+    return None
+
+
+def visible_tabs(context):
+    """
+    Tabs with at least one widget the caller may see.
+
+    A tab is not gated on a feature of its own: it is visible exactly when it has
+    something to show. That avoids the failure where someone holds a module
+    permission, sees the tab, and finds it empty.
+    """
+    result = []
+    for tab in sorted(TABS, key=lambda t: t.order):
+        widgets = tab.visible_widgets(context)
+        if widgets:
+            result.append((tab, widgets))
+    return result
+
+
+def serialize(context, base_urls, preferences=None):
+    """
+    The manifest payload.
+
+    `base_urls` maps a service name to its public origin, so the frontend knows
+    which host to call for an ERP widget without hardcoding a port.
+    """
+    preferences = preferences or {}
+    tabs = []
+
+    for tab, widgets in visible_tabs(context):
+        tabs.append({
+            'key': tab.key,
+            'label': tab.label,
+            'icon': tab.icon,
+            'service': tab.service,
+            'base_url': base_urls.get(tab.service),
+            'order': tab.order,
+            'description': tab.description,
+            'filters': list(tab.filters),
+            'widgets': [
+                widget.serialize(context, tab.filters)
+                for widget in sorted(widgets, key=lambda w: w.order)
+            ],
+        })
+
+    default_tab = preferences.get('default_tab') or ''
+    available = {entry['key'] for entry in tabs}
+    if default_tab not in available:
+        # A remembered tab the caller can no longer see must not strand them on
+        # an empty screen.
+        default_tab = next(
+            (t.key for t in sorted(TABS, key=lambda t: t.order)
+             if t.default and t.key in available),
+            tabs[0]['key'] if tabs else '',
+        )
+
+    return {
+        'catalog_version': CATALOG_VERSION,
+        'tabs': tabs,
+        'default_tab': default_tab,
+        'approvals': _approvals_block(context, base_urls),
+    }
+
+
+def _approvals_block(context, base_urls):
+    """
+    The Approval Center, which is shell chrome rather than a tab.
+
+    It spans both services and every module, so it does not belong inside any
+    one tab's widget list: a user with only `analytics:view` should still see
+    what is waiting on them. The frontend calls both endpoints and concatenates
+    their `groups` -- both halves return the same envelope precisely so it can.
+
+    `erp` is omitted when ERP's public origin is unknown, rather than emitted
+    with a URL that resolves only inside the server's network and fails in every
+    browser.
+    """
+    if not context.has(F.APPROVAL_CENTER, F.VIEW):
+        return None
+
+    sources = [{
+        'service': HRM,
+        'base_url': base_urls.get(HRM),
+        'summary': '/api/dashboard/approvals/summary/',
+        'queue': '/api/dashboard/approvals/queue/',
+    }]
+
+    erp_base = base_urls.get(ERP)
+    if erp_base:
+        sources.append({
+            'service': ERP,
+            'base_url': erp_base,
+            'summary': '/api/analytics/approvals/summary/',
+            'queue': '/api/analytics/approvals/queue/',
+        })
+
+    return {'refresh_seconds': 60, 'sources': sources}
+
+
+def register_requirements():
+    """
+    Tell `manage_permissions/registry.py` about the pairs this catalogue checks.
+
+    Necessary because the workspace checks permissions in TWO places, and only
+    one of them is a decorator. `@require_permission` on an endpoint registers
+    itself at import time; a widget's `requires` -- which is what actually
+    decides whether a tile is offered, and expresses OR across several features
+    that a decorator cannot -- is evaluated in Python and would be invisible to
+    the registry.
+
+    Invisible means ungrantable: `sync_permissions` creates `Permission` rows
+    from the registry, and `reconcile_permissions --check` fails a deploy over
+    anything a decorator needs but nobody can hold. A widget gated on a pair
+    that no `Permission` row exists for would be permanently dark, with no error
+    anywhere to say why.
+
+    Export pairs are registered too, for the same reason: `<domain>-reports` x
+    `export` decides whether a download button is drawn, separately from whether
+    the chart above it is visible.
+    """
+    from manage_permissions.registry import register_requirement
+
+    source = 'dashboard.manifest.catalog'
+    for tab in TABS:
+        for widget in tab.widgets:
+            for feature, action in widget.requires:
+                register_requirement(feature, action, source=f'{source}:{widget.key}')
+            for export in widget.exports:
+                register_requirement(
+                    export.feature, export.action, source=f'{source}:{widget.key}.export',
+                )
+
+    # Checked in `manifest/views.py` rather than by any widget: the `?explain=1`
+    # introspection that names denied tabs.
+    register_requirement(F.ANALYTICS, F.ANALYSIS, source=f'{source}:explain')
+
+
+def validate():
+    """
+    Assert the catalogue and the provider registry agree.
+
+    Run from `DashboardConfig.ready()`. Failing at startup is the point: a widget
+    whose `requires` disagrees with its provider is a permission bug that would
+    otherwise show up as a tile that 403s for some users and not others.
+    """
+    from dashboard.core.provider import PROVIDERS
+
+    problems = []
+    seen = set()
+
+    for tab in TABS:
+        for widget in tab.widgets:
+            if widget.key in seen:
+                problems.append(f"Duplicate widget key: {widget.key}")
+            seen.add(widget.key)
+
+            # Every widget needs an endpoint: it is the only thing that tells the
+            # client where to fetch. `provider` is additionally required for
+            # widgets THIS service serves, because that is what lets the check
+            # below compare the widget's gate against the provider's -- and it is
+            # forbidden for widgets another service serves, whose providers are
+            # not in this registry and would always look unregistered.
+            if not widget.endpoint:
+                problems.append(f"{widget.key}: has no endpoint, so nothing can fetch it.")
+            if widget.service == HRM and not widget.provider and not widget.reuses:
+                problems.append(
+                    f"{widget.key}: is served by this app but names no provider, so its "
+                    f"permissions cannot be checked against the code that enforces them. "
+                    f"If it reuses an existing endpoint, say so in `reuses`."
+                )
+            if widget.reuses and widget.provider:
+                problems.append(
+                    f"{widget.key}: names a provider and also claims to reuse an "
+                    f"existing endpoint; it cannot be both."
+                )
+            if widget.service != HRM and widget.provider:
+                problems.append(
+                    f"{widget.key}: is served by {widget.service} but names a local "
+                    f"provider {widget.provider!r}."
+                )
+            if not widget.requires:
+                problems.append(f"{widget.key}: has no `requires`, so it is ungated.")
+
+            if widget.provider:
+                provider = PROVIDERS.get(widget.provider)
+                if provider is None:
+                    problems.append(
+                        f"{widget.key}: provider {widget.provider!r} is not registered."
+                    )
+                elif tuple(provider.requires) != tuple(widget.requires):
+                    problems.append(
+                        f"{widget.key}: `requires` {widget.requires} does not match "
+                        f"provider {widget.provider!r} {tuple(provider.requires)}."
+                    )
+
+            for export in widget.exports:
+                if not export.feature:
+                    problems.append(f"{widget.key}: export {export.label!r} has no feature.")
+
+    if problems:
+        raise ValueError(
+            'Dashboard catalogue is inconsistent:\n  - ' + '\n  - '.join(problems)
+        )
+    return True

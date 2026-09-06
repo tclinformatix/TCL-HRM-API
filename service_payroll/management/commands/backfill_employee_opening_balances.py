@@ -45,6 +45,10 @@ class Command(BaseCommand):
                             help='The date the ledger opened. Defaults to today. Balances are '
                                  'computed as at this date and the vouchers are dated on it.')
         parser.add_argument('--kind', choices=['loan', 'advance', 'both'], default='both')
+        parser.add_argument('--chunk-size', type=int, default=None, metavar='N',
+                            help='How many loans (or advances) go on one voucher. Defaults '
+                                 'to 500. Lower it if a company is large enough that a '
+                                 'batch is timing out; the only cost is more vouchers.')
         parser.add_argument('--apply', action='store_true',
                             help='Write. Without this the command only reports what it would do.')
 
@@ -59,7 +63,9 @@ class Command(BaseCommand):
 
         grand = {'candidates': 0, 'posted': 0, 'skipped': 0, 'failed': 0}
         for company in companies:
-            results = self._run_one(company, options['as_of'], kind, dry_run)
+            results = self._run_one(
+                company, options['as_of'], kind, dry_run, options['chunk_size'],
+            )
             totals = summarise(results)
             for key in grand:
                 grand[key] += totals[key]
@@ -94,9 +100,9 @@ class Command(BaseCommand):
             raise CommandError(f"No company with id {options['company']}.")
         return [company]
 
-    def _run_one(self, company, as_of, kind, dry_run):
+    def _run_one(self, company, as_of, kind, dry_run, chunk_size=None):
         backfill = OpeningBalanceBackfill(
-            company, as_of=as_of, dry_run=dry_run, kind=kind)
+            company, as_of=as_of, dry_run=dry_run, kind=kind, chunk_size=chunk_size)
 
         self.stdout.write('')
         self.stdout.write(self.style.MIGRATE_HEADING(
