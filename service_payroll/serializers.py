@@ -3650,6 +3650,7 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
     can_delete = serializers.SerializerMethodField()
     can_submit = serializers.SerializerMethodField()
     can_export = serializers.SerializerMethodField()
+    can_mark_as_paid = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
@@ -3663,7 +3664,7 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
             'amount', 'reason', 'remarks', 'status',
             'payroll_breakdown',
             'approved_at', 'approved_by', 'approved_by_name',
-            'can_edit', 'can_delete', 'can_submit', 'can_export',
+            'can_edit', 'can_delete', 'can_submit', 'can_export', 'can_mark_as_paid',
             'signatory_details', 'signatory_history',
             'created_by_info', 'updated_by_info', 'created_at', 'updated_at',
         ]
@@ -3691,6 +3692,11 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
         # The application document may only be downloaded once the request is
         # fully approved through the ERP signatory chain.
         return obj.status == 'APPROVED'
+
+    def get_can_mark_as_paid(self, obj):
+        if obj.status == 'APPROVED':
+            return True
+        return False
 
     def get_created_by_info(self, obj):
         return actor_info(obj, 'created_by')

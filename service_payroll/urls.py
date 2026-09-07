@@ -741,6 +741,7 @@ employee_payroll_payment_collection_routes = [
     path('<int:pk>/update/', EmployeePayrollPaymentCollectionViewSet.as_view({'put': 'update_request', 'patch': 'update_request'}), name='payment-collection-update'),
     path('<int:pk>/delete/', EmployeePayrollPaymentCollectionViewSet.as_view({'delete': 'delete_request'}), name='payment-collection-delete'),
     path('<int:pk>/submit/', EmployeePayrollPaymentCollectionViewSet.as_view({'post': 'submit_request'}), name='payment-collection-submit'),
+    path('<int:pk>/mark-as-paid/', EmployeePayrollPaymentCollectionViewSet.as_view({'post': 'mark_as_paid'}), name='payment-collection-mark-as-paid'),
     path('<int:pk>/history/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'get_instant_history'}), name='payment-collection-instant-history'),
     path('model-history/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'get_mode_history'}), name='payment-collection-model-history'),
     path('<int:pk>/application/pdf/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'download_application'}), name='payment-collection-application-pdf'),

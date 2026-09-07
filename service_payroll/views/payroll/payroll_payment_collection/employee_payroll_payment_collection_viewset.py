@@ -1,6 +1,8 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -10,6 +12,7 @@ from system_manager.utils.audit_history_utils import get_instance_history, get_m
 from system_manager.utils.error_handler import flatten_error
 
 from ....models import PayrollPaymentCollection
+from ....utils._utils_erp_accounting.utils_erp_accounting_client import ERPAccountingError
 from ....utils.utils_payroll_payment_collection.employee_payroll_payment_collection_requests import (
     EmployeePayrollPaymentCollectionRequestUtils,
 )
@@ -101,6 +104,31 @@ class EmployeePayrollPaymentCollectionViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission], ['mark-as-pay'])
+    @action(detail=True, methods=['POST'])
+    def mark_as_paid(self, request, pk=None):
+        """Pay the approved request's payroll, through the payroll run's own
+        mark-as-paid logic, for this one employee.
+
+        No outer ``transaction.atomic`` here, unlike the siblings above:
+        ``PayrollUtils.mark_as_paid`` owns the transaction, and the ordering
+        it guarantees - ERP voucher posted before anything is marked paid, the
+        whole thing rolled back if ERP refuses - is the point of it.
+        """
+        try:
+            data = EmployeePayrollPaymentCollectionRequestUtils(request).mark_as_paid(pk)
+            return Response(data, status=status.HTTP_200_OK)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            # A refusal, not a server fault: nothing was paid and the message
+            # says what to fix. ERP's own text names the account to configure
+            # or the employee to assign, so it is passed through unwrapped.
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {'error': f"Failed to mark payroll as paid: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
     @require_permission([permission], ['export'])
     @action(detail=True, methods=['GET'])
