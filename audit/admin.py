@@ -5,7 +5,7 @@ from .models import CRUDLog
 @admin.register(CRUDLog)
 class CRUDLogAdmin(admin.ModelAdmin):
     list_display = ('id','user', 'action', 'model_name', 'record_id', 'timestamp')
-    search_fields = ('user__username', 'action', 'model_name', 'record_id')
+    search_fields = ('user__username', 'action', 'model_name', 'record_id','ip_address')
     list_filter = ('action', 'model_name')
     date_hierarchy = 'timestamp'
     ordering = ('-timestamp',)
