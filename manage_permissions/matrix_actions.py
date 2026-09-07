@@ -66,6 +66,22 @@ def _int_or_none(value):
         return None
 
 
+def _all_permissions_map():
+    """The whole catalogue as `{feature: [action, ...]}` — a superuser's answer."""
+    from .models import Permission
+
+    permission_map = {}
+    pairs = Permission.objects.filter(is_active=True).values_list(
+        'feature__name', 'action__name',
+    ).distinct()
+
+    for feature, action_name in pairs:
+        if feature and action_name:
+            permission_map.setdefault(feature, set()).add(action_name)
+
+    return {feature: sorted(actions) for feature, actions in permission_map.items()}
+
+
 class HistoryActionsMixin:
     """
     Adds `get-history` / `get-model-history` to a viewset, matching the naming
@@ -394,6 +410,63 @@ class EffectiveAccessMixin:
             'company_id': company_id,
             'user_ids': [u.pk for u in users],
             'usernames': [u.username for u in users],
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['GET', 'POST'],
+            url_path='(?:get-)?user-permissions',
+            url_name='service-user-permissions',
+            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+    def service_user_permissions(self, request):
+        """
+        Everything a user holds, as `{feature: [action, ...]}`.
+
+        ERP's `HRMPermissionClient.get_user_permissions` has always POSTed to
+        `permission-check/get-user-permissions/`, and that route was never
+        registered: the only `user-permissions` route is the interactive
+        `user-permissions/<user_id>/`, a GET behind session auth and
+        `require_permission`. So every call 404'd, nothing was ever written to
+        ERP's cache, and each request logged "HRM unavailable and no cache" and
+        degraded the caller to an empty permission set. Same failure, and the
+        same fix, as `users-with-permission` above.
+
+        The optional `get-` prefix keeps both spellings live, so this answers
+        the client as it is deployed today without a lockstep release.
+        """
+        from .utils.util_manage_permission import PermissionCheckUtils
+
+        source = request.data if request.method == 'POST' else request.query_params
+        user_id = source.get('user_id')
+
+        user = _resolve_user(user_id)
+        if user is None:
+            return Response({'error': f'User not found: {user_id}'},
+                            status=status.HTTP_404_NOT_FOUND)
+
+        raw_company = source.get('company_id')
+        company_id = _int_or_none(raw_company)
+        if raw_company not in (None, '') and company_id is None:
+            # Refuse rather than fall back to an unscoped answer: callers
+            # address companies by their own local ids, and quietly dropping one
+            # we cannot read would return every company's permissions as though
+            # they were this company's.
+            return Response(
+                {'error': f'company_id must be an HRM company id; got {raw_company!r}.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if user.is_superuser:
+            # Consistent with `check-permission`, which answers True for a
+            # superuser without consulting any grant.
+            permissions = _all_permissions_map()
+        else:
+            permissions = PermissionCheckUtils().get_effective_permission_map(user, company_id)
+
+        return Response({
+            'user': user.username,
+            'is_superuser': user.is_superuser,
+            'company_id': company_id,
+            'total_permissions': sum(len(actions) for actions in permissions.values()),
+            'permissions': permissions,
         }, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['GET', 'POST'], url_path='version', url_name='version',
