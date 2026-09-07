@@ -283,12 +283,9 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
             if attendance_record is None:
                 attendance_record = AttendanceRecord(employee=employee, date=current_date)
-            elif attendance_record.is_protected:
-                # Locked period or a deliberate manual entry. Collect and carry on -
-                # returning here used to abort mid-span, leaving earlier dates already
-                # mutated and later ones untouched.
+            elif attendance_record.is_locked:
                 skipped.append(
-                    f'Attendance for {current_date} is locked/regularized, left unchanged.'
+                    f'Attendance for {current_date} is locked, left unchanged.'
                 )
                 current_date += timedelta(days=1)
                 continue
