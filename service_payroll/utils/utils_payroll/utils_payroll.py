@@ -1139,6 +1139,18 @@ class PayrollUtils(AuditLogMixin):
             if not records_to_pay:
                 return
 
+            # Resolved and checked *before* the voucher is posted, never after. A refusal
+            # raised below this point rolls back every HRM write, but ERP's voucher is an
+            # HTTP call to another service and is already committed — and the remedy for
+            # every check in here ("take these people off the batch", "use another
+            # advice") changes the employee set, which changes `build_batch_seq`. So the
+            # corrected retry is a *different* batch: ERP posts a second voucher and the
+            # first is orphaned, committed there with no ERPVoucherReference row here to
+            # reconcile it against. A check whose remedy changes the batch cannot live
+            # after the batch has been posted.
+            advice = self._resolve_bank_advice(
+                payroll_run, records_to_pay, disbursement)
+
             self._post_disbursement_to_erp(
                 payroll_run, records_to_pay, payment_date, disbursement,
             )
@@ -1255,7 +1267,7 @@ class PayrollUtils(AuditLogMixin):
                         countdown=chunk_index * CHUNK_STAGGER_SECONDS,
                     )
 
-            self._settle_bank_advice(payroll_run, records_to_pay, disbursement)
+            self._settle_bank_advice(advice, payroll_run, records_to_pay)
 
             payroll_records_paid = PayrollRecord.objects.filter(payroll_run=payroll_run,is_paid=True)
             payroll_employee_counts = payroll_employees.count()
@@ -1342,27 +1354,38 @@ class PayrollUtils(AuditLogMixin):
         return response
 
     @staticmethod
-    def _settle_bank_advice(payroll_run, records_to_pay, disbursement):
+    def _resolve_bank_advice(payroll_run, records_to_pay, disbursement):
         """
-        Tie the advice this batch was paid against to the batch that paid it.
+        The advice this batch is being paid against, once it is known to be payable.
 
-        Optional and best-effort in the sense that an advice is not required to pay a
-        payroll — a company may pay by cash, or hand the bank a letter it wrote itself.
-        But when one *was* used, the link is what lets the run page show
+        Pure: it validates and returns, and writes nothing. That split is the point —
+        see the call site in :meth:`mark_as_paid`, which runs this *before* the ERP
+        voucher is posted because the remedy for every refusal below changes the
+        employee set, and a changed employee set is a different batch to ERP.
+
+        Optional in the sense that an advice is not required to pay a payroll — a
+        company may pay by cash, or hand the bank a letter it wrote itself. But when one
+        *was* used, the link is what lets the run page show
         "advice TCL/TBL/SALARY/2025-26/0007 → batch a91f… → voucher JV-00412" as one
-        chain, and what stops the same advice being marked paid twice.
+        chain.
 
-        Raises rather than warns on a mismatch: an advice pointing at a different run
-        means somebody selected the wrong letter, and paying against the wrong advice is
-        precisely the mistake this is here to catch.
+        Raises rather than warns throughout: every condition here means somebody picked
+        the wrong letter or the wrong people, and paying against the wrong advice is
+        precisely the mistake this exists to catch.
         """
         from service_payroll.models import BankAdvice
 
         advice_id = (disbursement or {}).get('bank_advice_id')
         if not advice_id:
-            return
+            return None
 
-        advice = BankAdvice.objects.filter(pk=advice_id).first()
+        # Locked for the caller's transaction. Two disbursers paying the same advice at
+        # once would otherwise both read it as still payable and both settle it, and the
+        # second would overwrite the first's batch. The lock is held across the blocking
+        # ERP call, which is the cost; the contended row is one advice, which is why it
+        # is affordable.
+        advice = (BankAdvice.objects.select_for_update()
+                  .filter(pk=advice_id).first())
         if advice is None:
             raise DjangoValidationError(f"Bank advice '{advice_id}' does not exist.")
         if advice.payroll_run_id != payroll_run.pk:
@@ -1372,6 +1395,69 @@ class PayrollUtils(AuditLogMixin):
         if advice.status == BankAdvice.STATUS_CANCELLED:
             raise DjangoValidationError(
                 f'Bank advice {advice.reference_no} has been cancelled.')
+        if advice.status == BankAdvice.STATUS_DISBURSED:
+            # An advice carries one `disbursement_batch_seq`, and the disbursement
+            # report keys its letter column on (run, batch_seq). Paying a second batch
+            # against a settled advice would overwrite that one value, so the first
+            # batch's rows would quietly lose the letter they were paid under.
+            raise DjangoValidationError(
+                f'Bank advice {advice.reference_no} has already been disbursed under '
+                f'batch {advice.disbursement_batch_seq or "an earlier batch"}. Raise a '
+                f'new advice for anyone still to be paid, or reverse the payroll run.')
+
+        # `employee_id` is the employee *code* on both sides — EmployeeBasicInformation
+        # uses a CharField primary key — so these compare directly, and reading the
+        # advice side with values_list loads no employee rows.
+        advised = set(advice.lines.values_list('employee_id', flat=True))
+        strangers = sorted({record.employee_id for record in records_to_pay} - advised)
+        if strangers:
+            shown = ', '.join(strangers[:5])
+            if len(strangers) > 5:
+                shown += f' and {len(strangers) - 5} more'
+            raise DjangoValidationError(
+                f'{len(strangers)} employee(s) in this batch are not on bank advice '
+                f'{advice.reference_no}: {shown}. The bank was never instructed to pay '
+                f'them under this letter, so the advice and the payment would disagree '
+                f'about who was paid. Take them out of the batch, or pay them against '
+                f'the advice that lists them.')
+
+        return advice
+
+    @staticmethod
+    def _settle_bank_advice(advice, payroll_run, records_to_pay):
+        """
+        Retire the advice — but only once the batch has actually finished it.
+
+        A batch is allowed to be a *subset* of the letter. ``records_to_pay`` excludes
+        anyone already paid, so a retry after a partial payment is a subset by
+        construction, and ERP drops zero-net employees from the voucher anyway. Refusing
+        a subset would make an advice permanently unpayable the moment one person on it
+        was paid by any route.
+
+        But an advice may only be retired *once*, because it carries a single
+        ``disbursement_batch_seq``. So the flip to DISBURSED waits until no line on this
+        letter has an unpaid record left: a partial batch leaves the advice ISSUED and
+        the next batch finishes it. Without that wait, the first half of a deliberately
+        split payment would settle the advice and the guard in
+        :meth:`_resolve_bank_advice` would then refuse the second half.
+
+        Known limitation: when a letter is settled across two batches, this records only
+        the last one. The per-record ``PayrollRecord.disbursement_batch_seq`` carries the
+        full truth; a join table to say it twice on the advice is not worth the weight.
+        """
+        if advice is None:
+            return
+
+        from service_payroll.models import BankAdvice, PayrollRecord
+
+        # Runs after the loop above has saved is_paid, so this sees the current batch.
+        outstanding = PayrollRecord.objects.filter(
+            payroll_run=payroll_run,
+            employee_id__in=advice.lines.values_list('employee_id', flat=True),
+            is_paid=False,
+        ).exists()
+        if outstanding:
+            return
 
         # The batch seq is on the records `_stamp_payment_method` has just stamped,
         # which is the same value ERP keyed the voucher on.
