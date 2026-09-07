@@ -34,6 +34,14 @@ BLOCK_SCHEMA = {
     'body': {'text': (str, '')},
     # A key/value grid of the request's own figures.
     'request_details': {'fields': (list, [])},
+    # Payroll payment collection: the employee's payroll breakdown for the run —
+    # allowances, deductions, taxes, outstanding balances and the net wage.
+    'payroll_breakdown': {
+        'show_allowances': (bool, True),
+        'show_deductions': (bool, True),
+        'show_taxes': (bool, True),
+        'show_outstanding': (bool, True),
+    },
     # The applicant's prior borrowing and how they repaid it.
     'loan_history': {
         'show_status': (bool, True),
@@ -58,7 +66,15 @@ BLOCK_SCHEMA = {
 #: Block types that may appear at most once — two letterheads or two signature
 #: strips is always an authoring mistake rather than an intent.
 SINGLETON_BLOCKS = {'letterhead', 'ref_date', 'subject', 'salutation',
-                    'signatories', 'applicant_signature'}
+                    'signatories', 'applicant_signature', 'payroll_breakdown'}
+
+#: Human label per module. The single place the module -> display-name mapping
+#: lives, so the renderer and context builder never hardcode a two-way ``if``.
+MODULE_LABELS = {
+    'LOAN': 'Loan',
+    'SALARY_ADVANCE': 'Salary Advance',
+    'PAYROLL_PAYMENT_COLLECTION': 'Payroll Payment Collection',
+}
 
 #: Which history block belongs to which module. A loan template asking for
 #: `advance_history` is not obviously wrong, but it is far more often a
@@ -88,6 +104,14 @@ REQUEST_DETAIL_FIELDS = {
         ('recovery_start_period', 'Recovery Starts'),
         ('status', 'Status'),
     ],
+    'PAYROLL_PAYMENT_COLLECTION': [
+        ('payroll_run', 'Payroll Run'),
+        ('pay_period', 'Pay Period'),
+        ('amount', 'Net Wage to Collect'),
+        ('reason', 'Reason'),
+        ('remarks', 'Remarks'),
+        ('status', 'Status'),
+    ],
 }
 
 #: Fields a `salary_context` block may show. Shared by both modules.
@@ -102,9 +126,45 @@ SALARY_CONTEXT_FIELDS = [
 ]
 
 
+def _payroll_collection_default_blocks(module_name):
+    """Starting template for a payroll payment collection application.
+
+    No installment / recovery / prior-borrowing concepts here — the request is a
+    one-off "pay me the net wage you already owe me for this run", so the letter
+    leans on the payroll breakdown block instead of a repayment schedule.
+    """
+    body_text = (
+        'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
+        '{{department}} department, request the collection of my net wage of '
+        '{{amount}} for **{{payroll_run}}** ({{pay_period}}).\n\n'
+        'Reason: {{reason}}\n\n'
+        'I confirm the amount above matches my approved payroll record for this run.'
+    )
+    return [
+        {'type': 'letterhead', 'show_logo': True, 'show_address': True, 'align': 'center'},
+        {'type': 'ref_date', 'ref_format': '{{module_short}}/{{record_id}}/{{year}}',
+         'show_date': True},
+        {'type': 'recipient', 'text': 'The Management\n{{company_name}}'},
+        {'type': 'subject', 'text': f'Application for {module_name}'},
+        {'type': 'salutation', 'text': 'Dear Sir/Madam,'},
+        {'type': 'body', 'text': body_text},
+        {'type': 'request_details',
+         'fields': [key for key, _ in REQUEST_DETAIL_FIELDS['PAYROLL_PAYMENT_COLLECTION']]},
+        {'type': 'payroll_breakdown', 'show_allowances': True, 'show_deductions': True,
+         'show_taxes': True, 'show_outstanding': True},
+        {'type': 'declaration', 'text': (
+            'I declare that the information given above is true and complete, and '
+            'that I have not already collected this payment.')},
+        {'type': 'applicant_signature', 'label': 'Signature of Applicant'},
+        {'type': 'signatories', 'show_pending': True, 'show_comments': True},
+    ]
+
+
 def default_blocks(module):
     """A sensible starting template, so a company is never handed a blank page."""
-    module_name = 'Loan' if module == 'LOAN' else 'Salary Advance'
+    module_name = MODULE_LABELS[module]
+    if module == 'PAYROLL_PAYMENT_COLLECTION':
+        return _payroll_collection_default_blocks(module_name)
     history_type = MODULE_HISTORY_BLOCK[module]
     body_text = (
         'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '

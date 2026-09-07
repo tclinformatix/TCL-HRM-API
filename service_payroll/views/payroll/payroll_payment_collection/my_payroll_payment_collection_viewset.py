@@ -98,3 +98,22 @@ class MyPayrollPaymentCollectionViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission], ['export'])
+    @action(detail=True, methods=['GET'])
+    def download_application(self, request, pk=None):
+        try:
+            return MyPayrollPaymentCollectionRequestUtils(request).download_application(
+                pk, request.query_params.get('template_id'),
+            )
+        except Exception as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission], ['view'])
+    @action(detail=True, methods=['GET'])
+    def application_templates(self, request, pk=None):
+        try:
+            data = MyPayrollPaymentCollectionRequestUtils(request).application_template_options(pk)
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)

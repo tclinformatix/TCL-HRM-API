@@ -688,6 +688,7 @@ employee_advance_application_routes = [
 # Per-company module settings — the General tab of each settings page.
 from service_payroll.views.module_settings_viewset import (
     AdvanceSettingsViewSet, LoanSettingsViewSet, PayrollDisbursementSettingsViewSet,
+    PayrollPaymentCollectionSettingsViewSet,
 )
 
 
@@ -707,6 +708,8 @@ loan_settings_routes = _module_settings_routes(LoanSettingsViewSet, 'loan')
 advance_settings_routes = _module_settings_routes(AdvanceSettingsViewSet, 'advance')
 disbursement_settings_routes = _module_settings_routes(
     PayrollDisbursementSettingsViewSet, 'payroll-disbursement')
+payroll_payment_collection_settings_routes = _module_settings_routes(
+    PayrollPaymentCollectionSettingsViewSet, 'payroll-payment-collection')
 
 
 
@@ -722,6 +725,8 @@ my_payroll_payment_collection_routes = [
     path('<int:pk>/update/', MyPayrollPaymentCollectionViewSet.as_view({'put': 'update_request', 'patch': 'update_request'}), name='my-payment-collection-update'),
     path('<int:pk>/delete/', MyPayrollPaymentCollectionViewSet.as_view({'delete': 'delete_request'}), name='my-payment-collection-delete'),
     path('<int:pk>/submit/', MyPayrollPaymentCollectionViewSet.as_view({'post': 'submit_request'}), name='my-payment-collection-submit'),
+    path('<int:pk>/application/pdf/', MyPayrollPaymentCollectionViewSet.as_view({'get': 'download_application'}), name='my-payment-collection-application-pdf'),
+    path('<int:pk>/application/templates/', MyPayrollPaymentCollectionViewSet.as_view({'get': 'application_templates'}), name='my-payment-collection-application-templates'),
 ]
 
 # Payroll Payment Collection (HR / admin on behalf of employees) routes
@@ -738,6 +743,8 @@ employee_payroll_payment_collection_routes = [
     path('<int:pk>/submit/', EmployeePayrollPaymentCollectionViewSet.as_view({'post': 'submit_request'}), name='payment-collection-submit'),
     path('<int:pk>/history/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'get_instant_history'}), name='payment-collection-instant-history'),
     path('model-history/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'get_mode_history'}), name='payment-collection-model-history'),
+    path('<int:pk>/application/pdf/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'download_application'}), name='payment-collection-application-pdf'),
+    path('<int:pk>/application/templates/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'application_templates'}), name='payment-collection-application-templates'),
 ]
 
 # Main URL patterns
@@ -798,6 +805,7 @@ urlpatterns = [
     path('loan/settings/', include(loan_settings_routes)),
     path('salary-advances/settings/', include(advance_settings_routes)),
     path('payroll/disbursement-settings/', include(disbursement_settings_routes)),
+    path('payroll-payment-collection/settings/', include(payroll_payment_collection_settings_routes)),
 
     # Salary advice letters and the layouts they are rendered from.
     path('payroll/bank-advice-templates/', include(bank_advice_template_routes)),

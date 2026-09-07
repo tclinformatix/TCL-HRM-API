@@ -56,11 +56,16 @@ PLACEHOLDERS = {
     'status': ('Status', 'Request'),
     'loan_type': ('Loan Type (loan templates only)', 'Request'),
     'interest_rate': ('Interest Rate (loan templates only)', 'Request'),
+    'payroll_run': ('Payroll Run (payment collection templates only)', 'Request'),
+    'pay_period': ('Pay Period (payment collection templates only)', 'Request'),
+    'net_amount': ('Net Wage to Collect (payment collection templates only)', 'Request'),
     # Salary
     'monthly_gross': ('Monthly Salary', 'Salary'),
     'existing_deduction': ('Existing Monthly Deduction', 'Salary'),
     'total_deduction': ('Total Monthly Deduction', 'Salary'),
     'net_after_deduction': ('Net Salary After Deduction', 'Salary'),
+    'gross_salary': ('Gross Salary (payment collection templates only)', 'Salary'),
+    'total_deductions': ('Total Deductions (payment collection templates only)', 'Salary'),
     # Dates
     'today': ('Today\'s Date', 'Date'),
     'year': ('Current Year', 'Date'),
@@ -71,6 +76,8 @@ PLACEHOLDERS = {
 MODULE_ONLY = {
     'LOAN': {'loan_type', 'interest_rate'},
     'SALARY_ADVANCE': {'advance_month', 'advance_year'},
+    'PAYROLL_PAYMENT_COLLECTION': {'payroll_run', 'pay_period', 'net_amount',
+                                  'gross_salary', 'total_deductions'},
 }
 
 
@@ -115,6 +122,52 @@ def resolve(text, context):
     return PLACEHOLDER_RE.sub(substitute, str(text)), unknown
 
 
+def _payroll_collection_context(record, *, employee, company, salary):
+    """Placeholder values for a payroll payment collection application."""
+    from django.utils.timezone import localtime, now
+    from ...serializers import payroll_collection_breakdown
+
+    today = localtime(now()).date()
+    breakdown = payroll_collection_breakdown(record) or {}
+    payroll_run = record.payroll_run
+    pay_period = getattr(payroll_run, 'pay_period', None)
+
+    return {
+        'employee_name': employee.employee_full_name(),
+        'employee_id': employee.employee_id,
+        'designation': getattr(employee.employee_designation, 'title', '') or '',
+        'department': getattr(employee.employee_department, 'name', '') or '',
+        'joining_date': fmt_date(getattr(employee, 'employee_joining_date', None)),
+        'employee_email': getattr(employee, 'employee_personal_email', '') or '',
+        'employee_phone': (getattr(employee, 'employee_personal_contact_no', '')
+                           or getattr(employee, 'employee_office_contact_no', '') or ''),
+
+        'company_name': getattr(company, 'name', '') or '',
+        'company_address': (company.get_company_address()
+                            if company and hasattr(company, 'get_company_address')
+                            else ''),
+
+        'module_name': 'Payroll Payment Collection',
+        'module_name_lower': 'payroll payment collection',
+        'module_short': 'PC',
+        'record_id': record.pk,
+        'amount': fmt_number(record.amount),
+        'net_amount': fmt_number(record.amount),
+        'reason': record.reason or '',
+        'request_date': fmt_date(record.created_at),
+        'status': record.get_status_display(),
+        'payroll_run': getattr(payroll_run, 'run_name', '') or '',
+        'pay_period': getattr(pay_period, 'period_name', '') or '',
+
+        'gross_salary': fmt_number(breakdown.get('gross_salary')),
+        'total_deductions': fmt_number(breakdown.get('total_deductions')),
+        'monthly_gross': fmt_number(salary.get('monthly_gross')),
+
+        'today': fmt_date(today),
+        'year': today.year,
+    }
+
+
 def build_context(record, module, *, employee, company, salary):
     """
     The value for every registered placeholder, for one application.
@@ -122,6 +175,10 @@ def build_context(record, module, *, employee, company, salary):
     Values are pre-formatted for display here rather than in the renderer, so
     the on-screen preview and the PDF show byte-identical text.
     """
+    if module == 'PAYROLL_PAYMENT_COLLECTION':
+        return _payroll_collection_context(
+            record, employee=employee, company=company, salary=salary)
+
     is_loan = module == 'LOAN'
     module_name = 'Loan' if is_loan else 'Salary Advance'
     amount = (record.loan_amount if is_loan else record.advance_amount)

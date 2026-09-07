@@ -3600,13 +3600,15 @@ class PayrollPaymentCollectionListSerializer(serializers.ModelSerializer):
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_submit = serializers.SerializerMethodField()
+    can_export = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollPaymentCollection
         fields = [
             'id', 'employee_id', 'employee_name', 'payroll_run', 'payroll_run_name',
             'pay_period_name', 'amount', 'status', 'reason',
-            'can_edit', 'can_delete', 'can_submit', 'created_at', 'updated_at',
+            'can_edit', 'can_delete', 'can_submit', 'can_export',
+            'created_at', 'updated_at',
         ]
 
     def get_employee_name(self, obj):
@@ -3620,6 +3622,9 @@ class PayrollPaymentCollectionListSerializer(serializers.ModelSerializer):
 
     def get_can_submit(self, obj):
         return obj.status == 'DRAFT'
+
+    def get_can_export(self, obj):
+        return obj.status == 'APPROVED'
 
 
 class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
@@ -3644,6 +3649,7 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_submit = serializers.SerializerMethodField()
+    can_export = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
@@ -3657,7 +3663,7 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
             'amount', 'reason', 'remarks', 'status',
             'payroll_breakdown',
             'approved_at', 'approved_by', 'approved_by_name',
-            'can_edit', 'can_delete', 'can_submit',
+            'can_edit', 'can_delete', 'can_submit', 'can_export',
             'signatory_details', 'signatory_history',
             'created_by_info', 'updated_by_info', 'created_at', 'updated_at',
         ]
@@ -3681,6 +3687,11 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
     def get_can_submit(self, obj):
         return obj.status == 'DRAFT'
 
+    def get_can_export(self, obj):
+        # The application document may only be downloaded once the request is
+        # fully approved through the ERP signatory chain.
+        return obj.status == 'APPROVED'
+
     def get_created_by_info(self, obj):
         return actor_info(obj, 'created_by')
 
@@ -3688,23 +3699,34 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
         return actor_info(obj, 'updated_by')
 
     def get_payroll_breakdown(self, obj):
-        record = obj.payroll_record()
-        if not record:
-            return None
+        return payroll_collection_breakdown(obj)
 
-        def _sum(value):
-            total = Decimal('0.00')
-            for v in (value or {}).values():
-                try:
-                    total += Decimal(str(v))
-                except (ValueError, TypeError):
-                    continue
-            return total
 
-        outstanding_total = _sum(record.outstanding_deductions)
-        outstanding_current = _sum(record.outstanding_deductions_for_current_month)
+def payroll_collection_breakdown(collection):
+    """The employee's full payroll breakdown for a payment collection request.
 
-        return {
+    Shared by :class:`PayrollPaymentCollectionDetailSerializer` and the
+    application-document context builder so the printed letter and the API can
+    never disagree about a figure. Returns ``None`` when the run has no record
+    for the employee.
+    """
+    record = collection.payroll_record()
+    if not record:
+        return None
+
+    def _sum(value):
+        total = Decimal('0.00')
+        for v in (value or {}).values():
+            try:
+                total += Decimal(str(v))
+            except (ValueError, TypeError):
+                continue
+        return total
+
+    outstanding_total = _sum(record.outstanding_deductions)
+    outstanding_current = _sum(record.outstanding_deductions_for_current_month)
+
+    return {
             'payroll_record_id': record.id,
             'base_salary': record.base_salary,
             'allowances': record.allowances or {},
@@ -4178,6 +4200,12 @@ class LoanSettingsSerializer(BaseModuleSettingsSerializer):
 class SalaryAdvanceSettingsSerializer(BaseModuleSettingsSerializer):
     class Meta(BaseModuleSettingsSerializer.Meta):
         model = SalaryAdvanceSettings
+        fields = _settings_fields('enforce_default_template')
+
+
+class PayrollPaymentCollectionSettingsSerializer(BaseModuleSettingsSerializer):
+    class Meta(BaseModuleSettingsSerializer.Meta):
+        model = PayrollPaymentCollectionSettings
         fields = _settings_fields('enforce_default_template')
 
 

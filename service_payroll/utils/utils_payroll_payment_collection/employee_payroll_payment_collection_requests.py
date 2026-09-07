@@ -13,7 +13,11 @@ from system_manager.utils.name_search import NameSearch
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 
-from service_payroll.models import PayrollPaymentCollection
+from service_payroll.models import ApplicationTemplate, PayrollPaymentCollection
+from service_payroll.utils.application_templates.download import (
+    application_template_options,
+    build_application_pdf_response,
+)
 from service_payroll.serializers import (
     PayrollPaymentCollectionCreateSerializer,
     PayrollPaymentCollectionDetailSerializer,
@@ -24,6 +28,7 @@ from service_payroll.serializers import (
 logger = logging.getLogger(__name__)
 
 SIGNATORY_TASK_TYPE = 'payroll_payment_collection'
+APPLICATION_MODULE = ApplicationTemplate.MODULE_PAYROLL_PAYMENT_COLLECTION
 
 
 class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
@@ -240,6 +245,28 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
         return PayrollPaymentCollectionDetailSerializer(
             instance, context={'request': self.request, 'all_false': True}
         ).data
+
+    def download_application(self, pk, template_id=None):
+        instance = self._get_instance(pk)
+        if instance.status != 'APPROVED':
+            raise ValidationError(
+                "The application document is available only once the request is fully approved."
+            )
+        self.log_action(
+            request=self.request,
+            action='READ',
+            model_name='PayrollPaymentCollection',
+            record_id=str(pk),
+        )
+        return build_application_pdf_response(
+            self.request, instance, APPLICATION_MODULE, template_id
+        )
+
+    def application_template_options(self, pk):
+        instance = self._get_instance(pk)
+        return application_template_options(
+            instance.employee.employee_company, APPLICATION_MODULE
+        )
 
     def _push_erp_signatory(self, instance):
         employee = instance.employee

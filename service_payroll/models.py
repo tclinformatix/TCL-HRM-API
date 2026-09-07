@@ -3119,14 +3119,16 @@ class ApplicationTemplate(models.Model):
 
     MODULE_LOAN = 'LOAN'
     MODULE_SALARY_ADVANCE = 'SALARY_ADVANCE'
+    MODULE_PAYROLL_PAYMENT_COLLECTION = 'PAYROLL_PAYMENT_COLLECTION'
     MODULE_CHOICES = [
         (MODULE_LOAN, 'Loan'),
         (MODULE_SALARY_ADVANCE, 'Salary Advance'),
+        (MODULE_PAYROLL_PAYMENT_COLLECTION, 'Payroll Payment Collection'),
     ]
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE,
                                 related_name='application_templates')
-    module = models.CharField(max_length=20, choices=MODULE_CHOICES)
+    module = models.CharField(max_length=30, choices=MODULE_CHOICES)
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
 
@@ -3714,3 +3716,18 @@ class PayrollPaymentCollection(models.Model):
         return PayrollRecord.objects.filter(
             payroll_run=self.payroll_run, employee=self.employee
         ).first()
+
+
+class PayrollPaymentCollectionSettings(models.Model):
+    """Per-company payroll payment collection document settings. See
+    :class:`LoanSettings` — the same applies here."""
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    # See LoanSettings.enforce_default_template.
+    enforce_default_template = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Payroll Payment Collection Settings'

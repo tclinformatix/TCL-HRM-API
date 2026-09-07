@@ -31,11 +31,17 @@ from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
-from ..models import ApplicationTemplate, EmployeeLoan, SalaryAdvance
+from ..models import (
+    ApplicationTemplate, EmployeeLoan, PayrollPaymentCollection, SalaryAdvance,
+)
 from ..utils.application_templates import blocks as block_schema
 from ..utils.application_templates import placeholders as placeholder_lib
 from ..utils.application_templates.context import (
-    ApplicationContextBuilder, MODULE_ADVANCE, MODULE_LOAN, resolve_template,
+    ApplicationContextBuilder, MODULE_ADVANCE, MODULE_LOAN,
+    MODULE_PAYMENT_COLLECTION,
+)
+from ..utils.application_templates.download import (
+    application_template_options, build_application_pdf_response,
 )
 from ..utils.application_templates.renderer import (
     ApplicationPDFRenderer, ApplicationRenderer,
@@ -53,9 +59,15 @@ logger = logging.getLogger(__name__)
 # it would deny every non-superuser, because nothing can ever grant it.
 LOAN_TEMPLATE_FEATURE = 'loan-settings'
 ADVANCE_TEMPLATE_FEATURE = 'salary-advance-settings'
-TEMPLATE_FEATURES = [LOAN_TEMPLATE_FEATURE, ADVANCE_TEMPLATE_FEATURE]
+PAYMENT_COLLECTION_TEMPLATE_FEATURE = 'payroll-payment-collection-settings'
+TEMPLATE_FEATURES = [LOAN_TEMPLATE_FEATURE, ADVANCE_TEMPLATE_FEATURE,
+                     PAYMENT_COLLECTION_TEMPLATE_FEATURE]
 
-MODULE_MODELS = {MODULE_LOAN: EmployeeLoan, MODULE_ADVANCE: SalaryAdvance}
+MODULE_MODELS = {
+    MODULE_LOAN: EmployeeLoan,
+    MODULE_ADVANCE: SalaryAdvance,
+    MODULE_PAYMENT_COLLECTION: PayrollPaymentCollection,
+}
 
 
 def _valid_module(value):
@@ -306,11 +318,9 @@ class ApplicationDocumentViewSet(viewsets.ViewSet):
                 request, getattr(company, 'id', None),
                 message='You do not have permission to download this application.')
 
-            template = resolve_template(
-                company, self.module, request.query_params.get('template_id'))
-            context = ApplicationContextBuilder(record, self.module, request).build()
-            renderer = ApplicationRenderer(template, context, self.module)
-            return ApplicationPDFRenderer(request, renderer).render_response()
+            return build_application_pdf_response(
+                request, record, self.module,
+                request.query_params.get('template_id'))
         except (ValidationError, DjangoValidationError) as e:
             return Response({'error': flatten_error(e)},
                             status=STATUS.HTTP_400_BAD_REQUEST)
@@ -336,18 +346,9 @@ class ApplicationDocumentViewSet(viewsets.ViewSet):
             company = record.employee.employee_company
             PrivateUserData.can_action(request, getattr(company, 'id', None))
 
-            from ..utils.application_templates.context import _enforce_default_for
-            enforced = _enforce_default_for(company, self.module)
-            templates = ApplicationTemplate.objects.filter(
-                company=company, module=self.module, is_active=True).order_by(
-                '-is_default', 'name')
-            chosen = resolve_template(company, self.module, None, enforced)
-            return Response({
-                'enforce_default': enforced,
-                'selected_id': chosen.pk if chosen else None,
-                'templates': [{'id': t.pk, 'name': t.name, 'is_default': t.is_default}
-                              for t in templates],
-            }, status=STATUS.HTTP_200_OK)
+            return Response(
+                application_template_options(company, self.module),
+                status=STATUS.HTTP_200_OK)
         except (ValidationError, DjangoValidationError) as e:
             return Response({'error': flatten_error(e)},
                             status=STATUS.HTTP_400_BAD_REQUEST)

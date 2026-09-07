@@ -43,9 +43,11 @@ from system_manager.utils.audit_history_utils import get_instance_history, get_m
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
-from ..models import LoanSettings, PayrollDisbursementSettings, SalaryAdvanceSettings
+from ..models import (LoanSettings, PayrollDisbursementSettings,
+                      PayrollPaymentCollectionSettings, SalaryAdvanceSettings)
 from ..serializers import (LoanSettingsSerializer,
                            PayrollDisbursementSettingsSerializer,
+                           PayrollPaymentCollectionSettingsSerializer,
                            SalaryAdvanceSettingsSerializer)
 
 logger = logging.getLogger(__name__)
@@ -270,6 +272,41 @@ class AdvanceSettingsViewSet(BaseModuleSettingsViewSet):
         return super().record_history(request, pk)
 
     @require_permission(['salary-advance-settings'], ['audit-view-model'])
+    def model_history(self, request):
+        return super().model_history(request)
+
+
+class PayrollPaymentCollectionSettingsViewSet(BaseModuleSettingsViewSet):
+    model = PayrollPaymentCollectionSettings
+    serializer_class = PayrollPaymentCollectionSettingsSerializer
+    feature = 'payroll-payment-collection-settings'
+    label = 'Payroll Payment Collection Settings'
+
+    @require_permission(['payroll-payment-collection-settings'], ['view'])
+    def utils(self, request):
+        return super().utils(request)
+
+    @require_permission(['payroll-payment-collection-settings'], ['view'])
+    def fetch_company_settings(self, request):
+        return super().fetch_company_settings(request)
+
+    @require_permission(['payroll-payment-collection-settings'], ['create'])
+    def create_settings(self, request):
+        return super().create_settings(request)
+
+    @require_permission(['payroll-payment-collection-settings'], ['update'])
+    def update_settings(self, request, pk=None):
+        return super().update_settings(request, pk)
+
+    @require_permission(['payroll-payment-collection-settings'], ['delete'])
+    def delete_settings(self, request, pk=None):
+        return super().delete_settings(request, pk)
+
+    @require_permission(['payroll-payment-collection-settings'], ['audit-view'])
+    def record_history(self, request, pk=None):
+        return super().record_history(request, pk)
+
+    @require_permission(['payroll-payment-collection-settings'], ['audit-view-model'])
     def model_history(self, request):
         return super().model_history(request)
 
