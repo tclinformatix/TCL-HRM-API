@@ -13,6 +13,7 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
     
     def fetch_utils(self):
         builder = MetadataBuilder(self.request)
@@ -24,9 +25,8 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
         employee = self.request.query_params.get("employee","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_choices("day_choices",EmployeeSpecificHoliday.DAY_CHOICES)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if location == "true":
             builder.add_location()
         if department == "true":
@@ -44,13 +44,17 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required")
-            PrivateUserData.can_action(self.request,company_id)
-
             location_id = self.request.query_params.get("location_id")
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
+
             department_id = self.request.query_params.get("department_id")
             designation_id = self.request.query_params.get("designation_id")
             employee_id = self.request.query_params.get('employee_id')
-            queryset = EmployeeSpecificHoliday.objects.filter(employee__employee_company__id=company_id).order_by('-pk')
+            queryset = EmployeeSpecificHoliday.objects.filter(employee__employee_company__id=company_id,
+                                                              employee__employee_working_location__in=self.locations).order_by('-pk')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
             if location_id:

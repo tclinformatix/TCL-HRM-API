@@ -19,6 +19,7 @@ class WorkShiftUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
 
@@ -28,8 +29,7 @@ class WorkShiftUtils(AuditLogMixin):
         department = self.request.query_params.get("department","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if location == "true":
             builder.add_location()
         if department == "true":
@@ -42,7 +42,7 @@ class WorkShiftUtils(AuditLogMixin):
             company_id = self.request.query_params.get("company_id")
             if not company_id:
                 raise ValidationError("Company ID is required")
-            queryset = WorkShift.objects.filter(company__id=company_id).order_by('-created_at')
+            queryset = WorkShift.objects.filter(company__id=company_id,location__in=self.locations).order_by('-created_at')
             location_id = self.request.query_params.get('location_id')
 
             if location_id:

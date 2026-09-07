@@ -19,6 +19,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -27,8 +28,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
         leave = self.request.query_params.get("leave","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("attendance_choices",AttendanceRegularizationRequest.ATTENDANCE_STATUS)
             builder.add_choices("status",{"pending":"Pending","approved":"Approved","rejected":"Rejected"})
         if leave == "true":
@@ -61,6 +61,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
 
             queryset = AttendanceRegularizationRequest.objects.filter(
                 attendance_record__employee__employee_company__id=company_id,
+                attendance_record__employee__employee_working_location__in=self.locations,
                 status__in=['pending','approved','rejected'],
                 pk__in=[int(rid) for rid in signatory_hrm_object_ids]
             ).order_by('-created_at')
