@@ -147,8 +147,6 @@ class Common:
                     "present_address": contact.employee_present_address,
                     "permanent_address": contact.employee_permanent_address,
                 } if contact else None,
-
-                "view_permissions": self.employee_permission_feature_and_view_list(),
             }
 
             return profile
