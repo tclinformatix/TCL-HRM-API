@@ -105,6 +105,21 @@ class ApplicationRenderer:
                           'value': available[key][1]}
                          for key in chosen if key in available]}
 
+    def _resolve_payroll_breakdown(self, block):
+        data = self.context.get('payroll_breakdown') or {}
+        groups = []
+        if data.get('summary'):
+            groups.append(('Summary', data['summary']))
+        if block['show_allowances'] and data.get('allowances'):
+            groups.append(('Allowances', data['allowances']))
+        if block['show_deductions'] and data.get('deductions'):
+            groups.append(('Deductions', data['deductions']))
+        if block['show_taxes'] and data.get('taxes'):
+            groups.append(('Taxes', data['taxes']))
+        if block['show_outstanding'] and data.get('outstanding'):
+            groups.append(('Outstanding Balances', data['outstanding']))
+        return {**block, 'title': 'Payroll Breakdown', 'groups': groups}
+
     def _resolve_history(self, block):
         rows = self.context['history'][:max(block['limit'], 0) or None]
         if not block['include_closed']:
@@ -168,7 +183,7 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         self.renderer = renderer
         context = renderer.context
         company = context['company']
-        module_name = 'Loan' if renderer.module == 'LOAN' else 'Salary Advance'
+        module_name = block_schema.MODULE_LABELS.get(renderer.module, 'Application')
         self.DOCUMENT_LABEL = f'{module_name} Application'
         super().__init__(
             request=request, company=company,
@@ -302,6 +317,15 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
             return []
         data = {row['label']: row['value'] for row in block['rows']}
         return self._build_info_table_element(data, 'Salary & Affordability')
+
+    def _draw_payroll_breakdown(self, block):
+        elements = []
+        for label, rows in block.get('groups', []):
+            if not rows:
+                continue
+            data = {row['label']: row['value'] for row in rows}
+            elements.extend(self._build_info_table_element(data, label))
+        return elements
 
     def _draw_history(self, block):
         rows = block['rows']

@@ -72,8 +72,82 @@ class _SampleRecord:
     pk = 41
 
 
+def _payment_collection_sample_context(company):
+    """Sample data for a payroll payment collection template preview."""
+    net = Decimal('38500.00')
+    gross = Decimal('45000.00')
+    deductions = gross - net
+    company_address = (company.get_company_address()
+                       if company and hasattr(company, 'get_company_address')
+                       else 'House 12, Road 5, Dhanmondi, Dhaka 1205')
+    placeholders = {
+        **SAMPLE_EMPLOYEE,
+        'company_name': getattr(company, 'name', '') or 'Your Company Limited',
+        'company_address': company_address,
+        'module_name': 'Payroll Payment Collection',
+        'module_name_lower': 'payroll payment collection',
+        'module_short': 'PC',
+        'record_id': _SampleRecord.pk,
+        'amount': fmt_number(net),
+        'net_amount': fmt_number(net),
+        'reason': SAMPLE_REASON,
+        'request_date': '10 Aug 2026',
+        'status': 'Approved',
+        'payroll_run': 'August 2026 Payroll',
+        'pay_period': 'August 2026',
+        'gross_salary': fmt_number(gross),
+        'total_deductions': fmt_number(deductions),
+        'monthly_gross': fmt_number(gross),
+        'today': '13 Aug 2026',
+        'year': 2026,
+    }
+    request_values = {
+        'payroll_run': ('Payroll Run', 'August 2026 Payroll'),
+        'pay_period': ('Pay Period', 'August 2026'),
+        'amount': ('Net Wage to Collect', fmt_number(net)),
+        'reason': ('Reason', 'Salary not received in bank account'),
+        'remarks': ('Remarks', '—'),
+        'status': ('Status', 'Approved'),
+    }
+    payroll_breakdown = {
+        'summary': [
+            {'label': 'Base Salary', 'value': fmt_number(Decimal('40000.00'))},
+            {'label': 'Total Allowances', 'value': fmt_number(Decimal('5000.00'))},
+            {'label': 'Gross Salary', 'value': fmt_number(gross)},
+            {'label': 'Total Deductions', 'value': fmt_number(deductions)},
+            {'label': 'Net Wage', 'value': fmt_number(net)},
+        ],
+        'allowances': [{'label': 'House Rent', 'value': fmt_number(Decimal('3000.00'))},
+                       {'label': 'Medical', 'value': fmt_number(Decimal('2000.00'))}],
+        'deductions': [{'label': 'Provident Fund', 'value': fmt_number(Decimal('4000.00'))}],
+        'taxes': [{'label': 'Income Tax', 'value': fmt_number(Decimal('2500.00'))}],
+        'outstanding': [
+            {'label': 'Outstanding Total', 'value': fmt_number(Decimal('0.00'))},
+            {'label': 'Deducted This Period', 'value': fmt_number(Decimal('0.00'))},
+            {'label': 'Outstanding Remaining', 'value': fmt_number(Decimal('0.00'))},
+        ],
+    }
+    return {
+        'module': 'PAYROLL_PAYMENT_COLLECTION',
+        'record': _SampleRecord(),
+        'employee': None,
+        'company': company,
+        'placeholders': placeholders,
+        'request_details': request_values,
+        'payroll_breakdown': payroll_breakdown,
+        'salary': {},
+        'salary_rows': {},
+        'history': [],
+        'signatories': SAMPLE_SIGNATORIES,
+        'is_sample': True,
+    }
+
+
 def sample_context(module, company):
     """The same shape :meth:`ApplicationContextBuilder.build` returns."""
+    if module == 'PAYROLL_PAYMENT_COLLECTION':
+        return _payment_collection_sample_context(company)
+
     is_loan = module == 'LOAN'
     module_name = 'Loan' if is_loan else 'Salary Advance'
 

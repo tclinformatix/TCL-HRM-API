@@ -22,9 +22,14 @@ from . import placeholders as placeholder_lib
 
 MODULE_LOAN = ApplicationTemplate.MODULE_LOAN
 MODULE_ADVANCE = ApplicationTemplate.MODULE_SALARY_ADVANCE
+MODULE_PAYMENT_COLLECTION = ApplicationTemplate.MODULE_PAYROLL_PAYMENT_COLLECTION
 
 #: The task type the signatory bridge knows each module by.
-SIGNATORY_TASK_TYPE = {MODULE_LOAN: 'employee_loan', MODULE_ADVANCE: 'salary_advance'}
+SIGNATORY_TASK_TYPE = {
+    MODULE_LOAN: 'employee_loan',
+    MODULE_ADVANCE: 'salary_advance',
+    MODULE_PAYMENT_COLLECTION: 'payroll_payment_collection',
+}
 
 
 def _sequence_sort_key(key):
@@ -47,11 +52,15 @@ class ApplicationContextBuilder:
         self.module = module
         self.request = request
         self.is_loan = module == MODULE_LOAN
+        self.is_payment_collection = module == MODULE_PAYMENT_COLLECTION
         self.employee = record.employee
         self.company = self.employee.employee_company
 
     # ── public ──────────────────────────────────────────────────────────────
     def build(self):
+        if self.is_payment_collection:
+            return self._build_payment_collection()
+
         salary = self.salary_context()
         return {
             'module': self.module,
@@ -68,6 +77,30 @@ class ApplicationContextBuilder:
             'signatories': self.signatories(),
         }
 
+    def _build_payment_collection(self):
+        """Context for a payroll payment collection application.
+
+        No affordability / prior-borrowing sections — the payroll breakdown
+        block carries the figures instead. ``salary`` / ``salary_rows`` /
+        ``history`` are still present but empty so the renderer's generic block
+        handlers stay safe if a template happens to include one.
+        """
+        return {
+            'module': self.module,
+            'record': self.record,
+            'employee': self.employee,
+            'company': self.company,
+            'placeholders': placeholder_lib.build_context(
+                self.record, self.module, employee=self.employee,
+                company=self.company, salary={}),
+            'request_details': self.request_details(),
+            'payroll_breakdown': self.payroll_breakdown(),
+            'salary': {},
+            'salary_rows': {},
+            'history': [],
+            'signatories': self.signatories(),
+        }
+
     # ── request details ─────────────────────────────────────────────────────
     def request_details(self):
         """``{field_key: (label, display_value)}`` for the whole allowed set.
@@ -77,6 +110,20 @@ class ApplicationContextBuilder:
         what a field they have not enabled would look like.
         """
         record = self.record
+        if self.is_payment_collection:
+            payroll_run = record.payroll_run
+            pay_period = getattr(payroll_run, 'pay_period', None)
+            values = {
+                'payroll_run': getattr(payroll_run, 'run_name', '') or '—',
+                'pay_period': getattr(pay_period, 'period_name', '') or '—',
+                'amount': fmt_number(record.amount),
+                'reason': record.reason or '—',
+                'remarks': record.remarks or '—',
+                'status': record.get_status_display(),
+            }
+            labels = dict(block_schema.REQUEST_DETAIL_FIELDS[self.module])
+            return {key: (labels.get(key, key.replace('_', ' ').title()), value)
+                    for key, value in values.items()}
         if self.is_loan:
             values = {
                 'loan_type': record.loan_type.loan_name,
@@ -104,6 +151,48 @@ class ApplicationContextBuilder:
         labels = dict(block_schema.REQUEST_DETAIL_FIELDS[self.module])
         return {key: (labels.get(key, key.replace('_', ' ').title()), value)
                 for key, value in values.items()}
+
+    # ── payroll breakdown (payment collection only) ─────────────────────────
+    def payroll_breakdown(self):
+        """The employee's payroll figures for the run, as ``{group: rows}``.
+
+        Uses the same helper the detail API serialises, so the printed letter
+        and the on-screen request can never disagree about a number.
+        """
+        from ...serializers import payroll_collection_breakdown
+
+        data = payroll_collection_breakdown(self.record)
+        if not data:
+            return None
+
+        def _rows(mapping):
+            return [{'label': str(key), 'value': fmt_number(value)}
+                    for key, value in (mapping or {}).items()]
+
+        return {
+            'summary': [
+                {'label': 'Base Salary', 'value': fmt_number(data['base_salary'])},
+                {'label': 'Total Allowances', 'value': fmt_number(data['total_allowances'])},
+                {'label': 'Gross Salary', 'value': fmt_number(data['gross_salary'])},
+                {'label': 'Total Deductions', 'value': fmt_number(data['total_deductions'])},
+                {'label': 'Net Wage', 'value': fmt_number(data['net_salary'])},
+            ],
+            'allowances': _rows(data['allowances']),
+            'deductions': (
+                _rows(data['regular_deductions'])
+                + _rows(data['loan_deductions'])
+                + _rows(data['advance_deductions'])
+                + _rows(data['attendance_deductions'])
+            ),
+            'taxes': _rows(data['tax_deductions']),
+            'outstanding': [
+                {'label': 'Outstanding Total', 'value': fmt_number(data['outstanding_total'])},
+                {'label': 'Deducted This Period',
+                 'value': fmt_number(data['outstanding_deducted_this_period'])},
+                {'label': 'Outstanding Remaining',
+                 'value': fmt_number(data['outstanding_remaining'])},
+            ],
+        }
 
     # ── salary context ──────────────────────────────────────────────────────
     def salary_context(self):
@@ -338,8 +427,14 @@ def resolve_template(company, module, template_id=None, enforce_default=None):
 
 
 def _enforce_default_for(company, module):
-    from ...models import LoanSettings, SalaryAdvanceSettings
-    model = LoanSettings if module == MODULE_LOAN else SalaryAdvanceSettings
+    from ...models import (
+        LoanSettings, PayrollPaymentCollectionSettings, SalaryAdvanceSettings,
+    )
+    model = {
+        MODULE_LOAN: LoanSettings,
+        MODULE_ADVANCE: SalaryAdvanceSettings,
+        MODULE_PAYMENT_COLLECTION: PayrollPaymentCollectionSettings,
+    }[module]
     settings = model.objects.filter(company=company).first()
     # No settings row yet means the company has not opted out, and the safe
     # reading of "no decision recorded" for a document layout is the default one.
