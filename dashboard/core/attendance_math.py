@@ -99,6 +99,16 @@ class AttendanceWindow:
     credited_ahead_days: int = 0
     counts: dict = field(default_factory=dict)
 
+    #: `weekday index (Mon=0) -> {working_days, present, late, ...}`, counted only
+    #: over days that are in `working_days`.
+    #:
+    #: Kept per weekday rather than per date because that is the only shape any
+    #: reader has ever wanted from it, and a per-date dict over a 60-day range
+    #: times 350 employees is 21,000 entries held to answer a seven-bar chart.
+    #: The same guard as `counts` applies: a day only lands here once the loop
+    #: has decided it was owed, so a weekday rate can never exceed 100%.
+    weekday_counts: dict = field(default_factory=dict)
+
     #: Exclusion reason -> the counter it feeds. Not annotated, so the dataclass
     #: leaves it as a plain class attribute rather than making it a field.
     _EXCLUDED_COUNTERS = {
@@ -107,10 +117,34 @@ class AttendanceWindow:
         'ahead': 'credited_ahead_days',
     }
 
+    #: The status keys a weekday bucket tallies. `HOLIDAY` is absent on purpose:
+    #: a holiday is excluded from `working_days` before this is ever reached.
+    _WEEKDAY_STATUSES = (
+        AttendanceStatus.PRESENT, AttendanceStatus.LATE, AttendanceStatus.HALF_DAY,
+        AttendanceStatus.ON_LEAVE, AttendanceStatus.EXCHANGED_LEAVE,
+        AttendanceStatus.ABSENT,
+    )
+
     def credit(self, status):
         """Count one record on a day that IS in `working_days`."""
         if status is not None:
             self.counts[status] = self.counts.get(status, 0) + 1
+
+    def credit_weekday(self, weekday, status):
+        """
+        Tally one owed day against the weekday it fell on.
+
+        Called from the same branch as :meth:`credit` and never from anywhere
+        else, so the weekday denominators sum back to `working_days` exactly.
+        """
+        bucket = self.weekday_counts.get(weekday)
+        if bucket is None:
+            bucket = {'working_days': 0}
+            bucket.update({str(name): 0 for name in self._WEEKDAY_STATUSES})
+            self.weekday_counts[weekday] = bucket
+        bucket['working_days'] += 1
+        if status is not None and str(status) in bucket:
+            bucket[str(status)] += 1
 
     def note_excluded(self, reason, status):
         """
@@ -276,6 +310,7 @@ def build_window(employee, start, end, calendar=None, as_of=None):
             continue
         window.working_days += 1
         window.credit(status)
+        window.credit_weekday(date.weekday(), status)
 
     return window
 
@@ -373,6 +408,7 @@ def build_windows(employees, start, end, as_of=None):
                 continue
             window.working_days += 1
             window.credit(status)
+            window.credit_weekday(date.weekday(), status)
 
         windows[employee.pk] = window
     return windows
@@ -430,3 +466,67 @@ def aggregate(windows):
         else (totals['working_days'] - totals['unrecorded_days']) / totals['working_days'] * 100
     )
     return totals
+
+
+#: Monday first, matching the calendar grids everywhere else in the workspace.
+WEEKDAY_LABELS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
+
+
+def aggregate_weekdays(windows):
+    """
+    The same rate, asked seven times: once per day of the week.
+
+    A period rate says *how much* attendance is missing; this says *when*. They
+    are different questions and only the second one is actionable -- a workforce
+    that is fine Tuesday to Thursday and 20 points down on Sunday has a shift or
+    a weekend-roster problem, not an attendance culture problem, and no trend
+    line over dates can show that because every bucket mixes all seven days.
+
+    Built from `AttendanceWindow.weekday_counts`, which is filled in the same
+    branch that fills `working_days`, so the seven denominators sum back to the
+    period's own denominator exactly. Rows for weekdays nobody was ever owed a
+    shift on are still returned, with `working_days: 0` and a `None` rate --
+    dropping them would silently reshape the axis between one period and the
+    next, and a `None` rate is what "nothing was owed" means everywhere else
+    in this module.
+
+    Returns seven rows, Monday first.
+    """
+    totals = {index: {} for index in range(7)}
+    for window in windows:
+        for index, bucket in (window.weekday_counts or {}).items():
+            target = totals.setdefault(index, {})
+            for name, value in bucket.items():
+                target[name] = target.get(name, 0) + value
+
+    rows = []
+    for index in range(7):
+        bucket = totals.get(index) or {}
+        working_days = bucket.get('working_days', 0)
+        counted = {
+            name: bucket.get(str(name), 0)
+            for name in AttendanceWindow._WEEKDAY_STATUSES
+        }
+        recorded = sum(counted.values())
+        rate = metrics.attendance_rate(
+            present=counted[AttendanceStatus.PRESENT],
+            late=counted[AttendanceStatus.LATE],
+            half_day=counted[AttendanceStatus.HALF_DAY],
+            on_leave=counted[AttendanceStatus.ON_LEAVE],
+            exchanged_leave=counted[AttendanceStatus.EXCHANGED_LEAVE],
+            working_days=working_days,
+        )
+        rows.append({
+            'weekday': WEEKDAY_LABELS[index],
+            'index': index,
+            'working_days': working_days,
+            'present': counted[AttendanceStatus.PRESENT],
+            'late': counted[AttendanceStatus.LATE],
+            'half_day': counted[AttendanceStatus.HALF_DAY],
+            'on_leave': counted[AttendanceStatus.ON_LEAVE],
+            'absent': counted[AttendanceStatus.ABSENT],
+            'unrecorded_days': max(working_days - recorded, 0),
+            'rate': rate,
+            'rate_display': metrics.format_rate(rate),
+        })
+    return rows

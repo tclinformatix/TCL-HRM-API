@@ -31,7 +31,7 @@ from dashboard.core import features as F
 # Bumped whenever this file changes shape. Combined with the permission version
 # into the manifest ETag, so a catalogue edit invalidates every client's copy
 # without touching the permission counter.
-CATALOG_VERSION = 14
+CATALOG_VERSION = 15
 
 HRM = 'hrm'
 ERP = 'erp'
@@ -223,7 +223,21 @@ WORKSPACE = Tab(
     order=10,
     default=True,
     description='Your attendance, leave, pay and the things waiting on you.',
-    filters=(DATE_RANGE,),
+    # No TAB-level filters, deliberately, and this is the only tab with none.
+    #
+    # A tab's `filters` are what the SHELL draws above the page as a scope bar.
+    # This page needs no scope bar: its population is one person, so company,
+    # location and department have nothing to narrow, and the period is already
+    # owned by the section that uses it -- `AttendanceSection` renders its own
+    # `RangeControl` in its header, beside the charts the range changes. Naming
+    # `date_range` here put a second, identical control at the top of the page,
+    # detached from anything it visibly affected, and imported the HR dashboard's
+    # chrome onto an employee's personal workspace.
+    #
+    # The widgets below still declare `date_range` individually: that is what
+    # tells the client which query parameters they honour and which filters an
+    # export carries, and it is unrelated to what the shell draws.
+    filters=(),
     widgets=(
         Widget(
             key='me.summary',

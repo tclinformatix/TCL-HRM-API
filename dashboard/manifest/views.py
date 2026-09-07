@@ -32,6 +32,7 @@ from dashboard.core.errors import AnalyticsError
 from dashboard.core.services import base_urls
 from dashboard.manifest import catalog
 from dashboard.models import UserDashboardPreference
+from dashboard.providers.self_service import identity
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,23 @@ class DashboardManifestViewSet(viewsets.ViewSet):
             'employee_id': context.employee_id,
             'username': getattr(request.user, 'username', None),
             'is_superuser': context.is_superuser,
+            # Who the caller IS, not just what they are called by the auth table.
+            #
+            # Every analytics page greets the reader, and until this existed the
+            # only name available was `username` -- which in this deployment is
+            # the employee id, so the HR page opened with "Good evening,
+            # TCL10001". The employee workspace had a real name because it reads
+            # `me.summary`; the HR page does not fetch that and should not start
+            # a second request for a line of text. So the manifest, which every
+            # page already calls once, carries the identity.
+            #
+            # `identity()` is the no-extra-query half of the workspace's own
+            # person payload -- same fields, same source, so the two pages cannot
+            # disagree about who you are.
+            'employee': (
+                identity(context.employee, request=request, as_of=context.as_of)
+                if context.employee is not None else None
+            ),
         }
         payload['scope'] = self._scope_payload(context)
         payload['preferences'] = _preferences_payload(preference)
