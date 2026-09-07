@@ -116,8 +116,8 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             employee_information = {
                 'employee_id':leave_request.employee.employee_id,
                 'employee_full_name':leave_request.employee.employee_full_name(),
-                'employee_department':leave_request.employee.employee_department.name,
-                'employee_designation':leave_request.employee.employee_designation.title,
+                'employee_department':leave_request.employee.employee_department.name if leave_request.employee.employee_department else "",
+                'employee_designation':leave_request.employee.employee_designation.title if leave_request.employee.employee_designation else "",
             }
             if employee_contact:
                 employee_information['emails'] = [employee_contact.employee_personal_email,employee_contact.employee_office_email]
