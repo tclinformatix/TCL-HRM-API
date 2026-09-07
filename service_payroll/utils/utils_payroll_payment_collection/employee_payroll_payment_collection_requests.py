@@ -1,0 +1,273 @@
+import logging
+from django.db import transaction
+from django.db.models import Q
+from rest_framework.exceptions import ValidationError
+
+from business_company.serializers import CompanyListSerializer
+from employee.models import EmployeeBasicInformation
+from signatory_bridge.client import ERPSignatoryClient
+from system_manager.utils.audit_log import AuditLogMixin
+from system_manager.utils.error_handler import flatten_error
+from system_manager.utils.metadata_builder import MetadataBuilder
+from system_manager.utils.name_search import NameSearch
+from system_manager.utils.pagination import Pagination
+from system_manager.utils.private_user_data import PrivateUserData
+
+from service_payroll.models import PayrollPaymentCollection
+from service_payroll.serializers import (
+    PayrollPaymentCollectionCreateSerializer,
+    PayrollPaymentCollectionDetailSerializer,
+    PayrollPaymentCollectionListSerializer,
+    PayrollPaymentCollectionUpdateSerializer,
+)
+
+logger = logging.getLogger(__name__)
+
+SIGNATORY_TASK_TYPE = 'payroll_payment_collection'
+
+
+class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
+    """HR / admin flow: create and manage payroll payment collection requests on
+    behalf of employees. Mirrors ``MyPayrollPaymentCollectionRequestUtils`` but
+    scoped by company instead of the current user."""
+
+    def __init__(self, request):
+        self.request = request
+
+    def _require_company_id(self):
+        company_id = self.request.query_params.get('company_id')
+        if not company_id:
+            raise ValidationError("Company ID is required.")
+        PrivateUserData.can_action(self.request, company_id)
+        return company_id
+
+    def _get_target_employee(self, employee_id, company_id):
+        employee = EmployeeBasicInformation.objects.select_related('employee_company').filter(
+            employee_id=employee_id, employee_company__id=company_id
+        ).first()
+        if not employee:
+            raise ValidationError(
+                f"No employee found with the ID: {employee_id} in the selected company."
+            )
+        return employee
+
+    def _get_instance(self, pk):
+        instance = PayrollPaymentCollection.objects.select_related(
+            'employee', 'employee__employee_company', 'payroll_run', 'payroll_run__pay_period'
+        ).filter(pk=pk).first()
+        if not instance:
+            raise ValidationError(f"No payment collection request found with id: {pk}")
+        PrivateUserData.can_action(self.request, instance.employee.employee_company.pk)
+        return instance
+
+    def _current_actor(self):
+        return EmployeeBasicInformation.objects.filter(
+            employee_id=self.request.user.username
+        ).first()
+
+    def utils(self):
+        builder = MetadataBuilder(self.request)
+
+        static = self.request.query_params.get('static', "false")
+        payroll_run = self.request.query_params.get('payroll_run', "false")
+        employee = self.request.query_params.get('employee', "false")
+
+        if static == "true":
+            companies, locations = PrivateUserData._get_user_company_and_location(self.request)
+            builder.add_serializer("companies", companies, CompanyListSerializer)
+            builder.add_choices("status", PayrollPaymentCollection.STATUS_CHOICES)
+        if payroll_run == "true":
+            builder.add_payroll_run(status=['APPROVED'])
+        if employee == "true":
+            builder.add_employee_in_payroll_run()
+
+        return builder.build()
+
+    def fetch_payroll_payment_collection_requests(self):
+        company_id = self._require_company_id()
+
+        queryset = PayrollPaymentCollection.objects.select_related(
+            'employee', 'payroll_run', 'payroll_run__pay_period'
+        ).filter(employee__employee_company__id=company_id)
+
+        payroll_run_id = self.request.query_params.get('payroll_run_id')
+        employee_id = self.request.query_params.get('employee_id')
+        status = self.request.query_params.get('status')
+        search = self.request.query_params.get('search')
+
+        if payroll_run_id:
+            queryset = queryset.filter(payroll_run__id=payroll_run_id)
+        if employee_id:
+            queryset = queryset.filter(employee__employee_id=employee_id)
+        if status:
+            queryset = queryset.filter(status=status)
+        if search:
+            name_fields = (
+                'employee__employee_first_name',
+                'employee__employee_middle_name',
+                'employee__employee_last_name',
+            )
+            queryset = NameSearch.annotate(queryset, name_fields=name_fields)
+            queryset = queryset.filter(
+                NameSearch.build_q(search) |
+                Q(employee__employee_id__icontains=search) |
+                Q(payroll_run__run_name__icontains=search) |
+                Q(payroll_run__pay_period__period_name__icontains=search) |
+                Q(status__icontains=search)
+            )
+
+        queryset = queryset.order_by('-created_at')
+
+        paginator = Pagination()
+        page = paginator.paginate_queryset(queryset, self.request)
+        serializer = PayrollPaymentCollectionListSerializer(
+            page, many=True, context={'request': self.request}
+        )
+        data = paginator.get_paginated_response(serializer.data)
+
+        self.log_action(
+            request=self.request,
+            action='READ',
+            model_name='PayrollPaymentCollection',
+            record_id='all',
+        )
+        return data
+
+    def fetch_payroll_payment_collection_request(self, pk):
+        instance = self._get_instance(pk)
+        self.log_action(
+            request=self.request,
+            action='READ',
+            model_name='PayrollPaymentCollection',
+            record_id=str(pk),
+        )
+        return PayrollPaymentCollectionDetailSerializer(
+            instance, context={'request': self.request, 'all_false': False}
+        ).data
+
+    @transaction.atomic
+    def create_payroll_payment_collection_request(self):
+        company_id = self._require_company_id()
+
+        employee_id = self.request.data.get('employee') or self.request.data.get('employee_id')
+        if not employee_id:
+            raise ValidationError({'employee': 'Employee ID is required.'})
+        employee = self._get_target_employee(employee_id, company_id)
+
+        actor = self._current_actor() or employee
+
+        serializer = PayrollPaymentCollectionCreateSerializer(
+            data=self.request.data,
+            context={'request': self.request, 'employee': employee},
+        )
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save(
+            created_by=actor,
+            updated_by=actor,
+        )
+        self.log_action(
+            request=self.request,
+            action='CREATE',
+            model_name='PayrollPaymentCollection',
+            record_id=str(instance.pk),
+        )
+        return PayrollPaymentCollectionDetailSerializer(
+            instance, context={'request': self.request, 'all_false': True}
+        ).data
+
+    @transaction.atomic
+    def update_payroll_payment_collection_request(self, pk):
+        instance = self._get_instance(pk)
+        if instance.status != 'DRAFT':
+            raise ValidationError("Cannot update, as not in draft status")
+
+        serializer = PayrollPaymentCollectionUpdateSerializer(
+            instance=instance, data=self.request.data, partial=True,
+            context={'request': self.request},
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save(updated_by=self._current_actor() or instance.employee)
+        self.log_action(
+            request=self.request,
+            action='UPDATE',
+            model_name='PayrollPaymentCollection',
+            record_id=str(pk),
+        )
+        return PayrollPaymentCollectionDetailSerializer(
+            instance, context={'request': self.request, 'all_false': True}
+        ).data
+
+    @transaction.atomic
+    def delete_payroll_payment_collection_request(self, pk):
+        instance = self._get_instance(pk)
+        if instance.status != 'DRAFT':
+            raise ValidationError("Cannot delete, as not in draft status")
+        instance.delete()
+        self.log_action(
+            request=self.request,
+            action='DELETE',
+            model_name='PayrollPaymentCollection',
+            record_id=str(pk),
+        )
+        return {'id': f'id:{pk} deleted'}
+
+    @transaction.atomic
+    def submit(self, pk):
+        instance = self._get_instance(pk)
+        if instance.status != 'DRAFT':
+            raise ValidationError("Only draft status can be submitted")
+
+        record = instance.payroll_record()
+        if not record:
+            raise ValidationError("No payroll record found for this payroll run.")
+        if record.is_paid:
+            raise ValidationError("This payroll has already been paid; nothing to collect.")
+
+        # Re-snapshot the amount from the payroll record at submit time.
+        instance.amount = record.net_salary
+        instance.status = 'PENDING'
+        instance.save(update_fields=['amount', 'status'])
+
+        self._push_erp_signatory(instance)
+
+        instance.refresh_from_db()
+        self.log_action(
+            request=self.request,
+            action='UPDATE',
+            model_name='PayrollPaymentCollection',
+            record_id=str(pk),
+        )
+        return PayrollPaymentCollectionDetailSerializer(
+            instance, context={'request': self.request, 'all_false': True}
+        ).data
+
+    def _push_erp_signatory(self, instance):
+        employee = instance.employee
+        company = employee.employee_company
+        if not company:
+            raise ValidationError(
+                f"Cannot route payment collection request {instance.pk} to the ERP signatory "
+                f"engine: employee {employee.employee_id} has no company."
+            )
+
+        client = ERPSignatoryClient()
+        payload = {
+            'amount': str(instance.amount),
+            'payroll_run': instance.payroll_run.run_name,
+            'reason': instance.reason,
+        }
+        try:
+            if client.check_existing_layers(SIGNATORY_TASK_TYPE, instance.pk):
+                client.reset_approvals(SIGNATORY_TASK_TYPE, instance.pk)
+            else:
+                client.create_approvals(
+                    task_type=SIGNATORY_TASK_TYPE,
+                    hrm_object_id=instance.pk,
+                    company_id=company.id,
+                    submitter_employee_id=employee.employee_id,
+                    status='pending',
+                    payload=payload,
+                )
+        except Exception as e:
+            logger.exception("Failed to push payment collection request %s to ERP signatory", instance.pk)
+            raise ValidationError(f"Error routing to signatory engine: {flatten_error(e)}")

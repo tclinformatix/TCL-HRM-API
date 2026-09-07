@@ -3751,15 +3751,22 @@ class PayrollPaymentCollectionCreateSerializer(serializers.ModelSerializer):
 
     def validate(self, data):
         request = self.context['request']
-        try:
-            employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
-        except EmployeeBasicInformation.DoesNotExist:
-            raise serializers.ValidationError({'employee': 'No employee found for the current user.'})
+        # HR / admin flows inject the target employee via context; the
+        # self-service flow falls back to the current user.
+        employee = self.context.get('employee')
+        if employee is None:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                raise serializers.ValidationError({'employee': 'No employee found for the current user.'})
 
+        on_behalf = self.context.get('employee') is not None
         payroll_run = data['payroll_run']
         record = _employee_payroll_record_for_run(employee, payroll_run)
         if not record:
             raise serializers.ValidationError(
+                "This employee does not have a payroll record in this payroll run."
+                if on_behalf else
                 "You do not have a payroll record in this payroll run."
             )
         if record.is_paid:

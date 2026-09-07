@@ -724,6 +724,22 @@ my_payroll_payment_collection_routes = [
     path('<int:pk>/submit/', MyPayrollPaymentCollectionViewSet.as_view({'post': 'submit_request'}), name='my-payment-collection-submit'),
 ]
 
+# Payroll Payment Collection (HR / admin on behalf of employees) routes
+from service_payroll.views.payroll.payroll_payment_collection.employee_payroll_payment_collection_viewset import (
+    EmployeePayrollPaymentCollectionViewSet,
+)
+employee_payroll_payment_collection_routes = [
+    path('utils/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'utils'}), name='payment-collection-utils'),
+    path('fetch-all/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'fetch_all'}), name='payment-collection-fetch-all'),
+    path('<int:pk>/fetch/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'fetch'}), name='payment-collection-fetch'),
+    path('create/', EmployeePayrollPaymentCollectionViewSet.as_view({'post': 'create_request'}), name='payment-collection-create'),
+    path('<int:pk>/update/', EmployeePayrollPaymentCollectionViewSet.as_view({'put': 'update_request', 'patch': 'update_request'}), name='payment-collection-update'),
+    path('<int:pk>/delete/', EmployeePayrollPaymentCollectionViewSet.as_view({'delete': 'delete_request'}), name='payment-collection-delete'),
+    path('<int:pk>/submit/', EmployeePayrollPaymentCollectionViewSet.as_view({'post': 'submit_request'}), name='payment-collection-submit'),
+    path('<int:pk>/history/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'get_instant_history'}), name='payment-collection-instant-history'),
+    path('model-history/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'get_mode_history'}), name='payment-collection-model-history'),
+]
+
 # Main URL patterns
 urlpatterns = [
     path('payroll-settings/', include(payroll_settings_routes)),
@@ -757,6 +773,7 @@ urlpatterns = [
     path('payroll-runs/', include(payroll_run_routes)),
     path('payroll-records/', include(payroll_record_routes)),
     path('my-payroll-payment-collection/', include(my_payroll_payment_collection_routes)),
+    path('payroll-payment-collection/', include(employee_payroll_payment_collection_routes)),
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),
