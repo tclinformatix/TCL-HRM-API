@@ -14,6 +14,7 @@ class OvertimeTypeUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -21,8 +22,7 @@ class OvertimeTypeUtils(AuditLogMixin):
         static = self.request.query_params.get("static","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("calculation_type",OvertimeType.CALCULATION_TYPE_CHOICES)
         return builder.build()
 

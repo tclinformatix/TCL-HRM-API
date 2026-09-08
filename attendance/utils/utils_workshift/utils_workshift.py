@@ -19,6 +19,7 @@ class WorkShiftUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
 
@@ -28,8 +29,7 @@ class WorkShiftUtils(AuditLogMixin):
         department = self.request.query_params.get("department","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if location == "true":
             builder.add_location()
         if department == "true":
@@ -42,7 +42,7 @@ class WorkShiftUtils(AuditLogMixin):
             company_id = self.request.query_params.get("company_id")
             if not company_id:
                 raise ValidationError("Company ID is required")
-            queryset = WorkShift.objects.filter(company__id=company_id).order_by('-created_at')
+            queryset = WorkShift.objects.filter(company__id=company_id,location__in=self.locations).order_by('-created_at')
             location_id = self.request.query_params.get('location_id')
 
             if location_id:
@@ -133,6 +133,8 @@ class WorkShiftUtils(AuditLogMixin):
     def fetch_employees_in_workshift(self,pk):
         try:
             workshift = get_object_or_404(WorkShift, id=pk)
+            PrivateUserData.can_action_bulk(self.request,list(workshift.company.values_list('id', flat=True)),list(workshift.location.values_list('id', flat=True)),
+                                                        "You do not have permission to update the companies and locations in the workshift")
             employee_work_schedule = EmployeeWorkSchedule.objects.select_related('employee').filter(workshift=workshift)
             employees = []
             for em in employee_work_schedule:
@@ -185,6 +187,11 @@ class WorkShiftUtils(AuditLogMixin):
             location_id = self.request.query_params.get('location_id')
             department_id = self.request.query_params.get('department_id')
             response = []
+
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
 
             if not company_id:
                 raise ValidationError("Company ID is requried")

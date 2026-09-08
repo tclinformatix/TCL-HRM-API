@@ -39,6 +39,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         # flows, so a long date range doesn't re-query the same holidays.
         self._date_off_cache = {}
         self._employee_holiday_days_cache = {}
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def _validate_manual_leave_balance(self, employee, leave_policy, target_date, requested_days=1):
         """
@@ -147,8 +148,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         workshift = self.request.query_params.get("workshift","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("status",AttendanceRecord.ATTENDANCE_STATUS)
         if location == "true":
             builder.add_location()
@@ -190,7 +190,8 @@ class ManualAttendanceUtils(AuditLogMixin):
 
             queryset = EmployeeBasicInformation.objects.filter(
                 employee_company__id=company_id,
-                employee_status='Active'
+                employee_status='Active',
+                employee_working_location__in=self.locations
             ).select_related(
                 'employee_department',
                 'employee_designation',
