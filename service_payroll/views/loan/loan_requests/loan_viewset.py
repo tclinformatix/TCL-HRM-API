@@ -53,8 +53,10 @@ class LoanViewSet(AuditLogMixin, viewsets.ViewSet):
         company_id = request.query_params.get("company_id")
         if not company_id:
             return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
+        companies,locations = PrivateUserData._get_user_company_and_location(self.request)
         PrivateUserData.can_action(self.request,company_id)
-        queryset = EmployeeLoan.objects.filter(employee__employee_company__id=company_id)
+        queryset = EmployeeLoan.objects.filter(employee__employee_company__id=company_id,
+                                               employee__employee_working_location__in=locations)
 
         status_filter = request.query_params.get('status','')
         loan_type_id = request.query_params.get('loan_type_id')

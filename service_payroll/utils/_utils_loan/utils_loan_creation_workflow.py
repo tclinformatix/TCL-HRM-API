@@ -32,6 +32,7 @@ class LoanUtils:
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def suggestive_recovery_date(self, employee, loan_type_id):
         """
@@ -96,9 +97,8 @@ class LoanUtils:
         location = self.request.query_params.get("location","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_choices("status",EmployeeLoan.STATUS_CHOICES)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if employee == "true":
             builder.add_employee(status=['Active'])
         if pay_period == "true":

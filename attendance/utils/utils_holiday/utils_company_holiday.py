@@ -41,9 +41,8 @@ class HolidayUtils(AuditLogMixin):
                 PrivateUserData.can_action(self.request,company_id,location_id)
             else:
                 PrivateUserData.can_action(self.request,company_id)
-
+            queryset = Holiday.objects.filter(company__id=company_id,location__in=self.locations).order_by('-created_at')
             search = self.request.query_params.get("search")
-            queryset = Holiday.objects.filter(company__id=company_id).order_by('-created_at')
 
             if location_id:
                 queryset = queryset.filter(location__id=location_id)
