@@ -154,7 +154,7 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
 
     @transaction.atomic
     def create_payroll_payment_collection_request(self):
-        company_id = self.request.body.get('company_id')
+        company_id = self.request.data.get('company_id')
         employee_id = self.request.data.get('employee') or self.request.data.get('employee_id')
         if not employee_id:
             raise ValidationError({'employee': 'Employee ID is required.'})
