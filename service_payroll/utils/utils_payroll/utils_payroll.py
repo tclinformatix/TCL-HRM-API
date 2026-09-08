@@ -85,6 +85,7 @@ class PayrollUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -96,12 +97,11 @@ class PayrollUtils(AuditLogMixin):
         location = self.request.query_params.get("location","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_choices("export_type",{'payroll_report':"Payroll Report",'disbursement_report':"Disbursement Report",
                                                'location_wise_report':"Location Breakdown Report",'tax_breakdown':"Tax Breakdown",
                                                'compare_payroll':"Compare Payrolls"})
             builder.add_choices("status",PayrollRun.STATUS_CHOICES)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if location == "true":
             builder.add_location()
         if pay_period == "true":
@@ -131,7 +131,7 @@ class PayrollUtils(AuditLogMixin):
             else:
                 PrivateUserData.can_action(self.request,company_id)
 
-            queryset = PayrollRun.objects.filter(company__id=company_id)
+            queryset = PayrollRun.objects.filter(company__id=company_id,location__in=self.locations)
             if location_id:
                 queryset = queryset.filter(location__id=location_id)
             if status_filter:
