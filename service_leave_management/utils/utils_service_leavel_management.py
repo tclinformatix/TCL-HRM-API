@@ -276,19 +276,31 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 return AttendanceStatus.HOLIDAY
             return AttendanceStatus.ON_LEAVE
 
-        skipped = []
+        # Pre-check the whole range before writing anything. A locked day (e.g.
+        # payroll has already run against it) must block the entire action, not
+        # just be silently skipped - the caller wraps this in a transaction, so
+        # raising here rolls back the approval/rejection/cancellation too.
+        locked_dates = []
+        current_date = leave_start_date
+        while current_date <= leave_end_date:
+            attendance_record = AttendanceRecord.objects.filter(employee=employee, date=current_date).first()
+            if attendance_record is not None and attendance_record.is_locked:
+                locked_dates.append(str(current_date))
+            current_date += timedelta(days=1)
+
+        if locked_dates:
+            action_verb = {'Approved': 'approve', 'Rejected': 'reject', 'Cancelled': 'cancel'}.get(status, status.lower())
+            return {
+                'error': f"Cannot {action_verb} this leave request: attendance for "
+                         f"{', '.join(locked_dates)} is locked."
+            }
+
         current_date = leave_start_date
         while current_date <= leave_end_date:
             attendance_record = AttendanceRecord.objects.filter(employee=employee, date=current_date).first()
 
             if attendance_record is None:
                 attendance_record = AttendanceRecord(employee=employee, date=current_date)
-            elif attendance_record.is_locked:
-                skipped.append(
-                    f'Attendance for {current_date} is locked, left unchanged.'
-                )
-                current_date += timedelta(days=1)
-                continue
 
             if status == 'Approved':
                 attendance_record.status = approved_status_for(current_date)
@@ -302,19 +314,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     attendance_record.save()
 
             current_date += timedelta(days=1)
-
-        if skipped:
-            # The caller (LeaveRequest.save) only inspects 'error', so this list would
-            # otherwise vanish. Log it so a protected day that quietly kept its old
-            # status is still traceable after the fact.
-            logger.warning(
-                'Leave %s for %s left %d attendance day(s) unchanged: %s',
-                status, employee.employee_id, len(skipped), '; '.join(skipped)
-            )
-            return {
-                'success': 'Attendance updated for leave period.',
-                'skipped': skipped
-            }
 
         return {'success': 'Attendance updated for leave period.'}
     
