@@ -30,6 +30,7 @@ from attendance.shift_resolver import (
     shift_metrics,
     standard_hours_for,
 )
+from system_manager.utils.name_search import NameSearch
 
 class ManualAttendanceUtils(AuditLogMixin):
 
@@ -39,6 +40,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         # flows, so a long date range doesn't re-query the same holidays.
         self._date_off_cache = {}
         self._employee_holiday_days_cache = {}
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def _validate_manual_leave_balance(self, employee, leave_policy, target_date, requested_days=1):
         """
@@ -147,8 +149,7 @@ class ManualAttendanceUtils(AuditLogMixin):
         workshift = self.request.query_params.get("workshift","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("status",AttendanceRecord.ATTENDANCE_STATUS)
         if location == "true":
             builder.add_location()
@@ -190,7 +191,8 @@ class ManualAttendanceUtils(AuditLogMixin):
 
             queryset = EmployeeBasicInformation.objects.filter(
                 employee_company__id=company_id,
-                employee_status='Active'
+                employee_status='Active',
+                employee_working_location__in=self.locations
             ).select_related(
                 'employee_department',
                 'employee_designation',
@@ -201,10 +203,18 @@ class ManualAttendanceUtils(AuditLogMixin):
             if department_id:
                 queryset = queryset.filter(employee_department__id=department_id)
             if search:
-                queryset = queryset.filter(Q(employee_id__icontains=search)|
-                                           Q(employee_first_name__icontains=search)|
-                                           Q(employee_middle_name__icontains=search)|
-                                           Q(employee_last_name__icontains=search))
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'employee_first_name',
+                        'employee_middle_name',
+                        'employee_last_name',
+                    ),
+                )
+                queryset = queryset.filter(
+                    NameSearch.build_q(search) |
+                    Q(employee_id__icontains=search)
+                )
             if employee_id:
                 queryset = queryset.filter(employee_id=employee_id)
 

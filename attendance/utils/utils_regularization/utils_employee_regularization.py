@@ -6,6 +6,7 @@ from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from django.db import transaction
 from django.db.models import Q
+from system_manager.utils.name_search import NameSearch
 from django.shortcuts import get_object_or_404
 from attendance.models import AttendanceRecord,AttendanceRegularizationRequest
 from ...serializers.attendance_regularization_serializer import AttendanceRegularizationRequestListSerializer,AttendanceRegularizationRequestDetailSerializer
@@ -19,6 +20,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -27,8 +29,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
         leave = self.request.query_params.get("leave","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("attendance_choices",AttendanceRegularizationRequest.ATTENDANCE_STATUS)
             builder.add_choices("status",{"pending":"Pending","approved":"Approved","rejected":"Rejected"})
         if leave == "true":
@@ -61,6 +62,7 @@ class EmployeeRegularizationUtils(AuditLogMixin):
 
             queryset = AttendanceRegularizationRequest.objects.filter(
                 attendance_record__employee__employee_company__id=company_id,
+                attendance_record__employee__employee_working_location__in=self.locations,
                 status__in=['pending','approved','rejected'],
                 pk__in=[int(rid) for rid in signatory_hrm_object_ids]
             ).order_by('-created_at')
@@ -78,11 +80,17 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                 end_date = datetime.strptime(end_date, '%Y-%m-%d').date()
                 queryset = queryset.filter(date__lte=end_date)
             if search:
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'attendance_record__employee__employee_first_name',
+                        'attendance_record__employee__employee_middle_name',
+                        'attendance_record__employee__employee_last_name',
+                    ),
+                )
                 queryset = queryset.filter(
-                    Q(attendance_record__employee__employee_id__icontains=search)|
-                    Q(attendance_record__employee__employee_first_name__icontains=search)|
-                    Q(attendance_record__employee__employee_middle_name__icontains=search)|
-                    Q(attendance_record__employee__employee_last_name__icontains=search)
+                    NameSearch.build_q(search)|
+                    Q(attendance_record__employee__employee_id__icontains=search)
                 )
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)

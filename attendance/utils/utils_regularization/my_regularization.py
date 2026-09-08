@@ -47,6 +47,7 @@ class MyRegularizationUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -55,8 +56,7 @@ class MyRegularizationUtils(AuditLogMixin):
         leave = self.request.query_params.get("leave","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("attendance_choices",AttendanceRegularizationRequest.ATTENDANCE_STATUS)
             builder.add_choices("status",AttendanceRegularizationRequest.STATUS_CHOICES)
         if leave == "true":
@@ -150,7 +150,7 @@ class MyRegularizationUtils(AuditLogMixin):
                 employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
             except Exception:
                 raise ValidationError("Current user does not have employee instance")
-
+            PrivateUserData.can_action(self.request,employee.employee_company.pk)
             if requested_status:
                 valid_statuses = [choice[0] for choice in AttendanceRegularizationRequest.ATTENDANCE_STATUS]
                 if requested_status not in valid_statuses:
@@ -301,6 +301,7 @@ class MyRegularizationUtils(AuditLogMixin):
             regularization_request = AttendanceRegularizationRequest.objects.select_related(
                 'attendance_record', 'employee'
             ).get(id=pk)
+            PrivateUserData.can_action(self.request,regularization_request.employee.employee_company.pk)
             if regularization_request.status != 'draft':
                 raise ValidationError(f"Cannot update regularization request. Current status is '{regularization_request.status}'. Only 'draft' requests can be updated.")
             

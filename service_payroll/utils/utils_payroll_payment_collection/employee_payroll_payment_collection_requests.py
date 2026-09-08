@@ -1,6 +1,7 @@
 import logging
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from business_company.serializers import CompanyListSerializer
@@ -242,6 +243,89 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
             model_name='PayrollPaymentCollection',
             record_id=str(pk),
         )
+        return PayrollPaymentCollectionDetailSerializer(
+            instance, context={'request': self.request, 'all_false': True}
+        ).data
+
+    def mark_as_paid(self, pk):
+        """Pay out an approved payment collection request.
+
+        Deliberately a thin guard around ``PayrollUtils.mark_as_paid`` called
+        with this one employee, rather than a second implementation of the
+        same thing. That method already pays an arbitrary subset of a run -
+        it posts the ERP disbursement voucher *before* anything is marked
+        paid, flips the linked overtime and bonus records, mirrors onto
+        ``PayrollRecordSystemGenerated``, back-fills the employee's
+        ``PaymentMethod``, settles the bank advice and moves the run to PAID
+        once everybody in it has been paid. Reimplementing any of that here
+        would mean two code paths that have to be kept in agreement about how
+        money leaves the business, and they would not stay in agreement.
+
+        So the only thing this adds is *when* it may happen: the request has
+        to have cleared its own ERP signatory chain, and there has to be an
+        unpaid payroll record left to pay.
+        """
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+
+        instance = self._get_instance(pk)
+
+        if instance.status != 'APPROVED':
+            raise ValidationError(
+                "This payment collection request has not been approved yet, so the "
+                "payroll cannot be paid against it."
+            )
+
+        payroll_run = instance.payroll_run
+        if payroll_run.status != 'APPROVED':
+            raise ValidationError(
+                "Payroll run must be approved before marking as paid."
+            )
+
+        record = instance.payroll_record()
+        if not record:
+            raise ValidationError("No payroll record found for this payroll run.")
+        if record.is_paid:
+            raise ValidationError("This payroll has already been paid; nothing to collect.")
+
+        payment_date = self.request.data.get('payment_date') or timezone.now().date()
+        send_emails = self.request.data.get('send_emails', True)
+
+        # The same body the payroll run's mark-as-paid endpoint takes: method,
+        # the bank or cash account behind it, cheque details and per-employee
+        # overrides. Omitted entirely means the company's Payroll Disbursement
+        # Settings decide. `erp_bank_account_id` at the top level is the older
+        # shape, still accepted so an unmigrated client does not silently pay
+        # out of the wrong account.
+        disbursement = self.request.data.get('disbursement')
+        if disbursement is None and self.request.data.get('erp_bank_account_id'):
+            disbursement = {
+                'method': 'BANK',
+                'erp_bank_account_id': self.request.data.get('erp_bank_account_id'),
+            }
+
+        PayrollUtils(self.request).mark_as_paid(
+            self.request, payroll_run, [instance.employee.employee_id],
+            payment_date, send_emails, disbursement=disbursement,
+        )
+
+        # The per-PayrollRecord audit rows are written inside the call above.
+        # This one records that a collection request is what triggered it.
+        self.log_action(
+            request=self.request,
+            action='UPDATE',
+            model_name='PayrollPaymentCollection',
+            record_id=str(pk),
+            changes={
+                'action': 'MARK_AS_PAID',
+                'payment_date': str(payment_date),
+                'employee_id': instance.employee.employee_id,
+                'employee_full_name': instance.employee.employee_full_name(),
+                'amount': str(instance.amount),
+                'payroll_run': payroll_run.run_name,
+            },
+        )
+
+        instance.refresh_from_db()
         return PayrollPaymentCollectionDetailSerializer(
             instance, context={'request': self.request, 'all_false': True}
         ).data

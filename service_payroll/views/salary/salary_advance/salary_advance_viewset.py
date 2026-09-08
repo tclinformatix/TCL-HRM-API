@@ -67,14 +67,15 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
         if not company_id:
             return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
         PrivateUserData.can_action(self.request,company_id)
-        
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
         status_filter = request.query_params.get('status','')
         employee_id = request.query_params.get('employee_id')
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
         search = request.query_params.get('search')
 
-        queryset = SalaryAdvance.objects.filter(employee__employee_company__id=company_id)
+        queryset = SalaryAdvance.objects.filter(employee__employee_company__id=company_id,
+                                                employee__employee_working_location__in=locations)
 
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)

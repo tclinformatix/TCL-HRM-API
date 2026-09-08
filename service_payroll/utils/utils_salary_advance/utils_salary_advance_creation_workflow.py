@@ -16,6 +16,7 @@ class SalaryAdvanceUtils:
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def get_user_allowed_data(self,request):
         return PrivateUserData._get_user_company_and_location(request)
@@ -25,9 +26,8 @@ class SalaryAdvanceUtils:
         static = self.request.query_params.get("static","false")
         pay_period = self.request.query_params.get("pay_period")
         if static == "true":
-            companies = PrivateUserData._get_user_company_and_location(self.request)[0]
             builder.add_choices("status",SalaryAdvance.STATUS_CHOICES)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if pay_period == "true":
             builder.add_pay_period(all=False)
 

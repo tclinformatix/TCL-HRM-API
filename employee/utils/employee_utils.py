@@ -83,6 +83,7 @@ class EmployeeUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def employee_basic_info_utils(self):
         builder = MetadataBuilder(self.request)
@@ -95,8 +96,7 @@ class EmployeeUtils(AuditLogMixin):
         employee_pay_period = self.request.query_params.get("employee_pay_period","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("status",EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST)
         if department == "true":
             builder.add_department_multiple_location()

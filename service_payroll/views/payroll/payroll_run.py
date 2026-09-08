@@ -468,7 +468,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             employee_ids = request.data.get('employee_ids',[])
             payment_date = request.data.get('payment_date', timezone.now().date())
             send_emails = request.data.get('send_emails', True)
-            send_emails = False
 
             # How the money leaves: method, the bank or cash account behind it, cheque
             # details, and any per-employee overrides. See `build_instruction`. Omitted

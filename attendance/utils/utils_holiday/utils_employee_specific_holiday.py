@@ -8,11 +8,14 @@ from system_manager.utils.metadata_builder import MetadataBuilder
 from rest_framework.exceptions import ValidationError
 from system_manager.utils.audit_log import AuditLogMixin
 from employee.models import EmployeeBasicInformation
+from system_manager.utils.name_search import NameSearch
+from django.db.models import Q
 
 class EmployeeSpecificHolidayUtil(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
     
     def fetch_utils(self):
         builder = MetadataBuilder(self.request)
@@ -24,9 +27,8 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
         employee = self.request.query_params.get("employee","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_choices("day_choices",EmployeeSpecificHoliday.DAY_CHOICES)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if location == "true":
             builder.add_location()
         if department == "true":
@@ -44,13 +46,18 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required")
-            PrivateUserData.can_action(self.request,company_id)
-
             location_id = self.request.query_params.get("location_id")
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
+
+            queryset = EmployeeSpecificHoliday.objects.filter(employee__employee_company__id=company_id,
+                                                              employee__employee_working_location__in=self.locations).order_by('-pk')
             department_id = self.request.query_params.get("department_id")
             designation_id = self.request.query_params.get("designation_id")
             employee_id = self.request.query_params.get('employee_id')
-            queryset = EmployeeSpecificHoliday.objects.filter(employee__employee_company__id=company_id).order_by('-pk')
+            search = self.request.query_params.get('search')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
             if location_id:
@@ -59,6 +66,21 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
                 queryset = queryset.filter(employee__employee_department__id=department_id)
             if designation_id:
                 queryset = queryset.filter(employee__employee_designation__id=designation_id)
+            if search:
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'employee__employee_first_name',
+                        'employee__employee_middle_name',
+                        'employee__employee_last_name',
+                    ),
+                )
+                queryset = queryset.filter(
+                    NameSearch.build_q(search) |
+                    Q(employee__employee_id__icontains=search)|
+                    Q(employee__employee_department__name=search)|
+                    Q(employee__employee_designation__title=search)
+                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)

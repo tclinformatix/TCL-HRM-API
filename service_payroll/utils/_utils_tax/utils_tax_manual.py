@@ -19,6 +19,7 @@ class ManualTaxUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -30,8 +31,7 @@ class ManualTaxUtils(AuditLogMixin):
         designation = self.request.query_params.get('designation','false')
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if location == "true":
             builder.add_location()
         if employee == "true":
@@ -48,7 +48,6 @@ class ManualTaxUtils(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required.")
-            PrivateUserData.can_action(self.request,company_id)
 
             employee_id = self.request.query_params.get('employee_id')
             location_id = self.request.query_params.get('location_id')
@@ -56,7 +55,13 @@ class ManualTaxUtils(AuditLogMixin):
             designation_id = self.request.query_params.get('designation_id')
             search = self.request.query_params.get('search')
 
-            queryset = EmployeeTax.objects.filter(company__id=company_id).order_by('-created_at')
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
+
+            queryset = EmployeeTax.objects.filter(company__id=company_id,
+                                                  employee__employee_working_location__in=self.locations).order_by('-created_at')
             if location_id:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
             if department_id:
