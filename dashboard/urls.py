@@ -85,6 +85,10 @@ workspace_routes = [
          name='dashboard-payroll-exceptions'),
     path('payroll/forecast/', PayrollAnalyticsViewSet.as_view({'get': 'forecast'}),
          name='dashboard-payroll-forecast'),
+    path('payroll/comparison/', PayrollAnalyticsViewSet.as_view({'get': 'comparison'}),
+         name='dashboard-payroll-comparison'),
+    path('payroll/disbursement/', PayrollAnalyticsViewSet.as_view({'get': 'disbursement'}),
+         name='dashboard-payroll-disbursement'),
     path(
         'preferences/',
         DashboardPreferenceViewSet.as_view({

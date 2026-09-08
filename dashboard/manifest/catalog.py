@@ -31,7 +31,7 @@ from dashboard.core import features as F
 # Bumped whenever this file changes shape. Combined with the permission version
 # into the manifest ETag, so a catalogue edit invalidates every client's copy
 # without touching the permission counter.
-CATALOG_VERSION = 15
+CATALOG_VERSION = 16
 
 HRM = 'hrm'
 ERP = 'erp'
@@ -642,9 +642,23 @@ PAYROLL_VIEWERS = ((F.PAYROLL_REPORTS, F.VIEW), (F.PAYROLL_RUN_MANAGEMENT, F.VIE
 # filters are dropped from every export here. That is not a gap to paper over --
 # `dropped_filters` carries it to the client so a location-filtered reader is
 # told the download covers the whole company rather than discovering it in the
-# PDF. `payroll-register` is deliberately absent: it requires a
-# `payroll_run_id`, and a period-level widget has no single run to name.
+# PDF.
 PAYROLL_EXPORT_PARAMS = {COMPANY: 'company_id', PAY_PERIOD: 'pay_period_id'}
+
+# The two RUN-level payroll reports take a `payroll_run_id` (and, for the
+# comparison, a second one) instead of a pay period, so no dashboard filter maps
+# to their required parameter and this map carries only the company. Every other
+# filter lands in `dropped_filters`, which is exactly right and is why they were
+# previously left out of the catalogue altogether: a period-level widget has no
+# single run to name, so offering them there produced a guaranteed 400.
+#
+# They are offered now because two widgets DO name a run. The disbursement panel
+# lists runs one per row, and the comparison band resolves each side to a single
+# run when the period holds only one -- so in both cases the id is supplied by the
+# band from data the user is looking at, not guessed from a filter. The permission
+# is unchanged and still the report's own: `Export.serialize` drops these before
+# the manifest is sent for anybody without `payroll-reports:export`.
+PAYROLL_RUN_EXPORT_PARAMS = {COMPANY: 'company_id'}
 
 PAYROLL = Tab(
     key='payroll',
@@ -766,6 +780,82 @@ PAYROLL = Tab(
             refresh_seconds=900,
             filters=(COMPANY, LOCATION, DEPARTMENT),
             order=50,
+        ),
+        Widget(
+            key='payroll.comparison',
+            label='Period comparison',
+            kind='chart',
+            provider='payroll.comparison',
+            endpoint='/api/dashboard/payroll/comparison/',
+            requires=PAYROLL_VIEWERS,
+            description=(
+                'Two pay periods side by side: what moved, which deduction family '
+                'moved it, and the joiners, leavers and pay changes that account '
+                'for the difference.'
+            ),
+            # A closed period against another closed period cannot change, so this
+            # is the least volatile widget on the tab.
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION, DEPARTMENT, PAY_PERIOD),
+            order=60,
+            exports=(
+                Export(
+                    label='Payroll comparison',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-comparison/',
+                    feature=F.PAYROLL_REPORTS,
+                    # The band supplies `payroll_run_id` and `compare_run_id`, and
+                    # only offers this when both sides resolved to a single run --
+                    # the report compares runs, and a period holding two of them has
+                    # no single id to send.
+                    param_map=PAYROLL_RUN_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        # Gated on `mark-as-pay`, not on either viewing feature. This is the one
+        # payroll widget whose audience is narrower than the tab's: it is a work
+        # queue for the people who move the money, and the manifest omits it
+        # entirely for everybody else rather than rendering it read-only.
+        Widget(
+            key='payroll.disbursement',
+            label='Disbursement',
+            kind='table',
+            provider='payroll.disbursement',
+            endpoint='/api/dashboard/payroll/disbursement/',
+            requires=((F.PAYROLL_RUN_MANAGEMENT, F.MARK_AS_PAY),),
+            description=(
+                'Run by run: who has been paid, what is still outstanding, and '
+                'whether the posting reached the ledger.'
+            ),
+            refresh_seconds=120,
+            filters=(COMPANY, LOCATION, DEPARTMENT, PAY_PERIOD),
+            drilldown='/payroll/payroll-run-management',
+            order=15,
+            exports=(
+                Export(
+                    label='Disbursement report',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-disbursement/',
+                    feature=F.PAYROLL_REPORTS,
+                    param_map=PAYROLL_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Bank advice register',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/bank-advice-register/',
+                    feature=F.PAYROLL_REPORTS,
+                    param_map=PAYROLL_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Payroll register (one run)',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-register/',
+                    feature=F.PAYROLL_REPORTS,
+                    # Downloaded from a run's own row, which is where the
+                    # `payroll_run_id` it requires comes from.
+                    param_map=PAYROLL_RUN_EXPORT_PARAMS,
+                ),
+            ),
         ),
     ),
 )
