@@ -30,6 +30,7 @@ from attendance.shift_resolver import (
     shift_metrics,
     standard_hours_for,
 )
+from system_manager.utils.name_search import NameSearch
 
 class ManualAttendanceUtils(AuditLogMixin):
 
@@ -202,10 +203,18 @@ class ManualAttendanceUtils(AuditLogMixin):
             if department_id:
                 queryset = queryset.filter(employee_department__id=department_id)
             if search:
-                queryset = queryset.filter(Q(employee_id__icontains=search)|
-                                           Q(employee_first_name__icontains=search)|
-                                           Q(employee_middle_name__icontains=search)|
-                                           Q(employee_last_name__icontains=search))
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'employee_first_name',
+                        'employee_middle_name',
+                        'employee_last_name',
+                    ),
+                )
+                queryset = queryset.filter(
+                    NameSearch.build_q(search) |
+                    Q(employee_id__icontains=search)
+                )
             if employee_id:
                 queryset = queryset.filter(employee_id=employee_id)
 

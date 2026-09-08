@@ -10,6 +10,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from employee.models import EmployeeBasicInformation
+from system_manager.utils.name_search import NameSearch
 
 class OvertimeRecordsUtils(AuditLogMixin):
 
@@ -57,11 +58,17 @@ class OvertimeRecordsUtils(AuditLogMixin):
             if status:
                 queryset = queryset.filter(status=status)
             if search:
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'employee__employee_first_name',
+                        'employee__employee_middle_name',
+                        'employee__employee_last_name',
+                    ),
+                )
                 queryset = queryset.filter(
+                    NameSearch.build_q(search)|
                     Q(employee__employee_id__icontains=search)|
-                    Q(employee__employee_first_name__icontains=search)|
-                    Q(employee__employee_middle_name__icontains=search)|
-                    Q(employee__employee_last_name__icontains=search)|
                     Q(overtime_type__overtime_name__icontains=search)|
                     Q(overtime_type__overtime_code__icontains=search)
                 )

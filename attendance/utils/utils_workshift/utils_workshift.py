@@ -11,6 +11,7 @@ from business_company.serializers import CompanyListSerializer
 from ...serializers.workshift_serializer import WorkShiftSerializer,WorkShiftListSerializer
 from django.db import transaction
 from django.db.models import Q
+from system_manager.utils.name_search import NameSearch
 from django.shortcuts import get_object_or_404
 from ...signals import disable_company_attendance_schedule
 import datetime
@@ -135,21 +136,17 @@ class WorkShiftUtils(AuditLogMixin):
             workshift = get_object_or_404(WorkShift, id=pk)
             PrivateUserData.can_action_bulk(self.request,list(workshift.company.values_list('id', flat=True)),list(workshift.location.values_list('id', flat=True)),
                                                         "You do not have permission to update the companies and locations in the workshift")
-            employee_work_schedule = EmployeeWorkSchedule.objects.select_related('employee').filter(workshift=workshift)
-            employees = []
-            for em in employee_work_schedule:
-                employees.append(em.employee)
+            employee_ids = EmployeeWorkSchedule.objects.filter(workshift=workshift).values_list('employee__id', flat=True)
+            employees = EmployeeBasicInformation.objects.filter(id__in=employee_ids)
             search  = self.request.query_params.get("search",None)
             if search:
-                search = search.strip().lower()
-                employees = [
-                    employee
-                    for employee in employees
-                    if search in employee.employee_full_name().lower()
-                    or search in employee.employee_id
-                    or search in employee.employee_department.name.lower()
-                    or search in employee.employee_designation.title.lower()
-                ]
+                employees = NameSearch.annotate(employees)
+                employees = employees.filter(
+                    NameSearch.build_q(search)|
+                    Q(employee_id__icontains=search)|
+                    Q(employee_department__name__icontains=search)|
+                    Q(employee_designation__title__icontains=search)
+                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(employees, self.request)

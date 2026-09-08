@@ -8,6 +8,8 @@ from system_manager.utils.metadata_builder import MetadataBuilder
 from rest_framework.exceptions import ValidationError
 from system_manager.utils.audit_log import AuditLogMixin
 from employee.models import EmployeeBasicInformation
+from system_manager.utils.name_search import NameSearch
+from django.db.models import Q
 
 class EmployeeSpecificHolidayUtil(AuditLogMixin):
 
@@ -55,6 +57,7 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             department_id = self.request.query_params.get("department_id")
             designation_id = self.request.query_params.get("designation_id")
             employee_id = self.request.query_params.get('employee_id')
+            search = self.request.query_params.get('search')
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
             if location_id:
@@ -63,6 +66,21 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
                 queryset = queryset.filter(employee__employee_department__id=department_id)
             if designation_id:
                 queryset = queryset.filter(employee__employee_designation__id=designation_id)
+            if search:
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'employee__employee_first_name',
+                        'employee__employee_middle_name',
+                        'employee__employee_last_name',
+                    ),
+                )
+                queryset = queryset.filter(
+                    NameSearch.build_q(search) |
+                    Q(employee__employee_id__icontains=search)|
+                    Q(employee__employee_department__name=search)|
+                    Q(employee__employee_designation__title=search)
+                )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)

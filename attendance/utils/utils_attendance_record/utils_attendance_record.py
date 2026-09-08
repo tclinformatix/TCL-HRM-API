@@ -11,6 +11,7 @@ from datetime import datetime
 from django.shortcuts import get_object_or_404
 from system_manager.utils.metadata_builder import MetadataBuilder
 from django.db.models import Count
+from system_manager.utils.name_search import NameSearch
 
 class AttendanceRecordUtil:
 
@@ -72,10 +73,16 @@ class AttendanceRecordUtil:
             if employee_status:
                 queryset = queryset.filter(employee__employee_status=employee_status)
             if search:
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'employee__employee_first_name',
+                        'employee__employee_middle_name',
+                        'employee__employee_last_name',
+                    ),
+                )
                 queryset = queryset.filter(
-                    Q(employee__employee_first_name__icontains=search) |
-                    Q(employee__employee_middle_name__icontains=search) |
-                    Q(employee__employee_last_name__icontains=search) |
+                    NameSearch.build_q(search) |
                     Q(employee__employee_id__icontains=search)
                 )
 
