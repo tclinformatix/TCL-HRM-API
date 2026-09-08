@@ -1,7 +1,7 @@
 """
 HR Analytics endpoints.
 
-Eight actions, eight providers, no logic — the scoping, the arithmetic and the
+Nine actions, nine providers, no logic — the scoping, the arithmetic and the
 error shaping all live behind `AnalyticsViewSetMixin.serve`.
 
 Gated on `hr-dashboard:view`, the same feature the endpoints these replace used,
@@ -33,6 +33,18 @@ class HRAnalyticsViewSet(AnalyticsViewSetMixin, viewsets.ViewSet):
     @action(detail=False, methods=['GET'], url_path='workforce/breakdown')
     def workforce_breakdown(self, request):
         return self.serve('hr.workforce_breakdown')
+
+    @require_permission([F.HR_DASHBOARD], [F.VIEW])
+    @action(detail=False, methods=['GET'], url_path='workforce/series')
+    def headcount_series(self, request):
+        """
+        Headcount, joiners and leavers per bucket.
+
+        Under `workforce/` rather than beside `workforce/summary` as a parameter,
+        because it answers a different question over a different shape: the
+        summary is one window, this is a curve across it.
+        """
+        return self.serve('hr.headcount_series')
 
     @require_permission([F.HR_DASHBOARD], [F.VIEW])
     @action(detail=False, methods=['GET'], url_path='attendance/summary')

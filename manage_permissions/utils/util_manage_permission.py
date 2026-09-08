@@ -333,4 +333,75 @@ class PermissionCheckUtils:
             })
 
         return permissions
-        
+
+    def get_effective_permission_map(self, user, company_id=None):
+        """
+        Everything the user effectively holds, as `{feature: [action, ...]}`.
+
+        This is the shape cross-service callers contract on (ERP's
+        `HRMPermissionClient.get_user_permissions` reads `permissions[feature]`
+        as a list of action names). `_get_all_user_permissions_with_hierarchy`
+        above answers a different question — one row per grant, with source and
+        audit detail, for the "why does this person have this" UI — and reads
+        the *deprecated* `Permission.company` definition M2M, so it must not be
+        reshaped and reused for authorization.
+
+        Semantics match `_check_user_permission_with_hierarchy` asked once per
+        pair, and must stay that way:
+          * company scope is read off the **grant** (`UserPermission.companies`
+            / `RolePermission.companies`); empty means the grant applies in
+            every company. Scoping on the Permission definition matched nothing
+            for the definitions that carry no company.
+          * a direct DENY outranks a grant from any source.
+        """
+        current_time = timezone.now()
+
+        active = Q(is_active=True, effective_from__lte=current_time) & (
+            Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
+        )
+        grant_company = Q()
+        if company_id:
+            grant_company = Q(companies__isnull=True) | Q(companies__id=company_id)
+
+        granted = set()
+        denied = set()
+
+        direct_rows = UserPermission.objects.filter(
+            active & grant_company, user=user,
+        ).values_list(
+            'permission__feature__name',
+            'permission__action__name',
+            'permission_type',
+        ).distinct()
+
+        for feature, action_name, permission_type in direct_rows:
+            if not feature or not action_name:
+                continue
+            if permission_type == 'DENY':
+                denied.add((feature, action_name))
+            else:
+                granted.add((feature, action_name))
+
+        # Roles are resolved to their RolePermission rows rather than traversed
+        # as `UserRole.role__role_permissions__...`: `UserRole.role` is a M2M, so
+        # a company filter and a permission lookup written as separate steps of
+        # that traversal can land on two different roles' grants.
+        role_ids = UserRole.objects.filter(active, user=user).values_list('role', flat=True)
+        role_rows = RolePermission.objects.filter(
+            grant_company, role__in=role_ids,
+        ).values_list(
+            'permission__feature__name',
+            'permission__action__name',
+        ).distinct()
+
+        for feature, action_name in role_rows:
+            if not feature or not action_name:
+                continue
+            granted.add((feature, action_name))
+
+        permission_map = {}
+        for feature, action_name in sorted(granted - denied):
+            permission_map.setdefault(feature, []).append(action_name)
+
+        return permission_map
+

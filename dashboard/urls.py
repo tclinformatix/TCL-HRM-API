@@ -60,6 +60,8 @@ workspace_routes = [
          name='dashboard-hr-workforce-summary'),
     path('hr/workforce/breakdown/', HRAnalyticsViewSet.as_view({'get': 'workforce_breakdown'}),
          name='dashboard-hr-workforce-breakdown'),
+    path('hr/workforce/series/', HRAnalyticsViewSet.as_view({'get': 'headcount_series'}),
+         name='dashboard-hr-workforce-series'),
     path('hr/attendance/summary/', HRAnalyticsViewSet.as_view({'get': 'attendance_summary'}),
          name='dashboard-hr-attendance-summary'),
     path('hr/attendance/series/', HRAnalyticsViewSet.as_view({'get': 'attendance_series'}),

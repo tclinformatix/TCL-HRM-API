@@ -46,7 +46,7 @@ from report_engine.formatting import parse_date
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
-from ...models import BankAdvice, BankAdviceTemplate, PayrollRun
+from ...models import BankAdvice, BankAdviceTemplate, PayrollRecord, PayrollRun
 from ...utils._utils_erp_accounting.utils_lookup_proxy import ERPLookupProxyBase
 from ...utils.bank_advice_templates import blocks as block_schema
 from ...utils.bank_advice_templates import generation
@@ -567,6 +567,19 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
                 raise ValidationError(
                     'This advice covers a batch that has already been paid. '
                     'Reverse the payroll disbursement first.')
+            # An advice is only marked DISBURSED once *every* line on it has been paid,
+            # so a letter paid in two batches sits at ISSUED in between. Checking the
+            # status alone would let somebody withdraw a letter that half its employees
+            # have already been paid under.
+            paid = PayrollRecord.objects.filter(
+                payroll_run_id=advice.payroll_run_id,
+                employee_id__in=advice.lines.values_list('employee_id', flat=True),
+                is_paid=True,
+            ).count()
+            if paid:
+                raise ValidationError(
+                    f'{paid} employee(s) on this advice have already been paid against '
+                    f'it. Reverse the payroll disbursement first.')
             advice.status = BankAdvice.STATUS_CANCELLED
             advice.save(update_fields=['status', 'updated_at'])
             self.log_action('UPDATE', advice)

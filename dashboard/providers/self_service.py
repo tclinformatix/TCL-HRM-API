@@ -180,14 +180,18 @@ def _line_manager(employee):
     }
 
 
-def _person(employee, request=None, as_of=None):
+def identity(employee, request=None, as_of=None):
     """
-    Who the caller is, for the workspace's identity card.
+    Who somebody is, in the fields an identity card prints.
 
-    Everything here is already on the employee row or one join away; the two
-    extra queries (shift, line manager) buy the card its two most useful lines
-    and are paid once per request, not per widget -- `me.summary` is the only
-    provider that builds the full version.
+    NO extra query beyond the employee row and its already-selected joins. That
+    is the whole reason it is separate from :func:`_person`: the manifest names
+    the caller on every analytics page in the app, and a shift lookup plus a
+    reporting-line lookup on every one of those to render a greeting is two
+    queries for a line of text.
+
+    :func:`_person` is this plus the two lookups, for the one card that needs
+    them.
     """
     as_of = as_of or dt.date.today()
     joining = employee.employee_joining_date
@@ -208,6 +212,21 @@ def _person(employee, request=None, as_of=None):
             - (1 if as_of.day < joining.day else 0)
             if joining and joining <= as_of else None
         ),
+    }
+
+
+def _person(employee, request=None, as_of=None):
+    """
+    Who the caller is, for the workspace's identity card.
+
+    Everything in :func:`identity` is already on the employee row or one join
+    away; the two extra queries added here (shift, line manager) buy the card its
+    two most useful lines and are paid once per request, not per widget --
+    `me.summary` is the only provider that builds the full version.
+    """
+    as_of = as_of or dt.date.today()
+    return {
+        **identity(employee, request=request, as_of=as_of),
         'shift': _current_shift(employee, as_of),
         'line_manager': _line_manager(employee),
     }
