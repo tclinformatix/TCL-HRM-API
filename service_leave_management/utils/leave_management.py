@@ -35,6 +35,7 @@ class LeaveManagement(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -44,8 +45,7 @@ class LeaveManagement(AuditLogMixin):
         location = self.request.query_params.get("location","false")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("status",LeaveRequest.STATUS_CHOICES)
         if employee == "true":
             builder.add_employee(status=['Active'])
@@ -77,7 +77,8 @@ class LeaveManagement(AuditLogMixin):
                 raise ValidationError("Employee ID is required")
             current_year = timezone.now().year
             leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
-            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            employee = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').get(employee_id=employee_id)
+            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
             try:
                 employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=employee,year=current_year,leave_policy=leave_policy)
             except EmployeeLeaveBalance.DoesNotExist:
@@ -102,8 +103,9 @@ class LeaveManagement(AuditLogMixin):
             company_id = self.request.query_params.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required")
-            queryset = LeaveRequest.objects.filter(employee__employee_company__id=company_id).order_by('-created_at')
-
+            queryset = LeaveRequest.objects.filter(employee__employee_company__id=company_id,
+                                                   employee__employee_working_location__in=self.locations).order_by('-created_at')
+            PrivateUserData.can_action(self.request,company_id)
             leave_policy_id = self.request.query_params.get('leave_policy_id')
             location_ids = self.request.query_params.get('location_ids')
             if location_ids:
@@ -162,7 +164,9 @@ class LeaveManagement(AuditLogMixin):
 
     def get_leave_details(self,pk):
         try:
-            leave_request = LeaveRequest.objects.get(pk=pk)
+            leave_request = LeaveRequest.objects.select_related('employee__employee_company',
+                                                                'employee__employee_working_location').get(pk=pk)
+            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location.pk)
             self.log_action(
                 request=self.request,
                 action='READ',
@@ -299,8 +303,9 @@ class LeaveManagement(AuditLogMixin):
     @transaction.atomic
     def update_request(self,pk):
         try:
-            leave_request = get_object_or_404(LeaveRequest, pk=pk)
-
+            leave_request = get_object_or_404(LeaveRequest.objects.select_related('employee__employee_company',
+                                                                                  'employee__employee_working_location'), pk=pk)
+            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location.pk)
             if leave_request.status != 'Pending':
                 raise ValidationError(f"Cannot update leave request with status '{leave_request.status}'")
 
@@ -355,7 +360,9 @@ class LeaveManagement(AuditLogMixin):
     @transaction.atomic
     def cancel_request(self,pk):
         try:
-            leave_request = get_object_or_404(LeaveRequest, pk=pk)
+            leave_request = get_object_or_404(LeaveRequest.objects.select_related('employee__employee_company',
+                                                                                'employee__employee_working_location'), pk=pk)
+            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location.pk)
             if leave_request.status in ['Cancelled','Rejected','Approved']:
                 raise ValidationError(f"Already {leave_request.status}")
 
@@ -382,21 +389,25 @@ class LeaveManagement(AuditLogMixin):
 
     def approve(self, pk):
         current_employee = self._current_employee()
+        PrivateUserData.can_action(self.request,current_employee.employee_company.pk,current_employee.employee_working_location.pk)
         service = ServiceLeaveManagementUtils()
         return service.approve_leave(self.request, current_employee, pk)
 
     def reject(self, pk):
         current_employee = self._current_employee()
+        PrivateUserData.can_action(self.request,current_employee.employee_company.pk,current_employee.employee_working_location.pk)
         service = ServiceLeaveManagementUtils()
         return service.reject_leave(self.request, current_employee, pk)
 
     def override_approve(self, pk):
         current_employee = self._current_employee()
+        PrivateUserData.can_action(self.request,current_employee.employee_company.pk,current_employee.employee_working_location.pk)
         service = ServiceLeaveManagementUtils()
         return service.override_approve_leave(self.request, current_employee, pk)
 
     def override_reject(self, pk):
         current_employee = self._current_employee()
+        PrivateUserData.can_action(self.request,current_employee.employee_company.pk,current_employee.employee_working_location.pk)
         service = ServiceLeaveManagementUtils()
         return service.override_reject_leave(self.request, current_employee, pk)
 

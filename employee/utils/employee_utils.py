@@ -175,7 +175,8 @@ class EmployeeUtils(AuditLogMixin):
             search = self.request.query_params.get('search')
 
             queryset = EmployeeBasicInformation.objects.filter(
-                employee_company__id=company_id
+                employee_company__id=company_id,
+                employee_working_location__in=self.locations
             ).select_related(
                 'employee_department',
                 'employee_designation',
@@ -264,6 +265,7 @@ class EmployeeUtils(AuditLogMixin):
                 ),
                 employee_id=pk
             )
+            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
             serializer = EmployeeBasicInformationDetailSerializer(employee,context={'request': self.request})
             self.log_action(
                 request=self.request,
@@ -285,7 +287,7 @@ class EmployeeUtils(AuditLogMixin):
                 raise ValidationError("Company ID is required")
             if not location_id:
                 raise ValidationError("Location ID is required")
-
+            PrivateUserData.can_action(self.request,company_id,location_id)
             company = get_object_or_404(Company,pk=company_id)
             settings = get_object_or_404(EmployeeIDCreationSettings, company=company)
 
@@ -383,9 +385,12 @@ class EmployeeUtils(AuditLogMixin):
 
     def create_employee(self):
         tracked_file_instances = []
+        company_id = self.request.data.get('employee_company')
+        location_id = self.request.data.get('employee_working_location')
+        PrivateUserData.can_action(self.request,company_id,location_id)
         try:
             with transaction.atomic():
-
+                
                 basic_info = self._run_creation_step(
                     "basic_information", self.create_employee_basic_information
                 )
@@ -476,6 +481,9 @@ class EmployeeUtils(AuditLogMixin):
     @transaction.atomic
     def create_employee_basic_information(self):
         try:
+            company_id = self.request.data.get('employee_company')
+            location_id = self.request.data.get('employee_working_location')
+            PrivateUserData.can_action(self.request,company_id,location_id)
             serializer = EmployeeBasicInformationCreateSerializer(data=self.request.data,context={'request': self.request})
             serializer.is_valid(raise_exception=True)
             employee = serializer.save()
@@ -561,6 +569,7 @@ class EmployeeUtils(AuditLogMixin):
                 company_id = self.request.query_params.get('company_id')
                 if not company_id:
                     raise ValidationError("Company ID is required")
+                PrivateUserData.can_action(self.request,company_id)
                 queryset = queryset.filter(employee__employee_company__id=company_id)
 
             old_status = self.request.query_params.get('old_status')
@@ -613,7 +622,11 @@ class EmployeeUtils(AuditLogMixin):
     @transaction.atomic
     def update_employee_basic_information(self,pk):
         try:
-            employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
+            employee = get_object_or_404(EmployeeBasicInformation.objects.select_related(
+                    'employee_company',
+                    'employee_working_location',
+                ), employee_id=pk)
+            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
             old_data = EmployeeBasicInformationDetailSerializer(employee,context={'request': self.request}).data
 
             # Read the status side of the record before the update overwrites it;
@@ -706,7 +719,11 @@ class EmployeeUtils(AuditLogMixin):
     @transaction.atomic
     def delete_employee_basic_information(self,pk):
         try:
-            employee = get_object_or_404(EmployeeBasicInformation, employee_id=pk)
+            employee = get_object_or_404(EmployeeBasicInformation.objects.select_related(
+                    'employee_company',
+                    'employee_working_location',
+                ), employee_id=pk)
+            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
             employee_data = EmployeeBasicInformationDetailSerializer(employee,context={'request': self.request}).data
 
             self._remove_stored_files(employee, 'employee_photo')
@@ -741,9 +758,7 @@ class EmployeeUtils(AuditLogMixin):
     
     def employee_personal_information_utils(self):
         builder = MetadataBuilder(self.request)
-
         static = self.request.query_params.get("static","false")
-
         if static == "true":
             builder.add_choices("gender_choice_list",EmployeePersonalInformation.GENDER_CHOICE_LIST)
             builder.add_choices("marital_choice",EmployeePersonalInformation.MARITAL_STATUS_CHOICE_LIST)
@@ -757,11 +772,12 @@ class EmployeeUtils(AuditLogMixin):
             personal_information = get_object_or_404(
                 EmployeePersonalInformation.objects.select_related(
                     'employee_id',
-                    'employee_id__employee_department',
-                    'employee_id__employee_designation',
+                    'employee_id__employee_company',
+                    'employee_id__employee_working_location',
                 ),
                 employee_id=pk
             )
+            PrivateUserData.can_action(self.request,personal_information.employee_id.employee_company.pk,personal_information.employee_id.employee_working_location.pk)
             serializer = EmployeePersonalInformationDetailSerializer(
                 personal_information,context={'request': self.request}
             )
@@ -801,7 +817,12 @@ class EmployeeUtils(AuditLogMixin):
     @transaction.atomic
     def update_employee_personal_information(self,pk):
         try:
-            personal_information = get_object_or_404(EmployeePersonalInformation, employee_id=pk)
+            personal_information = get_object_or_404(EmployeePersonalInformation.objects.select_related(
+                                'employee_id',
+                                'employee_id__employee_company',
+                                'employee_id__employee_working_location',
+                            ), employee_id=pk)
+            PrivateUserData.can_action(self.request,personal_information.employee_id.employee_company.pk,personal_information.employee_id.employee_working_location.pk)
             old_data = EmployeePersonalInformationDetailSerializer(
                 personal_information,context={'request': self.request}
             ).data
@@ -833,7 +854,12 @@ class EmployeeUtils(AuditLogMixin):
     @transaction.atomic
     def delete_employee_personal_information(self,pk):
         try:
-            personal_information = get_object_or_404(EmployeePersonalInformation, employee_id=pk)
+            personal_information = get_object_or_404(EmployeePersonalInformation.objects.select_related(
+                                'employee_id',
+                                'employee_id__employee_company',
+                                'employee_id__employee_working_location',
+                            ), employee_id=pk)
+            PrivateUserData.can_action(self.request,personal_information.employee_id.employee_company.pk,personal_information.employee_id.employee_working_location.pk)
             personal_information_data = EmployeePersonalInformationDetailSerializer(
                 personal_information,context={'request': self.request}
             ).data
@@ -1027,6 +1053,7 @@ class EmployeeUtils(AuditLogMixin):
                 EmployeeEmergencyContactInformation.objects.select_related('employee_id'),
                 pk=pk
             )
+            PrivateUserData.can_action(self.request,emergency_contact.employee_id.employee_company.pk,emergency_contact.employee_id.employee_working_location.pk)
             serializer = EmployeeEmergencyContactInformationDetailSerializer(
                 emergency_contact,context={'request': self.request}
             )
@@ -1052,6 +1079,7 @@ class EmployeeUtils(AuditLogMixin):
     def update_employee_emergency_contact_information(self,pk):
         try:
             emergency_contact = get_object_or_404(EmployeeEmergencyContactInformation, pk=pk)
+            PrivateUserData.can_action(self.request,emergency_contact.employee_id.employee_company.pk,emergency_contact.employee_id.employee_working_location.pk)
             old_data = EmployeeEmergencyContactInformationDetailSerializer(
                 emergency_contact,context={'request': self.request}
             ).data
@@ -1084,6 +1112,7 @@ class EmployeeUtils(AuditLogMixin):
     def delete_employee_emergency_contact_information(self,pk):
         try:
             emergency_contact = get_object_or_404(EmployeeEmergencyContactInformation, pk=pk)
+            PrivateUserData.can_action(self.request,emergency_contact.employee_id.employee_company.pk,emergency_contact.employee_id.employee_working_location.pk)
             emergency_contact_data = EmployeeEmergencyContactInformationDetailSerializer(
                 emergency_contact,context={'request': self.request}
             ).data
@@ -1361,6 +1390,7 @@ class EmployeeUtils(AuditLogMixin):
                 ),
                 employee__employee_id=employee_id
             )
+            PrivateUserData.can_action(self.request,work_schedule.employee.employee_company.pk,work_schedule.employee.employee_working_location.pk)
             serializer = EmployeeWorkScheduleDetailSerializer(
                 work_schedule,context={'request': self.request}
             )
@@ -1401,6 +1431,7 @@ class EmployeeUtils(AuditLogMixin):
     def update_employee_work_schedule(self,pk):
         try:
             work_schedule = get_object_or_404(EmployeeWorkSchedule, pk=pk)
+            PrivateUserData.can_action(self.request,work_schedule.employee.employee_company.pk,work_schedule.employee.employee_working_location.pk)
             old_data = EmployeeWorkScheduleDetailSerializer(
                 work_schedule,context={'request': self.request}
             ).data
@@ -1433,6 +1464,7 @@ class EmployeeUtils(AuditLogMixin):
     def delete_employee_work_schedule(self,pk):
         try:
             work_schedule = get_object_or_404(EmployeeWorkSchedule, pk=pk)
+            PrivateUserData.can_action(self.request,work_schedule.employee.employee_company.pk,work_schedule.employee.employee_working_location.pk)
             work_schedule_data = EmployeeWorkScheduleDetailSerializer(
                 work_schedule,context={'request': self.request}
             ).data
@@ -1482,6 +1514,7 @@ class EmployeeUtils(AuditLogMixin):
                 ),
                 employee__employee_id=pk
             )
+            PrivateUserData.can_action(self.request,salary_structure.employee.employee_company.pk,salary_structure.employee.employee_working_location.pk)
             serializer = EmployeeSalaryStructureDetailSerializer(
                 salary_structure,context={'request': self.request}
             )
@@ -1524,6 +1557,7 @@ class EmployeeUtils(AuditLogMixin):
             salary_structure = get_object_or_404(
                 EmployeeSalaryStructure, employee__employee_id=pk
             )
+            PrivateUserData.can_action(self.request,salary_structure.employee.employee_company.pk,salary_structure.employee.employee_working_location.pk)
             old_data = EmployeeSalaryStructureDetailSerializer(
                 salary_structure,context={'request': self.request}
             ).data

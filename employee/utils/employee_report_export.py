@@ -8,6 +8,7 @@ from employee.models import (
     EmployeeWorkSchedule, EmployeeEmergencyContactInformation,
 )
 from service_payroll.models import EmployeeSalaryStructure
+from system_manager.utils.private_user_data import PrivateUserData
 
 EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES = (
     ('employee_summary', 'Employee Summary'),
@@ -47,7 +48,7 @@ class EmployeeReportExport:
         company_id = request.query_params.get('company_id')
         if not company_id:
             return {"error": "Company ID is required for export"}
-
+        PrivateUserData.can_action(self.request,company_id)
         queryset = EmployeeBasicInformation.objects.filter(
             employee_company_id=company_id
         ).select_related(
