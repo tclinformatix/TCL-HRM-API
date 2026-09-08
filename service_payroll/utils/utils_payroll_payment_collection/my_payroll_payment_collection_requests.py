@@ -71,6 +71,8 @@ class MyPayrollPaymentCollectionRequestUtils(AuditLogMixin):
 
 
     def fetch_payroll_payment_collection_requests(self):
+        employee = self._current_employee()
+        PrivateUserData.can_action(self.request, employee.employee_company.pk)
         employee_id = self.request.user.username
         queryset = PayrollPaymentCollection.objects.select_related(
             'employee', 'payroll_run', 'payroll_run__pay_period'

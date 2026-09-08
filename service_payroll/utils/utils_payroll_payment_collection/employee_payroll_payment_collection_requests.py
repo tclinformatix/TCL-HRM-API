@@ -39,6 +39,7 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
 
     def __init__(self, request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def _require_company_id(self):
         company_id = self.request.query_params.get('company_id')
@@ -79,8 +80,7 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
         employee = self.request.query_params.get('employee', "false")
 
         if static == "true":
-            companies, locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies", companies, CompanyListSerializer)
+            builder.add_serializer("companies", self.companies, CompanyListSerializer)
             builder.add_choices("status", PayrollPaymentCollection.STATUS_CHOICES)
         if payroll_run == "true":
             builder.add_payroll_run(status=['APPROVED'])
@@ -91,10 +91,11 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
 
     def fetch_payroll_payment_collection_requests(self):
         company_id = self._require_company_id()
-
+        PrivateUserData.can_action(self.request,company_id)
         queryset = PayrollPaymentCollection.objects.select_related(
             'employee', 'payroll_run', 'payroll_run__pay_period'
-        ).filter(employee__employee_company__id=company_id)
+        ).filter(employee__employee_company__id=company_id,
+                 employee__employee_working_location__in=self.locations)
 
         payroll_run_id = self.request.query_params.get('payroll_run_id')
         employee_id = self.request.query_params.get('employee_id')
@@ -154,7 +155,7 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
     @transaction.atomic
     def create_payroll_payment_collection_request(self):
         company_id = self._require_company_id()
-
+        PrivateUserData.can_action(self.request,company_id)
         employee_id = self.request.data.get('employee') or self.request.data.get('employee_id')
         if not employee_id:
             raise ValidationError({'employee': 'Employee ID is required.'})
