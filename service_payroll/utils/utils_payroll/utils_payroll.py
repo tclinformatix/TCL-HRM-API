@@ -131,7 +131,7 @@ class PayrollUtils(AuditLogMixin):
             else:
                 PrivateUserData.can_action(self.request,company_id)
 
-            queryset = PayrollRun.objects.filter(company__id=company_id,location__in=self.locations)
+            queryset = PayrollRun.objects.filter(company__id=company_id,location__in=self.locations).distinct()
             if location_id:
                 queryset = queryset.filter(location__id=location_id)
             if status_filter:
