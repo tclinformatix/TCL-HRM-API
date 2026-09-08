@@ -2494,6 +2494,228 @@ class AdvanceRecoveryAdmin(admin.ModelAdmin):
             _recalculate_advance_totals(advance)
 
 
+class PayrollPaymentCollectionAdminForm(forms.ModelForm):
+    """Cross-field validation for a payment collection request.
+
+    Mirrors the checks ``PayrollPaymentCollectionCreateSerializer`` already
+    enforces via the API - repeated here because the admin form is a second
+    way to write this model and would otherwise skip them, either raising an
+    opaque IntegrityError on the live-request constraint or silently letting
+    an admin request money for a payroll that does not exist or was already
+    paid.
+    """
+
+    class Meta:
+        model = PayrollPaymentCollection
+        fields = '__all__'
+
+    def clean(self):
+        cleaned_data = super().clean()
+        employee = cleaned_data.get('employee')
+        payroll_run = cleaned_data.get('payroll_run')
+
+        if not employee or not payroll_run:
+            return cleaned_data
+
+        if payroll_run.status != 'APPROVED':
+            raise forms.ValidationError(
+                "Payment can only be collected against an approved payroll run "
+                f"(this one is '{payroll_run.status}')."
+            )
+
+        record = PayrollRecord.objects.filter(
+            payroll_run=payroll_run, employee=employee
+        ).first()
+        if not record:
+            raise forms.ValidationError(
+                f"{employee.employee_full_name()} ({employee.employee_id}) has no payroll "
+                f"record in '{payroll_run.run_name}', so there is nothing to collect."
+            )
+        if record.is_paid:
+            raise forms.ValidationError(
+                "This payroll has already been paid; nothing to collect."
+            )
+
+        # The same live-request rule as the model's UniqueConstraint, checked
+        # here so the admin shows a field-level message instead of the
+        # database's IntegrityError.
+        clash = PayrollPaymentCollection.objects.filter(
+            payroll_run=payroll_run, employee=employee,
+        ).exclude(status='REJECTED')
+        if self.instance.pk:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise forms.ValidationError(
+                f"{employee.employee_full_name()} ({employee.employee_id}) already has a "
+                f"live payment collection request for '{payroll_run.run_name}'."
+            )
+
+        # `amount` is never taken from the form, admin included - it is always
+        # the payroll record's net salary, re-snapshotted on every save. See
+        # the field's own comment on the model.
+        cleaned_data['amount'] = record.net_salary
+        return cleaned_data
+
+
+@admin.register(PayrollPaymentCollection)
+class PayrollPaymentCollectionAdmin(admin.ModelAdmin):
+    """Admin control for payroll payment collection requests.
+
+    A request moves through DRAFT -> PENDING -> APPROVED/REJECTED via the
+    employee-facing API and the ERP signatory chain, not through this screen -
+    ``approved_at``/``approved_by`` are read-only here because the signatory
+    handler is what writes them (see
+    ``utils_payroll_payment_collection_signatory_handler.py``). What this
+    admin is for is the operational view: seeing every request, and letting
+    ops create or correct one without going through the app, with the same
+    guards the API applies against picking the wrong employee or payroll run.
+    """
+
+    form = PayrollPaymentCollectionAdminForm
+
+    list_display = [
+        'pk', 'employee_display', 'payroll_run', 'amount',
+        'status_display', 'is_paid_display', 'approved_by', 'created_at',
+    ]
+    list_filter = [
+        'status', 'employee__employee_company', 'payroll_run', 'created_at', 'approved_at',
+    ]
+    search_fields = [
+        'employee__employee_id', 'employee__employee_first_name',
+        'employee__employee_last_name', 'payroll_run__run_name', 'reason',
+    ]
+    ordering = ['-created_at']
+    date_hierarchy = 'created_at'
+
+    fieldsets = (
+        ('Employee & Payroll Run', {
+            'fields': ('employee', 'payroll_run')
+        }),
+        ('Request Details', {
+            'fields': ('amount', 'reason', 'remarks', 'status')
+        }),
+        ('Approval', {
+            'fields': ('approved_at', 'approved_by')
+        }),
+        ('Created / Updated By', {
+            'fields': ('created_by', 'updated_by'),
+            'classes': ('collapse',)
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        }),
+    )
+
+    def employee_display(self, obj):
+        return format_html(
+            '<strong>{}</strong><br/><small>ID: {}</small>',
+            obj.employee.employee_full_name(), obj.employee.employee_id,
+        )
+    employee_display.short_description = 'Employee'
+
+    def status_display(self, obj):
+        status_colors = {
+            'DRAFT': 'gray',
+            'PENDING': 'orange',
+            'APPROVED': 'green',
+            'REJECTED': 'red',
+        }
+        return format_html(
+            '<span style="color: {}; font-weight: bold;">{}</span>',
+            status_colors.get(obj.status, 'gray'), obj.get_status_display(),
+        )
+    status_display.short_description = 'Status'
+
+    def is_paid_display(self, obj):
+        """Whether the payroll this request is against has actually been paid.
+
+        Not a field on this model - there is no PAID status here, on purpose:
+        the money moves through the payroll run's own PayrollRecord, and
+        duplicating that as a second status here is exactly what would let
+        the two disagree.
+        """
+        record = obj.payroll_record()
+        if not record:
+            return format_html('<span style="color: gray;">no record</span>')
+        if record.is_paid:
+            return format_html('<span style="color: blue; font-weight: bold;">PAID</span>')
+        return format_html('<span style="color: gray;">unpaid</span>')
+    is_paid_display.short_description = 'Payroll Status'
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly_fields = ['amount', 'approved_at', 'approved_by',
+                            'created_by', 'updated_by', 'created_at', 'updated_at']
+        # Once a request has left DRAFT it is live in the ERP signatory chain
+        # against a specific employee and payroll run - changing either out
+        # from under an in-flight or already-approved request would leave
+        # that chain, and any voucher already posted against it, referring to
+        # the wrong person or run.
+        if obj and obj.status != 'DRAFT':
+            readonly_fields.extend(['employee', 'payroll_run'])
+        return readonly_fields
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        try:
+            if db_field.name == "employee":
+                kwargs["queryset"] = EmployeeBasicInformation.objects.select_related(
+                    'employee_company'
+                ).order_by('employee_id')
+            elif db_field.name == "payroll_run":
+                # Only APPROVED runs have money to collect against - PENDING/
+                # DRAFT/CALCULATED runs have nothing settled yet, and a
+                # REVERSED or already fully-PAID run is not what an early
+                # collection request is for.
+                kwargs["queryset"] = PayrollRun.objects.filter(
+                    status='APPROVED'
+                ).select_related('company', 'pay_period').order_by('-pay_period__start_date')
+            elif db_field.name in ('approved_by', 'created_by', 'updated_by'):
+                kwargs["queryset"] = EmployeeBasicInformation.objects.select_related(
+                    'employee_company'
+                ).order_by('employee_id')
+        except Exception:
+            pass
+
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            actor = getattr(request.user, 'employee_profile', None)
+            obj.created_by = obj.created_by or actor
+            obj.updated_by = actor
+        else:
+            obj.updated_by = getattr(request.user, 'employee_profile', None) or obj.updated_by
+        super().save_model(request, obj, form, change)
+
+    def has_delete_permission(self, request, obj=None):
+        # Mirrors the API's own delete rule: a request already submitted is
+        # live in someone's approval queue, and deleting it out from under
+        # that would leave the ERP signatory chain pointing at nothing.
+        if obj is not None and obj.status != 'DRAFT':
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        protected = queryset.exclude(status='DRAFT')
+        deletable = queryset.filter(status='DRAFT')
+        deleted_count = deletable.count()
+        deletable.delete()
+        if protected.exists():
+            messages.warning(
+                request,
+                f"{protected.count()} request(s) were left alone - only DRAFT requests "
+                f"can be deleted."
+            )
+        if deleted_count:
+            messages.success(request, f"{deleted_count} request(s) deleted.")
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            'employee', 'employee__employee_company', 'payroll_run',
+            'payroll_run__pay_period', 'approved_by', 'created_by', 'updated_by',
+        )
+
+
 @admin.register(LoanSettings)
 class LoanSettingsAdmin(admin.ModelAdmin):
     list_display = (
