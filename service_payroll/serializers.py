@@ -3041,7 +3041,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     class Meta:
         model = SalaryAdvance
         fields = [
-            'id', 'employee_id', 'employee_name', 'advance_amount',
+            'id', 'employee_id', 'employee_name', 'advance_amount','installment_amount',
             'advance_date', 'recovery_period_name', 'recovery_installments',
             'total_recovered', 'remaining_balance', 'status', 
             'can_delete','created_at',
