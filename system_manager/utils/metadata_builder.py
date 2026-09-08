@@ -434,10 +434,18 @@ class MetadataBuilder:
 
     def add_employee_approved_payroll_runs(self, key="payroll_run"):
         from service_payroll.models import PayrollRun
+        from employee.models import EmployeeBasicInformation
+
         employee_id = self.request.user.username
-        queryset = PayrollRun.objects.filter(company_id=self.company_id,
-            location__in=self.user_locations,
-            status = 'APPROVED',
+        employee = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+        if not employee:
+            self.add_queryset(key=key, queryset=PayrollRun.objects.none(),
+                values=["id", "pay_period__period_name", "run_name"])
+            return
+
+        queryset = PayrollRun.objects.filter(
+            company_id=employee.employee_company_id,
+            status='APPROVED',
             employees__employee_id=employee_id,
             payroll_records__employee__employee_id=employee_id,
             payroll_records__is_paid=False,
