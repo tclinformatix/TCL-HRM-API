@@ -26,13 +26,14 @@ class LeaveBalanceUtils(AuditLogMixin):
 
     def __init__(self, request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     # ------------------------------------------------------------------ helpers
     def _scoped_queryset(self):
-        companies, locations = PrivateUserData._get_user_company_and_location(self.request)
-        return EmployeeLeaveBalance.objects.filter(
-            employee__employee_company__in=companies,
-            employee__employee_working_location__in=locations,
+        return EmployeeLeaveBalance.objects.select_related('employee__employee_company',
+                                                           'employee__employee_working_location').filter(
+            employee__employee_company__in=self.companies,
+            employee__employee_working_location__in=self.locations,
         )
 
     # ------------------------------------------------------------------ metadata
@@ -43,8 +44,7 @@ class LeaveBalanceUtils(AuditLogMixin):
         employee = self.request.query_params.get("employee", "false")
 
         if static == "true":
-            companies, locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies", companies, CompanyListSerializer)
+            builder.add_serializer("companies", self.companies, CompanyListSerializer)
         if leave == "true":
             builder.add_leave()
         if employee == "true":
@@ -96,6 +96,7 @@ class LeaveBalanceUtils(AuditLogMixin):
 
     def get_details(self, pk):
         balance = get_object_or_404(self._scoped_queryset(), pk=pk)
+        PrivateUserData.can_action(self.request,balance.employee.employee_company.pk,balance.employee.employee_working_location.pk)
         self.log_action(
             request=self.request, action='READ', model_name=MODEL_NAME, record_id=str(pk)
         )
@@ -120,6 +121,7 @@ class LeaveBalanceUtils(AuditLogMixin):
     @transaction.atomic
     def update_balance(self, pk):
         balance = get_object_or_404(self._scoped_queryset(), pk=pk)
+        PrivateUserData.can_action(self.request,balance.employee.employee_company.pk,balance.employee.employee_working_location.pk)
         old_data = EmployeeLeaveBalanceDetailSerializer(balance).data
 
         serializer = EmployeeLeaveBalanceUpdateSerializer(balance, data=self.request.data, partial=True)
@@ -140,7 +142,7 @@ class LeaveBalanceUtils(AuditLogMixin):
     @transaction.atomic
     def carry_forward(self, pk):
         balance = get_object_or_404(self._scoped_queryset(), pk=pk)
-
+        PrivateUserData.can_action(self.request,balance.employee.employee_company.pk,balance.employee.employee_working_location.pk)
         next_year_balance = balance.carry_forward_to_next_year()
         if next_year_balance is None:
             raise ValidationError(
@@ -164,7 +166,7 @@ class LeaveBalanceUtils(AuditLogMixin):
     def bulk_carry_forward(self):
         company_id = self.request.data.get('company_id')
         year = self.request.data.get('year', timezone.now().year)
-
+        PrivateUserData.can_action(self.request,company_id)
         if not company_id:
             raise ValidationError("Company ID is required")
 

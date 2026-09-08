@@ -26,12 +26,13 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
 
     def __init__(self, request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     # ------------------------------------------------------------------ helpers
     def _scoped_queryset(self):
-        companies, _ = PrivateUserData._get_user_company_and_location(self.request)
         return CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy__company__in=companies,
+            company_leave_policy__company__in=self.companies,
+            signatory_location__in=self.locations,
             company_leave_policy__is_active=True,
         )
 
@@ -46,8 +47,7 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
         employee = self.request.query_params.get('employee', 'false')
 
         if static == 'true':
-            companies, _ = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer('companies', companies, CompanyListSerializer)
+            builder.add_serializer('companies', self.companies, CompanyListSerializer)
         if leave == 'true':
             builder.add_leave()
         if location == 'true':
@@ -72,12 +72,11 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
 
     def fetch_companies(self):
         """Step 0: list the companies the current user has access to."""
-        companies, _ = PrivateUserData._get_user_company_and_location(self.request)
         search = self.request.query_params.get('search')
         if search:
             search_lower = search.lower()
             companies = [
-                company for company in companies
+                company for company in self.companies
                 if company.name and search_lower in company.name.lower()
             ]
         paginator = Pagination()
@@ -183,6 +182,7 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
 
     def get_details(self, pk):
         layer = get_object_or_404(self._scoped_queryset(), pk=pk)
+        PrivateUserData.can_action(self.request,layer.company_leave_policy.company.pk,layer.signatory_location.pk)
         self.log_action(
             request=self.request, action='READ', model_name=MODEL_NAME, record_id=str(pk)
         )
@@ -230,6 +230,7 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
     @transaction.atomic
     def update_layer(self, pk):
         layer = get_object_or_404(self._scoped_queryset(), pk=pk)
+        PrivateUserData.can_action(self.request,layer.company_leave_policy.company.pk,layer.signatory_location.pk)
         old_data = SignatoryLayerDetailSerializer(layer).data
 
         serializer = SignatoryLayerUpdateSerializer(layer, data=self.request.data, partial=True)
@@ -249,6 +250,7 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
     @transaction.atomic
     def delete_layer(self, pk):
         layer = get_object_or_404(self._scoped_queryset(), pk=pk)
+        PrivateUserData.can_action(self.request,layer.company_leave_policy.company.pk,layer.signatory_location.pk)
 
         # Rule 2: a layer in the middle cannot be removed - deletion must walk
         # from the last layer back to the first.
