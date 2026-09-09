@@ -20,13 +20,13 @@ class CompanyLeavePolicyUtils(AuditLogMixin):
 
     def __init__(self, request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
         builder = MetadataBuilder(self.request)
         static = self.request.query_params.get("static","true")
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
 
         return builder.build()
 
@@ -62,6 +62,7 @@ class CompanyLeavePolicyUtils(AuditLogMixin):
     def get_details(self, pk):
         try:
             policy = get_object_or_404(CompanyLeavePolicy, pk=pk)
+            PrivateUserData.can_action(self.request,policy.company.pk)
             self.log_action(
                 request=self.request,
                 action='READ',
@@ -75,6 +76,8 @@ class CompanyLeavePolicyUtils(AuditLogMixin):
     @transaction.atomic
     def create_policy(self):
         try:
+            company = self.request.data.get('company')
+            PrivateUserData.can_action(self.request,company)
             serializer = CompanyLeavePolicyCreateSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
             policy = serializer.save()
@@ -93,6 +96,7 @@ class CompanyLeavePolicyUtils(AuditLogMixin):
     def update_policy(self, pk):
         try:
             policy = get_object_or_404(CompanyLeavePolicy, pk=pk)
+            PrivateUserData.can_action(self.request,policy.company.pk)
             old_data = CompanyLeavePolicyDetailSerializer(policy).data
 
             serializer = CompanyLeavePolicyUpdateSerializer(policy, data=self.request.data)
@@ -116,6 +120,7 @@ class CompanyLeavePolicyUtils(AuditLogMixin):
     def delete_policy(self, pk):
         try:
             policy = get_object_or_404(CompanyLeavePolicy, pk=pk)
+            PrivateUserData.can_action(self.request,policy.company.pk)
             policy_data = CompanyLeavePolicyDetailSerializer(policy).data
             if LeaveRequest.objects.filter(leave_policy=policy).exists():
                 raise ValidationError("Cannot delete leave policy as it is associated with existing leave requests.")

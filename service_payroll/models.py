@@ -3119,14 +3119,16 @@ class ApplicationTemplate(models.Model):
 
     MODULE_LOAN = 'LOAN'
     MODULE_SALARY_ADVANCE = 'SALARY_ADVANCE'
+    MODULE_PAYROLL_PAYMENT_COLLECTION = 'PAYROLL_PAYMENT_COLLECTION'
     MODULE_CHOICES = [
         (MODULE_LOAN, 'Loan'),
         (MODULE_SALARY_ADVANCE, 'Salary Advance'),
+        (MODULE_PAYROLL_PAYMENT_COLLECTION, 'Payroll Payment Collection'),
     ]
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE,
                                 related_name='application_templates')
-    module = models.CharField(max_length=20, choices=MODULE_CHOICES)
+    module = models.CharField(max_length=30, choices=MODULE_CHOICES)
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
 
@@ -3655,3 +3657,78 @@ class BankAdviceLine(models.Model):
 
     def __str__(self):
         return f'{self.advice.reference_no} #{self.serial} — {self.employee_name}'
+    
+
+class PayrollPaymentCollection(models.Model):
+    STATUS_CHOICES = [
+        ('DRAFT','Draft'),
+        ('PENDING', 'Pending Approval'),
+        ('APPROVED', 'Approved'),
+        ('REJECTED','Rejected'),
+        ('PAID','Paid')
+    ]
+
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.PROTECT, related_name='payment_collection_request')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.PROTECT, related_name='payment_collection_request')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
+
+    # The net wage the employee is asking to collect. This is NEVER accepted from
+    # the client - it is copied from the employee's PayrollRecord.net_salary for
+    # `payroll_run` every time the request is saved, so it always reflects the
+    # actual payroll figure and is re-snapshotted if the run is reprocessed
+    # before approval.
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    reason = models.TextField(blank=True)
+    remarks = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='payment_collection_requests_created')
+    updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='payment_collection_requests_updated')
+
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='payment_collection_requests_approved')
+
+    class Meta:
+        verbose_name = 'Payroll Payment Collection Request'
+        verbose_name_plural = 'Payroll Payment Collection Requests'
+        ordering = ['-created_at']
+        constraints = [
+            # An employee may raise at most one live (not rejected) request per run.
+            models.UniqueConstraint(
+                fields=['payroll_run', 'employee'],
+                condition=~models.Q(status='REJECTED'),
+                name='uniq_live_payment_collection_per_run_employee',
+            )
+        ]
+
+    def __str__(self):
+        return f'Payment Collection Request for {self.payroll_run.run_name} by {self.employee.employee_full_name()}({self.employee.employee_id})'
+
+    def payroll_record(self):
+        """The employee's PayrollRecord for this run, or None."""
+        from service_payroll.models import PayrollRecord
+        return PayrollRecord.objects.filter(
+            payroll_run=self.payroll_run, employee=self.employee
+        ).first()
+
+
+class PayrollPaymentCollectionSettings(models.Model):
+    """Per-company payroll payment collection document settings. See
+    :class:`LoanSettings` — the same applies here."""
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    # See LoanSettings.enforce_default_template.
+    enforce_default_template = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Payroll Payment Collection Settings'

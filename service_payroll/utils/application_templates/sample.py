@@ -72,8 +72,115 @@ class _SampleRecord:
     pk = 41
 
 
+def _payment_collection_sample_context(company):
+    """Sample data for a payroll payment collection template preview."""
+    # The sample slip, as one arithmetic ladder — the same one
+    # `ApplicationContextBuilder.payroll_breakdown` builds from a real record.
+    # Kept as named figures rather than literals so the preview cannot drift into
+    # showing totals that do not add up.
+    base = Decimal('40000.00')
+    house_rent, medical = Decimal('3000.00'), Decimal('2000.00')
+    total_allowance = house_rent + medical
+    gross = base + total_allowance
+
+    late_deduction = Decimal('500.00')
+    total_attendance = late_deduction
+    total_income = gross - total_attendance
+
+    income_tax = Decimal('2500.00')
+    provident_fund = Decimal('2500.00')
+    personal_loan = Decimal('1000.00')
+    total_other = income_tax + provident_fund + personal_loan
+    non_tax_other = provident_fund + personal_loan
+
+    net = total_income - total_other
+    deductions = total_attendance + total_other
+    company_address = (company.get_company_address()
+                       if company and hasattr(company, 'get_company_address')
+                       else 'House 12, Road 5, Dhanmondi, Dhaka 1205')
+    placeholders = {
+        **SAMPLE_EMPLOYEE,
+        'company_name': getattr(company, 'name', '') or 'Your Company Limited',
+        'company_address': company_address,
+        'module_name': 'Payroll Payment Collection',
+        'module_name_lower': 'payroll payment collection',
+        'module_short': 'PC',
+        'record_id': _SampleRecord.pk,
+        'amount': fmt_number(net),
+        'net_amount': fmt_number(net),
+        'reason': SAMPLE_REASON,
+        'request_date': '10 Aug 2026',
+        'status': 'Approved',
+        'payroll_run': 'August 2026 Payroll',
+        'pay_period': 'August 2026',
+        'gross_salary': fmt_number(gross),
+        'total_deductions': fmt_number(deductions),
+        'monthly_gross': fmt_number(gross),
+        'today': '13 Aug 2026',
+        'year': 2026,
+    }
+    request_values = {
+        'payroll_run': ('Payroll Run', 'August 2026 Payroll'),
+        'pay_period': ('Pay Period', 'August 2026'),
+        'amount': ('Net Wage to Collect', fmt_number(net)),
+        'reason': ('Reason', 'Salary not received in bank account'),
+        'remarks': ('Remarks', '—'),
+        'status': ('Status', 'Approved'),
+    }
+    payroll_breakdown = {
+        'summary': [
+            {'label': 'Gross Salary', 'value': fmt_number(base)},
+            {'label': 'Total Allowance', 'value': fmt_number(total_allowance)},
+            {'label': 'Gross Pay', 'value': fmt_number(gross)},
+            {'label': 'Total Attendance Deduction', 'value': fmt_number(total_attendance)},
+            {'label': 'Total Income', 'value': fmt_number(total_income)},
+            {'label': 'Total Deduction', 'value': fmt_number(total_other)},
+            {'label': 'Net Wage', 'value': fmt_number(net)},
+        ],
+        'allowances': [
+            {'label': 'House Rent', 'value': fmt_number(house_rent)},
+            {'label': 'Medical', 'value': fmt_number(medical)},
+            {'label': 'Total Allowance', 'value': fmt_number(total_allowance)},
+        ],
+        # Attendance first, then the other deductions — tax excluded, since the
+        # letter gives it its own group below.
+        'deductions': [
+            {'label': 'Late Deduction', 'value': fmt_number(late_deduction)},
+            {'label': 'Total Attendance Deduction', 'value': fmt_number(total_attendance)},
+            {'label': 'Provident Fund', 'value': fmt_number(provident_fund)},
+            {'label': 'Personal Loan', 'value': fmt_number(personal_loan)},
+            {'label': 'Total Other Deduction (excl. Tax)',
+             'value': fmt_number(non_tax_other)},
+        ],
+        'taxes': [
+            {'label': 'Income Tax', 'value': fmt_number(income_tax)},
+            {'label': 'Total Tax', 'value': fmt_number(income_tax)},
+        ],
+        'outstanding': [
+            {'label': 'Total Outstanding This Month', 'value': fmt_number(Decimal('0.00'))},
+        ],
+    }
+    return {
+        'module': 'PAYROLL_PAYMENT_COLLECTION',
+        'record': _SampleRecord(),
+        'employee': None,
+        'company': company,
+        'placeholders': placeholders,
+        'request_details': request_values,
+        'payroll_breakdown': payroll_breakdown,
+        'salary': {},
+        'salary_rows': {},
+        'history': [],
+        'signatories': SAMPLE_SIGNATORIES,
+        'is_sample': True,
+    }
+
+
 def sample_context(module, company):
     """The same shape :meth:`ApplicationContextBuilder.build` returns."""
+    if module == 'PAYROLL_PAYMENT_COLLECTION':
+        return _payment_collection_sample_context(company)
+
     is_loan = module == 'LOAN'
     module_name = 'Loan' if is_loan else 'Salary Advance'
 

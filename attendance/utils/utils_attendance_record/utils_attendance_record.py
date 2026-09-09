@@ -11,11 +11,13 @@ from datetime import datetime
 from django.shortcuts import get_object_or_404
 from system_manager.utils.metadata_builder import MetadataBuilder
 from django.db.models import Count
+from system_manager.utils.name_search import NameSearch
 
 class AttendanceRecordUtil:
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utility_information(self):
         builder = MetadataBuilder(self.request)
@@ -25,11 +27,10 @@ class AttendanceRecordUtil:
         department = self.request.query_params.get("department")
 
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
             builder.add_choices("employee_status",EmployeeBasicInformation.EMPLOYMENT_STATUS_CHOICE_LIST)
             builder.add_choices("status",AttendanceRecord.ATTENDANCE_STATUS)
             builder.add_choices("method_choide",AttendanceRecord.ATTENDANCE_METHOD_CHOICES)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if location == "true":
             builder.add_location()
         if department == "true":
@@ -56,8 +57,14 @@ class AttendanceRecordUtil:
             queryset = AttendanceRecord.objects.select_related('employee').filter(
                 date=date,
                 employee__employee_company__id=company_id,
+                employee__employee_working_location__in=self.locations,
                 employee__employee_status__in=['Active','On Leave','Resigned','Terminated','Retired']
             )
+            
+            if location_id:
+                PrivateUserData.can_action(self.request,company_id,location_id)
+            else:
+                PrivateUserData.can_action(self.request,company_id)
 
             if location_id:
                 queryset = queryset.filter(employee__employee_working_location__id=location_id)
@@ -66,10 +73,16 @@ class AttendanceRecordUtil:
             if employee_status:
                 queryset = queryset.filter(employee__employee_status=employee_status)
             if search:
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'employee__employee_first_name',
+                        'employee__employee_middle_name',
+                        'employee__employee_last_name',
+                    ),
+                )
                 queryset = queryset.filter(
-                    Q(employee__employee_first_name__icontains=search) |
-                    Q(employee__employee_middle_name__icontains=search) |
-                    Q(employee__employee_last_name__icontains=search) |
+                    NameSearch.build_q(search) |
                     Q(employee__employee_id__icontains=search)
                 )
 

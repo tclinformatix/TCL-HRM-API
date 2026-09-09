@@ -9,6 +9,7 @@ class MetadataBuilder:
         self.user_companies,self.user_locations = PrivateUserData._get_user_company_and_location(self.request)
         self.location_ids = [loc.id for loc in self.user_locations]
         self.company_id = None
+        self.employee_id = None
         self.data = {}
 
     def add_choices(self, key, choices):
@@ -68,6 +69,17 @@ class MetadataBuilder:
         if str(self.company_id) not in {str(c.id) for c in self.user_companies}:
             raise ValidationError("You do not have access to this company.")
         return self.company_id
+
+    def required_employee(self):
+        self.company_id = self.request.query_params.get("company_id")
+        if not self.company_id:
+            raise ValidationError("Company ID is required.")
+        if str(self.company_id) not in {str(c.id) for c in self.user_companies}:
+            raise ValidationError("You do not have access to this company.")
+        self.employee_id = self.request.query_params.get("employee_id")
+        if not self.employee_id:
+            raise ValidationError("Employee ID is required.")
+        return self.employee_id
 
     def require_location(self):
         self.location_id = self.request.query_params.get("location_id")
@@ -342,10 +354,12 @@ class MetadataBuilder:
             limit=200
         )
 
-    def add_payroll_run(self,key="payroll_run"):
+    def add_payroll_run(self,key="payroll_run",status=[]):
         from service_payroll.models import PayrollRun
         self.require_company()
-        queryset = PayrollRun.objects.filter(company__id=self.company_id,location__in=self.user_locations).distinct()
+        queryset = PayrollRun.objects.filter(company__id=self.company_id,location__in=self.user_locations).distinct().order_by('-pay_period__start_date')
+        if status:
+            queryset = queryset.filter(status__in=status)
         self.add_queryset(
             key=key,
             queryset=queryset,
@@ -404,4 +418,86 @@ class MetadataBuilder:
             search=self.request.query_params.get("employee_pay_period_search"),
             search_fields=["period_name"],
             limit=20,
+        )
+
+    def add_workshift(self,key="workshift"):
+        from employee.models import EmployeeWorkSchedule
+        self.required_employee()
+        self.add_queryset(
+            key=key,
+            queryset=EmployeeWorkSchedule.objects.filter(employee__employee_company__id=self.company_id,employee__employee_id=self.employee_id).distinct(),
+            values=["id","workshift__name","workshift__start_time","workshift__end_time"],
+            search=self.request.query_params.get("workshift_search"),
+            search_fields=["workshift__name","workshift__start_time","workshift__end_time"],
+            limit=20
+        )
+
+    def add_employee_approved_payroll_runs(self, key="payroll_run"):
+        from service_payroll.models import PayrollRun
+        from employee.models import EmployeeBasicInformation
+
+        employee_id = self.request.user.username
+        employee = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+        if not employee:
+            self.add_queryset(key=key, queryset=PayrollRun.objects.none(),
+                values=["id", "pay_period__period_name", "run_name"])
+            return
+
+        queryset = PayrollRun.objects.filter(
+            company_id=employee.employee_company_id,
+            status='APPROVED',
+            employees__employee_id=employee_id,
+            payroll_records__employee__employee_id=employee_id,
+            payroll_records__is_paid=False,
+        )
+        queryset = queryset.distinct().order_by('-pay_period__start_date')
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=[
+                "id",
+                "pay_period__period_name",
+                "run_name"
+            ],
+            search=self.request.query_params.get("payroll_run_search"),
+            search_fields=["run_name"],
+            limit=20
+        )
+
+    def add_employee_in_payroll_run(self, key="employee", is_paid=False):
+        from service_payroll.models import PayrollRun, PayrollRecord
+        self.require_company()
+        payroll_run_id = self.request.query_params.get("payroll_run_id")
+        if not payroll_run_id:
+            raise ValidationError("Payroll Run ID is required.")
+        payroll_run = PayrollRun.objects.filter(id=payroll_run_id).first()
+        if not payroll_run:
+            raise ValidationError("Payroll Run not found.")
+        payroll_records = PayrollRecord.objects.filter(payroll_run=payroll_run).select_related("employee")
+        queryset = payroll_records.values(
+            "employee__employee_id",
+            "employee__employee_first_name",
+            "employee__employee_middle_name",
+            "employee__employee_last_name"
+        ).distinct()
+
+        if is_paid:
+            queryset = queryset.filter(is_paid=True)
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=[
+                "employee__employee_id",
+                "employee__employee_first_name",
+                "employee__employee_middle_name",
+                "employee__employee_last_name",
+            ],
+            search=self.request.query_params.get("employee_search"),
+            search_fields=[
+                "employee__employee_id",
+                "employee__employee_first_name",
+                "employee__employee_middle_name",
+                "employee__employee_last_name",
+            ],
+            limit=20
         )

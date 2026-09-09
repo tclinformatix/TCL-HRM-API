@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
+from system_manager.utils.name_search import NameSearch
 from manage_permissions.manage_permission_decorators import require_permission
 from ....utils.utils_salary_advance.utils_salary_advance_creation_workflow import SalaryAdvanceUtils
 from ....utils.utils_salary_advance.utils_salary_advance_statistics import SalaryAdvanceStatistics
@@ -66,14 +67,15 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
         if not company_id:
             return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
         PrivateUserData.can_action(self.request,company_id)
-        
+        companies,locations = PrivateUserData._get_user_company_and_location(request)
         status_filter = request.query_params.get('status','')
         employee_id = request.query_params.get('employee_id')
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
         search = request.query_params.get('search')
 
-        queryset = SalaryAdvance.objects.filter(employee__employee_company__id=company_id)
+        queryset = SalaryAdvance.objects.filter(employee__employee_company__id=company_id,
+                                                employee__employee_working_location__in=locations)
 
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)
@@ -88,11 +90,15 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
             queryset = queryset.filter(status=status_filter)
 
         if search:
+            name_fields = (
+                'employee__employee_first_name',
+                'employee__employee_middle_name',
+                'employee__employee_last_name',
+            )
+            queryset = NameSearch.annotate(queryset, name_fields=name_fields)
             queryset = queryset.filter(
+                NameSearch.build_q(search)|
                 Q(employee__employee_id__icontains=search)|
-                Q(employee__employee_first_name__icontains=search)|
-                Q(employee__employee_middle_name__icontains=search)|
-                Q(employee__employee_last_name__icontains=search)|
                 Q(status__icontains=search)
             )
         # Order by most recent first

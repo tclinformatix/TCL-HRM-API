@@ -16,6 +16,7 @@ from ....utils._utils_loan.utils_loan_statistics import EmployeeLoanStatistics
 from ....utils._utils_loan.utils_loan_reports import LoanReportGenerator
 from ....reports.loan_statement.utils import LoanStatementReport
 from system_manager.utils.private_user_data import PrivateUserData
+from system_manager.utils.name_search import NameSearch
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from ....utils._utils_loan.utils_loan_disbursement import LoanDisbursementUtils
@@ -56,8 +57,10 @@ class LoanViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
         company_id = request.query_params.get("company_id")
         if not company_id:
             return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
+        companies,locations = PrivateUserData._get_user_company_and_location(self.request)
         PrivateUserData.can_action(self.request,company_id)
-        queryset = EmployeeLoan.objects.filter(employee__employee_company__id=company_id)
+        queryset = EmployeeLoan.objects.filter(employee__employee_company__id=company_id,
+                                               employee__employee_working_location__in=locations)
 
         status_filter = request.query_params.get('status','')
         loan_type_id = request.query_params.get('loan_type_id')
@@ -82,13 +85,17 @@ class LoanViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
             queryset = queryset.filter(loan_type__id=loan_type_id)
 
         if search:
+            name_fields = (
+                'employee__employee_first_name',
+                'employee__employee_middle_name',
+                'employee__employee_last_name',
+            )
+            queryset = NameSearch.annotate(queryset, name_fields=name_fields)
             queryset = queryset.filter(
+                NameSearch.build_q(search)|
                 Q(employee__employee_id__icontains=search)|
                 Q(loan_type__loan_name__icontains=search)|
                 Q(loan_type__loan_code__icontains=search)|
-                Q(employee__employee_first_name__icontains=search)|
-                Q(employee__employee_middle_name__icontains=search)|
-                Q(employee__employee_last_name__icontains=search)|
                 Q(status__icontains=search)
             )
 

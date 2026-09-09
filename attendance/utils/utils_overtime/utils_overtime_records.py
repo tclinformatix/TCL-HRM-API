@@ -10,11 +10,13 @@ from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from employee.models import EmployeeBasicInformation
+from system_manager.utils.name_search import NameSearch
 
 class OvertimeRecordsUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
+        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def utils(self):
         builder = MetadataBuilder(self.request)
@@ -24,8 +26,7 @@ class OvertimeRecordsUtils(AuditLogMixin):
         employee = self.request.query_params.get("employee","false")
         pay_period = self.request.query_params.get("pay_period","false")
         if static == "true":
-            companies,locations = PrivateUserData._get_user_company_and_location(self.request)
-            builder.add_serializer("companies",companies,CompanyListSerializer)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("status",OvertimeRecord.STATUS_CHOICES)
         if overtime_type == "true":
             builder.add_overtime_type()
@@ -48,7 +49,8 @@ class OvertimeRecordsUtils(AuditLogMixin):
             status = self.request.query_params.get("status")
             search = self.request.query_params.get("search")
 
-            queryset = OvertimeRecord.objects.filter(employee__employee_company__id=company_id).order_by('-created_at')
+            queryset = OvertimeRecord.objects.filter(employee__employee_company__id=company_id,
+                                                     employee__employee_working_location__in=self.locations).order_by('-created_at')
             if overtime_type_id:
                 queryset = queryset.filter(overtime_type__id=overtime_type_id)
             if employee_id:
@@ -56,11 +58,17 @@ class OvertimeRecordsUtils(AuditLogMixin):
             if status:
                 queryset = queryset.filter(status=status)
             if search:
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'employee__employee_first_name',
+                        'employee__employee_middle_name',
+                        'employee__employee_last_name',
+                    ),
+                )
                 queryset = queryset.filter(
+                    NameSearch.build_q(search)|
                     Q(employee__employee_id__icontains=search)|
-                    Q(employee__employee_first_name__icontains=search)|
-                    Q(employee__employee_middle_name__icontains=search)|
-                    Q(employee__employee_last_name__icontains=search)|
                     Q(overtime_type__overtime_name__icontains=search)|
                     Q(overtime_type__overtime_code__icontains=search)
                 )

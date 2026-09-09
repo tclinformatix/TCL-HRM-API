@@ -691,6 +691,7 @@ employee_advance_application_routes = [
 # Per-company module settings — the General tab of each settings page.
 from service_payroll.views.module_settings_viewset import (
     AdvanceSettingsViewSet, LoanSettingsViewSet, PayrollDisbursementSettingsViewSet,
+    PayrollPaymentCollectionSettingsViewSet,
 )
 
 
@@ -710,8 +711,45 @@ loan_settings_routes = _module_settings_routes(LoanSettingsViewSet, 'loan')
 advance_settings_routes = _module_settings_routes(AdvanceSettingsViewSet, 'advance')
 disbursement_settings_routes = _module_settings_routes(
     PayrollDisbursementSettingsViewSet, 'payroll-disbursement')
+payroll_payment_collection_settings_routes = _module_settings_routes(
+    PayrollPaymentCollectionSettingsViewSet, 'payroll-payment-collection')
 
 
+
+# My Payroll Payment Collection (employee self-service) routes
+from service_payroll.views.payroll.payroll_payment_collection.my_payroll_payment_collection_viewset import (
+    MyPayrollPaymentCollectionViewSet,
+)
+my_payroll_payment_collection_routes = [
+    path('utils/', MyPayrollPaymentCollectionViewSet.as_view({'get': 'utils'}), name='my-payment-collection-utils'),
+    path('fetch-all/', MyPayrollPaymentCollectionViewSet.as_view({'get': 'fetch_all'}), name='my-payment-collection-fetch-all'),
+    path('<int:pk>/fetch/', MyPayrollPaymentCollectionViewSet.as_view({'get': 'fetch'}), name='my-payment-collection-fetch'),
+    path('create/', MyPayrollPaymentCollectionViewSet.as_view({'post': 'create_request'}), name='my-payment-collection-create'),
+    path('<int:pk>/update/', MyPayrollPaymentCollectionViewSet.as_view({'put': 'update_request', 'patch': 'update_request'}), name='my-payment-collection-update'),
+    path('<int:pk>/delete/', MyPayrollPaymentCollectionViewSet.as_view({'delete': 'delete_request'}), name='my-payment-collection-delete'),
+    path('<int:pk>/submit/', MyPayrollPaymentCollectionViewSet.as_view({'post': 'submit_request'}), name='my-payment-collection-submit'),
+    path('<int:pk>/application/pdf/', MyPayrollPaymentCollectionViewSet.as_view({'get': 'download_application'}), name='my-payment-collection-application-pdf'),
+    path('<int:pk>/application/templates/', MyPayrollPaymentCollectionViewSet.as_view({'get': 'application_templates'}), name='my-payment-collection-application-templates'),
+]
+
+# Payroll Payment Collection (HR / admin on behalf of employees) routes
+from service_payroll.views.payroll.payroll_payment_collection.employee_payroll_payment_collection_viewset import (
+    EmployeePayrollPaymentCollectionViewSet,
+)
+employee_payroll_payment_collection_routes = [
+    path('utils/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'utils'}), name='payment-collection-utils'),
+    path('fetch-all/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'fetch_all'}), name='payment-collection-fetch-all'),
+    path('<int:pk>/fetch/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'fetch'}), name='payment-collection-fetch'),
+    path('create/', EmployeePayrollPaymentCollectionViewSet.as_view({'post': 'create_request'}), name='payment-collection-create'),
+    path('<int:pk>/update/', EmployeePayrollPaymentCollectionViewSet.as_view({'put': 'update_request', 'patch': 'update_request'}), name='payment-collection-update'),
+    path('<int:pk>/delete/', EmployeePayrollPaymentCollectionViewSet.as_view({'delete': 'delete_request'}), name='payment-collection-delete'),
+    path('<int:pk>/submit/', EmployeePayrollPaymentCollectionViewSet.as_view({'post': 'submit_request'}), name='payment-collection-submit'),
+    path('<int:pk>/mark-as-paid/', EmployeePayrollPaymentCollectionViewSet.as_view({'post': 'mark_as_paid'}), name='payment-collection-mark-as-paid'),
+    path('<int:pk>/history/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'get_instant_history'}), name='payment-collection-instant-history'),
+    path('model-history/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'get_mode_history'}), name='payment-collection-model-history'),
+    path('<int:pk>/application/pdf/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'download_application'}), name='payment-collection-application-pdf'),
+    path('<int:pk>/application/templates/', EmployeePayrollPaymentCollectionViewSet.as_view({'get': 'application_templates'}), name='payment-collection-application-templates'),
+]
 
 # Main URL patterns
 urlpatterns = [
@@ -745,6 +783,8 @@ urlpatterns = [
 
     path('payroll-runs/', include(payroll_run_routes)),
     path('payroll-records/', include(payroll_record_routes)),
+    path('my-payroll-payment-collection/', include(my_payroll_payment_collection_routes)),
+    path('payroll-payment-collection/', include(employee_payroll_payment_collection_routes)),
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),
@@ -769,6 +809,7 @@ urlpatterns = [
     path('loan/settings/', include(loan_settings_routes)),
     path('salary-advances/settings/', include(advance_settings_routes)),
     path('payroll/disbursement-settings/', include(disbursement_settings_routes)),
+    path('payroll-payment-collection/settings/', include(payroll_payment_collection_settings_routes)),
 
     # Salary advice letters and the layouts they are rendered from.
     path('payroll/bank-advice-templates/', include(bank_advice_template_routes)),

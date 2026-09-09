@@ -3041,7 +3041,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     class Meta:
         model = SalaryAdvance
         fields = [
-            'id', 'employee_id', 'employee_name', 'advance_amount',
+            'id', 'employee_id', 'employee_name', 'advance_amount','installment_amount',
             'advance_date', 'recovery_period_name', 'recovery_installments',
             'total_recovered', 'remaining_balance', 'status', 
             'can_delete','created_at',
@@ -3595,6 +3595,453 @@ class PayrollRecordDetailSerializer(PayrollRecordSerializer):
         }
 
 
+class PayrollPaymentCollectionListSerializer(serializers.ModelSerializer):
+    """Compact row for the employee's list of payment collection requests."""
+
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField(read_only=True)
+    payroll_run_name = serializers.CharField(source='payroll_run.run_name', read_only=True)
+    pay_period_name = serializers.CharField(source='payroll_run.pay_period.period_name', read_only=True)
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+    can_export = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PayrollPaymentCollection
+        fields = [
+            'id', 'employee_id', 'employee_name', 'payroll_run', 'payroll_run_name',
+            'pay_period_name', 'amount', 'status', 'reason',
+            'can_edit', 'can_delete', 'can_submit', 'can_export',
+            'created_at', 'updated_at',
+        ]
+
+    def get_employee_name(self, obj):
+        return obj.employee.employee_full_name() if obj.employee else None
+
+    def get_can_edit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_delete(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_submit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_export(self, obj):
+        return obj.status == 'APPROVED'
+
+
+class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
+    """Full view of a payment collection request.
+
+    Carries the complete payroll breakdown (allowances, deductions, taxes, net
+    wage and outstanding balances) straight from the employee's PayrollRecord for
+    the run, plus the live ERP signatory strip.
+    """
+    signatory_task_type = 'payroll_payment_collection'
+
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField(read_only=True)
+    employee_details = serializers.SerializerMethodField()
+    payroll_run_name = serializers.CharField(source='payroll_run.run_name', read_only=True)
+    pay_period_name = serializers.CharField(source='payroll_run.pay_period.period_name', read_only=True)
+    payroll_run_status = serializers.CharField(source='payroll_run.status', read_only=True)
+
+    payroll_breakdown = serializers.SerializerMethodField()
+
+    approved_by_name = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+    can_export = serializers.SerializerMethodField()
+    can_mark_as_paid = serializers.SerializerMethodField()
+    signatory_details = serializers.SerializerMethodField()
+    signatory_history = serializers.SerializerMethodField()
+    created_by_info = serializers.SerializerMethodField()
+    updated_by_info = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PayrollPaymentCollection
+        fields = [
+            'id', 'employee', 'employee_id', 'employee_name', 'employee_details',
+            'payroll_run', 'payroll_run_name', 'pay_period_name', 'payroll_run_status',
+            'amount', 'reason', 'remarks', 'status',
+            'payroll_breakdown',
+            'approved_at', 'approved_by', 'approved_by_name',
+            'can_edit', 'can_delete', 'can_submit', 'can_export', 'can_mark_as_paid',
+            'signatory_details', 'signatory_history',
+            'created_by_info', 'updated_by_info', 'created_at', 'updated_at',
+        ]
+        read_only_fields = fields
+
+    def get_employee_name(self, obj):
+        return obj.employee.employee_full_name() if obj.employee else None
+
+    def get_employee_details(self, obj):
+        return employee_details(obj.employee) if obj.employee else {}
+
+    def get_approved_by_name(self, obj):
+        return obj.approved_by.employee_full_name() if obj.approved_by else None
+
+    def get_can_edit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_delete(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_submit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_export(self, obj):
+        # The application document may only be downloaded once the request is
+        # fully approved through the ERP signatory chain.
+        return obj.status == 'APPROVED'
+
+    def get_can_mark_as_paid(self, obj):
+        if obj.status == 'APPROVED':
+            return True
+        return False
+
+    def get_created_by_info(self, obj):
+        return actor_info(obj, 'created_by')
+
+    def get_updated_by_info(self, obj):
+        return actor_info(obj, 'updated_by')
+
+    def get_payroll_breakdown(self, obj):
+        return payroll_collection_breakdown(obj)
+
+
+#: The benefit blobs on the record, in the order the pay slip reads them. These
+#: are exactly the four fields ``PayrollRecord.calculate_total_allowances`` adds
+#: up, so the rows always reconcile to ``total_allowances``.
+_BENEFIT_GROUPS = (
+    ('allowances', 'Allowance'),
+    ('overtime', 'Overtime'),
+    ('bonuses', 'Bonus'),
+    ('remaining_amount_after_company_tax_policy', 'Company Tax Policy'),
+)
+
+#: Everything deducted *after* attendance, in the order the slip lists them.
+#:
+#: This is a reading order, not the collection order. The engine deducts in
+#: :data:`..deductions.ordering.DEDUCTION_FAMILY_ORDER` — attendance, regular,
+#: tax, loan, advance, arrears — and each row carries the ``sequence`` it was
+#: actually collected at so the two never get confused.
+_OTHER_DEDUCTION_GROUPS = (
+    ('tax_deductions', 'Tax'),
+    ('regular_deductions', 'Deduction'),
+    ('loan_deductions', 'Loan'),
+    ('advance_deductions', 'Advance'),
+    ('outstanding_deductions', 'Arrears'),
+)
+
+_OUTSTANDING_NOTE = (
+    'This period\'s salary could not cover these amounts, so they were not '
+    'deducted above. The next payroll run collects them.'
+)
+
+
+def _decimal(value):
+    try:
+        return Decimal(str(value))
+    except (ValueError, TypeError, ArithmeticError):
+        return Decimal('0.00')
+
+
+def _sum_amounts(mapping):
+    return sum((_decimal(v) for v in (mapping or {}).values()), Decimal('0.00'))
+
+
+def _total_of(rows):
+    return sum((row['amount'] for row in rows), Decimal('0.00'))
+
+
+def _amount_rows(mapping, ordered_keys=None, strip_prefix=None, group=None):
+    """``{key: amount}`` as an ordered list of labelled rows.
+
+    ``ordered_keys`` restores the sequence the engine actually deducted in — the
+    JSON blobs come back from ``jsonb`` in an order that means nothing (see
+    ``deductions/ordering.py``). ``strip_prefix`` removes the bookkeeping prefix
+    a family stamps onto its keys (``Paid ``, ``Outstanding ``) so the client
+    shows the deduction's own name.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
+    mapping = mapping or {}
+    keys = list(mapping.keys())
+    if ordered_keys:
+        keys = ordering.order_within_family(keys, ordered_keys)
+
+    rows = []
+    for key in keys:
+        label = str(key)
+        if strip_prefix and label.startswith(strip_prefix):
+            label = label[len(strip_prefix):]
+        row = {'key': str(key), 'label': label, 'amount': _decimal(mapping[key])}
+        if group is not None:
+            row['group'] = group
+        rows.append(row)
+    return rows
+
+
+def _mark_shortfall(rows, shortfall):
+    """Tag each deduction row with the part of it the salary could not cover.
+
+    The waterfall writes a shortfall under ``Outstanding <description>``, where
+    the description is the deduction's own name — the label, not the possibly
+    prefixed storage key. A row with ``fully_deducted`` false is the one the
+    salary ran out on.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
+    for row in rows:
+        unpaid = shortfall.get(
+            ordering.CARRIED_FORWARD_PREFIX + row['label'], Decimal('0.00'))
+        row['carried_forward'] = unpaid
+        row['fully_deducted'] = unpaid <= Decimal('0.00')
+    return rows
+
+
+def _benefit_rows(record):
+    rows = []
+    for field, group in _BENEFIT_GROUPS:
+        rows.extend(_amount_rows(getattr(record, field, None), group=group))
+    return rows
+
+
+def _other_deduction_rows(record, order, shortfall):
+    """The post-attendance deductions, flat and in slip order.
+
+    Each row keeps ``collection_sequence`` — its family's position in the
+    engine's waterfall — so a client that wants to explain *why* a deduction went
+    short can still order by the sequence the salary was actually spent in.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
+    collection_order = {family: index + 1 for index, family
+                        in enumerate(ordering.DEDUCTION_FAMILY_ORDER)}
+
+    rows = []
+    for family, group in _OTHER_DEDUCTION_GROUPS:
+        # The arrears family stores what it *paid* as "Paid <description>".
+        strip = 'Paid ' if family == ordering.OUTSTANDING_FAMILY else None
+        family_rows = _amount_rows(getattr(record, family, None),
+                                   ordered_keys=order.get(family),
+                                   strip_prefix=strip, group=group)
+        for row in family_rows:
+            row['family'] = family
+            row['collection_sequence'] = collection_order[family]
+        rows.extend(_mark_shortfall(family_rows, shortfall))
+    return rows
+
+
+def payroll_collection_breakdown(collection):
+    """The employee's pay slip for a payment collection request.
+
+    Returns an ordered ``sections`` ladder meant to be rendered top to bottom —
+    each section is one line of the arithmetic that turns a salary into a net
+    wage, and every subtotal is the input to the section below it::
+
+        1 Gross Salary          the contractual base
+        2 Benefits              allowances, overtime, bonuses      → Total Allowance
+        3 Gross Pay             = Gross Salary + Total Allowance
+        4 Attendance Deduction  absence, late, half-day            → Total Attendance Deduction
+        5 Total Income          = Gross Pay - Total Attendance Deduction
+        6 Other Deductions      tax, deductions, loans, advances,
+                                arrears from earlier payrolls      → Total Deduction
+        7 Net Wage              = Total Income - Total Deduction
+        8 Outstanding           what the salary could not cover, carried forward
+
+    Section 8 is deliberately outside the ladder: it is *not* deducted here, it
+    is what the next run collects. ``totals`` repeats each subtotal for callers
+    that want one figure without walking the sections.
+
+    Shared by :class:`PayrollPaymentCollectionDetailSerializer` and the
+    application-document context builder so the printed letter and the API can
+    never disagree about a figure. Returns ``None`` when the run has no record
+    for the employee.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
+    record = collection.payroll_record()
+    if not record:
+        return None
+
+    order = ordering.record_deduction_order(record)
+    shortfall = {
+        str(key): _decimal(value)
+        for key, value in (record.outstanding_deductions_for_current_month or {}).items()
+    }
+
+    gross_salary = _decimal(record.base_salary)
+
+    benefits = _benefit_rows(record)
+    total_allowance = _decimal(record.total_allowances)
+
+    gross_pay = _decimal(record.gross_salary)
+
+    attendance = _mark_shortfall(
+        _amount_rows(record.attendance_deductions,
+                     ordered_keys=order.get(ordering.ATTENDANCE_FAMILY),
+                     group='Attendance'),
+        shortfall)
+    total_attendance = _total_of(attendance)
+
+    total_income = gross_pay - total_attendance
+
+    other = _other_deduction_rows(record, order, shortfall)
+    total_other = _total_of(other)
+
+    net_wage = total_income - total_other
+
+    outstanding = _amount_rows(record.outstanding_deductions_for_current_month,
+                               strip_prefix=ordering.CARRIED_FORWARD_PREFIX)
+    total_outstanding = _total_of(outstanding)
+
+    sections = [
+        {'sequence': 1, 'key': 'gross_salary', 'label': 'Gross Salary',
+         'kind': 'amount', 'amount': gross_salary,
+         'description': 'The employee\'s contractual base salary for the period.'},
+
+        {'sequence': 2, 'key': 'benefits', 'label': 'Benefits',
+         'kind': 'lines', 'items': benefits,
+         'total_label': 'Total Allowance', 'total': total_allowance,
+         'description': 'Allowances, overtime and bonuses added to the base salary.'},
+
+        {'sequence': 3, 'key': 'gross_pay', 'label': 'Gross Pay',
+         'kind': 'amount', 'amount': gross_pay,
+         'formula': 'Gross Salary + Total Allowance',
+         'description': 'Total earnings before anything is deducted.'},
+
+        {'sequence': 4, 'key': 'attendance_deduction', 'label': 'Attendance Deduction',
+         'kind': 'lines', 'items': attendance,
+         'total_label': 'Total Attendance Deduction', 'total': total_attendance,
+         'description': 'Absence, late and half-day deductions. These come off '
+                        'the pay first.'},
+
+        {'sequence': 5, 'key': 'total_income', 'label': 'Total Income',
+         'kind': 'amount', 'amount': total_income,
+         'formula': 'Gross Pay - Total Attendance Deduction',
+         'description': 'What the employee earned once unworked time is removed.'},
+
+        {'sequence': 6, 'key': 'other_deductions', 'label': 'Other Deductions',
+         'kind': 'lines', 'items': other,
+         'total_label': 'Total Deduction', 'total': total_other,
+         'description': 'Tax, recurring deductions, loan instalments, advance '
+                        'recovery, and arrears carried in from earlier payrolls.'},
+
+        {'sequence': 7, 'key': 'net_wage', 'label': 'Net Wage',
+         'kind': 'amount', 'amount': net_wage,
+         'formula': 'Total Income - Total Deduction',
+         'description': 'What the employee is actually paid for this period.'},
+
+        {'sequence': 8, 'key': 'outstanding_this_month', 'label': 'Outstanding for This Month',
+         'kind': 'lines', 'items': outstanding,
+         'total_label': 'Total Outstanding This Month', 'total': total_outstanding,
+         'description': _OUTSTANDING_NOTE},
+    ]
+
+    return {
+        'payroll_record_id': record.id,
+        'sections': sections,
+
+        'totals': {
+            'gross_salary': gross_salary,
+            'total_allowance': total_allowance,
+            'gross_pay': gross_pay,
+            'total_attendance_deduction': total_attendance,
+            'total_income': total_income,
+            'total_deduction': total_other,
+            'net_wage': net_wage,
+            'total_outstanding_this_month': total_outstanding,
+            # What the record itself stores. Equal to `net_wage` on a record the
+            # engine calculated; exposed separately so a hand-edited record that
+            # no longer adds up is visible rather than silently reconciled.
+            'recorded_total_deductions': _decimal(record.total_deductions),
+            'recorded_net_salary': _decimal(record.net_salary),
+        },
+
+        'payment': {
+            'is_paid': record.is_paid,
+            'payment_date': record.payment_date,
+        },
+    }
+
+
+def _employee_payroll_record_for_run(employee, payroll_run):
+    return PayrollRecord.objects.filter(payroll_run=payroll_run, employee=employee).first()
+
+
+class PayrollPaymentCollectionCreateSerializer(serializers.ModelSerializer):
+    """Create a request in DRAFT. `amount`/`employee`/`status` are server-set."""
+
+    class Meta:
+        model = PayrollPaymentCollection
+        fields = ['id', 'payroll_run', 'reason', 'remarks']
+
+    def validate_payroll_run(self, value):
+        if value.status != 'APPROVED':
+            raise serializers.ValidationError(
+                "Payment can only be collected against an approved payroll run."
+            )
+        return value
+
+    def validate(self, data):
+        request = self.context['request']
+        # HR / admin flows inject the target employee via context; the
+        # self-service flow falls back to the current user.
+        employee = self.context.get('employee')
+        if employee is None:
+            try:
+                employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            except EmployeeBasicInformation.DoesNotExist:
+                raise serializers.ValidationError({'employee': 'No employee found for the current user.'})
+
+        on_behalf = self.context.get('employee') is not None
+        payroll_run = data['payroll_run']
+        record = _employee_payroll_record_for_run(employee, payroll_run)
+        if not record:
+            raise serializers.ValidationError(
+                "This employee does not have a payroll record in this payroll run."
+                if on_behalf else
+                "You do not have a payroll record in this payroll run."
+            )
+        if record.is_paid:
+            raise serializers.ValidationError(
+                "This payroll has already been paid; nothing to collect."
+            )
+        if PayrollPaymentCollection.objects.filter(
+            payroll_run=payroll_run, employee=employee,
+        ).exclude(status='REJECTED').exists():
+            raise serializers.ValidationError(
+                "A payment collection request already exists for this payroll run."
+            )
+
+        data['employee'] = employee
+        data['amount'] = record.net_salary
+        data['status'] = 'DRAFT'
+        return data
+
+
+class PayrollPaymentCollectionUpdateSerializer(serializers.ModelSerializer):
+    """Edit a DRAFT request. Only the free-text fields are editable; `amount` is
+    always re-snapshotted from the payroll record on save."""
+
+    class Meta:
+        model = PayrollPaymentCollection
+        fields = ['id', 'reason', 'remarks']
+
+    def validate(self, data):
+        if self.instance.status != 'DRAFT':
+            raise serializers.ValidationError("Only draft requests can be updated.")
+        record = self.instance.payroll_record()
+        if record:
+            data['amount'] = record.net_salary
+        return data
+
+
 class PaymentMethodSerializer(serializers.ModelSerializer):
     """Serializer for PaymentMethod model"""
 
@@ -3970,6 +4417,12 @@ class LoanSettingsSerializer(BaseModuleSettingsSerializer):
 class SalaryAdvanceSettingsSerializer(BaseModuleSettingsSerializer):
     class Meta(BaseModuleSettingsSerializer.Meta):
         model = SalaryAdvanceSettings
+        fields = _settings_fields('enforce_default_template')
+
+
+class PayrollPaymentCollectionSettingsSerializer(BaseModuleSettingsSerializer):
+    class Meta(BaseModuleSettingsSerializer.Meta):
+        model = PayrollPaymentCollectionSettings
         fields = _settings_fields('enforce_default_template')
 
 
