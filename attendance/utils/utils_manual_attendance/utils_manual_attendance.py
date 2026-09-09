@@ -62,7 +62,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 )
         elif leave_policy.is_special_leave:
             if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(
-                employee
+                employee, target_date
             ):
                 raise ValidationError(
                     "Cannot take special leave, as other leave is available"

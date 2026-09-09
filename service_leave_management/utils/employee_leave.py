@@ -83,22 +83,46 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
 
     def get_employee_leave_balances(self):
         try:
-            year = self.request.query_params.get('year') or timezone.now().year
+            year = self.request.query_params.get('year')
+            try:
+                year = int(year) if year else timezone.now().year
+            except (TypeError, ValueError):
+                raise ValidationError("Year must be a valid four digit year")
             employee = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').get(employee_id=self.request.user.username)
             PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
             leave_policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee,year,include_details=True,allow_finished_leave_balance=True)
+
+            # One query for every policy's balance instead of one per policy.
+            balance_map = {
+                balance.leave_policy_id: balance
+                for balance in EmployeeLeaveBalance.objects.select_related('leave_policy').filter(
+                    employee=employee,
+                    year=year,
+                    leave_policy__id__in=[policy.get('id') for policy in leave_policies],
+                )
+            }
+
             data = []
             for policy in leave_policies:
-                leave_policy_id = policy.get('id')
-                employee_leave_balance = EmployeeLeaveBalance.objects.filter(employee=employee,year=year,leave_policy__id=leave_policy_id).first()
+                employee_leave_balance = balance_map.get(policy.get('id'))
                 if employee_leave_balance:
+                    # Pending days are reserved against the balance by
+                    # LeaveRequest.clean(), so the usable figure shown here is what a
+                    # new request will actually be allowed to draw on.
+                    available_balance = employee_leave_balance.get_available_balance()
+                    pending_leave_days = LeaveRequest.get_pending_days(
+                        employee, employee_leave_balance.leave_policy, year
+                    )
                     data.append({
                         'id':employee_leave_balance.id,
                         'year':employee_leave_balance.year,
                         'policy_name':policy.get('leave_type'),
                         'total_used_days':employee_leave_balance.total_used_days,
-                        'leave_balance':employee_leave_balance.leave_balance,
-                        'carry_forward_balance':employee_leave_balance.carry_forward_balance
+                        'annual_leave_entitlement':policy.get('leave_days_per_year'),
+                        'carry_forward_balance':employee_leave_balance.get_applied_carry_forward(),
+                        'leave_balance':available_balance,
+                        'pending_leave_days':pending_leave_days,
+                        'usable_leave_days':max(0, available_balance - pending_leave_days),
                     })
             return data
         except Exception:
@@ -183,9 +207,9 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,leave_policy):
                     raise ValidationError("You are not eligible for this leave policy")
             elif leave_policy.is_special_leave:
-                if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(employee):
+                if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(employee,leave_start_date):
                     raise ValidationError("Cannot take special leave, as other leave is available")
-            
+
             serializer = EmployeeLeaveRequestSerializer(data=data,context={'request': self.request})
 
             service_leave_management = ServiceLeaveManagementUtils()
@@ -368,7 +392,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                     if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         raise ValidationError("You are not eligible for this leave policy")
                 elif leave_policy.is_special_leave:
-                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee):
+                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee,leave_start_date):
                         raise ValidationError("Cannot take special leave, as other leave is available")
             
             serializer = EmployeeLeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': self.request})

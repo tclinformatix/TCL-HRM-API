@@ -219,7 +219,7 @@ class LeaveManagement(AuditLogMixin):
                 if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,company_leave_policy):
                     raise ValidationError("You are not eligible for this leave policy")
             elif company_leave_policy.is_special_leave:
-                if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(employee):
+                if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(employee,data.get('leave_start_date')):
                     raise ValidationError("Cannot take special leave, as other leave is available")
     
             service_leave_management.create_leave_balance(employee,data['leave_start_date'],company_leave_policy)
@@ -339,7 +339,7 @@ class LeaveManagement(AuditLogMixin):
                     if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         raise ValidationError("You are not eligible for this leave policy.")
                 elif leave_policy.is_special_leave:
-                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee):
+                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee,self.request.data.get('leave_start_date') or leave_request.leave_start_date):
                         raise ValidationError("Cannot take special leave, as other leave is available.")
             
             old_data = LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
