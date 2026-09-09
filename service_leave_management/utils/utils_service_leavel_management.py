@@ -211,7 +211,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
     
     @staticmethod
     def has_no_regular_leave_balance(employee):
-        from django.db.models import Sum
         from service_leave_management.models import EmployeeLeaveBalance, LeaveRequest
 
         current_year = timezone.now().year
@@ -235,12 +234,9 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 continue
 
             # Days already locked in still-pending requests for this policy.
-            pending_days = LeaveRequest.objects.filter(
-                employee=employee,
-                leave_policy=balance.leave_policy,
-                status='Pending',
-                leave_start_date__year=current_year,
-            ).aggregate(total=Sum('leave_days'))['total'] or 0
+            pending_days = LeaveRequest.get_pending_days(
+                employee, balance.leave_policy, current_year
+            )
 
             # Any effective balance left after accounting for pending requests
             # means the employee still has regular leave available.
@@ -836,21 +832,15 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             return True
         return False
     
-    def get_days_breakdown_for_year_interval(self,leave):
-        """Util function to get breakdown of leave balance days per year"""
-        days_per_year = {}
-        prev_year_days = (31 - leave.leave_start_date.day) + 1
-        current_year_days = (leave.leave_end_date.day - 1) + 1
-        days_per_year[leave.leave_start_date.year] = prev_year_days
-        days_per_year[leave.leave_end_date.year] = current_year_days
-        return  days_per_year
-    
     def create_leave_balance(self,employee,year,policy):
         """Utility function to create leave balance"""
         from ..models import EmployeeLeaveBalance
         if isinstance(year, str):
             year = datetime.strptime(year, '%Y-%m-%d').date().year
-        if not EmployeeLeaveBalance.objects.filter(employee=employee,year=year).exists():
+        # Balances are per (employee, year, policy) -- without the policy filter the
+        # row is only ever created for whichever policy the employee used first, and
+        # every other policy then falls through the balance checks in clean().
+        if not EmployeeLeaveBalance.objects.filter(employee=employee,year=year,leave_policy=policy).exists():
             EmployeeLeaveBalance.objects.create(
                 employee=employee,
                 year=year,

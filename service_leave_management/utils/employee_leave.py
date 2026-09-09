@@ -6,7 +6,6 @@ from employee.models import EmployeeBasicInformation
 from .utils_service_leavel_management import ServiceLeaveManagementUtils
 from ..models import LeaveRequest,CompanyLeavePolicy,EmployeeLeaveBalance,LeaveRequestDocuments,LeaveRequestApproval,CompanyLeaveSignatoryLayer
 from django.utils import timezone
-from django.db.models import Sum
 from system_manager.utils.pagination import Pagination
 from ..serializer.employee_leave_serializer import EmployeeLeaveRequestListSerializer,EmployeeLeaveRequestDetailSerializer,EmployeeLeaveRequestSerializer
 from django.db import transaction
@@ -42,23 +41,34 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             leave_policy_id = self.request.query_params.get("leave_policy_id")
             if not leave_policy_id:
                 raise ValidationError("Leave Policy ID is required")
-            current_year = timezone.now().year
+            # Per balance-year: defaults to the current year but accepts the year the
+            # employee is booking into, so the numbers shown match what
+            # LeaveRequest.clean() will validate the request against.
+            year = self.request.query_params.get("year")
+            try:
+                current_year = int(year) if year else timezone.now().year
+            except (TypeError, ValueError):
+                raise ValidationError("Year must be a valid four digit year")
             leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
             employee = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').get(employee_id=self.request.user.username)
             PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
             try:
                 employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=employee,year=current_year,leave_policy=leave_policy)
             except EmployeeLeaveBalance.DoesNotExist:
-                employee_leave_balance = EmployeeLeaveBalance.objects.create(employee=employee,year=timezone.now().year,leave_policy=leave_policy,total_used_days=0,leave_balance=leave_policy.leave_days_per_year)
-            pending_leave_days = LeaveRequest.objects.filter(employee=employee,leave_policy=leave_policy,status='Pending',leave_start_date__year=current_year).aggregate(total=Sum('leave_days'))['total'] or 0
+                employee_leave_balance = EmployeeLeaveBalance.objects.create(employee=employee,year=current_year,leave_policy=leave_policy,total_used_days=0,leave_balance=leave_policy.leave_days_per_year)
+            # Same rule as LeaveRequest.clean(): every pending day in the year is a
+            # hard reservation, so the UI and the create/update API never disagree.
+            pending_leave_days = LeaveRequest.get_pending_days(employee, leave_policy, current_year)
 
+            available_balance = employee_leave_balance.get_available_balance()
             leave_breakdown = {
                 'annual_leave_entitlement': leave_policy.leave_days_per_year,
-                'current_leave_balance': employee_leave_balance.leave_balance,
+                'current_leave_balance': available_balance,
                 'pending_leave_days': pending_leave_days,
+                'year': current_year,
                 'usable_leave_days': max(
                     0,
-                    employee_leave_balance.leave_balance - pending_leave_days
+                    available_balance - pending_leave_days
                 )
             }
             return leave_breakdown

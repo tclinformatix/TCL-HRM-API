@@ -3,6 +3,37 @@ from rest_framework import serializers
 from ..models import EmployeeLeaveBalance
 
 
+def validate_balance_figures(leave_policy, total_used_days, carry_forward_balance):
+    """Guard the two fields an admin can set by hand.
+
+    get_available_balance() -- and so every leave request check -- is derived from
+    these, so an out-of-range value here silently grants or removes leave days.
+    """
+    if total_used_days < 0:
+        raise serializers.ValidationError(
+            {"total_used_days": "Total used days cannot be negative."}
+        )
+    if carry_forward_balance < 0:
+        raise serializers.ValidationError(
+            {"carry_forward_balance": "Carry forward balance cannot be negative."}
+        )
+    if carry_forward_balance > leave_policy.max_carry_forward_days:
+        raise serializers.ValidationError(
+            {"carry_forward_balance": (
+                f"Carry forward balance cannot exceed the policy maximum of "
+                f"{leave_policy.max_carry_forward_days} day(s)."
+            )}
+        )
+    entitlement = leave_policy.leave_days_per_year + carry_forward_balance
+    if total_used_days > entitlement:
+        raise serializers.ValidationError(
+            {"total_used_days": (
+                f"Total used days cannot exceed the {entitlement} day(s) available "
+                f"for this policy and year."
+            )}
+        )
+
+
 class EmployeeLeaveBalanceListSerializer(serializers.ModelSerializer):
     employee = serializers.SerializerMethodField()
     leave_policy = serializers.SerializerMethodField()
@@ -104,6 +135,11 @@ class EmployeeLeaveBalanceCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "A leave balance for this employee, leave policy and year already exists."
             )
+        validate_balance_figures(
+            leave_policy,
+            attrs.get('total_used_days') or 0,
+            attrs.get('carry_forward_balance') or 0,
+        )
         return attrs
 
 
@@ -114,3 +150,13 @@ class EmployeeLeaveBalanceUpdateSerializer(serializers.ModelSerializer):
             'total_used_days',
             'carry_forward_balance',
         ]
+
+    def validate(self, attrs):
+        # Partial updates send only one of the two fields, so fall back to what the
+        # row already holds for the other.
+        validate_balance_figures(
+            self.instance.leave_policy,
+            attrs.get('total_used_days', self.instance.total_used_days),
+            attrs.get('carry_forward_balance', self.instance.carry_forward_balance),
+        )
+        return attrs
