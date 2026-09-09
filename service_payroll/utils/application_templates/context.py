@@ -166,45 +166,76 @@ class ApplicationContextBuilder:
             return None
 
         totals = data['totals']
-        stages = {stage['key']: stage for stage in data['deduction_waterfall']['stages']}
+        sections = {section['key']: section for section in data['sections']}
+
+        def _row(label, amount, is_total=False):
+            return {'label': label, 'value': fmt_number(amount),
+                    'amount': amount, 'is_total': is_total}
 
         def _rows(items):
-            return [{'label': item['label'], 'value': fmt_number(item['amount'])}
-                    for item in items]
+            return [_row(item['label'], item['amount']) for item in items]
 
-        def _stage_rows(*keys):
-            # The letter prints the deductions in waterfall order, the same order
-            # the engine applied them, so the reader can follow the salary down.
-            return [row for key in keys for row in _rows(stages[key]['items'])]
+        def _total_row(section):
+            return _row(section['total_label'], section['total'], is_total=True)
 
+        def _prune(rows):
+            """Drop a group that has nothing to say.
+
+            A group with no line items and a zero total still costs a heading, a
+            bordered box and the spacing around it — most of an inch of page for
+            a single ``0.00``. Suppressing it is what keeps a plain application
+            on one sheet.
+            """
+            if any(not row['is_total'] for row in rows):
+                return rows
+            return [] if all(row['amount'] == ZERO for row in rows) else rows
+
+        def _section_rows(key):
+            section = sections[key]
+            return _prune(_rows(section['items']) + [_total_row(section)])
+
+        def _other_rows(exclude_tax):
+            is_tax = (lambda item: item['family'] == 'tax_deductions')
+            return [item for item in sections['other_deductions']['items']
+                    if is_tax(item) != exclude_tax]
+
+        def _subtotalled(items, label):
+            total = sum((item['amount'] for item in items), Decimal('0.00'))
+            return _rows(items) + [_row(label, total, is_total=True)]
+
+        # The letter prints the same ladder the API serialises, in the same
+        # order, so a reader can follow the arithmetic from gross salary down to
+        # the net wage.
         return {
             'summary': [
-                {'label': 'Base Salary', 'value': fmt_number(totals['base_salary'])},
-                {'label': 'Total Allowances', 'value': fmt_number(totals['total_allowances'])},
-                {'label': 'Gross Salary', 'value': fmt_number(totals['gross_salary'])},
-                {'label': 'Total Deductions', 'value': fmt_number(totals['total_deductions'])},
-                {'label': 'Net Wage', 'value': fmt_number(totals['net_salary'])},
+                _row('Gross Salary', totals['gross_salary'], is_total=True),
+                _row('Total Allowance', totals['total_allowance'], is_total=True),
+                _row('Gross Pay', totals['gross_pay'], is_total=True),
+                _row('Total Attendance Deduction',
+                     totals['total_attendance_deduction'], is_total=True),
+                _row('Total Income', totals['total_income'], is_total=True),
+                _row('Total Deduction', totals['total_deduction'], is_total=True),
+                _row('Net Wage', totals['net_wage'], is_total=True),
             ],
-            # Overtime and bonus are part of `total_allowances`, so they belong in
+            # Overtime and bonus are part of `total_allowance`, so they belong in
             # this group for it to add up; the group is named on each row.
-            'allowances': [
-                {'label': (item['label'] if item['group'] == 'Allowance'
-                           else f"{item['label']} ({item['group']})"),
-                 'value': fmt_number(item['amount'])}
-                for item in data['earnings']['components']
-            ],
-            'deductions': _stage_rows(
-                'attendance_deductions', 'regular_deductions',
-                'loan_deductions', 'advance_deductions', 'outstanding_deductions',
-            ),
-            'taxes': _rows(stages['tax_deductions']['items']),
-            'outstanding': (
-                [{'label': 'Arrears Recovered This Period',
-                  'value': fmt_number(totals['arrears_recovered_this_period'])}]
-                + _rows(data['carried_forward']['items'])
-                + [{'label': 'Carried Forward to Next Payroll',
-                    'value': fmt_number(totals['shortfall_carried_forward'])}]
-            ),
+            'allowances': _prune([
+                _row((item['label'] if item['group'] == 'Allowance'
+                      else f"{item['label']} ({item['group']})"), item['amount'])
+                for item in sections['benefits']['items']
+            ] + [_total_row(sections['benefits'])]),
+            # Tax keeps its own group in the letter, so it is split out here
+            # rather than listed twice — and each group carries the subtotal of
+            # the rows actually printed under it.
+            # Not labelled plain "Total Deduction": that name is already the
+            # summary's figure for the whole of section 6, tax included, and two
+            # different numbers under one label in one letter is how a reader
+            # concludes the document does not add up.
+            'deductions': (_section_rows('attendance_deduction')
+                           + _prune(_subtotalled(_other_rows(exclude_tax=True),
+                                                 'Total Other Deduction (excl. Tax)'))),
+            'taxes': _prune(_subtotalled(_other_rows(exclude_tax=False), 'Total Tax')),
+            'outstanding': _section_rows('outstanding_this_month'),
         }
 
     # ── salary context ──────────────────────────────────────────────────────
