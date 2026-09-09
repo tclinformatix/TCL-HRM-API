@@ -154,7 +154,10 @@ class LeaveBalanceReport(BaseWorkforceReport):
             'family': _family(policy),
             'paid': 'Paid' if policy.is_paid else 'Unpaid',
             'entitlement': policy.leave_days_per_year or 0,
-            'carry_forward': balance.carry_forward_balance or 0,
+            # The carry-forward the balance rule actually applies, not the stored
+            # column: special leave keeps a value there but never spends it, so the
+            # raw figure would not reconcile against Available in that row.
+            'carry_forward': balance.get_applied_carry_forward(),
             'used': balance.total_used_days or 0,
             # The model's own rule, per policy family. Never re-derived.
             'available': balance.get_available_balance(),
