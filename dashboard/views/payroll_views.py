@@ -61,3 +61,20 @@ class PayrollAnalyticsViewSet(AnalyticsViewSetMixin, viewsets.ViewSet):
     def forecast(self, request):
         """Next period's estimated cost, with everything it does not model named."""
         return self.serve('payroll.forecast')
+
+    @require_permission(['payroll-reports', 'payroll-run-management'], [F.VIEW])
+    @action(detail=False, methods=['GET'], url_path='comparison')
+    def comparison(self, request):
+        """Two pay periods, and the joiners, leavers and pay changes between them."""
+        return self.serve('payroll.comparison')
+
+    # The one action on this viewset that is NOT gated on the pair above.
+    # `mark-as-pay` is what `PayrollRunViewSet.mark_as_paid` enforces, so this
+    # answers "who has not been paid" only for people who can pay them. An analyst
+    # holding `payroll-reports:view` reads the disbursement RATE on the period
+    # summary; the queue of runs with money still to move is an operator's screen.
+    @require_permission(['payroll-run-management'], ['mark-as-pay'])
+    @action(detail=False, methods=['GET'], url_path='disbursement')
+    def disbursement(self, request):
+        """Run-by-run disbursement state, and the salaries still to move."""
+        return self.serve('payroll.disbursement')

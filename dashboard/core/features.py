@@ -65,3 +65,10 @@ EXPORT = 'export'
 ANALYSIS = 'analysis'
 REFRESH = 'refresh'
 APPROVE = 'approve'
+# The grant `PayrollRunViewSet.mark_as_paid` is gated on, and therefore what "may
+# disburse payroll" means in this system. The payroll disbursement widget requires
+# it rather than `view`, so the people who see who has and has not been paid are
+# exactly the people who can do something about it -- reading it is one click from
+# acting on it, and offering the insight to somebody who cannot act only teaches
+# them the button is missing.
+MARK_AS_PAY = 'mark-as-pay'

@@ -1077,3 +1077,662 @@ class PayrollForecastProvider(PayrollProvider):
                 'a balance. A deduction from net pay, not a change in cost.'
             ),
         }
+
+
+@register
+class PayrollComparisonProvider(PayrollProvider):
+    """
+    One pay period against another, and the people who account for the difference.
+
+    ## Why a difference needs a reconciliation, not two totals
+
+    "June cost 12.4M, July cost 13.1M" is a fact nobody can act on. The question
+    behind it is always *why*, and the answer decomposes exactly three ways: people
+    who are in one period and not the other, and people in both whose pay moved.
+    Those three add up to the whole movement by construction, so the residual is a
+    genuine finding rather than rounding -- it means a record changed underneath the
+    comparison, and it is reported rather than absorbed.
+
+    `service_payroll/reports/payroll_comparison` asks the same question of two
+    payroll RUNS and its vocabulary is borrowed wholesale, down to the three
+    reasons: Joined, Left, Pay changed. This asks it of two PERIODS, which is the
+    comparison a manager actually wants -- a period may hold several runs, and
+    comparing one run of June against one run of July silently drops the rest.
+
+    ## Scope
+
+    Both sides pass through `records_in`, so a location- or department-filtered
+    reader compares their own slice on both sides. Comparing a filtered baseline
+    against an unfiltered comparison would manufacture a movement out of the filter.
+
+    ## `run_id`
+
+    Reported per side, and `None` unless the period holds exactly one live run. The
+    existing `payroll-comparison` REPORT takes two run ids, not two period ids, so
+    it can only be offered honestly when each period resolves to a single run.
+    Naming the ids here is what lets the client decide that rather than guess.
+    """
+
+    key = 'payroll.comparison'
+    widget = 'payroll.comparison'
+    cache_ttl = TTL_HISTORICAL
+
+    #: Employees listed per movement group. The rest are counted, and the
+    #: comparison report behind the same filters has the full list.
+    PEOPLE_LIMIT = 8
+
+    def cache_extra(self):
+        params = self.context.request.query_params
+        return {
+            'pay_period': param_utils.get_int(params, 'pay_period'),
+            'compare_period': param_utils.get_int(params, 'compare_period'),
+        }
+
+    # ------------------------------------------------------------------
+
+    def resolve_side(self, company, key, fallback=None):
+        """
+        One side of the comparison.
+
+        An explicit id is validated against the company, for the same reason
+        `resolve_period` validates its own: an id from another company must be a
+        400, not a silently empty column.
+        """
+        requested = param_utils.get_int(self.context.request.query_params, key)
+        if requested is not None:
+            period = PayPeriod.objects.filter(pk=requested, company=company).first()
+            if period is None:
+                raise BadParameter(f"'{key}' is not a pay period of this company.")
+            return period
+        return fallback
+
+    def previous_period_with_payroll(self, company, period):
+        """
+        The most recent period before this one that payroll was actually run in.
+
+        Not simply "the period before". Companies here generate periods a year
+        ahead, and a run of empty future periods sits between any two real ones the
+        moment somebody compares backwards from an old month -- so the naive
+        neighbour is reliably an empty period, and the comparison it produces says
+        the entire payroll appeared out of nowhere. Same trap `resolve_period`
+        documents, approached from the other direction.
+        """
+        if period is None:
+            return None
+        live_runs = (PayrollRun.objects
+                     .filter(pay_period=OuterRef('pk'))
+                     .exclude(status__in=DEAD_RUN_STATUSES))
+        return (PayPeriod.objects
+                .filter(company=company)
+                .filter(Exists(live_runs))
+                .filter(Q(start_date__lt=period.start_date)
+                        | Q(start_date=period.start_date, pk__lt=period.pk))
+                .order_by('-start_date', '-pk')
+                .first())
+
+    def build(self):
+        company = self.resolve_company()
+        if company is None:
+            return self.needs_company(self.context.scoped_company_ids)
+
+        baseline = self.resolve_side(company, 'pay_period',
+                                     fallback=self.resolve_period(company))
+        if baseline is None:
+            return {'company': {'id': company.pk, 'name': company.name},
+                    'periods_exist': False, 'baseline': None, 'comparison': None}
+
+        comparison = self.resolve_side(
+            company, 'compare_period',
+            fallback=self.previous_period_with_payroll(company, baseline),
+        )
+        if comparison is None:
+            return {
+                'company': {'id': company.pk, 'name': company.name},
+                'periods_exist': True,
+                'baseline': self.side(baseline),
+                'comparison': None,
+                'reason': (
+                    'There is no earlier period with payroll in it to compare '
+                    'against. Choose a second period once another has been run.'
+                ),
+            }
+
+        base_records = list(self.records_in(baseline).select_related(
+            'employee', 'employee__employee_department'))
+        against_records = list(self.records_in(comparison).select_related(
+            'employee', 'employee__employee_department'))
+
+        base_totals = self._totals(base_records)
+        against_totals = self._totals(against_records)
+
+        return {
+            'company': {'id': company.pk, 'name': company.name},
+            'periods_exist': True,
+            'same_period': baseline.pk == comparison.pk,
+            'baseline': self.side(baseline, base_records),
+            'comparison': self.side(comparison, against_records),
+            'movement': self._movement(base_totals, against_totals),
+            'deductions': self._deduction_movement(base_records, against_records),
+            'people': self._people(base_records, against_records),
+            'by_department': self._department_movement(base_records, against_records),
+            'reconciliation': self._reconciliation(
+                base_totals, against_totals, base_records, against_records),
+            'basis': (
+                'Both sides are totalled over the records you may see, so a location '
+                'or department filter narrows the baseline and the comparison '
+                'equally. Every run in each period is included except cancelled ones.'
+            ),
+        }
+
+    # ------------------------------------------------------------------
+
+    def side(self, period, records=None):
+        """One column's identity, totals and -- when it has exactly one -- its run."""
+        runs = list(self.runs_in(period).values_list('pk', flat=True))
+        payload = {
+            **self.period_facts(period),
+            'run_count': len(runs),
+            # Only when unambiguous. See the class docstring: the comparison report
+            # takes run ids, and a period with two runs has no single one to name.
+            'run_id': runs[0] if len(runs) == 1 else None,
+        }
+        if records is not None:
+            totals = self._totals(records)
+            payload['totals'] = {name: _money(value) for name, value in totals.items()
+                                 if name != 'employees'}
+            payload['totals']['employees'] = totals['employees']
+        return payload
+
+    @staticmethod
+    def _totals(records):
+        """
+        Every component both columns are compared on.
+
+        Computed from the record list rather than from `summarise`, because that
+        helper takes a queryset and re-queries; these records are already in memory
+        and are the exact population both sides must agree on.
+        """
+        deductions = payroll_summary.deduction_totals(records)
+        earnings = payroll_summary.earning_totals(records)
+        totals = {
+            'employees': len(records),
+            'base_salary': sum((Decimal(str(r.base_salary)) for r in records), ZERO),
+            'gross': sum((Decimal(str(r.gross_salary)) for r in records), ZERO),
+            'deductions': sum((Decimal(str(r.total_deductions)) for r in records), ZERO),
+            'net': sum((Decimal(str(r.net_salary)) for r in records), ZERO),
+            'allowances': sum((Decimal(str(r.total_allowances)) for r in records), ZERO),
+            'overtime': earnings['overtime'],
+            'bonuses': earnings['bonuses'],
+        }
+        for family, total in deductions.items():
+            totals[f'deduction__{family}'] = total
+        return totals
+
+    @staticmethod
+    def _delta(current, previous):
+        """
+        How the page's period moved against the one it is being compared with.
+
+        ## The direction is the whole subtlety here
+
+        `current` is the period the page as a whole is showing and `previous` is the
+        one chosen to compare against, so `change` is **current minus previous** —
+        "September is 7.9M below August", not "August is 7.9M above September".
+        Those are the same fact and opposite sentences, and getting it backwards
+        produced an insight reading "up 205%" on a period that had in fact fallen
+        by two thirds.
+
+        It also has to match the KPI rail, which compares the same two periods in
+        the same direction from its own payloads. A comparison band that disagreed
+        in sign with the tiles directly above it is worse than one that is simply
+        wrong, because each looks authoritative.
+
+        `change_percent` is a share of `previous`, which is the baseline being moved
+        away from — the only denominator that makes "down 67% on August" true.
+        `None` rather than 0 when that baseline is zero: a component that appeared
+        this period has an infinite increase, not a flat one, and printing 0% would
+        say the opposite of what happened.
+        """
+        current = Decimal(str(current or 0))
+        previous = Decimal(str(previous or 0))
+        change = current - previous
+        return {
+            'value': _money(current),
+            'compare_value': _money(previous),
+            'change': _money(change),
+            'change_percent': (float(change / previous * 100)
+                               if previous != ZERO else None),
+            'direction': 'flat' if change == ZERO else ('up' if change > ZERO else 'down'),
+        }
+
+    def _movement(self, base_totals, against_totals):
+        """
+        The headline components, in the order the payroll comparison report lists
+        them, so the screen and the PDF read the same way down the page.
+        """
+        components = (
+            ('gross', 'Gross pay'),
+            ('base_salary', 'Base salary'),
+            ('allowances', 'Allowances'),
+            ('overtime', 'Overtime'),
+            ('bonuses', 'Bonuses'),
+            ('deductions', 'Total deductions'),
+            ('net', 'Net pay'),
+        )
+        rows = []
+        for key, label in components:
+            base, against = base_totals[key], against_totals[key]
+            # A component that is zero on both sides is not a movement of zero, it
+            # is a component this company does not use. Listing it pads the table
+            # with rows that can never say anything.
+            if base == ZERO and against == ZERO:
+                continue
+            rows.append({'key': key, 'label': label, **self._delta(base, against)})
+
+        headcount = base_totals['employees'] - against_totals['employees']
+        return {
+            'components': rows,
+            'employees': {
+                'value': base_totals['employees'],
+                'compare_value': against_totals['employees'],
+                'change': headcount,
+                'direction': 'flat' if headcount == 0 else ('up' if headcount > 0 else 'down'),
+            },
+            # The two figures a reader compares first, lifted out so the client does
+            # not have to find them in the list above.
+            'net': self._delta(base_totals['net'], against_totals['net']),
+            'gross': self._delta(base_totals['gross'], against_totals['gross']),
+            'cost_per_employee': self._delta(
+                base_totals['gross'] / base_totals['employees']
+                if base_totals['employees'] else ZERO,
+                against_totals['gross'] / against_totals['employees']
+                if against_totals['employees'] else ZERO,
+            ),
+        }
+
+    def _deduction_movement(self, base_records, against_records):
+        """
+        Each deduction family, in the order payroll applies them.
+
+        Waterfall order, not magnitude order, for the reason
+        `PayrollDeductionsProvider` gives: the family that runs last is the one
+        short-paid when a salary cannot cover everything, so the sequence is part of
+        the answer. Re-sorting by size of movement would make a tidier chart of a
+        different question.
+        """
+        base = payroll_summary.deduction_totals(base_records)
+        against = payroll_summary.deduction_totals(against_records)
+
+        rows = []
+        for family in DEDUCTION_FAMILY_ORDER:
+            if base[family] == ZERO and against[family] == ZERO:
+                continue
+            field = payroll_summary.DEDUCTION_FIELD_BY_FAMILY[family]
+            rows.append({
+                'family': family,
+                'label': FAMILY_LABELS.get(family, family),
+                **self._delta(base[family], against[family]),
+                # The line items under a family that moved are where the cause
+                # usually is -- one new tax band, one loan that finished repaying.
+                'items': self._item_movement(base_records, against_records, field),
+            })
+        return rows
+
+    def _item_movement(self, base_records, against_records, field):
+        base = payroll_summary.breakdown_json_field(base_records, field)
+        against = payroll_summary.breakdown_json_field(against_records, field)
+        rows = [
+            {'label': label, **self._delta(base.get(label, ZERO), against.get(label, ZERO))}
+            for label in set(base) | set(against)
+        ]
+        # Biggest movement first, either direction: a component that fell by a
+        # million is as much the explanation as one that rose by a million.
+        rows.sort(key=lambda row: -abs(Decimal(row['change'])))
+        return rows[:TOP_N]
+
+    def _people(self, base_records, against_records):
+        """
+        Joiners, leavers and pay changes -- the three things a movement is made of.
+
+        `service_payroll/reports/payroll_comparison` uses exactly these three
+        reasons and this mirrors it, so somebody reading the screen and somebody
+        reading the PDF are looking at the same decomposition.
+
+        Oriented the same way as `_delta`: every `change` is the page's period minus
+        the comparison period, so somebody paid ONLY in the page's period is a
+        positive contribution and somebody paid only in the comparison period is a
+        negative one. The three groups partition everybody paid in either period,
+        so their changes sum to the total net movement exactly -- which is what
+        `_reconciliation` relies on, and why getting this direction wrong would
+        make the reconciliation balance against the wrong number.
+        """
+        base_by_employee = {record.employee_id: record for record in base_records}
+        against_by_employee = {record.employee_id: record for record in against_records}
+
+        joined, left, changed = [], [], []
+        for employee_id in set(base_by_employee) | set(against_by_employee):
+            base = base_by_employee.get(employee_id)
+            against = against_by_employee.get(employee_id)
+            base_net = Decimal(str(base.net_salary)) if base else ZERO
+            against_net = Decimal(str(against.net_salary)) if against else ZERO
+            change = base_net - against_net
+
+            record = base or against
+            row = {
+                'employee_id': record.employee.employee_id,
+                'name': record.employee.employee_full_name(),
+                'department': _label(
+                    getattr(record.employee.employee_department, 'name', None)),
+                'value': _money(base_net),
+                'compare_value': _money(against_net),
+                'change': _money(change),
+            }
+            # Paid in this period and not the other: the whole salary is the
+            # movement, and it is an addition.
+            if against is None:
+                joined.append(row)
+            # Paid in the other period and not this one: the whole salary is the
+            # movement, and it is a subtraction.
+            elif base is None:
+                left.append(row)
+            elif change != ZERO:
+                changed.append(row)
+
+        def group(rows, reason, sort_key):
+            total = sum((Decimal(row['change']) for row in rows), ZERO)
+            ordered = sorted(rows, key=sort_key)
+            return {
+                'reason': reason,
+                'count': len(rows),
+                'total': _money(total),
+                'rows': ordered[:self.PEOPLE_LIMIT],
+                'truncated': max(len(rows) - self.PEOPLE_LIMIT, 0),
+            }
+
+        return {
+            # Biggest contribution first in each group, by magnitude -- the reader
+            # is looking for who moved the number, and a group ordered by name
+            # buries them.
+            'joined': group(joined, 'Paid this period only',
+                            lambda row: -Decimal(row['value'])),
+            'left': group(left, 'Paid last period only',
+                          lambda row: -Decimal(row['compare_value'])),
+            'changed': group(changed, 'Pay changed',
+                             lambda row: -abs(Decimal(row['change']))),
+            'basis': (
+                'The first two groups are employees present in only one of the two '
+                'periods, so their whole net pay is the movement -- a joiner, a '
+                'leaver, or somebody simply missing from one run. Everyone else is '
+                'compared line for line.'
+            ),
+        }
+
+    def _department_movement(self, base_records, against_records):
+        def net_by_department(records):
+            totals = defaultdict(lambda: ZERO)
+            for record in records:
+                key = _label(getattr(record.employee.employee_department, 'name', None))
+                totals[key] += Decimal(str(record.net_salary))
+            return totals
+
+        base = net_by_department(base_records)
+        against = net_by_department(against_records)
+        rows = [
+            {'label': label, **self._delta(base.get(label, ZERO), against.get(label, ZERO))}
+            for label in set(base) | set(against)
+        ]
+        rows.sort(key=lambda row: -abs(Decimal(row['change'])))
+        return rows[:TOP_N]
+
+    def _reconciliation(self, base_totals, against_totals, base_records, against_records):
+        """
+        Net movement, decomposed into the three groups, with the residual named.
+
+        The three groups partition the employees, so their net movements sum to the
+        total net movement exactly -- there is no arithmetic reason for a residual.
+        A non-zero one therefore means a record moved between the two reads, and
+        saying so is more useful than folding it into the largest group and
+        presenting a decomposition that quietly does not add up.
+        """
+        people = self._people(base_records, against_records)
+        parts = {
+            reason: Decimal(people[reason]['total'])
+            for reason in ('joined', 'left', 'changed')
+        }
+        explained = sum(parts.values(), ZERO)
+        actual = Decimal(str(base_totals['net'])) - Decimal(str(against_totals['net']))
+        residual = actual - explained
+
+        return {
+            'net_change': _money(actual),
+            'explained': _money(explained),
+            # `gross_movement` is the sum of the parts' MAGNITUDES, and it is sent
+            # separately because it is the only honest denominator for "this group
+            # is 90% of the movement". The net change is the smaller number when
+            # additions and subtractions offset, so sharing them out of the net
+            # produces percentages over 100 -- and labelling the magnitude sum as
+            # the movement, which an earlier version did, put two different totals
+            # next to each other with the larger one captioned as the smaller.
+            'gross_movement': _money(sum((abs(value) for value in parts.values()), ZERO)),
+            'parts': [
+                {'key': 'joined', 'label': 'Paid this period only',
+                 'amount': _money(parts['joined']), 'count': people['joined']['count']},
+                {'key': 'left', 'label': 'Paid last period only',
+                 'amount': _money(parts['left']), 'count': people['left']['count']},
+                {'key': 'changed', 'label': 'Pay changed',
+                 'amount': _money(parts['changed']), 'count': people['changed']['count']},
+            ],
+            'residual': _money(residual),
+            'balances': residual == ZERO,
+            'note': (
+                'Joiners, leavers and pay changes partition everybody paid in either '
+                'period, so they add up to the whole movement.'
+                if residual == ZERO else
+                'These three do not add up to the total movement, which means a '
+                'payroll record changed while this was being read. Refresh before '
+                'acting on the figures.'
+            ),
+        }
+
+
+@register
+class PayrollDisbursementProvider(PayrollProvider):
+    """
+    Who has been paid, run by run, for the people who can do something about it.
+
+    ## Why this one is gated differently from every other payroll widget
+
+    Every other provider here accepts `payroll-reports:view` OR
+    `payroll-run-management:view` -- the analyst and the operator both read the same
+    numbers. This one requires `payroll-run-management:mark-as-pay`, which is the
+    exact grant `PayrollRunViewSet.mark_as_paid` enforces.
+
+    That is deliberate and it is the narrower gate on purpose. The panel is a work
+    queue: it lists the runs with money still to move and links to the screen that
+    moves it. Offering that to somebody who cannot disburse shows them a job they
+    are not allowed to do, and the manifest omits the widget entirely rather than
+    rendering it read-only -- an approach the catalogue takes everywhere, because a
+    disabled control still tells the reader a capability exists and what it is
+    called.
+
+    ## Counted from records, not from the run's cached totals
+
+    `PayrollRun.total_net_pay` is the run's figure and would hand a location-scoped
+    reader the whole company's under their own heading. Every figure below comes
+    from `records_in`, so the disbursement rate on this panel and the one on the
+    period summary are the same number computed the same way.
+
+    A run whose records are all outside the caller's scope is dropped rather than
+    listed with zeroes: a row saying "0 of 0 paid" for a run they cannot see into
+    is noise, and its presence would leak that the run exists.
+    """
+
+    key = 'payroll.disbursement'
+    widget = 'payroll.disbursement'
+    requires = ((F.PAYROLL_RUN_MANAGEMENT, F.MARK_AS_PAY),)
+    # Short: "who has been paid" is the figure most likely to change while
+    # somebody is looking at it, and this is the panel they are looking at.
+    cache_ttl = TTL_TODAY
+
+    #: Statuses a run can be disbursed from. `mark_as_paid` is what actually
+    #: decides; this only decides whether the panel offers the link.
+    DISBURSABLE_STATUSES = ('FINALIZED', 'APPROVED')
+
+    def build(self):
+        company = self.resolve_company()
+        if company is None:
+            return self.needs_company(self.context.scoped_company_ids)
+
+        period = self.resolve_period(company)
+        if period is None:
+            return {'company': {'id': company.pk, 'name': company.name},
+                    'period': None, 'periods_exist': False, 'runs': []}
+
+        records = list(
+            self.records_in(period)
+            .select_related('employee', 'employee__employee_department', 'payroll_run')
+        )
+        by_run = defaultdict(list)
+        for record in records:
+            by_run[record.payroll_run_id].append(record)
+
+        runs = (self.runs_in(period)
+                .select_related('pay_period')
+                .order_by('-created_at', '-pk'))
+
+        voucher_state = self._voucher_state(company, list(by_run))
+
+        rows = [self._run_row(run, by_run[run.pk], voucher_state)
+                for run in runs if by_run.get(run.pk)]
+
+        paid = [record for record in records if record.is_paid]
+        unpaid = [record for record in records if not record.is_paid]
+        net_total = sum((Decimal(str(r.net_salary)) for r in records), ZERO)
+        paid_total = sum((Decimal(str(r.net_salary)) for r in paid), ZERO)
+
+        return {
+            'company': {'id': company.pk, 'name': company.name},
+            'period': self.period_facts(period),
+            'periods_exist': True,
+            'totals': {
+                'employees': len(records),
+                'paid_count': len(paid),
+                'unpaid_count': len(unpaid),
+                'net': _money(net_total),
+                'paid_amount': _money(paid_total),
+                'outstanding': _money(net_total - paid_total),
+                'rate': _ratio(paid_total, net_total),
+                'runs_awaiting': sum(1 for row in rows if row['unpaid_count']),
+            },
+            'runs': rows,
+            'unpaid_people': self._people(unpaid),
+            'methods': self._methods(paid),
+            'basis': (
+                'Counted from the payroll records you may see, so a location or '
+                'department filter narrows both the amount and the rate. A run with '
+                'no records in your scope is not listed.'
+            ),
+        }
+
+    # ------------------------------------------------------------------
+
+    def _run_row(self, run, records, voucher_state):
+        paid = [record for record in records if record.is_paid]
+        net = sum((Decimal(str(r.net_salary)) for r in records), ZERO)
+        paid_amount = sum((Decimal(str(r.net_salary)) for r in paid), ZERO)
+        unpaid_count = len(records) - len(paid)
+
+        return {
+            'id': run.pk,
+            'name': run.run_name,
+            'status': run.status,
+            'status_variant': RUN_STATUS_VARIANTS.get(run.status, 'secondary'),
+            'employees': len(records),
+            'paid_count': len(paid),
+            'unpaid_count': unpaid_count,
+            'net': _money(net),
+            'paid_amount': _money(paid_amount),
+            'outstanding': _money(net - paid_amount),
+            'rate': _ratio(paid_amount, net),
+            # Two separate facts, and the client needs both. A run can be
+            # disbursable and fully paid (nothing left to do), or have money
+            # outstanding and not be disbursable yet (it needs approving first),
+            # and those are different sentences.
+            'is_disbursable': run.status in self.DISBURSABLE_STATUSES,
+            'has_outstanding': unpaid_count > 0,
+            'voucher': voucher_state.get(str(run.pk)),
+            # Relative, per the provider contract; the client prefixes it.
+            'deep_link': f'/payroll/payroll-run-management?id={run.pk}',
+        }
+
+    def _voucher_state(self, company, run_ids):
+        """
+        The ERP posting state per run, so a failed accrual is visible here.
+
+        A run can be fully paid in HRM and never have reached the ledger, and the
+        person disbursing the next one is exactly who should know. `source_id` is a
+        string column, which is why the ids are stringified rather than compared as
+        integers.
+        """
+        if not run_ids:
+            return {}
+        rows = (ERPVoucherReference.objects
+                .filter(company=company, source_id__in=[str(pk) for pk in run_ids])
+                .order_by('source_id', '-updated_at'))
+        state = {}
+        for row in rows:
+            # First wins: ordered newest-first per source, so this is the latest
+            # attempt, which is the one that describes where the run stands now.
+            if row.source_id in state:
+                continue
+            state[row.source_id] = {
+                'status': row.status,
+                'is_failed': row.status == ERPVoucherReference.STATUS_FAILED,
+                'attempts': row.attempts,
+                'error': row.last_error or None,
+            }
+        return state
+
+    def _people(self, unpaid):
+        """The salaries still to move, largest first."""
+        rows = sorted(unpaid, key=lambda record: -Decimal(str(record.net_salary)))
+        return {
+            'count': len(unpaid),
+            'total': _money(sum((Decimal(str(r.net_salary)) for r in unpaid), ZERO)),
+            'rows': [{
+                'id': record.pk,
+                'employee_id': record.employee.employee_id,
+                'name': record.employee.employee_full_name(),
+                'department': _label(
+                    getattr(record.employee.employee_department, 'name', None)),
+                'run': record.payroll_run.run_name,
+                'amount': _money(record.net_salary),
+            } for record in rows[:TOP_N]],
+            'truncated': max(len(unpaid) - TOP_N, 0),
+        }
+
+    @staticmethod
+    def _methods(paid):
+        """
+        How the paid salaries actually went out.
+
+        `PayrollRecord.payment_method` is written at the moment of disbursement, not
+        read from the employee's standing preference -- the model comment explains
+        why that distinction matters. Records paid before the column existed carry
+        no method, and they are labelled as unrecorded rather than folded into
+        whichever method is commonest, which would invent history.
+        """
+        buckets = defaultdict(lambda: {'count': 0, 'amount': ZERO})
+        for record in paid:
+            key = record.payment_method or ''
+            bucket = buckets[key]
+            bucket['count'] += 1
+            bucket['amount'] += Decimal(str(record.net_salary))
+
+        rows = [{
+            'method': method or 'unrecorded',
+            'label': method.replace('_', ' ').title() if method else 'Not recorded',
+            'count': bucket['count'],
+            'amount': _money(bucket['amount']),
+        } for method, bucket in buckets.items()]
+        return sorted(rows, key=lambda row: -row['count'])
