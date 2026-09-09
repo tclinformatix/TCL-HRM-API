@@ -67,6 +67,10 @@ CALENDAR_FIELDS = (
     'days_late',
     'days_half_day',
     'days_on_leave',
+    # Records generated before this bucket existed folded the days the attendance sync
+    # never covered into `days_present`, so they read as fully present against no records
+    # at all. Including it here is what repairs them.
+    'days_unrecorded',
 )
 
 # Why a record failed, most specific first. A record can have more than one; the report

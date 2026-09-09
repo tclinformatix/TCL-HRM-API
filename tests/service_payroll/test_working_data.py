@@ -11,7 +11,7 @@ row against before it will save:
     total_working_days + weekly_holidays + special_holidays + unpaid_days
         == total_days_in_the_month
     days_present + days_late + days_half_day + days_on_leave + days_absent
-        == total_working_days
+        + days_unrecorded == total_working_days
 """
 
 from datetime import date, timedelta
@@ -127,7 +127,7 @@ class WorkingDataTestCase(TestCase):
         )
         self.assertEqual(
             data['days_present'] + data['days_late'] + data['days_half_day']
-            + data['days_on_leave'] + data['days_absent'],
+            + data['days_on_leave'] + data['days_absent'] + data['days_unrecorded'],
             data['total_working_days'],
             f"attendance does not add up to the working days: {data}",
         )
@@ -194,22 +194,32 @@ class WorkingDayCountTests(WorkingDataTestCase):
         self.assertEqual(data['days_half_day'], 1)
         self.assertEqual(data['days_on_leave'], 1)
         self.assertEqual(data['days_absent'], 1)
-        # Present is the remainder: the one explicit present record plus every working
-        # day the sync has not covered.
-        self.assertEqual(data['days_present'], data['total_working_days'] - 4)
+        # Present is the remainder *of the recorded days*: the one explicit present
+        # record, and nothing else. The working days with no record at all are not
+        # present - nobody said this employee was there on any of them.
+        self.assertEqual(data['days_present'], 1)
+        self.assertEqual(data['days_unrecorded'], data['total_working_days'] - 5)
         self.assertDaysReconcile(data)
 
-    def test_a_period_with_no_attendance_data_is_not_all_absent(self):
-        """Pay is deducted on evidence, never on the absence of evidence.
+    def test_a_period_with_no_attendance_data_is_neither_present_nor_absent(self):
+        """Pay is deducted on evidence, and attendance is claimed on evidence too.
 
         Deriving absent as the remainder marked every working day absent for anyone the
         sync had not covered, and the cap in get_employee_salary_for_the_month then took
-        a full month's pay off them.
+        a full month's pay off them - so absent stays 0 here, and that protection is what
+        this half of the assertion guards.
+
+        Deriving *present* as the remainder had the opposite failure: a month the sync
+        never ran for reported every employee present for every working day, on no
+        records whatsoever. Those days are `days_unrecorded` now - claimed by neither
+        side, priced by nothing, so the pay is unchanged and the record stops asserting
+        an attendance nobody took.
         """
         data = PayrollUtils._calculate_working_data(self.employee, self.period)
 
         self.assertEqual(data['days_absent'], 0)
-        self.assertEqual(data['days_present'], data['total_working_days'])
+        self.assertEqual(data['days_present'], 0)
+        self.assertEqual(data['days_unrecorded'], data['total_working_days'])
         self.assertDaysReconcile(data)
 
     def test_a_record_on_a_holiday_does_not_consume_a_working_day(self):
@@ -239,7 +249,10 @@ class WorkingDayCountTests(WorkingDataTestCase):
         data = PayrollUtils._calculate_working_data(self.employee, self.period)
 
         self.assertEqual(data['days_absent'], 0)
-        self.assertEqual(data['days_present'], data['total_working_days'])
+        # Exchanged leave has no counter of its own, so it still lands in the present
+        # remainder - `counts_for_rules` subtracts it back out from `status_counts`.
+        self.assertEqual(data['days_present'], 1)
+        self.assertEqual(data['days_unrecorded'], data['total_working_days'] - 1)
         self.assertDaysReconcile(data)
 
 

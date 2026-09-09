@@ -1139,6 +1139,18 @@ class PayrollUtils(AuditLogMixin):
             if not records_to_pay:
                 return
 
+            # Resolved and checked *before* the voucher is posted, never after. A refusal
+            # raised below this point rolls back every HRM write, but ERP's voucher is an
+            # HTTP call to another service and is already committed — and the remedy for
+            # every check in here ("take these people off the batch", "use another
+            # advice") changes the employee set, which changes `build_batch_seq`. So the
+            # corrected retry is a *different* batch: ERP posts a second voucher and the
+            # first is orphaned, committed there with no ERPVoucherReference row here to
+            # reconcile it against. A check whose remedy changes the batch cannot live
+            # after the batch has been posted.
+            advice = self._resolve_bank_advice(
+                payroll_run, records_to_pay, disbursement)
+
             self._post_disbursement_to_erp(
                 payroll_run, records_to_pay, payment_date, disbursement,
             )
@@ -1255,7 +1267,7 @@ class PayrollUtils(AuditLogMixin):
                         countdown=chunk_index * CHUNK_STAGGER_SECONDS,
                     )
 
-            self._settle_bank_advice(payroll_run, records_to_pay, disbursement)
+            self._settle_bank_advice(advice, payroll_run, records_to_pay)
 
             payroll_records_paid = PayrollRecord.objects.filter(payroll_run=payroll_run,is_paid=True)
             payroll_employee_counts = payroll_employees.count()
@@ -1342,27 +1354,38 @@ class PayrollUtils(AuditLogMixin):
         return response
 
     @staticmethod
-    def _settle_bank_advice(payroll_run, records_to_pay, disbursement):
+    def _resolve_bank_advice(payroll_run, records_to_pay, disbursement):
         """
-        Tie the advice this batch was paid against to the batch that paid it.
+        The advice this batch is being paid against, once it is known to be payable.
 
-        Optional and best-effort in the sense that an advice is not required to pay a
-        payroll — a company may pay by cash, or hand the bank a letter it wrote itself.
-        But when one *was* used, the link is what lets the run page show
+        Pure: it validates and returns, and writes nothing. That split is the point —
+        see the call site in :meth:`mark_as_paid`, which runs this *before* the ERP
+        voucher is posted because the remedy for every refusal below changes the
+        employee set, and a changed employee set is a different batch to ERP.
+
+        Optional in the sense that an advice is not required to pay a payroll — a
+        company may pay by cash, or hand the bank a letter it wrote itself. But when one
+        *was* used, the link is what lets the run page show
         "advice TCL/TBL/SALARY/2025-26/0007 → batch a91f… → voucher JV-00412" as one
-        chain, and what stops the same advice being marked paid twice.
+        chain.
 
-        Raises rather than warns on a mismatch: an advice pointing at a different run
-        means somebody selected the wrong letter, and paying against the wrong advice is
-        precisely the mistake this is here to catch.
+        Raises rather than warns throughout: every condition here means somebody picked
+        the wrong letter or the wrong people, and paying against the wrong advice is
+        precisely the mistake this exists to catch.
         """
         from service_payroll.models import BankAdvice
 
         advice_id = (disbursement or {}).get('bank_advice_id')
         if not advice_id:
-            return
+            return None
 
-        advice = BankAdvice.objects.filter(pk=advice_id).first()
+        # Locked for the caller's transaction. Two disbursers paying the same advice at
+        # once would otherwise both read it as still payable and both settle it, and the
+        # second would overwrite the first's batch. The lock is held across the blocking
+        # ERP call, which is the cost; the contended row is one advice, which is why it
+        # is affordable.
+        advice = (BankAdvice.objects.select_for_update()
+                  .filter(pk=advice_id).first())
         if advice is None:
             raise DjangoValidationError(f"Bank advice '{advice_id}' does not exist.")
         if advice.payroll_run_id != payroll_run.pk:
@@ -1372,6 +1395,69 @@ class PayrollUtils(AuditLogMixin):
         if advice.status == BankAdvice.STATUS_CANCELLED:
             raise DjangoValidationError(
                 f'Bank advice {advice.reference_no} has been cancelled.')
+        if advice.status == BankAdvice.STATUS_DISBURSED:
+            # An advice carries one `disbursement_batch_seq`, and the disbursement
+            # report keys its letter column on (run, batch_seq). Paying a second batch
+            # against a settled advice would overwrite that one value, so the first
+            # batch's rows would quietly lose the letter they were paid under.
+            raise DjangoValidationError(
+                f'Bank advice {advice.reference_no} has already been disbursed under '
+                f'batch {advice.disbursement_batch_seq or "an earlier batch"}. Raise a '
+                f'new advice for anyone still to be paid, or reverse the payroll run.')
+
+        # `employee_id` is the employee *code* on both sides — EmployeeBasicInformation
+        # uses a CharField primary key — so these compare directly, and reading the
+        # advice side with values_list loads no employee rows.
+        advised = set(advice.lines.values_list('employee_id', flat=True))
+        strangers = sorted({record.employee_id for record in records_to_pay} - advised)
+        if strangers:
+            shown = ', '.join(strangers[:5])
+            if len(strangers) > 5:
+                shown += f' and {len(strangers) - 5} more'
+            raise DjangoValidationError(
+                f'{len(strangers)} employee(s) in this batch are not on bank advice '
+                f'{advice.reference_no}: {shown}. The bank was never instructed to pay '
+                f'them under this letter, so the advice and the payment would disagree '
+                f'about who was paid. Take them out of the batch, or pay them against '
+                f'the advice that lists them.')
+
+        return advice
+
+    @staticmethod
+    def _settle_bank_advice(advice, payroll_run, records_to_pay):
+        """
+        Retire the advice — but only once the batch has actually finished it.
+
+        A batch is allowed to be a *subset* of the letter. ``records_to_pay`` excludes
+        anyone already paid, so a retry after a partial payment is a subset by
+        construction, and ERP drops zero-net employees from the voucher anyway. Refusing
+        a subset would make an advice permanently unpayable the moment one person on it
+        was paid by any route.
+
+        But an advice may only be retired *once*, because it carries a single
+        ``disbursement_batch_seq``. So the flip to DISBURSED waits until no line on this
+        letter has an unpaid record left: a partial batch leaves the advice ISSUED and
+        the next batch finishes it. Without that wait, the first half of a deliberately
+        split payment would settle the advice and the guard in
+        :meth:`_resolve_bank_advice` would then refuse the second half.
+
+        Known limitation: when a letter is settled across two batches, this records only
+        the last one. The per-record ``PayrollRecord.disbursement_batch_seq`` carries the
+        full truth; a join table to say it twice on the advice is not worth the weight.
+        """
+        if advice is None:
+            return
+
+        from service_payroll.models import BankAdvice, PayrollRecord
+
+        # Runs after the loop above has saved is_paid, so this sees the current batch.
+        outstanding = PayrollRecord.objects.filter(
+            payroll_run=payroll_run,
+            employee_id__in=advice.lines.values_list('employee_id', flat=True),
+            is_paid=False,
+        ).exists()
+        if outstanding:
+            return
 
         # The batch seq is on the records `_stamp_payment_method` has just stamped,
         # which is the same value ERP keyed the voucher on.
@@ -1809,6 +1895,15 @@ class PayrollUtils(AuditLogMixin):
                         f"and absent ({working_data['days_absent']}) add up to {day_total}, which is more "
                         f"than the {working_data['total_working_days']} working days in this pay period."
                     )
+
+                # The sixth bucket is derived, never edited: an operator accounting for more
+                # of the period by hand is exactly an operator recording days the sync never
+                # covered, so the unrecorded count has to move down as they do. Taking it
+                # from the calculated dict instead would leave the identity broken the moment
+                # anyone touched a day count.
+                working_data['days_unrecorded'] = max(
+                    0, working_data['total_working_days'] - day_total,
+                )
 
                 # ============================================================================
                 # STEP 1: RECALCULATE ORIGINAL DEDUCTION AMOUNTS FROM FRESH DATA
@@ -2361,6 +2456,7 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.days_on_leave = working_data['days_on_leave']
                 payroll_record.leave_breakdown = working_data['leave_breakdown']
                 payroll_record.days_present = working_data['days_present']
+                payroll_record.days_unrecorded = working_data['days_unrecorded']
                 payroll_record.days_late = working_data['days_late']
                 payroll_record.days_half_day = working_data['days_half_day']
                 payroll_record.overtime_hours = overtime_hours
@@ -2925,6 +3021,7 @@ class PayrollUtils(AuditLogMixin):
                     'days_on_leave': working_data['days_on_leave'],
                     'leave_breakdown': working_data['leave_breakdown'],
                     'days_present': working_data['days_present'],
+                    'days_unrecorded': working_data['days_unrecorded'],
                     'days_late': working_data['days_late'],
                     'days_half_day': working_data['days_half_day'],
                     'overtime_hours': overtime_data['overtime_hours'],
@@ -3008,14 +3105,18 @@ class PayrollUtils(AuditLogMixin):
             total_working_days + weekly_holidays + special_holidays + unpaid_days
                 == total_days_in_the_month
             days_present + days_late + days_half_day + days_on_leave + days_absent
-                == total_working_days
+                + days_unrecorded == total_working_days
             sum(leave_breakdown.values()) == days_on_leave
 
         Absent, late, half day and leave are counted from actual attendance records;
-        present is the remainder. Deducting pay needs positive evidence, so a working day
-        the attendance sync never covered is paid rather than penalised - see the comment
-        at the counting step for why deriving *absent* as the remainder instead would
-        zero the salary of anyone with no attendance data.
+        present is the remainder *of the days that have a record*, and ``days_unrecorded``
+        is everything else. Deducting pay needs positive evidence, so a working day the
+        attendance sync never covered is still paid rather than penalised - no attendance
+        rule prices ``days_unrecorded`` - see the comment at the counting step for why
+        deriving *absent* as the remainder instead would zero the salary of anyone with no
+        attendance data. What ``days_unrecorded`` changes is only the *claim*: a month
+        nobody recorded attendance for used to report every employee present for every
+        working day, and now reports what it actually knows, which is nothing.
 
         The previous implementation summed four independent terms - stored 'absent'
         records, a loop over days not yet reached, days before joining and days after
@@ -3153,14 +3254,30 @@ class PayrollUtils(AuditLogMixin):
         days_on_leave_unpaid = min(days_on_leave_unpaid, days_on_leave)
         days_on_leave_paid = days_on_leave - days_on_leave_unpaid
 
-        # Present is the remainder, so the parts always add up to the working days.
-        # Each of the counts above is taken from a distinct date inside `working_dates`
-        # (one record per employee per date, enforced by a unique constraint), so their
-        # sum can never exceed the working days and this cannot go negative.
+        # One record per employee per date (a unique constraint), and only dates inside
+        # `working_dates` were counted above, so this is exactly the working days the
+        # attendance module has an opinion about.
+        recorded_days = sum(counts.values())
+
+        # Present is the remainder *of the recorded days*, not of the period. It still
+        # absorbs the statuses with no counter of their own (holiday, exchanged leave),
+        # which is what `counts_for_rules` subtracts back out.
+        #
+        # It used to be the remainder of `total_working_days`, which made every working
+        # day nobody had recorded anything for read as present: a month the attendance
+        # sync never covered reported all 63 employees present for all 22 working days,
+        # on no evidence whatsoever.
         days_present = max(
             0,
-            total_working_days - days_absent - days_late - days_half_day - days_on_leave,
+            recorded_days - days_absent - days_late - days_half_day - days_on_leave,
         )
+
+        # The working days no attendance record covers. Not present - nobody has said
+        # anybody was there - and deliberately not absent either: deducting pay needs
+        # positive evidence, and no attendance rule prices this bucket, so a period the
+        # sync missed still pays in full exactly as it did before. Splitting these out of
+        # `days_present` is what stops an unrecorded month from claiming attendance.
+        days_unrecorded = total_working_days - recorded_days
         days_worked = days_present + days_late + days_half_day
 
         # Built from `on_leave_dates`, so it sums to `days_on_leave` by construction. It is
@@ -3180,6 +3297,7 @@ class PayrollUtils(AuditLogMixin):
             'days_absent': days_absent,
             'days_on_leave': days_on_leave,
             'days_present': days_present,
+            'days_unrecorded': days_unrecorded,
             'days_half_day': days_half_day,
             'days_late': days_late,
             'days_on_leave_paid': days_on_leave_paid,
@@ -3289,6 +3407,7 @@ class PayrollUtils(AuditLogMixin):
             'days_absent': 0,
             'days_on_leave': 0,
             'days_present': 0,
+            'days_unrecorded': 0,
             'days_half_day': 0,
             'days_late': 0,
             'days_on_leave_paid': 0,

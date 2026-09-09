@@ -39,6 +39,8 @@ from .test_my_workspace import (
     WorkspaceBase,
 )
 
+PAYSLIPS = '/api/dashboard/me/payslips/'
+
 
 class MyAttendanceSectionTest(WorkspaceBase):
 
@@ -227,3 +229,104 @@ class MyPayForecastTest(WorkspaceBase):
             attendance_rules.daily_rate(self.alice_employee, Structure(), period),
             Decimal('1000'),
         )
+
+
+class MyPayslipsTest(WorkspaceBase):
+    """
+    The list behind the statement picker.
+
+    It exists because the workspace used to read its download period off
+    `me.pay_forecast`, which resolves to the period being worked right now. No
+    payroll run exists for that period yet, so the download answered 404 on
+    every click and last month's statement was unreachable.
+    """
+
+    def test_it_lists_the_periods_the_caller_has_a_record_for(self):
+        self.payroll(self.alice_employee, 30000, dt.date(2026, 7, 5), period_name='June 2026')
+        self.payroll(self.alice_employee, 30000, dt.date(2026, 8, 5), period_name='July 2026')
+
+        response = self.api(self.granted()).get(PAYSLIPS)
+
+        self.assertEqual(response.status_code, 200)
+        data = response.data['data']
+        self.assertEqual(data['count'], 2)
+        self.assertEqual(
+            {row['period_name'] for row in data['periods']},
+            {'June 2026', 'July 2026'},
+        )
+        for row in data['periods']:
+            self.assertTrue(row['pay_period_id'], 'the picker has nothing to send')
+
+    def test_it_lists_nobody_elses(self):
+        """
+        The subject is the caller, and there is no parameter to say otherwise --
+        which is what makes an endpoint returning net salary safe to expose to
+        an ordinary employee.
+        """
+        stranger = self.employee(self.alpha, self.alpha_hq)
+        self.payroll(stranger, 90000, dt.date(2026, 8, 5), period_name='Theirs')
+
+        response = self.api(self.granted()).get(PAYSLIPS)
+
+        self.assertEqual(response.data['data']['count'], 0)
+
+    def test_an_employee_with_no_payroll_yet_gets_an_empty_list(self):
+        """
+        Empty, not an error. A new joiner has no statement, and that is a
+        normal state the picker renders as "no statements yet".
+        """
+        response = self.api(self.granted()).get(PAYSLIPS)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['data']['periods'], [])
+
+    def test_a_period_appears_once_even_with_several_runs(self):
+        """
+        A pay period legitimately holds more than one run, and an employee can
+        be in more than one of them. The picker names periods, so a duplicate
+        would offer the same statement twice.
+        """
+        from service_payroll.models import PayPeriod, PayrollRecord, PayrollRun
+
+        period = PayPeriod.objects.create(
+            company=self.alpha, period_name='July 2026',
+            start_date=dt.date(2026, 7, 1), end_date=dt.date(2026, 7, 31),
+            payment_date=dt.date(2026, 8, 5),
+        )
+        for name in ('Run A', 'Run B'):
+            run = PayrollRun.objects.create(
+                company=self.alpha, pay_period=period, run_name=name,
+            )
+            PayrollRecord.objects.create(
+                payroll_run=run, employee=self.alice_employee, base_salary=30000,
+            )
+
+        response = self.api(self.granted()).get(PAYSLIPS)
+
+        self.assertEqual(response.data['data']['count'], 1)
+
+    def test_a_calculated_but_unpaid_period_is_still_offered(self):
+        """
+        `MySummaryProvider._pay` filters to `is_paid=True` because it answers
+        "what was I last paid". This answers "what can I download", and a run
+        that has been calculated but not yet disbursed is a real statement.
+        """
+        from service_payroll.models import PayPeriod, PayrollRecord, PayrollRun
+
+        period = PayPeriod.objects.create(
+            company=self.alpha, period_name='August 2026',
+            start_date=dt.date(2026, 8, 1), end_date=dt.date(2026, 8, 31),
+            payment_date=dt.date(2026, 9, 5),
+        )
+        run = PayrollRun.objects.create(
+            company=self.alpha, pay_period=period, run_name='August run',
+        )
+        PayrollRecord.objects.create(
+            payroll_run=run, employee=self.alice_employee, base_salary=30000,
+        )
+
+        response = self.api(self.granted()).get(PAYSLIPS)
+
+        row = response.data['data']['periods'][0]
+        self.assertEqual(row['period_name'], 'August 2026')
+        self.assertFalse(row['is_paid'])

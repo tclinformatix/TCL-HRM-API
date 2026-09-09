@@ -51,6 +51,8 @@ workspace_routes = [
          name='dashboard-me-leave'),
     path('me/pay-forecast/', WorkspaceViewSet.as_view({'get': 'pay_forecast'}),
          name='dashboard-me-pay-forecast'),
+    path('me/payslips/', WorkspaceViewSet.as_view({'get': 'payslips'}),
+         name='dashboard-me-payslips'),
     path('me/org-graph/', WorkspaceViewSet.as_view({'get': 'org_graph'}),
          name='dashboard-me-org-graph'),
     # HR Analytics.
@@ -58,6 +60,8 @@ workspace_routes = [
          name='dashboard-hr-workforce-summary'),
     path('hr/workforce/breakdown/', HRAnalyticsViewSet.as_view({'get': 'workforce_breakdown'}),
          name='dashboard-hr-workforce-breakdown'),
+    path('hr/workforce/series/', HRAnalyticsViewSet.as_view({'get': 'headcount_series'}),
+         name='dashboard-hr-workforce-series'),
     path('hr/attendance/summary/', HRAnalyticsViewSet.as_view({'get': 'attendance_summary'}),
          name='dashboard-hr-attendance-summary'),
     path('hr/attendance/series/', HRAnalyticsViewSet.as_view({'get': 'attendance_series'}),
@@ -81,6 +85,10 @@ workspace_routes = [
          name='dashboard-payroll-exceptions'),
     path('payroll/forecast/', PayrollAnalyticsViewSet.as_view({'get': 'forecast'}),
          name='dashboard-payroll-forecast'),
+    path('payroll/comparison/', PayrollAnalyticsViewSet.as_view({'get': 'comparison'}),
+         name='dashboard-payroll-comparison'),
+    path('payroll/disbursement/', PayrollAnalyticsViewSet.as_view({'get': 'disbursement'}),
+         name='dashboard-payroll-disbursement'),
     path(
         'preferences/',
         DashboardPreferenceViewSet.as_view({

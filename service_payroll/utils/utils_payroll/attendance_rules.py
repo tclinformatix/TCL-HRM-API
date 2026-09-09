@@ -335,6 +335,13 @@ def counts_for_rules(working_data):
       top-level counter — and are then **subtracted from** ``present``, because
       ``days_present`` is computed as a remainder and already contains them.
 
+    ``days_unrecorded`` — working days no attendance record covers — is deliberately
+    **not** in this partition, and must never be added to it. It is the one bucket with
+    no evidence behind it, and every status here is priced by a rule; giving it a status
+    would give it a price. Its absence is what keeps a period the attendance sync never
+    covered paying in full, which is the behaviour the remainder used to provide by
+    quietly calling those days present.
+
     Reads every key defensively: ``get_employee_salary_for_the_month`` is called
     from tests and from the record-update path with partial dicts.
     """
@@ -348,8 +355,8 @@ def counts_for_rules(working_data):
     paid_leave = total_leave - unpaid_leave
 
     # Working days with a record of their own are already counted above; whatever is
-    # left of the remainder is a day actually worked (or a day the sync never covered,
-    # which the engine deliberately pays rather than penalises).
+    # left of the remainder is a day actually worked. Days the sync never covered are
+    # not in here at all - they are `days_unrecorded`, and nothing prices them.
     present = max(0, _as_int(working_data.get('days_present')) - exchanged - holiday)
 
     return {

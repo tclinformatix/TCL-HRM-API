@@ -73,6 +73,19 @@ class WorkspaceViewSet(AnalyticsViewSetMixin, viewsets.ViewSet):
         return self.serve('me.pay_forecast')
 
     @require_permission([F.ANALYTICS], [F.VIEW])
+    @action(detail=False, methods=['GET'], url_path='payslips')
+    def payslips(self, request):
+        """
+        Which pay periods the caller has a statement for.
+
+        Feeds the picker beside the statement download. It carries no amounts
+        anyone else could want and no employee parameter -- the provider forces
+        the subject to `request.user`'s employee, exactly as `pay_forecast`
+        above does.
+        """
+        return self.serve('me.payslips')
+
+    @require_permission([F.ANALYTICS], [F.VIEW])
     @action(detail=False, methods=['GET'], url_path='org-graph')
     def org_graph(self, request):
         """

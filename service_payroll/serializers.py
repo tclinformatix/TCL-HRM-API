@@ -3425,7 +3425,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
             'employee_working_location','employee_location_short','employee_department','employee_designation','employee_joining_date','total_days_in_the_month',
             'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
-            'days_late','days_half_day','days_on_leave','weekly_holidays','special_holidays','total_holidays','unpaid_days',
+            'days_late','days_half_day','days_on_leave','days_unrecorded','weekly_holidays','special_holidays','total_holidays','unpaid_days',
             'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
             'total','net_salary','outstanding_deductions_for_current_month','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',

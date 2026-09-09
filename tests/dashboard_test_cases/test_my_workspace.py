@@ -309,6 +309,94 @@ class AttendanceMathTest(WorkspaceBase):
 
         self.assertEqual(window.unrecorded_days, 4)
 
+    def test_leave_approved_for_next_week_does_not_push_the_rate_over_100(self):
+        """
+        The defect that put 162% on the employee's own dashboard.
+
+        Approving leave writes an `ON_LEAVE` attendance row for every date in
+        the span, at approval time -- so on Tuesday, leave booked for Thursday
+        already exists as a record. The denominator correctly excluded Thursday
+        (`as_of` bounds it); the numerator was one aggregate over the whole
+        range and counted it anyway. Two owed days, three credited.
+        """
+        self.attendance(self.alice_employee, dt.date(2026, 7, 6), AttendanceStatus.PRESENT)
+        self.attendance(self.alice_employee, dt.date(2026, 7, 7), AttendanceStatus.PRESENT)
+        for day in (dt.date(2026, 7, 8), dt.date(2026, 7, 9), dt.date(2026, 7, 10)):
+            self.attendance(self.alice_employee, day, AttendanceStatus.ON_LEAVE)
+
+        window = build_window(
+            self.alice_employee, WEEK_START, WEEK_END,
+            as_of=dt.date(2026, 7, 7),
+        )
+
+        self.assertEqual(window.working_days, 2)
+        self.assertEqual(window.credited, 2)
+        self.assertEqual(window.rate, 100.0)
+        # Reported, not discarded: the reader is told the leave is booked and
+        # simply has not come round yet.
+        self.assertEqual(window.credited_ahead_days, 3)
+        self.assertEqual(window.serialize()['credited_ahead_days'], 3)
+
+    def test_working_on_a_holiday_does_not_push_the_rate_over_100(self):
+        """
+        A holiday owes nothing, so attending it cannot earn credit against it.
+
+        The day is out of the denominator by `is_off_for`, and the record on it
+        used to stay in the numerator -- five owed days, five credited, plus one
+        for the holiday worked.
+        """
+        self.holiday('Eid', date=dt.date(2026, 7, 8))
+        for day in (dt.date(2026, 7, 6), dt.date(2026, 7, 7), dt.date(2026, 7, 8),
+                    dt.date(2026, 7, 9), dt.date(2026, 7, 10)):
+            self.attendance(self.alice_employee, day, AttendanceStatus.PRESENT)
+
+        window = build_window(self.alice_employee, WEEK_START, WEEK_END)
+
+        self.assertEqual(window.working_days, 4)
+        self.assertEqual(window.credited, 4)
+        self.assertEqual(window.rate, 100.0)
+        self.assertEqual(window.credited_off_days, 1)
+
+    def test_a_record_outside_the_work_schedule_does_not_push_the_rate_over_100(self):
+        """
+        The commonest cause in real data: a schedule dated after the attendance.
+
+        A schedule row created when the employee's shift was set up carries an
+        `effective_from` later than records that already existed, so those days
+        are `unscheduled` -- out of the denominator -- while their records stayed
+        in the numerator.
+        """
+        EmployeeWorkSchedule.objects.filter(employee=self.alice_employee).update(
+            effective_from=dt.date(2026, 7, 9),
+        )
+        for day in (dt.date(2026, 7, 6), dt.date(2026, 7, 7), dt.date(2026, 7, 8),
+                    dt.date(2026, 7, 9), dt.date(2026, 7, 10)):
+            self.attendance(self.alice_employee, day, AttendanceStatus.PRESENT)
+
+        window = build_window(self.alice_employee, WEEK_START, WEEK_END)
+
+        self.assertEqual(window.working_days, 2)
+        self.assertEqual(window.unscheduled_days, 3)
+        self.assertEqual(window.credited, 2)
+        self.assertEqual(window.rate, 100.0)
+        self.assertEqual(window.credited_unscheduled_days, 3)
+
+    def test_an_absence_on_a_day_nothing_was_owed_is_not_reported_as_credit(self):
+        """
+        Only credited statuses go in the new counters.
+
+        `credited_off_days` answers "did you work when you did not have to",
+        so an ABSENT row on a holiday -- which some sync jobs write -- must not
+        appear there and claim the opposite.
+        """
+        self.holiday('Eid', date=dt.date(2026, 7, 8))
+        self.attendance(self.alice_employee, dt.date(2026, 7, 8), AttendanceStatus.ABSENT)
+
+        window = build_window(self.alice_employee, WEEK_START, WEEK_END)
+
+        self.assertEqual(window.credited_off_days, 0)
+        self.assertEqual(window.absent, 0)
+
 
 class SummaryProviderTest(WorkspaceBase):
 
@@ -601,7 +689,8 @@ class EndpointGateTest(WorkspaceBase):
         self.assertEqual(
             set(widgets),
             {'me.summary', 'me.requests', 'me.calendar', 'me.org_graph',
-             'me.attendance', 'me.leave', 'me.pay_forecast', 'me.payroll_export'},
+             'me.attendance', 'me.leave', 'me.pay_forecast', 'me.payroll_export',
+             'me.payslips'},
         )
         for widget in widgets.values():
             self.assertTrue(widget['endpoint'], f"{widget['key']} has no endpoint to call")

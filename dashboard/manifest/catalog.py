@@ -31,7 +31,7 @@ from dashboard.core import features as F
 # Bumped whenever this file changes shape. Combined with the permission version
 # into the manifest ETag, so a catalogue edit invalidates every client's copy
 # without touching the permission counter.
-CATALOG_VERSION = 12
+CATALOG_VERSION = 16
 
 HRM = 'hrm'
 ERP = 'erp'
@@ -223,7 +223,21 @@ WORKSPACE = Tab(
     order=10,
     default=True,
     description='Your attendance, leave, pay and the things waiting on you.',
-    filters=(DATE_RANGE,),
+    # No TAB-level filters, deliberately, and this is the only tab with none.
+    #
+    # A tab's `filters` are what the SHELL draws above the page as a scope bar.
+    # This page needs no scope bar: its population is one person, so company,
+    # location and department have nothing to narrow, and the period is already
+    # owned by the section that uses it -- `AttendanceSection` renders its own
+    # `RangeControl` in its header, beside the charts the range changes. Naming
+    # `date_range` here put a second, identical control at the top of the page,
+    # detached from anything it visibly affected, and imported the HR dashboard's
+    # chrome onto an employee's personal workspace.
+    #
+    # The widgets below still declare `date_range` individually: that is what
+    # tells the client which query parameters they honour and which filters an
+    # export carries, and it is unrelated to what the shell draws.
+    filters=(),
     widgets=(
         Widget(
             key='me.summary',
@@ -306,7 +320,22 @@ WORKSPACE = Tab(
                    'and self-scoped from request.user',
             endpoint='/api/service_payroll/payroll-runs/export-my-payroll-doc/',
             requires=((F.ANALYTICS, F.VIEW),),
-            description='Download your own payroll statement as PDF or Excel.',
+            description='Download your own payroll statement as a PDF, for any '
+                        'pay period you have one for.',
+            refresh_seconds=0,
+            filters=(),
+            order=29,
+        ),
+        Widget(
+            key='me.payslips',
+            label='My pay periods',
+            kind='table',
+            provider='me.payslips',
+            endpoint='/api/dashboard/me/payslips/',
+            requires=((F.ANALYTICS, F.VIEW),),
+            description='The pay periods you have a statement for, so the '
+                        'download beside them can offer a choice instead of '
+                        'assuming the period being worked right now.',
             refresh_seconds=0,
             filters=(),
             order=29,
@@ -382,7 +411,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='Headcount, joiners and leavers for the period.',
             refresh_seconds=900,
-            filters=(COMPANY, LOCATION, DATE_RANGE),
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE),
             drilldown='/employees',
             order=10,
             exports=(
@@ -404,6 +433,30 @@ HR = Tab(
             ),
         ),
         Widget(
+            key='hr.headcount_series',
+            label='Headcount over time',
+            kind='chart',
+            provider='hr.headcount_series',
+            endpoint='/api/dashboard/hr/workforce/series/',
+            requires=((F.HR_DASHBOARD, F.VIEW),),
+            description='Headcount at each point in the period, with the joiners '
+                        'and leavers that moved it. Rebuilt from dates, because '
+                        'nothing in this schema records a headcount history.',
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE, GRANULARITY),
+            drilldown='/employees',
+            order=15,
+            exports=(
+                Export(
+                    label='Headcount movement',
+                    service=HRM,
+                    path=EMPLOYEE_REPORT_BASE + 'headcount-movement/',
+                    feature=F.EMPLOYEE_REPORTS,
+                    param_map=WORKFORCE_PERIOD_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
             key='hr.attendance_summary',
             label='Attendance health',
             kind='cards',
@@ -412,7 +465,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='Rate over days actually owed, with the gaps named.',
             refresh_seconds=300,
-            filters=(COMPANY, LOCATION, DATE_RANGE),
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE),
             drilldown='/attendance/attendance-records',
             order=20,
             exports=(
@@ -440,7 +493,7 @@ HR = Tab(
             endpoint='/api/dashboard/hr/attendance/series/',
             requires=((F.HR_DASHBOARD, F.VIEW),),
             refresh_seconds=600,
-            filters=(COMPANY, LOCATION, DATE_RANGE, GRANULARITY),
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE, GRANULARITY),
             order=30,
         ),
         Widget(
@@ -452,7 +505,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='Worst-performing departments or locations first.',
             refresh_seconds=600,
-            filters=(COMPANY, LOCATION, DATE_RANGE),
+            filters=(COMPANY, LOCATION, DEPARTMENT, DATE_RANGE),
             order=40,
             exports=(
                 Export(
@@ -473,7 +526,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='On leave now, returning soon, and awaiting a decision.',
             refresh_seconds=300,
-            filters=(COMPANY, LOCATION),
+            filters=(COMPANY, LOCATION, DEPARTMENT),
             drilldown='/leave-management/leave-request',
             order=50,
             exports=(
@@ -510,7 +563,7 @@ HR = Tab(
             endpoint='/api/dashboard/hr/workforce/breakdown/',
             requires=((F.HR_DASHBOARD, F.VIEW),),
             refresh_seconds=900,
-            filters=(COMPANY, LOCATION),
+            filters=(COMPANY, LOCATION, DEPARTMENT),
             order=60,
             exports=(
                 Export(
@@ -531,7 +584,7 @@ HR = Tab(
             requires=((F.HR_DASHBOARD, F.VIEW),),
             description='Gaps that will break payroll, attendance or reporting later.',
             refresh_seconds=900,
-            filters=(COMPANY, LOCATION),
+            filters=(COMPANY, LOCATION, DEPARTMENT),
             drilldown='/employees',
             order=70,
             exports=(
@@ -589,9 +642,23 @@ PAYROLL_VIEWERS = ((F.PAYROLL_REPORTS, F.VIEW), (F.PAYROLL_RUN_MANAGEMENT, F.VIE
 # filters are dropped from every export here. That is not a gap to paper over --
 # `dropped_filters` carries it to the client so a location-filtered reader is
 # told the download covers the whole company rather than discovering it in the
-# PDF. `payroll-register` is deliberately absent: it requires a
-# `payroll_run_id`, and a period-level widget has no single run to name.
+# PDF.
 PAYROLL_EXPORT_PARAMS = {COMPANY: 'company_id', PAY_PERIOD: 'pay_period_id'}
+
+# The two RUN-level payroll reports take a `payroll_run_id` (and, for the
+# comparison, a second one) instead of a pay period, so no dashboard filter maps
+# to their required parameter and this map carries only the company. Every other
+# filter lands in `dropped_filters`, which is exactly right and is why they were
+# previously left out of the catalogue altogether: a period-level widget has no
+# single run to name, so offering them there produced a guaranteed 400.
+#
+# They are offered now because two widgets DO name a run. The disbursement panel
+# lists runs one per row, and the comparison band resolves each side to a single
+# run when the period holds only one -- so in both cases the id is supplied by the
+# band from data the user is looking at, not guessed from a filter. The permission
+# is unchanged and still the report's own: `Export.serialize` drops these before
+# the manifest is sent for anybody without `payroll-reports:export`.
+PAYROLL_RUN_EXPORT_PARAMS = {COMPANY: 'company_id'}
 
 PAYROLL = Tab(
     key='payroll',
@@ -713,6 +780,82 @@ PAYROLL = Tab(
             refresh_seconds=900,
             filters=(COMPANY, LOCATION, DEPARTMENT),
             order=50,
+        ),
+        Widget(
+            key='payroll.comparison',
+            label='Period comparison',
+            kind='chart',
+            provider='payroll.comparison',
+            endpoint='/api/dashboard/payroll/comparison/',
+            requires=PAYROLL_VIEWERS,
+            description=(
+                'Two pay periods side by side: what moved, which deduction family '
+                'moved it, and the joiners, leavers and pay changes that account '
+                'for the difference.'
+            ),
+            # A closed period against another closed period cannot change, so this
+            # is the least volatile widget on the tab.
+            refresh_seconds=900,
+            filters=(COMPANY, LOCATION, DEPARTMENT, PAY_PERIOD),
+            order=60,
+            exports=(
+                Export(
+                    label='Payroll comparison',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-comparison/',
+                    feature=F.PAYROLL_REPORTS,
+                    # The band supplies `payroll_run_id` and `compare_run_id`, and
+                    # only offers this when both sides resolved to a single run --
+                    # the report compares runs, and a period holding two of them has
+                    # no single id to send.
+                    param_map=PAYROLL_RUN_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        # Gated on `mark-as-pay`, not on either viewing feature. This is the one
+        # payroll widget whose audience is narrower than the tab's: it is a work
+        # queue for the people who move the money, and the manifest omits it
+        # entirely for everybody else rather than rendering it read-only.
+        Widget(
+            key='payroll.disbursement',
+            label='Disbursement',
+            kind='table',
+            provider='payroll.disbursement',
+            endpoint='/api/dashboard/payroll/disbursement/',
+            requires=((F.PAYROLL_RUN_MANAGEMENT, F.MARK_AS_PAY),),
+            description=(
+                'Run by run: who has been paid, what is still outstanding, and '
+                'whether the posting reached the ledger.'
+            ),
+            refresh_seconds=120,
+            filters=(COMPANY, LOCATION, DEPARTMENT, PAY_PERIOD),
+            drilldown='/payroll/payroll-run-management',
+            order=15,
+            exports=(
+                Export(
+                    label='Disbursement report',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-disbursement/',
+                    feature=F.PAYROLL_REPORTS,
+                    param_map=PAYROLL_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Bank advice register',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/bank-advice-register/',
+                    feature=F.PAYROLL_REPORTS,
+                    param_map=PAYROLL_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Payroll register (one run)',
+                    service=HRM,
+                    path='/api/service_payroll/payroll/reports/payroll-register/',
+                    feature=F.PAYROLL_REPORTS,
+                    # Downloaded from a run's own row, which is where the
+                    # `payroll_run_id` it requires comes from.
+                    param_map=PAYROLL_RUN_EXPORT_PARAMS,
+                ),
+            ),
         ),
     ),
 )
