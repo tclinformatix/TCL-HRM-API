@@ -192,7 +192,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             queryset = EmployeeBasicInformation.objects.filter(
                 employee_company__id=company_id,
                 employee_status='Active',
-                employee_working_location__in=self.locations
+                employee_working_location__in=self.locations,
+                employee_joining_date__lte=target_date
             ).select_related(
                 'employee_department',
                 'employee_designation',

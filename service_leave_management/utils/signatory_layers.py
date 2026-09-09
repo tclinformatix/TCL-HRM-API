@@ -72,11 +72,12 @@ class LeaveSignatoryLayerUtils(AuditLogMixin):
 
     def fetch_companies(self):
         """Step 0: list the companies the current user has access to."""
+        companies = self.companies
         search = self.request.query_params.get('search')
         if search:
             search_lower = search.lower()
             companies = [
-                company for company in self.companies
+                company for company in companies
                 if company.name and search_lower in company.name.lower()
             ]
         paginator = Pagination()
