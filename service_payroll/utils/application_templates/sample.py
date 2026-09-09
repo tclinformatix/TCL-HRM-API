@@ -74,9 +74,27 @@ class _SampleRecord:
 
 def _payment_collection_sample_context(company):
     """Sample data for a payroll payment collection template preview."""
-    net = Decimal('38500.00')
-    gross = Decimal('45000.00')
-    deductions = gross - net
+    # The sample slip, as one arithmetic ladder — the same one
+    # `ApplicationContextBuilder.payroll_breakdown` builds from a real record.
+    # Kept as named figures rather than literals so the preview cannot drift into
+    # showing totals that do not add up.
+    base = Decimal('40000.00')
+    house_rent, medical = Decimal('3000.00'), Decimal('2000.00')
+    total_allowance = house_rent + medical
+    gross = base + total_allowance
+
+    late_deduction = Decimal('500.00')
+    total_attendance = late_deduction
+    total_income = gross - total_attendance
+
+    income_tax = Decimal('2500.00')
+    provident_fund = Decimal('2500.00')
+    personal_loan = Decimal('1000.00')
+    total_other = income_tax + provident_fund + personal_loan
+    non_tax_other = provident_fund + personal_loan
+
+    net = total_income - total_other
+    deductions = total_attendance + total_other
     company_address = (company.get_company_address()
                        if company and hasattr(company, 'get_company_address')
                        else 'House 12, Road 5, Dhanmondi, Dhaka 1205')
@@ -111,20 +129,35 @@ def _payment_collection_sample_context(company):
     }
     payroll_breakdown = {
         'summary': [
-            {'label': 'Base Salary', 'value': fmt_number(Decimal('40000.00'))},
-            {'label': 'Total Allowances', 'value': fmt_number(Decimal('5000.00'))},
-            {'label': 'Gross Salary', 'value': fmt_number(gross)},
-            {'label': 'Total Deductions', 'value': fmt_number(deductions)},
+            {'label': 'Gross Salary', 'value': fmt_number(base)},
+            {'label': 'Total Allowance', 'value': fmt_number(total_allowance)},
+            {'label': 'Gross Pay', 'value': fmt_number(gross)},
+            {'label': 'Total Attendance Deduction', 'value': fmt_number(total_attendance)},
+            {'label': 'Total Income', 'value': fmt_number(total_income)},
+            {'label': 'Total Deduction', 'value': fmt_number(total_other)},
             {'label': 'Net Wage', 'value': fmt_number(net)},
         ],
-        'allowances': [{'label': 'House Rent', 'value': fmt_number(Decimal('3000.00'))},
-                       {'label': 'Medical', 'value': fmt_number(Decimal('2000.00'))}],
-        'deductions': [{'label': 'Provident Fund', 'value': fmt_number(Decimal('4000.00'))}],
-        'taxes': [{'label': 'Income Tax', 'value': fmt_number(Decimal('2500.00'))}],
+        'allowances': [
+            {'label': 'House Rent', 'value': fmt_number(house_rent)},
+            {'label': 'Medical', 'value': fmt_number(medical)},
+            {'label': 'Total Allowance', 'value': fmt_number(total_allowance)},
+        ],
+        # Attendance first, then the other deductions — tax excluded, since the
+        # letter gives it its own group below.
+        'deductions': [
+            {'label': 'Late Deduction', 'value': fmt_number(late_deduction)},
+            {'label': 'Total Attendance Deduction', 'value': fmt_number(total_attendance)},
+            {'label': 'Provident Fund', 'value': fmt_number(provident_fund)},
+            {'label': 'Personal Loan', 'value': fmt_number(personal_loan)},
+            {'label': 'Total Other Deduction (excl. Tax)',
+             'value': fmt_number(non_tax_other)},
+        ],
+        'taxes': [
+            {'label': 'Income Tax', 'value': fmt_number(income_tax)},
+            {'label': 'Total Tax', 'value': fmt_number(income_tax)},
+        ],
         'outstanding': [
-            {'label': 'Outstanding Total', 'value': fmt_number(Decimal('0.00'))},
-            {'label': 'Deducted This Period', 'value': fmt_number(Decimal('0.00'))},
-            {'label': 'Outstanding Remaining', 'value': fmt_number(Decimal('0.00'))},
+            {'label': 'Total Outstanding This Month', 'value': fmt_number(Decimal('0.00'))},
         ],
     }
     return {

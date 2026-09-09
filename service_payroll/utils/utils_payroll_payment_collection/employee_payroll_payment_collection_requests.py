@@ -307,6 +307,8 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
             self.request, payroll_run, [instance.employee.employee_id],
             payment_date, send_emails, disbursement=disbursement,
         )
+        instance.status = 'PAID'
+        instance.save(update_fields=['status'])
 
         # The per-PayrollRecord audit rows are written inside the call above.
         # This one records that a collection request is what triggered it.

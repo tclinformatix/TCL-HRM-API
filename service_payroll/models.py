@@ -3676,7 +3676,8 @@ class PayrollPaymentCollection(models.Model):
         ('DRAFT','Draft'),
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),
-        ('REJECTED','Rejected')
+        ('REJECTED','Rejected'),
+        ('PAID','Paid')
     ]
 
     payroll_run = models.ForeignKey(PayrollRun, on_delete=models.PROTECT, related_name='payment_collection_request')

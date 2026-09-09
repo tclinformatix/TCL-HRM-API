@@ -15,8 +15,9 @@ from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
 from report_engine.branding import company_logo_path
-from report_engine.document_pdf_utils import DocumentPDFExportUtil
+from report_engine.document_pdf_utils import BOX_COLOR, GRID_COLOR, DocumentPDFExportUtil
 from report_engine.formatting import build_report_filename
+from report_engine.pdf_base import SECTION_BAND_COLOR
 from report_engine.text_safety import UNICODE_FONT
 
 from . import blocks as block_schema
@@ -197,11 +198,11 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         accent = self._accent(style['accent_color'])
         self.letter_body = ParagraphStyle(
             'LetterBody', parent=self.styles['Normal'], fontName=UNICODE_FONT,
-            fontSize=size, leading=size * 1.55, alignment=TA_LEFT,
-            wordWrap='CJK', spaceAfter=size * 0.5)
+            fontSize=size, leading=size * 1.45, alignment=TA_LEFT,
+            wordWrap='CJK', spaceAfter=size * 0.35)
         self.letter_subject = ParagraphStyle(
             'LetterSubject', parent=self.letter_body, fontName='Helvetica-Bold',
-            fontSize=size + 1, alignment=TA_CENTER, spaceAfter=size)
+            fontSize=size + 1, alignment=TA_CENTER, spaceAfter=size * 0.6)
         self.letter_ref = ParagraphStyle(
             'LetterRef', parent=self.styles['Normal'], fontSize=size - 1,
             alignment=TA_LEFT, leading=size * 1.3)
@@ -215,6 +216,10 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
             'LetterAddress', parent=self.styles['Normal'], fontName=UNICODE_FONT,
             fontSize=size - 1.5, alignment=TA_CENTER, leading=size * 1.25,
             wordWrap='CJK')
+        self.breakdown_group = ParagraphStyle(
+            'BreakdownGroup', parent=self.styles['Normal'], fontName='Helvetica-Bold',
+            fontSize=self.DENSE_FONT_SIZE - 0.5,
+            leading=self.DENSE_FONT_SIZE + 1, alignment=TA_LEFT)
         self.block_heading = ParagraphStyle(
             'BlockHeading', parent=self.styles['Normal'], fontName='Helvetica-Bold',
             fontSize=size - 0.5, alignment=TA_LEFT, leading=size * 1.3,
@@ -228,6 +233,21 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         except (ValueError, TypeError):
             return colors.HexColor('#4f46e5')
 
+    def _build_section_header_table(self, text):
+        """The shared section band, with an application's padding.
+
+        A report prints a handful of these down a page it owns. An application
+        stacks Request Details, Payroll Breakdown and Approvals into what has to
+        remain one sheet, so the band keeps its colour and weight but gives back
+        the padding it does not need.
+        """
+        table = super()._build_section_header_table(text)
+        table.setStyle(TableStyle([
+            ('TOPPADDING', (0, 0), (-1, -1), 2),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+        ]))
+        return table
+
     # ── per-block flowables ─────────────────────────────────────────────────
     def build_document_elements(self, _context=None):
         elements = []
@@ -236,6 +256,13 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
             handler = getattr(self, f"_draw_{block['type']}", None)
             if handler:
                 elements.extend(handler(block))
+
+        # Trailing whitespace still has to *fit*. Every block ends with a spacer
+        # to separate it from the next one, and after the last block there is no
+        # next one — but ReportLab will still open a second page to place that
+        # spacer, giving a document whose page two holds nothing but the footer.
+        while elements and isinstance(elements[-1], Spacer):
+            elements.pop()
         return elements
 
     def _with_signatories(self, blocks):
@@ -309,8 +336,8 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
     def _draw_request_details(self, block):
         if not block['rows']:
             return []
-        data = {row['label']: row['value'] for row in block['rows']}
-        return self._build_info_table_element(data, 'Request Details')
+        return self._compact_pairs_element(
+            'Request Details', [(None, block['rows'])], value_align='left')
 
     def _draw_salary_context(self, block):
         if not block['rows']:
@@ -318,14 +345,78 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         data = {row['label']: row['value'] for row in block['rows']}
         return self._build_info_table_element(data, 'Salary & Affordability')
 
+    def _compact_pairs_element(self, title, groups, value_align='right'):
+        """One bordered table of ``label: value`` pairs, two pairs to a row.
+
+        Used instead of :meth:`_build_info_table_element` for the two biggest
+        blocks on an application. That helper is built for a report that owns its
+        page — a heading, a bordered table and a fifth of an inch of air *per
+        group*. The payroll breakdown has five groups, so drawn that way it spent
+        most of a sheet on furniture and pushed the signatures onto page two.
+        Here the groups become banded rows inside a single table.
+
+        ``groups`` is ``[(group_label_or_None, rows)]``; a ``None`` label draws no
+        band, which is how a single ungrouped block (the request details) reuses
+        this. A row marked ``is_total`` is set in bold.
+        """
+        groups = [(label, rows) for label, rows in groups if rows]
+        if not groups:
+            return []
+
+        width = self._get_available_width()
+        # Money never needs much room, so the label columns take the slack; text
+        # values get an even split instead.
+        weights = ((0.32, 0.18) if value_align == 'right' else (0.25, 0.25))
+        col_widths = [width * weights[0], width * weights[1]] * 2
+        value_left = value_align == 'left'
+        table_data, styles = [], []
+
+        for label, rows in groups:
+            if label:
+                index = len(table_data)
+                table_data.append(
+                    [Paragraph(self._escape(label), self.breakdown_group), '', '', ''])
+                styles += [
+                    ('SPAN', (0, index), (3, index)),
+                    ('BACKGROUND', (0, index), (3, index), SECTION_BAND_COLOR),
+                    # A band is a label, not data: it does not need the breathing
+                    # room the figures get.
+                    ('TOPPADDING', (0, index), (3, index), 1),
+                    ('BOTTOMPADDING', (0, index), (3, index), 1),
+                ]
+            # Two pairs per row halves the height of every group.
+            for i in range(0, len(rows), 2):
+                cells = []
+                for row in rows[i:i + 2]:
+                    is_total = row.get('is_total')
+                    key_style = (self.dense_total_left if is_total
+                                 else self.dense_cell_left)
+                    if value_left:
+                        value_style = (self.dense_total_left if is_total
+                                       else self.dense_cell_left)
+                    else:
+                        value_style = (self.dense_total_right if is_total
+                                       else self.dense_cell_right)
+                    cells += [Paragraph(self._escape(row['label']) + ':', key_style),
+                              Paragraph(self._escape(row['value']), value_style)]
+                table_data.append(cells + [''] * (4 - len(cells)))
+
+        table = Table(table_data, colWidths=col_widths)
+        table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('GRID', (0, 0), (-1, -1), 0.25, GRID_COLOR),
+            ('BOX', (0, 0), (-1, -1), 0.6, BOX_COLOR),
+            ('TOPPADDING', (0, 0), (-1, -1), 1),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ] + styles))
+
+        return [self._build_section_header_table(title),
+                Spacer(1, 0.04 * inch), table, Spacer(1, 0.08 * inch)]
+
     def _draw_payroll_breakdown(self, block):
-        elements = []
-        for label, rows in block.get('groups', []):
-            if not rows:
-                continue
-            data = {row['label']: row['value'] for row in rows}
-            elements.extend(self._build_info_table_element(data, label))
-        return elements
+        return self._compact_pairs_element(block['title'], block.get('groups', []))
 
     def _draw_history(self, block):
         rows = block['rows']
@@ -353,7 +444,7 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         name = Paragraph(self._escape(f"{block['name']} ({block['employee_id']})"),
                          self.signatory_name_style)
         box = Table([[''], [name], [label]], colWidths=[width * 0.34],
-                    rowHeights=[0.42 * inch, None, None])
+                    rowHeights=[0.32 * inch, None, None])
         box.setStyle(TableStyle([
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
             ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
@@ -364,10 +455,20 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         wrapper = Table([[box, '']], colWidths=[width * 0.34, width * 0.66],
                         hAlign='LEFT')
         wrapper.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP')]))
-        return [Spacer(1, 0.2 * inch), wrapper, Spacer(1, 0.12 * inch)]
+        return [Spacer(1, 0.1 * inch), wrapper, Spacer(1, 0.06 * inch)]
 
     def _draw_signatories(self, block):
-        return self._build_signature_boxes(block['boxes'], 'Approvals')
+        """The approvals strip, with the spacing the shared helper leaves out.
+
+        ``_build_signature_boxes`` is used by every document the report engine
+        prints and pads for a page it does not have to share; an application has
+        a letter, a request table and a full breakdown above it, and those
+        0.1 inch gaps are the difference between one sheet and two. Only the
+        spacers are changed — the boxes themselves are the shared ones.
+        """
+        elements = self._build_signature_boxes(block['boxes'], 'Approvals')
+        return [Spacer(1, 0.05 * inch) if isinstance(element, Spacer) else element
+                for element in elements]
 
     # ── output ──────────────────────────────────────────────────────────────
     def render_response(self, file_name=None):

@@ -3713,55 +3713,261 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
         return payroll_collection_breakdown(obj)
 
 
+#: The benefit blobs on the record, in the order the pay slip reads them. These
+#: are exactly the four fields ``PayrollRecord.calculate_total_allowances`` adds
+#: up, so the rows always reconcile to ``total_allowances``.
+_BENEFIT_GROUPS = (
+    ('allowances', 'Allowance'),
+    ('overtime', 'Overtime'),
+    ('bonuses', 'Bonus'),
+    ('remaining_amount_after_company_tax_policy', 'Company Tax Policy'),
+)
+
+#: Everything deducted *after* attendance, in the order the slip lists them.
+#:
+#: This is a reading order, not the collection order. The engine deducts in
+#: :data:`..deductions.ordering.DEDUCTION_FAMILY_ORDER` — attendance, regular,
+#: tax, loan, advance, arrears — and each row carries the ``sequence`` it was
+#: actually collected at so the two never get confused.
+_OTHER_DEDUCTION_GROUPS = (
+    ('tax_deductions', 'Tax'),
+    ('regular_deductions', 'Deduction'),
+    ('loan_deductions', 'Loan'),
+    ('advance_deductions', 'Advance'),
+    ('outstanding_deductions', 'Arrears'),
+)
+
+_OUTSTANDING_NOTE = (
+    'This period\'s salary could not cover these amounts, so they were not '
+    'deducted above. The next payroll run collects them.'
+)
+
+
+def _decimal(value):
+    try:
+        return Decimal(str(value))
+    except (ValueError, TypeError, ArithmeticError):
+        return Decimal('0.00')
+
+
+def _sum_amounts(mapping):
+    return sum((_decimal(v) for v in (mapping or {}).values()), Decimal('0.00'))
+
+
+def _total_of(rows):
+    return sum((row['amount'] for row in rows), Decimal('0.00'))
+
+
+def _amount_rows(mapping, ordered_keys=None, strip_prefix=None, group=None):
+    """``{key: amount}`` as an ordered list of labelled rows.
+
+    ``ordered_keys`` restores the sequence the engine actually deducted in — the
+    JSON blobs come back from ``jsonb`` in an order that means nothing (see
+    ``deductions/ordering.py``). ``strip_prefix`` removes the bookkeeping prefix
+    a family stamps onto its keys (``Paid ``, ``Outstanding ``) so the client
+    shows the deduction's own name.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
+    mapping = mapping or {}
+    keys = list(mapping.keys())
+    if ordered_keys:
+        keys = ordering.order_within_family(keys, ordered_keys)
+
+    rows = []
+    for key in keys:
+        label = str(key)
+        if strip_prefix and label.startswith(strip_prefix):
+            label = label[len(strip_prefix):]
+        row = {'key': str(key), 'label': label, 'amount': _decimal(mapping[key])}
+        if group is not None:
+            row['group'] = group
+        rows.append(row)
+    return rows
+
+
+def _mark_shortfall(rows, shortfall):
+    """Tag each deduction row with the part of it the salary could not cover.
+
+    The waterfall writes a shortfall under ``Outstanding <description>``, where
+    the description is the deduction's own name — the label, not the possibly
+    prefixed storage key. A row with ``fully_deducted`` false is the one the
+    salary ran out on.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
+    for row in rows:
+        unpaid = shortfall.get(
+            ordering.CARRIED_FORWARD_PREFIX + row['label'], Decimal('0.00'))
+        row['carried_forward'] = unpaid
+        row['fully_deducted'] = unpaid <= Decimal('0.00')
+    return rows
+
+
+def _benefit_rows(record):
+    rows = []
+    for field, group in _BENEFIT_GROUPS:
+        rows.extend(_amount_rows(getattr(record, field, None), group=group))
+    return rows
+
+
+def _other_deduction_rows(record, order, shortfall):
+    """The post-attendance deductions, flat and in slip order.
+
+    Each row keeps ``collection_sequence`` — its family's position in the
+    engine's waterfall — so a client that wants to explain *why* a deduction went
+    short can still order by the sequence the salary was actually spent in.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
+    collection_order = {family: index + 1 for index, family
+                        in enumerate(ordering.DEDUCTION_FAMILY_ORDER)}
+
+    rows = []
+    for family, group in _OTHER_DEDUCTION_GROUPS:
+        # The arrears family stores what it *paid* as "Paid <description>".
+        strip = 'Paid ' if family == ordering.OUTSTANDING_FAMILY else None
+        family_rows = _amount_rows(getattr(record, family, None),
+                                   ordered_keys=order.get(family),
+                                   strip_prefix=strip, group=group)
+        for row in family_rows:
+            row['family'] = family
+            row['collection_sequence'] = collection_order[family]
+        rows.extend(_mark_shortfall(family_rows, shortfall))
+    return rows
+
+
 def payroll_collection_breakdown(collection):
-    """The employee's full payroll breakdown for a payment collection request.
+    """The employee's pay slip for a payment collection request.
+
+    Returns an ordered ``sections`` ladder meant to be rendered top to bottom —
+    each section is one line of the arithmetic that turns a salary into a net
+    wage, and every subtotal is the input to the section below it::
+
+        1 Gross Salary          the contractual base
+        2 Benefits              allowances, overtime, bonuses      → Total Allowance
+        3 Gross Pay             = Gross Salary + Total Allowance
+        4 Attendance Deduction  absence, late, half-day            → Total Attendance Deduction
+        5 Total Income          = Gross Pay - Total Attendance Deduction
+        6 Other Deductions      tax, deductions, loans, advances,
+                                arrears from earlier payrolls      → Total Deduction
+        7 Net Wage              = Total Income - Total Deduction
+        8 Outstanding           what the salary could not cover, carried forward
+
+    Section 8 is deliberately outside the ladder: it is *not* deducted here, it
+    is what the next run collects. ``totals`` repeats each subtotal for callers
+    that want one figure without walking the sections.
 
     Shared by :class:`PayrollPaymentCollectionDetailSerializer` and the
     application-document context builder so the printed letter and the API can
     never disagree about a figure. Returns ``None`` when the run has no record
     for the employee.
     """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
     record = collection.payroll_record()
     if not record:
         return None
 
-    def _sum(value):
-        total = Decimal('0.00')
-        for v in (value or {}).values():
-            try:
-                total += Decimal(str(v))
-            except (ValueError, TypeError):
-                continue
-        return total
+    order = ordering.record_deduction_order(record)
+    shortfall = {
+        str(key): _decimal(value)
+        for key, value in (record.outstanding_deductions_for_current_month or {}).items()
+    }
 
-    outstanding_total = _sum(record.outstanding_deductions)
-    outstanding_current = _sum(record.outstanding_deductions_for_current_month)
+    gross_salary = _decimal(record.base_salary)
+
+    benefits = _benefit_rows(record)
+    total_allowance = _decimal(record.total_allowances)
+
+    gross_pay = _decimal(record.gross_salary)
+
+    attendance = _mark_shortfall(
+        _amount_rows(record.attendance_deductions,
+                     ordered_keys=order.get(ordering.ATTENDANCE_FAMILY),
+                     group='Attendance'),
+        shortfall)
+    total_attendance = _total_of(attendance)
+
+    total_income = gross_pay - total_attendance
+
+    other = _other_deduction_rows(record, order, shortfall)
+    total_other = _total_of(other)
+
+    net_wage = total_income - total_other
+
+    outstanding = _amount_rows(record.outstanding_deductions_for_current_month,
+                               strip_prefix=ordering.CARRIED_FORWARD_PREFIX)
+    total_outstanding = _total_of(outstanding)
+
+    sections = [
+        {'sequence': 1, 'key': 'gross_salary', 'label': 'Gross Salary',
+         'kind': 'amount', 'amount': gross_salary,
+         'description': 'The employee\'s contractual base salary for the period.'},
+
+        {'sequence': 2, 'key': 'benefits', 'label': 'Benefits',
+         'kind': 'lines', 'items': benefits,
+         'total_label': 'Total Allowance', 'total': total_allowance,
+         'description': 'Allowances, overtime and bonuses added to the base salary.'},
+
+        {'sequence': 3, 'key': 'gross_pay', 'label': 'Gross Pay',
+         'kind': 'amount', 'amount': gross_pay,
+         'formula': 'Gross Salary + Total Allowance',
+         'description': 'Total earnings before anything is deducted.'},
+
+        {'sequence': 4, 'key': 'attendance_deduction', 'label': 'Attendance Deduction',
+         'kind': 'lines', 'items': attendance,
+         'total_label': 'Total Attendance Deduction', 'total': total_attendance,
+         'description': 'Absence, late and half-day deductions. These come off '
+                        'the pay first.'},
+
+        {'sequence': 5, 'key': 'total_income', 'label': 'Total Income',
+         'kind': 'amount', 'amount': total_income,
+         'formula': 'Gross Pay - Total Attendance Deduction',
+         'description': 'What the employee earned once unworked time is removed.'},
+
+        {'sequence': 6, 'key': 'other_deductions', 'label': 'Other Deductions',
+         'kind': 'lines', 'items': other,
+         'total_label': 'Total Deduction', 'total': total_other,
+         'description': 'Tax, recurring deductions, loan instalments, advance '
+                        'recovery, and arrears carried in from earlier payrolls.'},
+
+        {'sequence': 7, 'key': 'net_wage', 'label': 'Net Wage',
+         'kind': 'amount', 'amount': net_wage,
+         'formula': 'Total Income - Total Deduction',
+         'description': 'What the employee is actually paid for this period.'},
+
+        {'sequence': 8, 'key': 'outstanding_this_month', 'label': 'Outstanding for This Month',
+         'kind': 'lines', 'items': outstanding,
+         'total_label': 'Total Outstanding This Month', 'total': total_outstanding,
+         'description': _OUTSTANDING_NOTE},
+    ]
 
     return {
-            'payroll_record_id': record.id,
-            'base_salary': record.base_salary,
-            'allowances': record.allowances or {},
-            'overtime': record.overtime or {},
-            'overtime_hours': record.overtime_hours,
-            'bonuses': record.bonuses or {},
-            'total_allowances': record.total_allowances,
-            'gross_salary': record.gross_salary,
-            'regular_deductions': record.regular_deductions or {},
-            'tax_deductions': record.tax_deductions or {},
-            'total_tax': _sum(record.tax_deductions),
-            'loan_deductions': record.loan_deductions or {},
-            'advance_deductions': record.advance_deductions or {},
-            'attendance_deductions': record.attendance_deductions or {},
-            'outstanding_deductions': record.outstanding_deductions or {},
-            'outstanding_deductions_for_current_month': record.outstanding_deductions_for_current_month or {},
-            'total_deductions': record.total_deductions,
-            'net_salary': record.net_salary,
-            'outstanding_total': outstanding_total,
-            'outstanding_deducted_this_period': outstanding_current,
-            'outstanding_remaining': outstanding_total - outstanding_current,
+        'payroll_record_id': record.id,
+        'sections': sections,
+
+        'totals': {
+            'gross_salary': gross_salary,
+            'total_allowance': total_allowance,
+            'gross_pay': gross_pay,
+            'total_attendance_deduction': total_attendance,
+            'total_income': total_income,
+            'total_deduction': total_other,
+            'net_wage': net_wage,
+            'total_outstanding_this_month': total_outstanding,
+            # What the record itself stores. Equal to `net_wage` on a record the
+            # engine calculated; exposed separately so a hand-edited record that
+            # no longer adds up is visible rather than silently reconciled.
+            'recorded_total_deductions': _decimal(record.total_deductions),
+            'recorded_net_salary': _decimal(record.net_salary),
+        },
+
+        'payment': {
             'is_paid': record.is_paid,
             'payment_date': record.payment_date,
-        }
+        },
+    }
 
 
 def _employee_payroll_record_for_run(employee, payroll_run):
