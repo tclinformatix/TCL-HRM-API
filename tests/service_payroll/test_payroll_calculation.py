@@ -623,7 +623,10 @@ class AddEmployeesToRunTests(PayrollEngineTestCase):
         request = type('Request', (), {})()
         request.data = data or {}
         request.query_params = {}
-        request.user = type('User', (), {'username': 'tester', 'is_superuser': True})()
+        request.user = type(
+            'User', (),
+            {'username': 'tester', 'is_superuser': True, 'is_authenticated': True},
+        )()
 
         utils = PayrollUtils(request)
         # can_action reads the caller's company scope from the auth layer, which this

@@ -604,8 +604,13 @@ class PayrollUtils(AuditLogMixin):
 
     @staticmethod
     def recalculate_run_totals(payroll_run):
-        """``_recalculate_payroll_run_totals`` without needing a PayrollUtils instance."""
-        PayrollUtils(None)._recalculate_payroll_run_totals(payroll_run)
+        """``_recalculate_payroll_run_totals`` without needing a PayrollUtils instance.
+
+        Constructing one is not an option here: ``__init__`` resolves the caller's companies
+        and locations off the request, and this runs for the admin and for subset
+        recalculations that have no request to give it.
+        """
+        PayrollUtils._recalculate_payroll_run_totals(payroll_run)
 
     @staticmethod
     def _reset_calculation_state(payroll_run, employees=None):
@@ -1496,7 +1501,8 @@ class PayrollUtils(AuditLogMixin):
             ['payment_method', 'paid_from_account_id', 'disbursement_batch_seq'],
         )
 
-    def _recalculate_payroll_run_totals(self, payroll_run):
+    @staticmethod
+    def _recalculate_payroll_run_totals(payroll_run):
 
         records = payroll_run.payroll_records.all()
 
