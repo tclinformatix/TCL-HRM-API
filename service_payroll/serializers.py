@@ -3708,8 +3708,183 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
         return payroll_collection_breakdown(obj)
 
 
+#: How each earnings blob on the record is presented. Order is the order the pay
+#: slip reads in: what the job pays, then what was added to it. These are exactly
+#: the four fields ``PayrollRecord.calculate_total_allowances`` adds up, so the
+#: components always reconcile to ``total_allowances``.
+_EARNINGS_GROUPS = (
+    ('allowances', 'Allowance'),
+    ('overtime', 'Overtime'),
+    ('bonuses', 'Bonus'),
+    ('remaining_amount_after_company_tax_policy', 'Company Tax Policy'),
+)
+
+#: One entry per deduction family, keyed the way
+#: :data:`..deductions.ordering.DEDUCTION_FAMILY_ORDER` names them. The order of
+#: that tuple *is* the waterfall, so the stages are built by walking it — never by
+#: listing the families again here.
+_DEDUCTION_STAGE_LABELS = {
+    'attendance_deductions': (
+        'Attendance',
+        'Absence, late and half-day deductions. Taken off the salary first.',
+    ),
+    'regular_deductions': (
+        'Regular Deductions',
+        'Recurring deductions such as provident fund and mess fooding.',
+    ),
+    'tax_deductions': (
+        'Tax',
+        'Income tax withheld for this period.',
+    ),
+    'loan_deductions': (
+        'Loan Repayments',
+        'Instalments on running company loans.',
+    ),
+    'advance_deductions': (
+        'Salary Advance Recovery',
+        'Recovery of salary advances already paid out.',
+    ),
+    'outstanding_deductions': (
+        'Arrears Recovered',
+        'Shortfalls carried over from earlier pay periods, recovered from '
+        'whatever salary is left after this period\'s own deductions.',
+    ),
+}
+
+_WATERFALL_NOTE = (
+    'Deductions are applied in the order shown. Each one is taken in full while '
+    'there is salary left; the first that does not fit is part-paid and the '
+    'shortfall — together with everything below it — is carried into the next '
+    'payroll instead of being collected now.'
+)
+
+_CARRIED_FORWARD_NOTE = (
+    'This period\'s salary could not cover these amounts. They are not deducted '
+    'here — the next payroll run collects them.'
+)
+
+
+def _decimal(value):
+    try:
+        return Decimal(str(value))
+    except (ValueError, TypeError, ArithmeticError):
+        return Decimal('0.00')
+
+
+def _sum_amounts(mapping):
+    return sum((_decimal(v) for v in (mapping or {}).values()), Decimal('0.00'))
+
+
+def _amount_rows(mapping, ordered_keys=None, strip_prefix=None):
+    """``{key: amount}`` as an ordered list of labelled rows.
+
+    ``ordered_keys`` restores the sequence the engine actually deducted in — the
+    JSON blobs come back from ``jsonb`` in an order that means nothing (see
+    ``deductions/ordering.py``). ``strip_prefix`` removes the bookkeeping prefix
+    a family stamps onto its keys (``Paid ``, ``Outstanding ``) so the client
+    shows the deduction's own name.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
+    mapping = mapping or {}
+    keys = list(mapping.keys())
+    if ordered_keys:
+        keys = ordering.order_within_family(keys, ordered_keys)
+
+    rows = []
+    for key in keys:
+        label = str(key)
+        if strip_prefix and label.startswith(strip_prefix):
+            label = label[len(strip_prefix):]
+        rows.append({'key': str(key), 'label': label,
+                     'amount': _decimal(mapping[key])})
+    return rows
+
+
+def _earnings_section(record):
+    components = []
+    for field, group in _EARNINGS_GROUPS:
+        for row in _amount_rows(getattr(record, field, None)):
+            components.append({**row, 'group': group})
+
+    return {
+        'base_salary': record.base_salary,
+        'components': components,
+        'allowances': record.allowances or {},
+        'overtime': record.overtime or {},
+        'overtime_hours': record.overtime_hours,
+        'bonuses': record.bonuses or {},
+        'company_tax_policy': record.remaining_amount_after_company_tax_policy or {},
+        'total_allowances': record.total_allowances,
+        'gross_salary': record.gross_salary,
+    }
+
+
+def _deduction_stages(record):
+    """The waterfall as an ordered list of stages, each with a running balance.
+
+    ``salary_before``/``salary_after`` are what make the waterfall legible: they
+    show the client exactly where the salary ran out and therefore why a stage
+    further down collected less than it asked for — or nothing at all.
+
+    An item that the salary only partly covered carries its own
+    ``carried_forward`` amount, matched by description against this period's
+    shortfall keys, so the one part-paid deduction is visible as itself rather
+    than only as a total at the bottom of the response.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
+
+    order = ordering.record_deduction_order(record)
+    shortfall = {
+        str(key): _decimal(value)
+        for key, value in (record.outstanding_deductions_for_current_month or {}).items()
+    }
+    remaining = _decimal(record.gross_salary)
+    stages = []
+
+    for sequence, family in enumerate(ordering.DEDUCTION_FAMILY_ORDER, start=1):
+        label, description = _DEDUCTION_STAGE_LABELS[family]
+        # The arrears family stores what it *paid* as "Paid <description>".
+        strip = 'Paid ' if family == ordering.OUTSTANDING_FAMILY else None
+        items = _amount_rows(getattr(record, family, None),
+                             ordered_keys=order.get(family), strip_prefix=strip)
+
+        for item in items:
+            # The waterfall writes the shortfall under `Outstanding <description>`,
+            # where the description is the deduction's own name — the label, not
+            # the possibly-prefixed storage key.
+            unpaid = shortfall.get(
+                ordering.CARRIED_FORWARD_PREFIX + item['label'], Decimal('0.00'))
+            item['carried_forward'] = unpaid
+            item['fully_deducted'] = unpaid <= Decimal('0.00')
+
+        subtotal = sum((item['amount'] for item in items), Decimal('0.00'))
+        salary_before = remaining
+        remaining = salary_before - subtotal
+
+        stages.append({
+            'sequence': sequence,
+            'key': family,
+            'label': label,
+            'description': description,
+            'items': items,
+            'subtotal': subtotal,
+            'salary_before': salary_before,
+            'salary_after': remaining,
+            'carried_forward': sum((item['carried_forward'] for item in items),
+                                   Decimal('0.00')),
+        })
+
+    return stages
+
+
 def payroll_collection_breakdown(collection):
     """The employee's full payroll breakdown for a payment collection request.
+
+    Shaped to be read top to bottom the way the engine actually pays the salary
+    out: gross earnings, then the deduction waterfall stage by stage with the
+    salary left after each one, then the net wage, then whatever the salary could
+    not cover and the next run will collect.
 
     Shared by :class:`PayrollPaymentCollectionDetailSerializer` and the
     application-document context builder so the printed letter and the API can
@@ -3720,43 +3895,51 @@ def payroll_collection_breakdown(collection):
     if not record:
         return None
 
-    def _sum(value):
-        total = Decimal('0.00')
-        for v in (value or {}).values():
-            try:
-                total += Decimal(str(v))
-            except (ValueError, TypeError):
-                continue
-        return total
+    stages = _deduction_stages(record)
+    by_family = {stage['key']: stage for stage in stages}
+    arrears_recovered = by_family['outstanding_deductions']['subtotal']
+    total_tax = by_family['tax_deductions']['subtotal']
 
-    outstanding_total = _sum(record.outstanding_deductions)
-    outstanding_current = _sum(record.outstanding_deductions_for_current_month)
+    carried_forward = _amount_rows(record.outstanding_deductions_for_current_month,
+                                   strip_prefix='Outstanding ')
+    carried_forward_total = _sum_amounts(record.outstanding_deductions_for_current_month)
 
     return {
-            'payroll_record_id': record.id,
+        'payroll_record_id': record.id,
+
+        'earnings': _earnings_section(record),
+
+        'deduction_waterfall': {
+            'note': _WATERFALL_NOTE,
+            'starting_amount': record.gross_salary,
+            'stages': stages,
+            'total_deducted': record.total_deductions,
+            'remaining': record.net_salary,
+        },
+
+        'carried_forward': {
+            'label': 'Carried forward to the next payroll',
+            'note': _CARRIED_FORWARD_NOTE,
+            'items': carried_forward,
+            'total': carried_forward_total,
+        },
+
+        'totals': {
             'base_salary': record.base_salary,
-            'allowances': record.allowances or {},
-            'overtime': record.overtime or {},
-            'overtime_hours': record.overtime_hours,
-            'bonuses': record.bonuses or {},
             'total_allowances': record.total_allowances,
             'gross_salary': record.gross_salary,
-            'regular_deductions': record.regular_deductions or {},
-            'tax_deductions': record.tax_deductions or {},
-            'total_tax': _sum(record.tax_deductions),
-            'loan_deductions': record.loan_deductions or {},
-            'advance_deductions': record.advance_deductions or {},
-            'attendance_deductions': record.attendance_deductions or {},
-            'outstanding_deductions': record.outstanding_deductions or {},
-            'outstanding_deductions_for_current_month': record.outstanding_deductions_for_current_month or {},
+            'total_tax': total_tax,
+            'arrears_recovered_this_period': arrears_recovered,
             'total_deductions': record.total_deductions,
             'net_salary': record.net_salary,
-            'outstanding_total': outstanding_total,
-            'outstanding_deducted_this_period': outstanding_current,
-            'outstanding_remaining': outstanding_total - outstanding_current,
+            'shortfall_carried_forward': carried_forward_total,
+        },
+
+        'payment': {
             'is_paid': record.is_paid,
             'payment_date': record.payment_date,
-        }
+        },
+    }
 
 
 def _employee_payroll_record_for_run(employee, payroll_run):

@@ -159,8 +159,8 @@ def _payroll_collection_context(record, *, employee, company, salary):
         'payroll_run': getattr(payroll_run, 'run_name', '') or '',
         'pay_period': getattr(pay_period, 'period_name', '') or '',
 
-        'gross_salary': fmt_number(breakdown.get('gross_salary')),
-        'total_deductions': fmt_number(breakdown.get('total_deductions')),
+        'gross_salary': fmt_number(breakdown.get('totals', {}).get('gross_salary')),
+        'total_deductions': fmt_number(breakdown.get('totals', {}).get('total_deductions')),
         'monthly_gross': fmt_number(salary.get('monthly_gross')),
 
         'today': fmt_date(today),

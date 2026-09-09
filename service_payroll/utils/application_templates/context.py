@@ -165,33 +165,46 @@ class ApplicationContextBuilder:
         if not data:
             return None
 
-        def _rows(mapping):
-            return [{'label': str(key), 'value': fmt_number(value)}
-                    for key, value in (mapping or {}).items()]
+        totals = data['totals']
+        stages = {stage['key']: stage for stage in data['deduction_waterfall']['stages']}
+
+        def _rows(items):
+            return [{'label': item['label'], 'value': fmt_number(item['amount'])}
+                    for item in items]
+
+        def _stage_rows(*keys):
+            # The letter prints the deductions in waterfall order, the same order
+            # the engine applied them, so the reader can follow the salary down.
+            return [row for key in keys for row in _rows(stages[key]['items'])]
 
         return {
             'summary': [
-                {'label': 'Base Salary', 'value': fmt_number(data['base_salary'])},
-                {'label': 'Total Allowances', 'value': fmt_number(data['total_allowances'])},
-                {'label': 'Gross Salary', 'value': fmt_number(data['gross_salary'])},
-                {'label': 'Total Deductions', 'value': fmt_number(data['total_deductions'])},
-                {'label': 'Net Wage', 'value': fmt_number(data['net_salary'])},
+                {'label': 'Base Salary', 'value': fmt_number(totals['base_salary'])},
+                {'label': 'Total Allowances', 'value': fmt_number(totals['total_allowances'])},
+                {'label': 'Gross Salary', 'value': fmt_number(totals['gross_salary'])},
+                {'label': 'Total Deductions', 'value': fmt_number(totals['total_deductions'])},
+                {'label': 'Net Wage', 'value': fmt_number(totals['net_salary'])},
             ],
-            'allowances': _rows(data['allowances']),
-            'deductions': (
-                _rows(data['regular_deductions'])
-                + _rows(data['loan_deductions'])
-                + _rows(data['advance_deductions'])
-                + _rows(data['attendance_deductions'])
+            # Overtime and bonus are part of `total_allowances`, so they belong in
+            # this group for it to add up; the group is named on each row.
+            'allowances': [
+                {'label': (item['label'] if item['group'] == 'Allowance'
+                           else f"{item['label']} ({item['group']})"),
+                 'value': fmt_number(item['amount'])}
+                for item in data['earnings']['components']
+            ],
+            'deductions': _stage_rows(
+                'attendance_deductions', 'regular_deductions',
+                'loan_deductions', 'advance_deductions', 'outstanding_deductions',
             ),
-            'taxes': _rows(data['tax_deductions']),
-            'outstanding': [
-                {'label': 'Outstanding Total', 'value': fmt_number(data['outstanding_total'])},
-                {'label': 'Deducted This Period',
-                 'value': fmt_number(data['outstanding_deducted_this_period'])},
-                {'label': 'Outstanding Remaining',
-                 'value': fmt_number(data['outstanding_remaining'])},
-            ],
+            'taxes': _rows(stages['tax_deductions']['items']),
+            'outstanding': (
+                [{'label': 'Arrears Recovered This Period',
+                  'value': fmt_number(totals['arrears_recovered_this_period'])}]
+                + _rows(data['carried_forward']['items'])
+                + [{'label': 'Carried Forward to Next Payroll',
+                    'value': fmt_number(totals['shortfall_carried_forward'])}]
+            ),
         }
 
     # ── salary context ──────────────────────────────────────────────────────
