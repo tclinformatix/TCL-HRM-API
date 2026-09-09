@@ -93,9 +93,15 @@ class LeaveManagement(AuditLogMixin):
             # hard reservation, so the UI and the create/update API never disagree.
             pending_leave_days = LeaveRequest.get_pending_days(employee, leave_policy, current_year)
 
+            # Carried-over and used days are reported alongside the entitlement so the
+            # figures reconcile on screen: entitlement + carry forward - used = balance.
+            # Without them a carried-over balance looks like it exceeds the entitlement
+            # for no visible reason.
             available_balance = employee_leave_balance.get_available_balance()
             leave_breakdown = {
                 'annual_leave_entitlement': leave_policy.leave_days_per_year,
+                'carry_forward_balance': employee_leave_balance.get_applied_carry_forward(),
+                'total_used_days': employee_leave_balance.total_used_days,
                 'current_leave_balance': available_balance,
                 'pending_leave_days': pending_leave_days,
                 'year': current_year,

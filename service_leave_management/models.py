@@ -1230,6 +1230,17 @@ class EmployeeLeaveBalance(models.Model):
         else:
             return self.leave_policy.leave_days_per_year + self.carry_forward_balance - self.total_used_days
     
+    def get_applied_carry_forward(self):
+        """Carried-over days that actually count toward get_available_balance().
+
+        Special leave is granted fresh every year and never applies a carry-over,
+        so reporting the stored column for it would not reconcile with the balance.
+        Kept beside get_available_balance() so the two stay in step.
+        """
+        if self.leave_policy.is_special_leave:
+            return 0
+        return self.carry_forward_balance
+
     def save(self, *args, **kwargs):
         # Calculate leave balance properly including carry forward
         self.leave_balance = self.get_available_balance()
