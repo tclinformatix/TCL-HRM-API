@@ -38,6 +38,7 @@ class EmployeeLeaveBalanceListSerializer(serializers.ModelSerializer):
     employee = serializers.SerializerMethodField()
     leave_policy = serializers.SerializerMethodField()
     available_balance = serializers.SerializerMethodField()
+    leave_balance = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeLeaveBalance
@@ -52,6 +53,9 @@ class EmployeeLeaveBalanceListSerializer(serializers.ModelSerializer):
             'available_balance',
             'created_at',
         ]
+
+    def get_leave_balance(self,obj):
+        return obj.leave_policy.leave_days_per_year
 
     def get_employee(self, obj):
         if obj.employee:
