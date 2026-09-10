@@ -369,7 +369,7 @@ class LeaveRequest(models.Model):
                         )
                     raise ValidationError(
                         f"Insufficient leave balance{year_label} considering other pending requests for this leave type. "
-                        f"Available: {row['current_leave_balance']}, "
+                        f"Available: {max(0,row['current_leave_balance']-row['pending_leave_days'])}, "
                         f"Already Pending: {row['pending_leave_days']}, "
                         f"Requested: {row['days_in_year']}"
                     )
