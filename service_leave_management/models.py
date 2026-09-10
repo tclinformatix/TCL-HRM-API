@@ -216,6 +216,94 @@ class LeaveRequest(models.Model):
             queryset = queryset.select_for_update()
         return queryset.get()
 
+    def _balance_figures_for_year(self, year, create_missing):
+        """The year's balance row as reportable figures, without requiring one to exist.
+
+        A year the employee has never touched has no row. clean() creates it because
+        it is about to charge against it; a read-only caller must not, so the same
+        defaults are synthesised in memory instead.
+        """
+        try:
+            balance = self._get_balance_for_update(year)
+        except EmployeeLeaveBalance.DoesNotExist:
+            if create_missing:
+                balance = EmployeeLeaveBalance.objects.create(
+                    employee=self.employee,
+                    leave_policy=self.leave_policy,
+                    year=year,
+                    total_used_days=0,
+                    leave_balance=self.leave_policy.leave_days_per_year,
+                )
+            else:
+                # Untouched year: full entitlement, nothing used, nothing carried.
+                entitlement = self.leave_policy.leave_days_per_year or 0
+                return {
+                    'annual_leave_entitlement': entitlement,
+                    'carry_forward_balance': 0,
+                    'total_used_days': 0,
+                    'current_leave_balance': entitlement,
+                }
+
+        return {
+            'annual_leave_entitlement': self.leave_policy.leave_days_per_year or 0,
+            'carry_forward_balance': balance.get_applied_carry_forward(),
+            'total_used_days': balance.total_used_days,
+            'current_leave_balance': balance.get_available_balance(),
+        }
+
+    def evaluate_year_balances(self, exclude_pk=None, create_missing=False):
+        """Per balance-year: what this request charges, and whether that year covers it.
+
+        Balances are held per year and a leave crossing a year boundary is deducted
+        from each year separately on approval, so it is validated the same way: each
+        year must independently cover the days this request takes in it plus the days
+        already reserved by still-pending requests in that year. Pooling the years
+        would let a December-to-January leave spend next year's entitlement on this
+        year's days.
+
+        Returns a row per year rather than raising, so the same arithmetic backs both
+        clean() and the request preview the UI draws -- the two can never disagree
+        about whether a request fits. Years the request touches but charges nothing to
+        (a boundary day that lands on a holiday) are reported with days_in_year 0 and
+        always fit.
+
+        `exclude_pk` drops a request from the pending totals, so editing an existing
+        request does not count its own days against itself.
+        """
+        rows = []
+        for year, days_in_year in sorted(self.get_days_breakdown_for_year_interval().items()):
+            figures = self._balance_figures_for_year(year, create_missing)
+            available_balance = figures['current_leave_balance']
+            pending_days = LeaveRequest.get_pending_days(
+                self.employee, self.leave_policy, year, exclude_pk=exclude_pk,
+            )
+            usable = max(0, available_balance - pending_days)
+
+            if days_in_year == 0:
+                fits, shortfall, reason = True, 0, None
+            elif days_in_year > available_balance:
+                fits = False
+                shortfall = days_in_year - available_balance
+                reason = 'balance'
+            elif days_in_year + pending_days > available_balance:
+                fits = False
+                shortfall = days_in_year + pending_days - available_balance
+                reason = 'pending'
+            else:
+                fits, shortfall, reason = True, 0, None
+
+            rows.append({
+                'year': year,
+                'days_in_year': days_in_year,
+                **figures,
+                'pending_leave_days': pending_days,
+                'usable_leave_days': usable,
+                'fits': fits,
+                'shortfall': shortfall,
+                'reason': reason,
+            })
+        return rows
+
     def _needs_balance_check(self):
         """Whether this save should be validated against the leave balance.
 
@@ -256,49 +344,34 @@ class LeaveRequest(models.Model):
         if overlapping_requests.exists():
             raise ValidationError(f"This leave request overlaps with an existing leave request with id: {first_request.pk}")
         
-        # Check if employee has sufficient leave balance.
-        #
-        # Balances are held per year, and a leave crossing a year boundary is deducted
-        # from each year separately on approval, so it is validated the same way: each
-        # year must independently cover the days this request takes in it plus the days
-        # already reserved by still-pending requests in that year. Summing the years
-        # into one pooled figure would let a December-to-January leave spend next year's
-        # entitlement on this year's days.
+        # Check if employee has sufficient leave balance. evaluate_year_balances()
+        # holds the per-year rule and is shared with the request preview the UI draws,
+        # so what the employee is shown and what this check enforces cannot drift
+        # apart. It is called with create_missing so the rows this request is about to
+        # charge exist by the time save() deducts from them.
         if hasattr(self, 'employee') and hasattr(self, 'leave_policy'):
-            needs_balance_check = self._needs_balance_check()
-            days_per_year = self.get_days_breakdown_for_year_interval()
-
-            for year in sorted(days_per_year):
-                days_in_year = days_per_year[year]
-                try:
-                    balance = self._get_balance_for_update(year)
-                except EmployeeLeaveBalance.DoesNotExist:
-                    balance = EmployeeLeaveBalance.objects.create(
-                        employee=self.employee,
-                        leave_policy=self.leave_policy,
-                        year=year,
-                        total_used_days=0,
-                        leave_balance=self.leave_policy.leave_days_per_year
-                    )
-                if not needs_balance_check or days_in_year == 0:
-                    continue
-
+            year_rows = self.evaluate_year_balances(
+                exclude_pk=self.pk, create_missing=True,
+            )
+            if self._needs_balance_check():
                 # Only name the year when the request actually spans more than one,
                 # so single-year messages read exactly as they did before.
-                year_label = f" for {year}" if len(days_per_year) > 1 else ""
-                available_balance = balance.get_available_balance()
-                pending_days_total = LeaveRequest.get_pending_days(
-                    self.employee, self.leave_policy, year, exclude_pk=self.pk
-                )
-                if days_in_year > available_balance:
-                    raise ValidationError(
-                        f"Insufficient leave balance{year_label}. "
-                        f"Available: {available_balance}, Requested: {days_in_year}"
-                    )
-                if days_in_year + pending_days_total > available_balance:
+                spans_years = len(year_rows) > 1
+                for row in year_rows:
+                    if row['fits']:
+                        continue
+                    year_label = f" for {row['year']}" if spans_years else ""
+                    if row['reason'] == 'balance':
+                        raise ValidationError(
+                            f"Insufficient leave balance{year_label}. "
+                            f"Available: {row['current_leave_balance']}, "
+                            f"Requested: {row['days_in_year']}"
+                        )
                     raise ValidationError(
                         f"Insufficient leave balance{year_label} considering other pending requests for this leave type. "
-                        f"Available: {available_balance}, Already Pending: {pending_days_total}, Requested: {days_in_year}"
+                        f"Available: {row['current_leave_balance']}, "
+                        f"Already Pending: {row['pending_leave_days']}, "
+                        f"Requested: {row['days_in_year']}"
                     )
 
     # In your LeaveRequest model's save method:
@@ -602,7 +675,7 @@ class LeaveRequest(models.Model):
         # Auto-approve if no approvals were created
         if not LeaveRequestApproval.objects.filter(leave_request=self).exists():
             raise ValidationError(
-                "No approval workflow is configured for this leave request."
+                "No signatory approval workflow is configured for this leave request. Employee has no upper management."
             )
 
     def _calculate_working_days(self,include_holidays):

@@ -81,6 +81,41 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
         except Exception:
             raise
 
+    def get_leave_request_preview(self):
+        """Per-year breakdown for a date range the employee is about to request.
+
+        Unlike get_employee_leave_policy_breakdown(), which answers "how do I stand
+        in one year", this answers "would this specific leave be accepted" -- and for
+        a leave crossing a year boundary that is a question about each year it
+        touches, since the balances are never pooled.
+        """
+        try:
+            leave_policy_id = self.request.query_params.get("leave_policy_id")
+            if not leave_policy_id:
+                raise ValidationError("Leave Policy ID is required")
+            start_date, end_date = ServiceLeaveManagementUtils.parse_preview_dates(
+                self.request.query_params.get("leave_start_date"),
+                self.request.query_params.get("leave_end_date"),
+            )
+            # Editing an existing request must not count its own pending days
+            # against itself.
+            exclude_pk = self.request.query_params.get("leave_request_id") or None
+
+            leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
+            employee = EmployeeBasicInformation.objects.select_related(
+                'employee_company', 'employee_working_location',
+            ).get(employee_id=self.request.user.username)
+            PrivateUserData.can_action(
+                self.request,
+                employee.employee_company.pk,
+                employee.employee_working_location.pk,
+            )
+            return ServiceLeaveManagementUtils.build_leave_request_preview(
+                employee, leave_policy, start_date, end_date, exclude_pk=exclude_pk,
+            )
+        except Exception:
+            raise
+
     def get_employee_leave_balances(self):
         try:
             year = self.request.query_params.get('year')

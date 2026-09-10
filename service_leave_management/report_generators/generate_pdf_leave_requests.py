@@ -17,6 +17,7 @@ from reportlab.platypus import (
     KeepTogether
 )
 from reportlab.pdfgen import canvas
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from ..models import (
     LeaveRequest, LeaveRequestApproval
 )
@@ -288,25 +289,36 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
 
         flowables = []
 
-        # Inline class for a two-column row
+        # Inline class for a two-column row. The columns are sized from the width
+        # the frame actually offers rather than a hard-coded 250pt, so a long
+        # designation or department wraps inside its half instead of running past
+        # the right margin.
         class TwoColRow(Flowable):
-            def __init__(self, left, right, style, gap=250):
+            def __init__(self, left, right, style, gutter=40):
                 super().__init__()
-                self.left = Paragraph(left, style)
-                self.right = Paragraph(right, style)
-                self.gap = gap
-                self.height = max(self.left.wrap(gap, 0)[1],
-                                self.right.wrap(gap, 0)[1])
+                self.left_text = left
+                self.right_text = right
+                self.style = style
+                self.gutter = gutter
+                self.col_width = 0
+                self.height = 0
 
             def wrap(self, availWidth, availHeight):
+                self.col_width = max((availWidth - self.gutter) / 2.0, 1)
+                self.left = Paragraph(self.left_text, self.style)
+                self.right = Paragraph(self.right_text, self.style)
+                self.height = max(
+                    self.left.wrap(self.col_width, availHeight)[1],
+                    self.right.wrap(self.col_width, availHeight)[1],
+                )
                 return availWidth, self.height
 
             def draw(self):
-                self.left.wrap(self.gap, self.height)
-                self.left.drawOn(self.canv, 0, 0)
-
-                self.right.wrap(self.gap, self.height)
-                self.right.drawOn(self.canv, self.gap + 40, 0)  # 40 = gap between columns
+                # Top-align both halves so a wrapped left column does not push its
+                # own text below the right one.
+                self.left.drawOn(self.canv, 0, self.height - self.left.height)
+                self.right.drawOn(self.canv, self.col_width + self.gutter,
+                                  self.height - self.right.height)
 
         # Add rows
         flowables.append(TwoColRow(f"<b>Name:</b> {employee.employee_full_name() or ''}",
@@ -433,8 +445,11 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
 
     def _create_leave_balance_section(self, leave_request: LeaveRequest) -> List:
         """
-        Create comprehensive leave balance section with Total/Availed/Remaining for each leave type
-        and total availed in the same table.
+        Per leave type: Entitled / Used / Pending / Available, plus total used.
+
+        Same figures, same wording and same balance year as the leave notification
+        email, so the PDF an employee downloads and the mail they were sent cannot
+        state different numbers for the same request.
         """
         flowables = []
 
@@ -462,31 +477,11 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             flowables.extend([no_data_para, Spacer(1, 8)])  # Reduced spacing
             return flowables
 
-        # Prepare table data
+        # Prepare per-type figures
         leave_types = list(employee_leave_balance_for_year.keys())
-        num_types = len(leave_types)
-        
-        # Create main headers row (leave types + Total Availed)
-        centered_style = ParagraphStyle(
-            'CenteredHeader',
-            parent=self.FORM_STYLES['field_label'],
-            alignment=TA_CENTER
-        )
-        main_headers = []
-        for leave_type in leave_types:
-            main_headers.extend([leave_type, '', ''])  # Each type spans 3 columns
-        main_headers.append(Paragraph('Total<br/>Availed', centered_style))
 
-        # Create sub-headers row (Total, Availed, Remaining for each type + EMPTY for total)
-        sub_headers = []
-        for _ in leave_types:
-            sub_headers.extend(['Total', 'Availed', 'Remaining'])
-        sub_headers.append('')  # Empty cell for Total Availed column
-
-        # Create data row
-        data_row = []
-        total_availed = 0
-        
+        rows = []
+        total_used = 0
         for leave_type in leave_types:
             balance = employee_leave_balance_for_year[leave_type]
             total_allocated = balance['total_allocated']
@@ -495,85 +490,121 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             # differs per policy family, and subtracting used days from an earned
             # leave figure that is already net of them double-counts them.
             remaining = balance['remaining_leave']
+            # Reserved by requests still awaiting approval. Reported beside the
+            # balance rather than folded into it, because Available is not net of
+            # it -- the same relationship the email states in its footnote.
+            pending = balance.get('pending_leave', 0)
 
-            total_availed += used_leave
-            
-            data_row.extend([str(total_allocated), str(used_leave), str(remaining)])
-        
-        # Add total availed to the end
-        data_row.append(str(total_availed))
+            total_used += used_leave
 
-        # Build table data
-        table_data = [
-            main_headers,
-            sub_headers,
-            data_row
-        ]
+            rows.append({
+                'type': leave_type,
+                'values': [str(total_allocated), str(used_leave), str(pending), str(remaining)],
+            })
 
         available_width = self.PAGE_WIDTH - self.MARGIN_LEFT - self.MARGIN_RIGHT
-        base_col_width = 0.7 * inch
-        base_total_col_width = 1.0 * inch
-        table_width = (num_types * 3 * base_col_width) + base_total_col_width
 
-        if table_width > available_width:
-            # Scale down proportionally
-            scale_factor = available_width / table_width
-            col_widths = [base_col_width * scale_factor] * (num_types * 3) + [base_total_col_width * scale_factor]
-            font_size = 6  # smaller font if table is dense
-        else:
-            col_widths = [base_col_width] * (num_types * 3) + [base_total_col_width]
-            font_size = 8
+        # Every cell is a Paragraph so long leave type names and the sub-header
+        # words wrap inside their cell instead of bleeding across the grid lines.
+        header_font_size = 8
+        sub_font_size = 7
+        data_font_size = 8
 
-        # Create the main table
-        balance_table = Table(table_data, colWidths=col_widths)
-        
-        # Create simple table style - just white background with black borders
-        table_style = [
-            # General formatting - reduced font sizes
-            ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 0), (-1, -1), font_size),
-            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
-            
-            # Main headers (row 0) - bold text, white background
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 9),
-            ('BACKGROUND', (0, 0), (-1, 0), colors.white),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.black),
-            
-            # Sub-headers (row 1) - bold text, white background
-            ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-            ('BACKGROUND', (0, 1), (-1, 1), colors.white),
-            ('TEXTCOLOR', (0, 1), (-1, 1), colors.black),
-            
-            # Data row (row 2) - white background
-            ('BACKGROUND', (0, 2), (-1, 2), colors.white),
-            
-            # Reduced padding for compact layout
-            ('TOPPADDING', (0, 0), (-1, -1), 4),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-            ('LEFTPADDING', (0, 0), (-1, -1), 2),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 2),
-        ]
+        type_header_style = ParagraphStyle(
+            'BalanceTypeHeader',
+            parent=self.FORM_STYLES['field_label'],
+            fontName='Helvetica-Bold',
+            fontSize=header_font_size,
+            leading=header_font_size + 2,
+            alignment=TA_CENTER,
+            spaceAfter=0,
+        )
+        sub_header_style = ParagraphStyle(
+            'BalanceSubHeader',
+            parent=type_header_style,
+            fontSize=sub_font_size,
+            leading=sub_font_size + 1,
+        )
+        data_style = ParagraphStyle(
+            'BalanceData',
+            parent=type_header_style,
+            fontName='Helvetica',
+            fontSize=data_font_size,
+            leading=data_font_size + 2,
+        )
 
-        # Add spanning for main headers (each leave type spans 3 columns)
-        col_index = 0
-        for i, leave_type in enumerate(leave_types):
-            start_col = col_index
-            end_col = col_index + 2  # Span 3 columns
-            table_style.append(('SPAN', (start_col, 0), (end_col, 0)))
-            col_index += 3
+        # Widest sub-header is 'Available'; keep a column wide enough to hold it on
+        # one line, then work out how many leave types fit across the page. Anything
+        # beyond that wraps onto a further block of rows rather than being squeezed.
+        cell_padding = 4  # LEFTPADDING + RIGHTPADDING below
+        min_sub_col_width = stringWidth('Available', 'Helvetica-Bold', sub_font_size) + cell_padding
+        total_col_width = stringWidth('Total', 'Helvetica-Bold', header_font_size) + cell_padding + 6
 
-        # Make "Total Availed" span both header rows (row 0 and row 1)
-        total_col_index = num_types * 3
-        table_style.append(('SPAN', (total_col_index, 0), (total_col_index, 1)))
+        types_per_block = int((available_width - total_col_width) // (4 * min_sub_col_width))
+        types_per_block = max(1, min(types_per_block, len(rows)))
 
-        balance_table.setStyle(TableStyle(table_style))
-        
-        flowables.append(balance_table)
+        # Spread the types evenly over the blocks needed (6 types -> 3 + 3, not 5 + 1)
+        num_blocks = -(-len(rows) // types_per_block)
+        types_per_block = -(-len(rows) // num_blocks)
+
+        # A single shared column width keeps the grid lines of every block aligned.
+        sub_col_width = (available_width - total_col_width) / (4 * types_per_block)
+
+        for block_index in range(num_blocks):
+            block = rows[block_index * types_per_block:(block_index + 1) * types_per_block]
+            is_last_block = block_index == num_blocks - 1
+            num_types = len(block)
+
+            main_headers = []
+            sub_headers = []
+            data_row = []
+            for row in block:
+                main_headers.extend([Paragraph(str(row['type']), type_header_style), '', '', ''])
+                sub_headers.extend([
+                    Paragraph(label, sub_header_style)
+                    for label in ('Entitled', 'Used', 'Pending', 'Available')
+                ])
+                data_row.extend([Paragraph(value, data_style) for value in row['values']])
+
+            col_widths = [sub_col_width] * (num_types * 4)
+            if is_last_block:
+                main_headers.append(Paragraph('Total<br/>Used', type_header_style))
+                sub_headers.append('')
+                data_row.append(Paragraph(str(total_used), data_style))
+                col_widths.append(total_col_width)
+
+            balance_table = Table([main_headers, sub_headers, data_row], colWidths=col_widths)
+            balance_table.hAlign = 'LEFT'
+
+            table_style = [
+                ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('BACKGROUND', (0, 0), (-1, -1), colors.white),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('LEFTPADDING', (0, 0), (-1, -1), 2),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 2),
+            ]
+
+            # Each leave type spans its 4 sub-columns
+            for i in range(num_types):
+                table_style.append(('SPAN', (i * 4, 0), (i * 4 + 3, 0)))
+
+            if is_last_block:
+                # "Total Used" spans both header rows
+                total_col_index = num_types * 4
+                table_style.append(('SPAN', (total_col_index, 0), (total_col_index, 1)))
+
+            balance_table.setStyle(TableStyle(table_style))
+
+            flowables.append(KeepTogether([balance_table]))
+            if not is_last_block:
+                flowables.append(Spacer(1, 4))
+
         flowables.append(Spacer(1, 8))  # Reduced from 15
-        
+
         return flowables
         
     def _create_reason_section(self, leave_request: LeaveRequest) -> List:
@@ -781,9 +812,13 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             department_row = [Paragraph(sig['department'], self.FORM_STYLES['field_value']) for sig in group]
             table_data.append(department_row)
 
-            # Create table with dynamic columns
+            # Create table with dynamic columns. Widths come from the printable
+            # width so three signatories always fit between the margins and long
+            # names/designations wrap inside their column.
             num_columns = len(group)
-            signatory_table = Table(table_data, colWidths=[2.5*inch]*num_columns)
+            available_width = self.PAGE_WIDTH - self.MARGIN_LEFT - self.MARGIN_RIGHT
+            column_width = available_width / 3.0  # keep 3-up spacing on partial rows
+            signatory_table = Table(table_data, colWidths=[column_width]*num_columns)
             signatory_table.hAlign = 'LEFT'
             signatory_table.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),

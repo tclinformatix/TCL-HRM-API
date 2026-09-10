@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from notification.utils.service import notification_service
 from ..audit_utils import AuditLogMixin
 from attendance.utils.utils_holiday.utils_employee_specific_holiday import EmployeeSpecificHolidayUtil
@@ -1081,3 +1082,98 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 eligible_policies.append(policy_detail)
 
         return eligible_policies
+    @staticmethod
+    def build_leave_request_preview(employee, leave_policy, start_date, end_date, exclude_pk=None):
+        """What a leave over this date range would charge, per balance year.
+
+        Built from an unsaved LeaveRequest so the day count comes from the same
+        holiday-aware splitting that clean() and the balance deduction use. Nothing
+        is written: evaluate_year_balances() is called read-only, so previewing a
+        range never creates balance rows for a leave the employee may not file.
+
+        The per-year rows carry the same keys as the single-year policy breakdown
+        endpoint, so one UI component renders either.
+        """
+        from ..models import LeaveRequest
+
+        if end_date < start_date:
+            raise ValidationError("Leave end date cannot be before start date.")
+
+        draft = LeaveRequest(
+            employee=employee,
+            leave_policy=leave_policy,
+            leave_start_date=start_date,
+            leave_end_date=end_date,
+            leave_days=0,
+            status='Pending',
+        )
+
+        year_rows = draft.evaluate_year_balances(exclude_pk=exclude_pk)
+        # Years the range touches but charges nothing to (a boundary day that falls
+        # on a holiday) would render as an empty ledger, so they are not reported.
+        charged_rows = [row for row in year_rows if row['days_in_year'] > 0]
+        leave_days = sum(row['days_in_year'] for row in year_rows)
+
+        overlapping = LeaveRequest.objects.filter(
+            employee=employee,
+            status__in=['Pending', 'Approved'],
+            leave_start_date__lte=end_date,
+            leave_end_date__gte=start_date,
+        )
+        if exclude_pk is not None:
+            overlapping = overlapping.exclude(pk=exclude_pk)
+        overlapping_request = overlapping.first()
+
+        blocking_reason = None
+        if leave_days == 0:
+            blocking_reason = (
+                "The selected date range contains only company holidays or "
+                "non-working days."
+            )
+        elif overlapping_request is not None:
+            blocking_reason = (
+                f"This leave request overlaps with an existing leave request "
+                f"with id: {overlapping_request.pk}"
+            )
+        else:
+            short = [row for row in charged_rows if not row['fits']]
+            if short:
+                row = short[0]
+                label = f" for {row['year']}" if len(charged_rows) > 1 else ""
+                if row['reason'] == 'balance':
+                    blocking_reason = (
+                        f"Insufficient leave balance{label}. "
+                        f"Available: {row['current_leave_balance']}, "
+                        f"Requested: {row['days_in_year']}"
+                    )
+                else:
+                    blocking_reason = (
+                        f"Insufficient leave balance{label} considering other pending "
+                        f"requests for this leave type. "
+                        f"Available: {row['current_leave_balance']}, "
+                        f"Already Pending: {row['pending_leave_days']}, "
+                        f"Requested: {row['days_in_year']}"
+                    )
+
+        return {
+            'leave_days': leave_days,
+            'leave_start_date': start_date,
+            'leave_end_date': end_date,
+            'spans_multiple_years': len(charged_rows) > 1,
+            'can_submit': blocking_reason is None,
+            'blocking_reason': blocking_reason,
+            'overlapping_request_id': overlapping_request.pk if overlapping_request else None,
+            'years': charged_rows,
+        }
+
+    @staticmethod
+    def parse_preview_dates(start_value, end_value):
+        """Parse the preview's date params, reporting bad input as a 400."""
+        if not start_value or not end_value:
+            raise ValidationError("Leave start date and end date are required")
+        try:
+            start_date = datetime.strptime(start_value, "%Y-%m-%d").date()
+            end_date = datetime.strptime(end_value, "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            raise ValidationError("Dates must be in YYYY-MM-DD format")
+        return start_date, end_date
