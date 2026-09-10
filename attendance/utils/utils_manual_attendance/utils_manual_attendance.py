@@ -524,92 +524,70 @@ class ManualAttendanceUtils(AuditLogMixin):
                         
                         if overlapping_leave_request:
                             leave_type = overlapping_leave_request.leave_policy
-                            current_year = timezone.now().year
-                            
-                            # Get employee leave balance
-                            employee_leave_balance, created = EmployeeLeaveBalance.objects.get_or_create(
-                                employee=employee, 
-                                leave_policy=leave_type, 
-                                year=current_year
-                            )
-                            
+
                             # Store original leave request details
                             original_start = overlapping_leave_request.leave_start_date
                             original_end = overlapping_leave_request.leave_end_date
                             original_reason = overlapping_leave_request.leave_reason
-                            
-                            # Delete the original leave request
+
+                            # Release the ENTIRE original request from the balance
+                            # before replacing it with the split parts. Deleting a
+                            # LeaveRequest does not touch the balance by itself, so
+                            # releasing only the worked day here would leave the
+                            # surviving days counted twice once the split requests
+                            # charge them again. _restore_leave_balance() also credits
+                            # each balance year the leave actually touched, which
+                            # matters for a leave spanning a year boundary.
+                            overlapping_leave_request._restore_leave_balance()
                             overlapping_leave_request.delete()
-                            
-                            # Restore one day to the balance (for the work day)
-                            if not created:
-                                employee_leave_balance.total_used_days = max(0, employee_leave_balance.total_used_days - 1)
-                                employee_leave_balance.save()
-                            
+
                             # Create new leave requests for periods before and after the work day
                             split_message = ""
-                            
+
                             # Create leave request for period BEFORE work day (if any)
                             if original_start < target_date:
-                                # Calculate working days for before period
-                                before_working_days = 0
-                                current_date = original_start
-                                before_end = target_date - timedelta(days=1)
-                                
-                                while current_date <= before_end:
-                                    if leave_type.include_holidays:
-                                        before_working_days += 1
-                                    elif not Holiday.is_date_off(company, current_date,employee.employee_working_location):
-                                        before_working_days += 1
-                                    current_date += timedelta(days=1)
-                                
-                                if before_working_days > 0:
-                                    leave_request_before = LeaveRequest(
-                                        employee=employee,
-                                        leave_policy=leave_type,
-                                        leave_start_date=original_start,
-                                        leave_end_date=target_date - timedelta(days=1),
-                                        leave_days=before_working_days,
-                                        status='Approved',
-                                        balance_already_updated=True,
-                                        leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
-                                    )
+                                leave_request_before = LeaveRequest(
+                                    employee=employee,
+                                    leave_policy=leave_type,
+                                    leave_start_date=original_start,
+                                    leave_end_date=target_date - timedelta(days=1),
+                                    leave_days=0,
+                                    status='Approved',
+                                    balance_already_updated=True,
+                                    leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
+                                )
+                                # Same holiday rule the leave request itself charges by,
+                                # so the days written and the days deducted agree.
+                                leave_request_before.leave_days = sum(
+                                    leave_request_before.get_days_breakdown_for_year_interval().values()
+                                )
+
+                                if leave_request_before.leave_days > 0:
                                     leave_request_before.save(skip_custom_logic=True)
-                                    employee_leave_balance.total_used_days += before_working_days
+                                    leave_request_before._update_leave_balance()
                                     split_message += f"Leave period {original_start} to {target_date - timedelta(days=1)} maintained. "
-                            
+
                             # Create leave request for period AFTER work day (if any)
                             if original_end > target_date:
-                                # Calculate working days for after period
-                                after_working_days = 0
-                                current_date = target_date + timedelta(days=1)
-                                after_end = original_end
-                                
-                                while current_date <= after_end:
-                                    if leave_type.include_holidays:
-                                        after_working_days += 1
-                                    elif not Holiday.is_date_off(company, current_date, employee.employee_working_location):
-                                        after_working_days += 1
-                                    current_date += timedelta(days=1)
-                                
-                                if after_working_days > 0:
-                                    leave_request_after = LeaveRequest(
-                                        employee=employee,
-                                        leave_policy=leave_type,
-                                        leave_start_date=target_date + timedelta(days=1),
-                                        leave_end_date=original_end,
-                                        leave_days=after_working_days,
-                                        status='Approved',
-                                        balance_already_updated=True,
-                                        leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
-                                    )
+                                leave_request_after = LeaveRequest(
+                                    employee=employee,
+                                    leave_policy=leave_type,
+                                    leave_start_date=target_date + timedelta(days=1),
+                                    leave_end_date=original_end,
+                                    leave_days=0,
+                                    status='Approved',
+                                    balance_already_updated=True,
+                                    leave_reason=f"Split from original leave ({original_start} to {original_end}) - employee worked on {target_date}. Original reason: {original_reason or 'N/A'}"
+                                )
+                                leave_request_after.leave_days = sum(
+                                    leave_request_after.get_days_breakdown_for_year_interval().values()
+                                )
+
+                                if leave_request_after.leave_days > 0:
                                     leave_request_after.save(skip_custom_logic=True)
-                                    employee_leave_balance.total_used_days += after_working_days
+                                    leave_request_after._update_leave_balance()
                                     split_message += f"Leave period {target_date + timedelta(days=1)} to {original_end} maintained."
-                            
-                            # Save the updated balance
-                            employee_leave_balance.save()
-                            
+
                             # Add split information to attendance notes
                             split_info = f"Original leave request ({original_start} to {original_end}) was split due to attendance on {target_date}. {split_message}"
                             existing_notes = attendance_record.notes or ''
