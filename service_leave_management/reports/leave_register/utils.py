@@ -22,8 +22,6 @@ is not a thing the leave module has an opinion about — so the register reports
 whole requests and says so.
 """
 
-from django.db.models import Count, Q, Sum
-
 from hr_reports import (
     FMT_DATE, FMT_INT, FMT_TEXT, BaseWorkforceReport, breakdown_section, card,
     cards_section, chart, column, countif, info_section, note_section, sumif,

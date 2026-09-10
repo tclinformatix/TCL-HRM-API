@@ -50,21 +50,10 @@ class EmployeeRegularizationUtils(AuditLogMixin):
             end_date = self.request.query_params.get('end_date')
             search = self.request.query_params.get('search')
 
-            current_employee_id = self.request.user.username if self.request.user.is_authenticated else None
-            if not current_employee_id:
-                raise ValidationError("Unable to determine current employee.")
-            try:
-                signatory_hrm_object_ids = ERPSignatoryClient().get_employee_task_ids(
-                    'attendance_regularization_request', current_employee_id, company_id
-                )
-            except ERPSignatoryError as e:
-                raise ValidationError(f"Unable to verify signatory records: {e}")
-
             queryset = AttendanceRegularizationRequest.objects.filter(
                 attendance_record__employee__employee_company__id=company_id,
                 attendance_record__employee__employee_working_location__in=self.locations,
-                status__in=['pending','approved','rejected'],
-                pk__in=[int(rid) for rid in signatory_hrm_object_ids]
+                status__in=['pending','approved','rejected']
             ).order_by('-created_at')
 
             if requested_status:

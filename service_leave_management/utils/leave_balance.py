@@ -107,6 +107,10 @@ class LeaveBalanceUtils(AuditLogMixin):
     def create_balance(self):
         serializer = EmployeeLeaveBalanceCreateSerializer(data=self.request.data)
         serializer.is_valid(raise_exception=True)
+        # Every other write here is scope-checked; without this a user could create a
+        # balance for an employee outside the companies/locations they administer.
+        employee = serializer.validated_data['employee']
+        PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
         balance = serializer.save()
         data = EmployeeLeaveBalanceDetailSerializer(balance).data
         self.log_action(
@@ -166,9 +170,9 @@ class LeaveBalanceUtils(AuditLogMixin):
     def bulk_carry_forward(self):
         company_id = self.request.data.get('company_id')
         year = self.request.data.get('year', timezone.now().year)
-        PrivateUserData.can_action(self.request,company_id)
         if not company_id:
             raise ValidationError("Company ID is required")
+        PrivateUserData.can_action(self.request,company_id)
 
         balances = self._scoped_queryset().filter(
             leave_policy__company_id=company_id,

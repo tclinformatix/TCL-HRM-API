@@ -5,7 +5,7 @@ from rest_framework.exceptions import ValidationError
 from ...models import AttendanceRecord,AttendanceSettings
 from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
-from django.db import transaction,models
+from django.db import transaction
 from attendance.serializers.attendance_record_serializer import AttendanceRecordSerializer
 from ...serializers.manual_attendance_serializer import ManualAttendanceRecordSerializer
 from business_company.models import Company,Holiday
@@ -62,7 +62,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 )
         elif leave_policy.is_special_leave:
             if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(
-                employee
+                employee, target_date
             ):
                 raise ValidationError(
                     "Cannot take special leave, as other leave is available"
@@ -90,15 +90,9 @@ class ManualAttendanceUtils(AuditLogMixin):
         )
 
         available_balance = employee_leave_balance.get_available_balance()
-        pending_days_total = LeaveRequest.objects.filter(
-            employee=employee,
-            leave_policy=leave_policy,
-            status='Pending',
-            leave_start_date__year=current_year,
-            leave_start_date__lt=target_date,
-        ).aggregate(
-            total=models.Sum('leave_days')
-        )['total'] or 0
+        pending_days_total = LeaveRequest.get_pending_days(
+            employee, leave_policy, current_year
+        )
 
         # Basic balance check
         if requested_days > available_balance:

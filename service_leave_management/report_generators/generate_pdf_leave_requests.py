@@ -398,10 +398,11 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             ).order_by('-leave_end_date').first()
             print(f"Last leave: {last_leave}")
             if last_leave:
-                # Calculate number of days for the last leave
-                from datetime import timedelta
-                last_leave_days = (last_leave.leave_end_date - last_leave.leave_start_date).days + 1
-                
+                # The leave module's own day count, as used everywhere else on this
+                # form. The calendar span between the two dates is a different number
+                # whenever the policy excludes weekends or holidays.
+                last_leave_days = last_leave.leave_days or 0
+
                 last_leave_text = (
                     f"<b>Last Approved Leave:</b> "
                     f"From: {last_leave.leave_start_date.strftime('%d/%m/%Y')} &nbsp; "
@@ -449,8 +450,10 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
         flowables.append(Spacer(1, 3))  # Reduced from 5
 
         # Get leave balances
+        # The year the leave is taken in, not the year the PDF is printed in: a
+        # January leave approved in December must show the balance it draws on.
         employee_leave_balance_for_year = ServiceLeaveManagementUtils.calculate_leave_balance_for_year(
-            current_year=datetime.now().year,
+            current_year=leave_request.leave_start_date.year,
             employee=leave_request.employee
         )
 
@@ -488,8 +491,11 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             balance = employee_leave_balance_for_year[leave_type]
             total_allocated = balance['total_allocated']
             used_leave = balance['used_leave']
-            remaining = total_allocated - used_leave
-            
+            # Taken from the balance record rather than re-derived here: the rule
+            # differs per policy family, and subtracting used days from an earned
+            # leave figure that is already net of them double-counts them.
+            remaining = balance['remaining_leave']
+
             total_availed += used_leave
             
             data_row.extend([str(total_allocated), str(used_leave), str(remaining)])

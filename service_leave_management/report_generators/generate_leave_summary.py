@@ -274,7 +274,9 @@ class LeaveSummaryPDFGenerator:
             ).order_by('-leave_end_date').first()
 
             if last_leave:
-                last_leave_days = (last_leave.leave_end_date - last_leave.leave_start_date).days + 1
+                # The module's own day count, matching the Days column in this table;
+                # the calendar span differs whenever the policy excludes non-working days.
+                last_leave_days = last_leave.leave_days or 0
                 return f"{last_leave.leave_start_date.strftime('%d/%m/%y')}-{last_leave.leave_end_date.strftime('%d/%m/%y')} ({last_leave_days}d)"
             return "N/A"
         except Exception:
