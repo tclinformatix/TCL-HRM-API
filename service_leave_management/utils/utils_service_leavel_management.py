@@ -1140,20 +1140,12 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             if short:
                 row = short[0]
                 label = f" for {row['year']}" if len(charged_rows) > 1 else ""
-                if row['reason'] == 'balance':
-                    blocking_reason = (
-                        f"Insufficient leave balance{label}. "
-                        f"Available: {row['current_leave_balance']}, "
-                        f"Requested: {row['days_in_year']}"
-                    )
-                else:
-                    blocking_reason = (
-                        f"Insufficient leave balance{label} considering other pending "
-                        f"requests for this leave type. "
-                        f"Available: {max(0,row['current_leave_balance']-row['pending_leave_days'])}, "
-                        f"Already Pending: {row['pending_leave_days']}, "
-                        f"Requested: {row['days_in_year']}"
-                    )
+                blocking_reason = (
+                    f"Insufficient leave balance{label}."
+                    f"Available: {max(0,row['current_leave_balance']-row['pending_leave_days'])}, "
+                    f"Already Pending: {row['pending_leave_days']}, "
+                    f"Requested: {row['days_in_year']}"
+                )
 
         return {
             'leave_days': leave_days,
