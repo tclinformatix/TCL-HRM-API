@@ -114,6 +114,40 @@ class LeaveManagement(AuditLogMixin):
         except Exception:
             raise
 
+    def get_leave_request_preview(self):
+        """Per-year breakdown for a date range HR is about to request for an employee.
+
+        Mirrors the self-service preview; the employee is named explicitly rather
+        than taken from the caller.
+        """
+        try:
+            leave_policy_id = self.request.query_params.get("leave_policy_id")
+            employee_id = self.request.query_params.get("employee_id")
+            if not leave_policy_id:
+                raise ValidationError("Leave Policy ID is required")
+            if not employee_id:
+                raise ValidationError("Employee ID is required")
+            start_date, end_date = ServiceLeaveManagementUtils.parse_preview_dates(
+                self.request.query_params.get("leave_start_date"),
+                self.request.query_params.get("leave_end_date"),
+            )
+            exclude_pk = self.request.query_params.get("leave_request_id") or None
+
+            leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
+            employee = EmployeeBasicInformation.objects.select_related(
+                'employee_company', 'employee_working_location',
+            ).get(employee_id=employee_id)
+            PrivateUserData.can_action(
+                self.request,
+                employee.employee_company.pk,
+                employee.employee_working_location.pk,
+            )
+            return ServiceLeaveManagementUtils.build_leave_request_preview(
+                employee, leave_policy, start_date, end_date, exclude_pk=exclude_pk,
+            )
+        except Exception:
+            raise
+
     def fetch_leaves(self):
         try:
             company_id = self.request.query_params.get('company_id')
