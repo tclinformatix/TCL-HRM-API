@@ -1150,7 +1150,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     blocking_reason = (
                         f"Insufficient leave balance{label} considering other pending "
                         f"requests for this leave type. "
-                        f"Available: {row['current_leave_balance']}, "
+                        f"Available: {max(0,row['current_leave_balance']-row['pending_leave_days'])}, "
                         f"Already Pending: {row['pending_leave_days']}, "
                         f"Requested: {row['days_in_year']}"
                     )
