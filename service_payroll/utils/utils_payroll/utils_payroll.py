@@ -1663,8 +1663,12 @@ class PayrollUtils(AuditLogMixin):
         }
         non_editable_columns.update(extra_non_editable_columns or set())
 
-        # Add non-editable patterns
-        non_editable_patterns = ['Paid Outstanding','Leave']
+        # Add non-editable patterns. The arrears-owed prefix covers every dynamic name the
+        # snapshot can produce - it is a balance carried in from an earlier period, not
+        # something this sheet may change.
+        non_editable_patterns = [
+            'Paid Outstanding', 'Leave', outstanding_recovery.ARREARS_OWED_PREFIX,
+        ]
         
         if not hierarchical_data:
             return Response({"error": "No data to export"}, status=status.HTTP_400_BAD_REQUEST)
@@ -1754,10 +1758,33 @@ class PayrollUtils(AuditLogMixin):
         # 8. Total Income
         if 'Total Income' in all_columns:
             ordered_columns.append('Total Income')
-        
+
+        # 8b. Arrears already owed when the period opened. Placed here, between Total Income
+        # and the deductions, so the row reads "you owed this much coming in, here is what we
+        # could take" - and deliberately *outside* the Adv..Adjust span the other builders
+        # sum, because this is a balance and not a deduction.
+        ordered_columns.extend(sorted(
+            col for col in all_columns
+            if col.startswith(outstanding_recovery.ARREARS_OWED_PREFIX)
+        ))
+
         # 9. Other Deductions (dynamic)
         other_deductions_cols = []
         for col in all_columns:
+            # Balances, not deductions, and both are placed by their own section — the
+            # owed snapshot at 8b above and the carried-forward columns at 12 below.
+            #
+            # The keyword branch at the end of this loop matches on substrings, so it
+            # claimed 'Owed: Personal Loan' and 'Outstanding Personal Loan' ("loan"),
+            # 'Owed: Outstanding Mess Fooding' ("mess"), and anything ending in
+            # "Deduction". Its `col not in ordered_columns` guard could not stop the
+            # carried-forward ones because section 12 has not run yet — so a carried
+            # 737,000 was listed inside the deduction block as though it had been
+            # deducted, and then again in its own section, which `reindex` renders as a
+            # duplicated column.
+            if (col.startswith(outstanding_recovery.ARREARS_OWED_PREFIX)
+                    or (col.startswith('Outstanding') and col != 'Total Outstanding')):
+                continue
             if col in ['Monthly Tax', 'Personal Loan', 'Mess Fooding']:
                 other_deductions_cols.append(col)
             elif col.startswith('Paid Outstanding'):
@@ -2420,6 +2447,14 @@ class PayrollUtils(AuditLogMixin):
                     f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-'
                     f'{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
                 )
+                # Before consuming, or the opening balance is already spent. Only the live
+                # copy: this path does not touch the mirror, so the mirror keeps the figure
+                # the original calculation gave it — which is the point of the mirror.
+                arrears_owed = outstanding_recovery.arrears_owed(
+                    OutstandingDeductions, employee, payroll_run.company,
+                    payroll_run.pay_period,
+                )
+
                 recovered = outstanding_recovery.consume(
                     OutstandingDeductions, employee, payroll_run,
                     net_salary, total_deductions, outstanding_line_item_type,
@@ -2521,7 +2556,8 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.outstanding_deductions = outstanding_deduction_dict
                 payroll_record.attendance_deductions = paid_attendance_dict
                 payroll_record.outstanding_deductions_for_current_month = outstanding_dict
-                
+                payroll_record.arrears_owed_at_period_start = arrears_owed
+
                 # ORIGINAL amounts (what should have been deducted) - Add these fields to your model if not present
                 payroll_record.original_regular_deductions = original_regular_deduction_dict
                 payroll_record.original_loan_deductions = original_loan_dict
@@ -3073,6 +3109,18 @@ class PayrollUtils(AuditLogMixin):
                     f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-'
                     f'{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
                 )
+                # Read what is owed *before* consuming: consume draws the same rows down in
+                # place, so afterwards the opening balance is gone. One snapshot per copy,
+                # because each consumes its own rows.
+                arrears_owed = outstanding_recovery.arrears_owed(
+                    OutstandingDeductions, employee, payroll_run.company,
+                    payroll_run.pay_period,
+                )
+                arrears_owed_copy = outstanding_recovery.arrears_owed(
+                    OutstandingDeductionsSystemGenerated, employee, payroll_run.company,
+                    payroll_run.pay_period,
+                )
+
                 recovered = outstanding_recovery.consume(
                     OutstandingDeductions, employee, payroll_run,
                     net_salary, total_deductions, outstanding_line_item_type,
@@ -3165,6 +3213,7 @@ class PayrollUtils(AuditLogMixin):
                     {
                         'total_deductions': Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                         'net_salary': max(0, Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                        'arrears_owed_at_period_start': arrears_owed,
                     },
                     originals,
                 )
@@ -3174,6 +3223,7 @@ class PayrollUtils(AuditLogMixin):
                     {
                         'total_deductions': Decimal(total_deductions_copy).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                         'net_salary': max(0, Decimal(net_salary_copy).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                        'arrears_owed_at_period_start': arrears_owed_copy,
                     },
                     originals,
                 )
@@ -4236,7 +4286,7 @@ class PayrollUtils(AuditLogMixin):
         # run's `consume` will collect, so re-deriving it from `remaining_balance` — which
         # the shortfall never left — bills it twice. See `_calculate_advance_deductions`.
         carried = outstanding_recovery.live_arrears_by_source(
-            OutstandingDeductions, employee, employee.employee_company,
+            OutstandingDeductions, employee, employee.employee_company, pay_period,
         )
 
         loan_deductions = Decimal('0.00')
@@ -4464,7 +4514,7 @@ class PayrollUtils(AuditLogMixin):
         # into arrears, so allocating against the raw balance would let a manual edit
         # re-introduce exactly the double-bill `_calculate_advance_deductions` avoids.
         carried = outstanding_recovery.live_arrears_by_source(
-            OutstandingDeductions, employee, employee.employee_company,
+            OutstandingDeductions, employee, employee.employee_company, pay_period,
         )
 
         items = []
@@ -4530,7 +4580,7 @@ class PayrollUtils(AuditLogMixin):
         # earlier month's shortfall look like a fresh advance, which is what somebody
         # reading the sheet actually noticed.
         carried = outstanding_recovery.live_arrears_by_source(
-            OutstandingDeductions, employee, employee.employee_company,
+            OutstandingDeductions, employee, employee.employee_company, pay_period,
         )
 
         advance_deductions = Decimal('0.00')
@@ -6501,7 +6551,12 @@ class PayrollRunExportUtils:
                     'EMP.ID', 'Name', 'Loc', 'Designation', 'J.Date', 'Gross Salary', 'Work Days',
                     'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay',
                     'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
-                    'Absent Days','Late Days','AIT','S/N'
+                    'Absent Days','Late Days','AIT','S/N',
+                    # Attendance, already netted off into Total Income.
+                    'Other Att.',
+                    # A dict, so the isinstance test below skips it; named for the day it
+                    # is not.
+                    'Arrears Owed',
                 }
                 for key in record_data.keys():
                     if key not in exclude_fields and isinstance(record_data.get(key), (int, float, Decimal)):
@@ -6565,7 +6620,7 @@ class PayrollRunExportUtils:
             # leave_cols is now dynamic
             benefit_cols = ['Benefits']
             gross_pay_cols = ['Gross Pay']
-            absent_deduction_cols = ['Absent', 'Late']  # These are attendance deductions
+            absent_deduction_cols = ['Absent', 'Late', 'Other Att.']  # These are attendance deductions
             total_income_cols = ['Total Income']
             # Other Deductions run in this order: Adv, Loan, every dynamic deduction
             # type, then AIT as the final column before Adjustments/Total.
@@ -6653,6 +6708,7 @@ class PayrollRunExportUtils:
             'Absent': {'min': 25, 'pref': 30},
             'Holidays': {'min': 25, 'pref': 35},
             'Late': {'min': 25, 'pref': 30},
+            'Other Att.': {'min': 30, 'pref': 38},
             'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
             'Gross Pay': {'min': 50, 'pref': 60},              # Increased more for large totals
             'Total Income': {'min': 50, 'pref': 65},
@@ -6722,6 +6778,7 @@ class PayrollRunExportUtils:
                     'gross_pay': 0,
                     'absent_deduction': 0,
                     'late_deduction': 0,
+                    'other_attendance': 0,
                     'total_income': 0,
                     'adv': 0,
                     'loan': 0,
@@ -6796,6 +6853,9 @@ class PayrollRunExportUtils:
 
                     absent_deduction = f"{record_data.get('Absent', 0):,.0f}"
                     late_deduction = f"{record_data.get('Late', 0):,.0f}"
+                    # Every other priced attendance rule, in one column - the header block
+                    # is built from absent_deduction_cols, so it expects a value here.
+                    other_attendance = f"{record_data.get('Other Att.', 0):,.0f}"
 
                     total_income = f"{record_data.get('Total Income', 0):,.0f}"
 
@@ -6830,7 +6890,7 @@ class PayrollRunExportUtils:
                     # Continue with remaining columns
                     row_data.extend([
                         benefits, gross_pay,
-                        absent_deduction, late_deduction,
+                        absent_deduction, late_deduction, other_attendance,
                         total_income,
                         adv, loan
                     ])
@@ -6855,6 +6915,7 @@ class PayrollRunExportUtils:
                     totals['gross_pay'] += record_data.get('Gross Pay', 0)
                     totals['absent_deduction'] += record_data.get('Absent', 0)
                     totals['late_deduction'] += record_data.get('Late', 0)
+                    totals['other_attendance'] += record_data.get('Other Att.', 0)
                     totals['total_income'] += record_data.get('Total Income', 0)
                     totals['adv'] += record_data.get('Adv', 0)
                     totals['loan'] += record_data.get('Loan', 0)
@@ -6889,6 +6950,7 @@ class PayrollRunExportUtils:
                     wrap_total(totals['gross_pay']),
                     wrap_total(totals['absent_deduction']),
                     wrap_total(totals['late_deduction']),
+                    wrap_total(totals['other_attendance']),
                     wrap_total(totals['total_income']),
                     wrap_total(totals['adv']),
                     wrap_total(totals['loan']),
@@ -7014,29 +7076,31 @@ class PayrollRunExportUtils:
                 elements.append(Spacer(1, 6))
                 elements.append(build_employee_table(location_records))
 
-            def get_all_outstanding_headers(records):
-                """Get all unique outstanding deduction types across all employees"""
-                headers = set()
-                for record_data in records:
-                    outstanding = record_data.get('Outstanding for Current Month', {})
-                    if isinstance(outstanding, dict):
-                        headers.update(outstanding.keys())
-                return sorted(list(headers))
+            def append_balance_table(source_key, title):
+                """One appendix page per per-employee balance dict carried on the row.
 
-            outstanding_headers = get_all_outstanding_headers(data)
-            if outstanding_headers:
+                Built once and called twice. Two of these are needed now - what is carried
+                out of this period, and what was already owed coming into it - and they
+                differ only in which key they read and what they are called. The second
+                exists because a debt the salary could not reach appeared on no page of this
+                report at all.
+                """
+                headers = set()
+                for record_data in data:
+                    balances = record_data.get(source_key, {})
+                    if isinstance(balances, dict):
+                        headers.update(balances.keys())
+                headers = sorted(headers)
+                if not headers:
+                    return
+
                 elements.append(PageBreak())
 
-                # Outstanding deductions table
-                outstanding_table_data = []
+                table_data = [[Paragraph(f'<b>{title}</b>',
+                    ParagraphStyle('BalanceMainHeader', fontSize=12, alignment=TA_CENTER,
+                                fontName='Helvetica-Bold', textColor=colors.white))]]
 
-                # Main header row
-                outstanding_table_data.append([Paragraph('<b>Outstandings to be Adjusted Next Month</b>',
-                    ParagraphStyle('OutstandingMainHeader', fontSize=12, alignment=TA_CENTER,
-                                fontName='Helvetica-Bold', textColor=colors.white))])
-
-                # Sub-header row
-                sub_header_style = ParagraphStyle('OutstandingSubHeader', fontSize=9,
+                sub_header_style = ParagraphStyle('BalanceSubHeader', fontSize=9,
                                                 alignment=TA_CENTER, fontName='Helvetica-Bold',
                                                 textColor=colors.black)
                 sub_headers = [
@@ -7046,98 +7110,91 @@ class PayrollRunExportUtils:
                     Paragraph('Designation', sub_header_style),
                     Paragraph('Joining Date', sub_header_style)
                 ]
-                for header in outstanding_headers:
+                for header in headers:
                     sub_headers.append(Paragraph(header, sub_header_style))
-                outstanding_table_data.append(sub_headers)
+                table_data.append(sub_headers)
 
-                # Initialize totals dictionary
-                totals = {header: 0 for header in outstanding_headers}
+                totals = {header: 0 for header in headers}
 
-                # Data rows
                 for idx, record_data in enumerate(data, 1):
-                    outstanding_dict = record_data.get('Outstanding for Current Month', {})
+                    balances = record_data.get(source_key, {}) or {}
 
-                    # Check if any outstanding value is greater than 0
-                    has_outstanding = any(float(outstanding_dict.get(header, 0) or 0) > 0 for header in outstanding_headers)
+                    # Only employees who actually carry one of these balances.
+                    if not any(float(balances.get(header, 0) or 0) > 0 for header in headers):
+                        continue
 
-                    if has_outstanding:
-                        row_style = ParagraphStyle('OutstandingData', fontSize=8, alignment=TA_CENTER)
-                        row = [
-                            Paragraph(str(idx), row_style),
-                            Paragraph(str(record_data.get('EMP.ID', '')), row_style),
-                            Paragraph(str(record_data.get('Name', '')), row_style),
-                            Paragraph(str(record_data.get('Designation', '')), row_style),
-                            Paragraph(str(record_data.get('J.Date', '')), row_style)
-                        ]
+                    row_style = ParagraphStyle('BalanceData', fontSize=8, alignment=TA_CENTER)
+                    row = [
+                        Paragraph(str(idx), row_style),
+                        Paragraph(str(record_data.get('EMP.ID', '')), row_style),
+                        Paragraph(str(record_data.get('Name', '')), row_style),
+                        Paragraph(str(record_data.get('Designation', '')), row_style),
+                        Paragraph(str(record_data.get('J.Date', '')), row_style)
+                    ]
 
-                        for header in outstanding_headers:
-                            value = outstanding_dict.get(header, 0)
-                            # Add to totals
-                            totals[header] += float(value) if value else 0
-                            formatted_value = f"{float(value):,.2f}" if value else "0.00"
-                            row.append(Paragraph(formatted_value, row_style))
+                    for header in headers:
+                        value = balances.get(header, 0)
+                        totals[header] += float(value) if value else 0
+                        row.append(Paragraph(
+                            f"{float(value):,.2f}" if value else "0.00", row_style))
 
-                        outstanding_table_data.append(row)
+                    table_data.append(row)
 
-                # Add totals row
-                total_row_style = ParagraphStyle('OutstandingTotal', fontSize=9,
+                total_row_style = ParagraphStyle('BalanceTotal', fontSize=9,
                                                 alignment=TA_CENTER, fontName='Helvetica-Bold')
                 total_row = [
-                    Paragraph('', total_row_style),  # S/N
-                    Paragraph('', total_row_style),  # Employee ID
-                    Paragraph('', total_row_style),  # Name
-                    Paragraph('', total_row_style),  # Designation
-                    Paragraph('<b>Total:</b>', total_row_style)  # Joining Date column shows "Total:"
+                    Paragraph('', total_row_style),
+                    Paragraph('', total_row_style),
+                    Paragraph('', total_row_style),
+                    Paragraph('', total_row_style),
+                    Paragraph('<b>Total:</b>', total_row_style)
                 ]
-                for header in outstanding_headers:
-                    total_value = totals[header]
-                    formatted_total = f"{total_value:,.2f}"
-                    total_row.append(Paragraph(f'<b>{formatted_total}</b>', total_row_style))
-                outstanding_table_data.append(total_row)
+                for header in headers:
+                    total_row.append(Paragraph(f'<b>{totals[header]:,.2f}</b>', total_row_style))
+                table_data.append(total_row)
 
-                # Calculate column widths
-                num_cols = 5 + len(outstanding_headers)
-                col_widths = [30, 80, 120, 100, 80] + [100] * len(outstanding_headers)
+                col_widths = [30, 80, 120, 100, 80] + [100] * len(headers)
+                table = Table(table_data, colWidths=col_widths, repeatRows=2)
 
-                # Create table
-                outstanding_table = Table(outstanding_table_data, colWidths=col_widths, repeatRows=2)
-
-                # Style the table
                 table_styles = [
-                    # Main header styling
                     ('SPAN', (0, 0), (-1, 0)),
                     ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
                     ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                     ('BOTTOMPADDING', (0, 0), (-1, 0), 10),
                     ('TOPPADDING', (0, 0), (-1, 0), 10),
 
-                    # Sub-header styling
                     ('BACKGROUND', (0, 1), (-1, 1), colors.lightgreen),
                     ('BOTTOMPADDING', (0, 1), (-1, 1), 8),
                     ('TOPPADDING', (0, 1), (-1, 1), 8),
 
-                    # Data rows styling
                     ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('LEFTPADDING', (0, 0), (-1, -1), 5),
                     ('RIGHTPADDING', (0, 0), (-1, -1), 5),
 
-                    # Totals row styling
                     ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                     ('TOPPADDING', (0, -1), (-1, -1), 10),
                     ('BOTTOMPADDING', (0, -1), (-1, -1), 10),
                     ('LINEABOVE', (0, -1), (-1, -1), 2, colors.black),
                 ]
 
-                # Add alternating row colors for data (excluding header and total rows)
-                for i in range(2, len(outstanding_table_data) - 1, 2):
+                for i in range(2, len(table_data) - 1, 2):
                     table_styles.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor('#f0f0f0')))
 
-                outstanding_table.setStyle(TableStyle(table_styles))
+                table.setStyle(TableStyle(table_styles))
 
                 elements.append(Spacer(1, 0.3*inch))
-                elements.append(outstanding_table)
+                elements.append(table)
                 elements.append(PageBreak())
+
+            append_balance_table(
+                'Arrears Owed',
+                'Outstanding Brought Forward from Earlier Periods',
+            )
+            append_balance_table(
+                'Outstanding for Current Month',
+                'Outstandings to be Adjusted Next Month',
+            )
 
         try:
             doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
@@ -7757,6 +7814,15 @@ class PayrollRunExportUtils:
 
         df.rename(columns=lambda x: x.replace("Outstanding to be Adjusted Next Month.", ""), inplace=True)
 
+        # `Arrears Owed` arrives as a dict and json_normalize has flattened it into
+        # "Arrears Owed.<key>" columns. Renamed to the shared prefix so the placement below
+        # and every other export agree on one name; without being placed explicitly these
+        # would fall through to benefit_cols and print under Benefits.
+        df.rename(
+            columns=lambda x: x.replace('Arrears Owed.', outstanding_recovery.ARREARS_OWED_PREFIX),
+            inplace=True,
+        )
+
         base_order = [
             'S/N', 'EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
             'Gross Salary', 'Work Days', 'Absent Days', 'Holidays', 'Late Days'
@@ -7768,6 +7834,9 @@ class PayrollRunExportUtils:
               ('Leave' in c and c not in base_order and c not in ['Leave Types'])]
         
         outstanding_cols = [c for c in all_columns if c.startswith('Outstanding') and 'Outstanding for Current Month' not in c]
+
+        owed_cols = sorted(c for c in all_columns
+                           if c.startswith(outstanding_recovery.ARREARS_OWED_PREFIX))
         
         if outstanding_cols:
             df['Outstanding Total'] = df[outstanding_cols].sum(axis=1)
@@ -7775,16 +7844,16 @@ class PayrollRunExportUtils:
         else:
             outstanding_cols_with_total = outstanding_cols
         
-        exclude_from_benefits = base_order + leave_cols + [
-            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 
+        exclude_from_benefits = base_order + leave_cols + owed_cols + [
+            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Other Att.', 'Total Income',
             'Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
             'Payment Method', 'Bank Name', 'Account Number', 'Leave Types'
         ]
         benefit_cols = [c for c in all_columns if c not in exclude_from_benefits and 
                         not c.startswith('Outstanding')]
         
-        standard_fields = base_order + leave_cols + benefit_cols + [
-            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 
+        standard_fields = base_order + leave_cols + benefit_cols + owed_cols + [
+            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Other Att.', 'Total Income',
             'Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
             'Payment Method', 'Bank Name', 'Account Number', 'Leave Types'
         ]
@@ -7794,7 +7863,11 @@ class PayrollRunExportUtils:
             base_order[:11] +
             leave_cols +
             benefit_cols +
-            ['Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 'Adv', 'Loan', 'AIT'] +
+            ['Benefits', 'Gross Pay', 'Absent', 'Late', 'Other Att.', 'Total Income'] +
+            # Owed coming in, between Total Income and the deductions - a balance, so it sits
+            # outside the block that makes up Total.
+            owed_cols +
+            ['Adv', 'Loan', 'AIT'] +
             deduction_cols +
             ['Adjust', 'Total', 'Net Wages'] +
             outstanding_cols_with_total
@@ -8200,7 +8273,12 @@ class PayrollRunExportUtils:
             'EMP.ID', 'Name', 'Loc', 'Designation', 'J.Date', 'Gross Salary', 'Work Days',
             'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay',
             'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
-            'Absent Days', 'Late Days', 'AIT', 'S/N'
+            'Absent Days', 'Late Days', 'AIT', 'S/N',
+            # Attendance, netted off into Total Income - not a deduction column.
+            'Other Att.',
+            # A dict, so the isinstance test below already skips it. Named anyway, because
+            # the day it becomes a number it must not turn into a deduction column.
+            'Arrears Owed',
         }
         all_leave_types = set()
         all_deduction_types = set()
@@ -8221,7 +8299,7 @@ class PayrollRunExportUtils:
         attendance_cols = ['Work Days', 'Absent Days', 'Holidays', 'Late Days']
         benefit_cols = ['Benefits']
         gross_pay_cols = ['Gross Pay']
-        absent_deduction_cols = ['Absent', 'Late']
+        absent_deduction_cols = ['Absent', 'Late', 'Other Att.']
         total_income_cols = ['Total Income']
         leading_other_deduction_cols = ['Adv', 'Loan']
         trailing_other_deduction_cols = ['AIT']
@@ -8301,6 +8379,7 @@ class PayrollRunExportUtils:
                     'Loan': float(record_data.get('Loan', 0) or 0),
                     'AIT': float(record_data.get('AIT', 0) or 0),
                     'Adjust': float(record_data.get('Adjust', 0) or 0),
+                    'Other Att.': float(record_data.get('Other Att.', 0) or 0),
                     'Remarks': record_data.get('Remarks', '') or '',
                 }
                 for leave_type in leave_cols:
@@ -8312,7 +8391,16 @@ class PayrollRunExportUtils:
                     if name == 'Gross Pay':
                         value = f"={col_letter['Gross Salary']}{row_num}+{col_letter['Benefits']}{row_num}"
                     elif name == 'Total Income':
-                        value = f"=MAX(0,{col_letter['Gross Pay']}{row_num}-{col_letter['Absent']}{row_num}-{col_letter['Late']}{row_num})"
+                        # The whole attendance block, as a range rather than two named
+                        # columns. Naming Absent and Late individually meant any other
+                        # priced attendance rule - unrecorded days especially - was simply
+                        # not subtracted, so this sheet's Total Income disagreed with the
+                        # web sheet and the PDF by exactly that amount.
+                        value = (
+                            f"=MAX(0,{col_letter['Gross Pay']}{row_num}"
+                            f"-SUM({col_letter[absent_deduction_cols[0]]}{row_num}:"
+                            f"{col_letter[absent_deduction_cols[-1]]}{row_num}))"
+                        )
                     elif name == 'Total':
                         value = f"=SUM({col_letter['Adv']}{row_num}:{col_letter['Adjust']}{row_num})"
                     elif name == 'Net Wages':

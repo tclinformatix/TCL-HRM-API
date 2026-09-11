@@ -4,7 +4,8 @@ Undo everything an approved payroll run did — in HRM as well as in the ledger.
 Cancelling an approved run used to reverse its vouchers and stop there. Everything
 ``PayrollApprovalUtil._process_financial_updates`` had written at approval stayed written:
 loan balances stayed decremented, ``LoanRepayment`` rows stayed, loans that had reached zero
-stayed COMPLETED, overtime and bonus stayed PAID, mess fooding stayed COLLECTED.
+stayed COMPLETED, overtime and bonus stayed PAID, mess fooding stayed COLLECTED, and the
+arrears the run had collected off an earlier period's row stayed collected.
 
 The result was two services disagreeing about the same money. ERP said the loan had never
 been repaid this month, because the accrual crediting the receivable had been reversed. HRM
@@ -101,6 +102,7 @@ class PayrollReversalUtils:
         # 2. Then HRM's own state, in the reverse order approval wrote it.
         loans = self._reverse_loan_repayments(payroll_run)
         advances = self._reverse_advance_recoveries(payroll_run)
+        arrears = self._reverse_arrears_recovery(payroll_run)
         overtime, bonuses = self._reverse_overtime_bonus(payroll_run)
         mess_headers = self._reverse_mess_fooding(payroll_run)
         payments = self._reverse_payments(payroll_run)
@@ -115,6 +117,7 @@ class PayrollReversalUtils:
             'vouchers': voucher_outcomes,
             'loans_restored': loans,
             'advances_restored': advances,
+            'arrears_restored': arrears,
             'overtime_records_reverted': overtime,
             'bonus_records_reverted': bonuses,
             'mess_fooding_headers_reverted': mess_headers,
@@ -211,6 +214,48 @@ class PayrollReversalUtils:
             pk__in=[r.pk for r in recoveries]
         ).delete()
         return len(advances)
+
+    # --------------------------------------------------------------- arrears
+
+    def _reverse_arrears_recovery(self, payroll_run):
+        """
+        Give back every arrear this run collected off an *earlier* run's row.
+
+        The two reversals above restore a loan or advance balance, because approval had
+        decremented it. This restores the other ledger the same money sits in: the
+        ``OutstandingDeductions`` row a previous period raised, which calculation reaches
+        into and draws down in place.
+
+        Without this, cancelling a run left the arrears drawn down while the deduction that
+        paid them had been reversed in ERP and the balance behind them handed back here. For
+        an arrear attributed to an advance the damage was partly self-correcting — the
+        restored ``remaining_balance`` gets re-billed as a fresh installment next month. For
+        an arrear with **no** source it was not correctable at all: mess fooding and tax
+        arrears are their own ledger, so 30,000 of carried-forward mess fooding simply
+        stopped being owed by anyone, with no voucher and no payment behind it.
+
+        Restoring both halves is what puts the employee back where they were before the
+        approval: the shortfall sitting on the advance *and* in arrears, which is precisely
+        the state ``live_arrears_by_source`` exists to read so the next run bills it once.
+
+        Safe to run twice — it is driven by ``payment_history`` entries stamped with this
+        run's id and removes them as it goes, so a second pass finds nothing to give back.
+
+        **The run's own rows are left alone**, deliberately. They were written by
+        *calculation*, not by approval, and this method is the inverse of approval. A
+        rejected run goes back to CALCULATED and is expected to be recalculated, which
+        deletes its records and cascades those rows away; a cancelled run keeps them as
+        history, and ``arrears_rows`` already refuses to collect from a CANCELLED run.
+        """
+        from service_payroll.utils.utils_payroll.calculation import (
+            outstanding as outstanding_recovery,
+        )
+
+        employees = list(payroll_run.employees.all())
+        if not employees:
+            return 0
+
+        return outstanding_recovery.reverse_consumption(payroll_run, employees=employees)
 
     # ------------------------------------------------------- overtime / bonus
 

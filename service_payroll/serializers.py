@@ -3428,13 +3428,18 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'days_late','days_half_day','days_on_leave','days_unrecorded','weekly_holidays','special_holidays','total_holidays','unpaid_days',
             'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
-            'total','net_salary','outstanding_deductions_for_current_month','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
+            'total','net_salary','outstanding_deductions_for_current_month','arrears_owed_at_period_start','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
             'original_tax_deductions','original_outstanding_deductions_for_current_month',
             'is_paid','payment_date', 'line_items', 'deduction_order', 'created_at', 'updated_at'
         ]
         read_only_fields = [
-            'id', 'created_at', 'updated_at', 'deduction_order'
+            # `arrears_owed_at_period_start` is derived, and `update` below blind-setattrs
+            # whatever reaches validated_data. A client echoing the row back — which the
+            # record sheet does on every save — would otherwise overwrite the snapshot with
+            # whatever it last rendered.
+            'id', 'created_at', 'updated_at', 'deduction_order',
+            'arrears_owed_at_period_start',
         ]
     def get_employee_location_short(self, obj):
         """The short name of the location this employee is being *paid* against.
@@ -3900,6 +3905,13 @@ def payroll_collection_breakdown(collection):
                                strip_prefix=ordering.CARRIED_FORWARD_PREFIX)
     total_outstanding = _total_of(outstanding)
 
+    # What was already owed when the period opened. Reported even when none of it could be
+    # collected — which is the case it exists for, because nothing else on the payslip
+    # mentions a debt the salary could not reach.
+    arrears_owed = _amount_rows(record.arrears_owed_at_period_start,
+                                strip_prefix=ordering.CARRIED_FORWARD_PREFIX)
+    total_arrears_owed = _total_of(arrears_owed)
+
     sections = [
         {'sequence': 1, 'key': 'gross_salary', 'label': 'Gross Salary',
          'kind': 'amount', 'amount': gross_salary,
@@ -3926,20 +3938,30 @@ def payroll_collection_breakdown(collection):
          'formula': 'Gross Pay - Total Attendance Deduction',
          'description': 'What the employee earned once unworked time is removed.'},
 
-        {'sequence': 6, 'key': 'other_deductions', 'label': 'Other Deductions',
+        {'sequence': 6, 'key': 'arrears_owed', 'label': 'Outstanding Brought Forward',
+         'kind': 'lines', 'items': arrears_owed,
+         'total_label': 'Total Owed', 'total': total_arrears_owed,
+         'description': 'Shortfalls from earlier periods that were still owed when this '
+                        'one began. Whatever the salary could cover appears under Other '
+                        'Deductions below; the rest stays owed.'},
+
+        {'sequence': 7, 'key': 'other_deductions', 'label': 'Other Deductions',
          'kind': 'lines', 'items': other,
          'total_label': 'Total Deduction', 'total': total_other,
          'description': 'Tax, recurring deductions, loan instalments, advance '
                         'recovery, and arrears carried in from earlier payrolls.'},
 
-        {'sequence': 7, 'key': 'net_wage', 'label': 'Net Wage',
+        {'sequence': 8, 'key': 'net_wage', 'label': 'Net Wage',
          'kind': 'amount', 'amount': net_wage,
          'formula': 'Total Income - Total Deduction',
          'description': 'What the employee is actually paid for this period.'},
 
-        {'sequence': 8, 'key': 'outstanding_this_month', 'label': 'Outstanding for This Month',
+        # "Outstanding for This Month" said the opposite of what this is: the shortfall is
+        # not owed during the month it arises, it is owed in the month after. What is owed
+        # coming *in* is `arrears_owed_at_period_start`.
+        {'sequence': 9, 'key': 'outstanding_this_month', 'label': 'Carried to Next Period',
          'kind': 'lines', 'items': outstanding,
-         'total_label': 'Total Outstanding This Month', 'total': total_outstanding,
+         'total_label': 'Total Carried Forward', 'total': total_outstanding,
          'description': _OUTSTANDING_NOTE},
     ]
 

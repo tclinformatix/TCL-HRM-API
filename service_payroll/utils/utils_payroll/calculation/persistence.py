@@ -6,10 +6,10 @@ edits and the disbursement pays; ``PayrollRecordSystemGenerated`` is the untouch
 calculated" original, kept so an edited payroll can always be compared against what the
 system originally produced. Same for line items and for carried-forward arrears.
 
-The two copies are identical in every field except the ones the arrears recovery moves — the
-mirror consumes its own ``OutstandingDeductionsSystemGenerated`` rows, so its ``net_salary``
-and ``total_deductions`` can differ once someone has edited the live record. Everything else
-is the same value written twice.
+The two copies are identical in every field except the ones the arrears recovery touches —
+the mirror consumes its own ``OutstandingDeductionsSystemGenerated`` rows, so its
+``net_salary``, ``total_deductions`` and ``arrears_owed_at_period_start`` can differ once
+someone has edited the live record. Everything else is the same value written twice.
 
 It used to be written out twice too: ~200 lines of field-by-field constructor, duplicated
 with three names changed. This module takes one payload and writes both, so a new field
@@ -31,8 +31,14 @@ def write_record(record_model, payload, totals, originals):
     """
     Build and save one payroll record.
 
-    ``payload`` is everything both copies share; ``totals`` is the pair that differs
-    (``total_deductions``/``net_salary``); ``originals`` is the pre-waterfall snapshot.
+    ``payload`` is everything both copies share; ``totals`` is what differs between them
+    (``total_deductions``, ``net_salary`` and ``arrears_owed_at_period_start``, all three of
+    which the arrears recovery decides against a different set of rows per copy);
+    ``originals`` is the pre-waterfall snapshot.
+
+    A field that differs per copy must go in ``totals``, never in ``payload`` — ``payload``
+    is by definition the values both copies hold identically, and putting a per-copy value
+    there silently gives the mirror the live record's number.
 
     Saved with ``skip_recalculate=True``: the values here are the waterfall's, and letting
     ``PayrollRecord.save()`` re-derive them from the JSON blobs would quietly discard the

@@ -26,6 +26,17 @@ from decimal import Decimal
 
 from . import waterfall
 
+#: Column-name prefix for the arrears-owed snapshot in every export.
+#:
+#: The exports route columns by name — one builder sections them with ``startswith
+#: ('Outstanding')``, another with substring tests for ``'loan'``, ``'tax'`` and
+#: ``'mess'``, and an unrecognised name falls through to a default that files it under
+#: allowances. So the owed figure needs a name no other rule can claim: unprefixed it
+#: collides with the carry-forward column that uses the same keys, and a bare
+#: ``'Personal Loan'`` would be summed as a deduction. Tested before the keyword rules,
+#: never after.
+ARREARS_OWED_PREFIX = 'Owed: '
+
 
 def _as_decimal(value):
     try:
@@ -61,7 +72,76 @@ def _record_payment(outstanding_record, payroll_run, key, old_amount, amount_pai
     outstanding_record.payment_history.append(entry)
 
 
-def live_arrears_by_source(model, employee, company):
+def arrears_rows(model, employee, company, pay_period):
+    """This employee's arrears rows that ``pay_period`` is entitled to see, oldest first.
+
+    One queryset, three callers — :func:`consume`, :func:`live_arrears_by_source` and
+    :func:`arrears_owed`. They must agree exactly: a row that is collectable but not
+    netted off bills the same debt twice, and a row that is reported as owed but never
+    collected is a balance the sheet shows forever.
+
+    **Only earlier periods.** A shortfall belongs to the period whose salary could not
+    cover it, so a row raised by a *later* period is a debt against a salary nobody has
+    earned yet. That is not hypothetical: TCL10005 carried 737,000 of loan arrears raised
+    by a December run that was calculated before September's, and because the old lookup
+    ordered by ``created_at`` with no period predicate at all, September would have
+    collected it first. The employee's own run cannot appear here either — one employee
+    cannot be in two live runs in one period (``_validate_no_duplicate_employees_in_pay_period``),
+    and rows this run raised are deleted with its records before any recalculation.
+
+    **Not a cancelled run's.** ``_resolve_addable_employees`` deliberately lets an employee
+    join a replacement run in the same period as a cancelled one, and cancelling a run does
+    not clear the arrears it raised, so those rows sit there live. A shortfall from a run
+    that was thrown away is not a debt anyone should be collecting.
+
+    Company-scoped because arrears raised by another company's payroll are not this run's
+    to collect, so they are not this run's to net off or report either.
+
+    Ordered by the *period* the shortfall arose in, not by ``created_at``: periods are
+    frequently calculated out of order, and "oldest arrears first" means oldest debt, not
+    oldest row. ``created_at`` and ``pk`` are tiebreakers because two runs legitimately
+    share one pay period — one per working location.
+    """
+    return model.objects.filter(
+        employee=employee,
+        total_outstanding__gt=0,
+        employee__employee_company=company,
+        payroll_run__pay_period__end_date__lt=pay_period.start_date,
+    ).exclude(
+        payroll_run__status='CANCELLED',
+    ).order_by('payroll_run__pay_period__start_date', 'created_at', 'pk')
+
+
+def arrears_owed(model, employee, company, pay_period):
+    """``{key: float}`` this employee owes as arrears at the *start* of ``pay_period``.
+
+    Snapshotted onto the payroll record so the sheet can say what is owed in the month it
+    is owed. Until this existed the debt was invisible unless it happened to be collected:
+    :func:`consume` returns early when there is no salary left, and the sheet's outstanding
+    columns are either what this record *raised* or what it *paid*. An employee whose
+    salary was already exhausted therefore showed a 555,555 advance nowhere at all, on
+    either the month that billed it or the month that owed it.
+
+    Must be read **before** :func:`consume` runs — it draws the same rows down in place, so
+    afterwards the opening balance is unrecoverable.
+
+    Keyed the same way ``OutstandingDeductions.outstanding`` is, so the owed figure and the
+    "Paid Outstanding ..." figure line up key for key on the sheet.
+    """
+    totals = {}
+    rows = arrears_rows(model, employee, company, pay_period).values_list('outstanding', flat=True)
+
+    for outstanding in rows:
+        for key, amount in (outstanding or {}).items():
+            amount = _as_decimal(amount)
+            if amount <= Decimal('0.00'):
+                continue
+            totals[key] = totals.get(key, Decimal('0.00')) + amount
+
+    return {key: float(amount) for key, amount in totals.items()}
+
+
+def live_arrears_by_source(model, employee, company, pay_period):
     """``{(source_type, source_id): Decimal}`` still owed as arrears by this employee.
 
     What a deduction must **not** bill again. An advance short-paid in an earlier run has
@@ -69,16 +149,13 @@ def live_arrears_by_source(model, employee, company):
     :func:`consume` this run — so re-deriving a fresh installment from
     ``remaining_balance``, which the shortfall never left, bills the same taka twice.
 
-    Company-scoped for the same reason :func:`consume` is: arrears raised by another
-    company's payroll are not this run's to collect, so they are not this run's to net off
-    either.
+    Scoped identically to :func:`consume` — see :func:`arrears_rows`. Netting off a row
+    this run cannot collect would suppress a legitimate installment forever.
     """
     totals = {}
-    rows = model.objects.filter(
-        employee=employee,
-        total_outstanding__gt=0,
-        employee__employee_company=company,
-    ).values_list('outstanding', 'outstanding_sources')
+    rows = arrears_rows(model, employee, company, pay_period).values_list(
+        'outstanding', 'outstanding_sources',
+    )
 
     for outstanding, sources in rows:
         outstanding = outstanding or {}
@@ -108,9 +185,10 @@ def consume(model, employee, payroll_run, net_salary, total_deductions, line_ite
     """
     Pay down this employee's carried-forward arrears from what is left of their salary.
 
-    Walks the employee's outstanding rows oldest first, paying each key in full until the
-    salary runs out; the key that runs out is part-paid and everything after it is left for
-    next month. Returns ``{'line_items', 'net_salary', 'total_deductions'}``.
+    Walks the rows :func:`arrears_rows` allows this period to see, oldest debt first, paying
+    each key in full until the salary runs out; the key that runs out is part-paid and
+    everything after it is left for next month. Returns
+    ``{'line_items', 'net_salary', 'total_deductions'}``.
 
     ``model`` is ``OutstandingDeductions`` or its system-generated mirror, so the real
     waterfall and the untouched "as calculated" one each consume their own rows.
@@ -125,13 +203,9 @@ def consume(model, employee, payroll_run, net_salary, total_deductions, line_ite
     line_items = []
     exhausted = False
 
-    # Scoped to the run's company: an employee's arrears from a different company's payroll
-    # are not this run's to collect. The lookup had no company filter at all.
-    outstanding_records = model.objects.filter(
-        employee=employee,
-        total_outstanding__gt=0,
-        employee__employee_company=payroll_run.company,
-    ).order_by('created_at', 'pk')
+    outstanding_records = arrears_rows(
+        model, employee, payroll_run.company, payroll_run.pay_period,
+    )
 
     if net_salary <= Decimal('0.00'):
         return {'line_items': line_items, 'net_salary': net_salary,
@@ -288,11 +362,21 @@ def reverse_consumption(payroll_run, employees=None):
     """
     Give back every arrear this payroll run collected, on both the real and mirror rows.
 
-    Called before a recalculation. Without it a second calculate collects the same arrears
-    again — see the module docstring.
+    Returns the number of rows money was actually given back to, which the reversal
+    workflow reports to whoever cancelled the run — a reversal that silently restored
+    nothing looks identical to one that had nothing to restore.
+
+    Called before a recalculation, and by ``PayrollReversalUtils.reverse_run``. Without it a
+    second calculate collects the same arrears again — see the module docstring.
 
     ``employees`` narrows the reversal to a subset, which is what the single-record edit path
     needs: recalculating one row must not hand back arrears the other rows are still holding.
+
+    **This must not use :func:`arrears_rows`.** It is driven by ``payment_history``, and it
+    has to reach every row this run actually paid — including rows the period predicate now
+    refuses to collect from, and payments made before that predicate existed. Narrowing it
+    to "rows this run would be allowed to collect today" would strand that money on the row
+    forever, with the employee credited for nothing.
     """
     from service_payroll.models import (
         OutstandingDeductions, OutstandingDeductionsSystemGenerated,
@@ -300,6 +384,8 @@ def reverse_consumption(payroll_run, employees=None):
 
     if employees is None:
         employees = list(payroll_run.employees.all())
+
+    rows_restored = 0
     for model in (OutstandingDeductions, OutstandingDeductionsSystemGenerated):
         # Rows this run raised are deleted with its payroll records (the FK cascades), so
         # only rows belonging to *earlier* runs can still hold its payments.
@@ -331,6 +417,10 @@ def reverse_consumption(payroll_run, employees=None):
                 record.total_outstanding = record.total_outstanding + restored
                 record.payment_history = kept
                 record.save()
+                if restored > Decimal('0.00'):
+                    rows_restored += 1
+
+    return rows_restored
 
 
 def _restore_allocations(sources, key, allocations_paid):

@@ -30,7 +30,11 @@ from service_payroll.models import (
     PayrollRun, PayrollRecord, PaymentMethod,
     PayPeriod, SalaryStructure,
     AllowanceType, DeductionType, EmployeeLoan, SalaryAdvance, OvertimeRecord, BonusRecord, BonusType, LoanType,
-    TaxBracket, PayrollSettings, EmployeeSalaryStructure, OvertimeType
+    TaxBracket, PayrollSettings, EmployeeSalaryStructure, OvertimeType,
+    OutstandingDeductions,
+)
+from service_payroll.utils.utils_payroll.calculation import (
+    outstanding as outstanding_recovery,
 )
 from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingError,
@@ -1470,3 +1474,91 @@ class PayrollErrorHandlingTestCase(BasePayrollTestCase):
         record = payroll_run.payroll_records.first()
         self.assertEqual(record.employee, self.employee2)
         self.assertEqual(record.employee, self.employee2)
+
+class CancelReversesArrearsThroughTheApiTestCase(BasePayrollTestCase):
+    """The cancel endpoint, end to end, over the arrears a run had collected.
+
+    The unit tests in ``test_payroll_calculation`` pin ``reverse_run`` itself. This pins the
+    route an operator actually takes: POST the bulk CANCEL action and check that the arrears
+    an earlier period was still owed are owed again, and that the response says so. Until
+    ``reverse_run`` learned to reverse the arrears recovery, cancelling an approved run left
+    a carried-forward mess fooding shortfall collected by nobody — no voucher, no payment,
+    and no balance behind it to re-bill from.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.url = '/api/service_payroll/payroll-runs/bulk-action/'
+
+        # December raised the shortfall; January collects it.
+        self.december = PayPeriod.objects.create(
+            company=self.company, period_name='December 2024',
+            start_date=date(2024, 12, 1), end_date=date(2024, 12, 31),
+            payment_date=date(2025, 1, 5), status='OPEN',
+        )
+        earlier_run = PayrollRun.objects.create(
+            company=self.company, pay_period=self.december,
+            run_name='December', status='PAID',
+        )
+        self.arrears = OutstandingDeductions.objects.create(
+            employee=self.employee1, payroll_run=earlier_run,
+            payroll_record=PayrollRecord.objects.create(
+                payroll_run=earlier_run, employee=self.employee1),
+            total_outstanding=Decimal('9000.00'),
+            outstanding={'Outstanding Mess Fooding': 9000.0},
+        )
+
+        self.run = PayrollRun.objects.create(
+            company=self.company, pay_period=self.pay_period,
+            run_name='January', status='APPROVED',
+        )
+        self.run.location.set([self.location])
+        self.run.employees.set([self.employee1])
+        outstanding_recovery.consume(
+            OutstandingDeductions, self.employee1, self.run,
+            Decimal('30000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+        self.arrears.refresh_from_db()
+        self.assertEqual(self.arrears.total_outstanding, Decimal('0.00'))
+
+    def _cancel(self):
+        """Only the ERP voucher reversal is stubbed — it crosses the network."""
+        with mock.patch(
+            'service_payroll.utils.utils_payroll.utils_payroll_reversal_workflow'
+            '.reverse_payroll_run_vouchers', return_value=[],
+        ):
+            return self.client.post(self.url, {
+                'payroll_run_ids': [self.run.id],
+                'action': 'CANCEL',
+                'notes': 'wrong period',
+            }, format='json')
+
+    def test_cancelling_through_the_api_gives_the_arrears_back(self):
+        response = self._cancel()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, msg=response.data)
+        self.assertEqual(response.data['updated_count'], 1)
+        self.arrears.refresh_from_db()
+        self.assertEqual(self.arrears.total_outstanding, Decimal('9000.00'))
+        self.assertEqual(self.arrears.outstanding['Outstanding Mess Fooding'], 9000.0)
+
+    def test_the_response_reports_what_the_cancellation_unwound(self):
+        """`reverse_run` returns a summary so the caller can show it; the endpoint used to
+        read one key off it and throw the rest away."""
+        response = self._cancel()
+
+        reversals = response.data.get('reversals')
+        self.assertTrue(reversals, msg=response.data)
+        self.assertEqual(reversals[0]['payroll_run_id'], self.run.id)
+        self.assertEqual(reversals[0]['status'], 'CANCELLED')
+        self.assertEqual(reversals[0]['arrears_restored'], 1)
+
+    def test_the_cancelled_run_is_not_left_holding_the_collection(self):
+        self._cancel()
+
+        self.run.refresh_from_db()
+        self.arrears.refresh_from_db()
+        self.assertEqual(self.run.status, 'CANCELLED')
+        # The history entry is removed with the money, so a later recalculation cannot try
+        # to give the same payment back a second time.
+        self.assertEqual(self.arrears.payment_history, [])

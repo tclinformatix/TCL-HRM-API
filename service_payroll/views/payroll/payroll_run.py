@@ -897,6 +897,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 payroll_runs = PayrollRun.objects.filter(id__in=payroll_run_ids)
                 updated_count = 0
                 errors = []
+                # What each CANCEL actually unwound, for the caller to show.
+                reversals = []
 
                 with transaction.atomic():
                     for payroll_run in payroll_runs:
@@ -961,6 +963,15 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                                         reason=notes or f"Payroll run {payroll_run.id} cancelled",
                                     )
                                     errors.extend(summary.get('needs_attention') or [])
+                                    # A cancellation moves real balances back — loans,
+                                    # advances, arrears an earlier period was still owed —
+                                    # and until now the caller was told only how many runs
+                                    # were touched. `reverse_run` returns the summary
+                                    # precisely so whoever asked for the cancellation can see
+                                    # what it unwound; dropping it made a reversal that
+                                    # restored nothing indistinguishable from one that had
+                                    # nothing to restore.
+                                    reversals.append(summary)
                                     updated_count += 1
                                 else:
                                     errors.append(f"Cannot cancel finalized or paid payroll run {payroll_run.id}")
@@ -982,11 +993,14 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     }
                 )
 
-                return Response({
+                response = {
                     'message': f'Bulk {action.lower()} completed',
                     'updated_count': updated_count,
                     'errors': errors
-                }, status=status.HTTP_200_OK)
+                }
+                if reversals:
+                    response['reversals'] = reversals
+                return Response(response, status=status.HTTP_200_OK)
 
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1364,7 +1378,22 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 else:
                     row_data_pdf['Absent'] = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
                     row_data_pdf['Late'] = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
+                # Every attendance deduction that is not Absent or Late, as one column. The
+                # Excel builder rebuilds Total Income as a live formula and could only
+                # subtract the columns actually on the sheet, so the moment a company priced
+                # anything else - unrecorded days, half days, unpaid leave - its Total Income
+                # was too high by exactly that amount while the web sheet and the PDF, which
+                # compute it here in Python, were right.
+                row_data_pdf['Other Att.'] = max(0, (
+                    PayrollRunExportUtils.generate_total(record.attendance_deductions)
+                    - float(row_data_pdf['Absent'] or 0) - float(row_data_pdf['Late'] or 0)
+                ))
                 row_data_pdf['Total Income'] = max(0,record.gross_salary - (PayrollRunExportUtils.generate_total(record.attendance_deductions) if PayrollRunExportUtils.generate_total(record.attendance_deductions) > 0 else 0))
+                # A dict, not a number, and that is load-bearing: both the PDF and Excel
+                # builders pick their dynamic deduction columns with an isinstance check on
+                # numbers, so a balance carried in from an earlier period cannot be swept
+                # into the SUM(Adv:Adjust) range that produces Total.
+                row_data_pdf['Arrears Owed'] = record.arrears_owed_at_period_start or {}
                 row_data_pdf['Adv'] = PayrollRunExportUtils.generate_total(record.advance_deductions) if PayrollRunExportUtils.generate_total(record.advance_deductions) > 0 else 0
                 row_data_pdf['Loan']=PayrollRunExportUtils.generate_total(record.loan_deductions) if PayrollRunExportUtils.generate_total(record.loan_deductions) >0 else 0
                 row_data_pdf['AIT'] = PayrollRunExportUtils.generate_total(record.tax_deductions) if PayrollRunExportUtils.generate_total(record.tax_deductions) >0 else 0
