@@ -186,8 +186,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def verify_payroll_run_excluded(self,request):
         try:
+            # No blanket reason here any more: four different rules exclude people and
+            # each row now carries the one that applies to it, from verify_payroll_excluded.
             data = self.utils.verify_payroll_excluded()
-            data["excluded_reason"] = "No Salary Structure"
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response(
@@ -466,7 +467,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             employee_ids = request.data.get('employee_ids',[])
-            payment_date = request.data.get('payment_date', timezone.now().date())
+            payment_date = request.data.get('payment_date', timezone.localdate())
             send_emails = request.data.get('send_emails', True)
 
             # How the money leaves: method, the bank or cash account behind it, cheque

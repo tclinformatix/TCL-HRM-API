@@ -1,5 +1,6 @@
 import io,os
 import logging
+from decimal import Decimal
 from django.db.models import Q, Prefetch
 from django.db import transaction
 from reportlab.lib.pagesizes import A4
@@ -19,6 +20,7 @@ from system_manager.utils.numbered_canvas import NumberedCanvas
 from service_payroll.serializers import PayPeriodListSerializer
 from service_payroll.models import PayPeriod
 from ..serializer.mess_fooding_serializer import MessFoodingListSerializer
+from .mess_fooding_payroll_collection_util import collections_for_headers
 from business_company.serializers import CompanyListSerializer
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
@@ -90,7 +92,16 @@ class MessFoodingHeaderUtil(AuditLogMixin):
 
             paginator = Pagination()
             page = paginator.paginate_queryset(qs, self.request)
-            serializer = MessFoodingHeaderListSerializer(page, many=True)
+            # Resolved for the whole page at once — two queries, not two per row. See
+            # MessFoodingHeaderListSerializer.get_payroll_collections.
+            serializer = MessFoodingHeaderListSerializer(
+                page, many=True,
+                context={
+                    'payroll_collections': collections_for_headers(
+                        [header.pk for header in page]
+                    ),
+                },
+            )
             data = paginator.get_paginated_response(serializer.data)
 
             self.log_action(
@@ -210,6 +221,12 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             table_data = {}
             summary = {}  # keyed by employee's working location
 
+            # What payroll actually withheld against each header, and on which voucher. The
+            # export used to end at "total debited" — what the sheet asked for — with nothing
+            # saying whether the money was ever collected. Resolved once for every header in
+            # the export rather than inside the loop.
+            payroll_collections = collections_for_headers([h.pk for h in headers])
+
             for header in headers:
                 location_name = header.mess_fooding.location.name
                 location_names.append(location_name)
@@ -246,16 +263,24 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                         'amount': credit.amount,
                     })
 
+                collections = payroll_collections.get(header.pk, [])
                 table_data[location_name] = {
                     'status': header.get_status_display(),
                     'debited_entries': debited_entries,
                     'credited_entries': credited_entries,
                     'total_credited': total_credited,
                     'total_debited': total_debited,
+                    'payroll_collections': collections,
+                    'total_collected_by_payroll': sum(
+                        (Decimal(c['amount']) for c in collections), Decimal('0.00')
+                    ),
                 }
 
             grand_total_credited = sum(v['total_credited'] for v in table_data.values())
             grand_total_debited  = sum(v['total_debited']  for v in table_data.values())
+            grand_total_collected = sum(
+                (v['total_collected_by_payroll'] for v in table_data.values()), Decimal('0.00')
+            )
 
             context = {
                 'header_information': {
@@ -268,6 +293,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 'summary': summary,
                 'grand_total_credited': grand_total_credited,
                 'grand_total_debited':  grand_total_debited,
+                'grand_total_collected_by_payroll': grand_total_collected,
             }
 
             return context
@@ -465,6 +491,48 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             elements.append(loc_table)
             elements.append(Spacer(1, 15))
 
+            # What payroll actually withheld against this location, and where it went in the
+            # ledger. "Total Collection" above is what the sheet asked for; this is what was
+            # taken. They differ whenever a salary could not cover the deduction, and the
+            # voucher is built from this figure, not that one — so both belong on the page.
+            collections = loc_data.get('payroll_collections') or []
+            if collections:
+                elements.append(Paragraph("Collected by Payroll", summary_title_style))
+                payroll_rows = [[
+                    Paragraph('Payroll Run',   header_cell_style),
+                    Paragraph('Employees',     header_cell_style),
+                    Paragraph('Voucher',       header_cell_style),
+                    Paragraph('Voucher Status',header_cell_style),
+                    Paragraph('Collected',     header_cell_style),
+                ]]
+                for collection in collections:
+                    payroll_rows.append([
+                        Paragraph(collection['payroll_run_name'] or '-', data_cell_style),
+                        Paragraph(str(collection['employee_count']),     data_cell_style),
+                        Paragraph(collection['voucher_no'] or '-',       data_cell_style),
+                        # No voucher yet is a real state, not a gap: the salary was withheld
+                        # and the accrual has not posted. Say so rather than leaving a blank.
+                        Paragraph(collection['voucher_status'] or 'Not posted', data_cell_style),
+                        Paragraph(f"{Decimal(collection['amount']):,.2f}", amount_cell_style),
+                    ])
+                payroll_table = Table(
+                    payroll_rows,
+                    colWidths=[doc.width - 330, 60, 100, 90, 80],
+                    repeatRows=1,
+                )
+                payroll_table.setStyle(TableStyle([
+                    ('BACKGROUND',    (0, 0), (-1, 0),  colors.Color(0.85, 0.85, 0.85)),
+                    ('GRID',          (0, 0), (-1, -1), 0.5, colors.grey),
+                    ('ROWBACKGROUNDS',(0, 1), (-1, -1), [colors.white, colors.Color(0.95, 0.95, 0.95)]),
+                    ('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
+                    ('TOPPADDING',    (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                    ('LEFTPADDING',   (0, 0), (-1, -1), 4),
+                    ('RIGHTPADDING',  (0, 0), (-1, -1), 4),
+                ]))
+                elements.append(payroll_table)
+                elements.append(Spacer(1, 15))
+
         # Summary — total debited per employee's working location
         if context['summary']:
             elements.append(Paragraph("Summary by Employee Location", summary_title_style))
@@ -510,6 +578,15 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 Paragraph(f"{context['grand_total_debited']:,.2f}",  total_amount_style),
             ],
         ]
+        # Only when there is something to say. A period whose payroll has not been approved
+        # yet would otherwise show a 0.00 that reads as "payroll collected nothing" rather
+        # than "payroll has not run".
+        if context.get('grand_total_collected_by_payroll'):
+            grand_rows.append([
+                Paragraph('Collected by Payroll', total_label_style),
+                Paragraph(
+                    f"{context['grand_total_collected_by_payroll']:,.2f}", total_amount_style),
+            ])
         grand_table = Table(
             grand_rows,
             colWidths=[doc.width - grand_col_w, grand_col_w],

@@ -77,7 +77,7 @@ class EmployeeAllowanceViewSet(AuditLogMixin, viewsets.ViewSet):
             queryset = self.get_queryset(request).filter(employee_id=employee_id)
 
             if active_only:
-                today = timezone.now().date()
+                today = timezone.localdate()
                 queryset = queryset.filter(
                     effective_from__lte=today,
                     is_active=True

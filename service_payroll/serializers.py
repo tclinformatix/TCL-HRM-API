@@ -2956,7 +2956,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
 
     def validate_advance_date(self, value):
         """Validate advance date is not in the future"""
-        if value > timezone.now().date():
+        if value > timezone.localdate():
             raise serializers.ValidationError("Advance date cannot be in the future.")
         return value
 

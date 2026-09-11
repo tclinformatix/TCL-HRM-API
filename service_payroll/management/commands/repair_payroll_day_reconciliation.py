@@ -4,9 +4,14 @@ Find and repair payroll records whose day counts do not reconcile.
 Every day of a pay period belongs to exactly one bucket, and
 ``PayrollUtils._calculate_working_data`` guarantees three identities over them::
 
-    present + late + half + on_leave + absent            == total_working_days
-    total_working_days + weekly + special + unpaid       == total_days_in_the_month
-    sum(leave_breakdown.values())                        == days_on_leave
+    present + late + half + on_leave + absent + unrecorded == total_working_days
+    total_working_days + weekly + special + unpaid         == total_days_in_the_month
+    sum(leave_breakdown.values())                          == days_on_leave
+
+``unrecorded`` — working days no attendance record covers — is part of the first identity
+and is the term records written before it existed are missing: they folded those days into
+``days_present``, so the five remaining terms overshoot ``total_working_days``. That is the
+signature this command repairs most often.
 
 The record sheet validates a row against the first two before it will save it, so a record
 that violates any of them is not merely cosmetically wrong — it cannot be edited. Two

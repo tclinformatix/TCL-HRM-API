@@ -28,6 +28,7 @@ from decimal import Decimal
 from django.db import transaction
 
 from mess_fooding.models import MessFoodingHeader
+from mess_fooding.util.mess_fooding_payroll_collection_util import clear_collections
 from service_payroll.models import (
     AdvanceRecovery,
     BankAdvice,
@@ -272,6 +273,11 @@ class PayrollReversalUtils:
         if not header_ids:
             return 0
         MessFoodingHeader.objects.filter(pk__in=header_ids).update(status='FINALIZED')
+        # Drop the collection rows with them. The header is back to FINALIZED and the accrual
+        # voucher has been reversed, so a row still saying payroll collected this money would
+        # be the last place in the system claiming it did — and it is the one the mess fooding
+        # pages read.
+        clear_collections(payroll_run, header_ids)
         return len(header_ids)
 
     # -------------------------------------------------------------- payments

@@ -51,8 +51,13 @@ PROCUREMENT_REPORTS = 'procurement-reports'
 INVENTORY_REPORTS = 'inventory-reports'
 STOCK_ANALYTICS = 'stock-analytics'
 WAREHOUSE_MANAGEMENT = 'warehouse-management'
-REQUISITION = 'requisition'
-# The requisition ANALYTICS are gated on `requisition`; its reports carry their
+# `requisition-list`, the menu key, not `requisition`. ERP's requisition endpoints -- the
+# analytics bundle this tab reads included -- used to name a second feature, `requisition`,
+# that the menu never declared, so HRM created it under the ERP service root and the page
+# and its own endpoints ended up on different features. They are consolidated on the menu
+# key, and this tab is gated by the same grant that opens the page it drills into.
+REQUISITION = 'requisition-list'
+# The requisition ANALYTICS are gated on `requisition-list`; its reports carry their
 # own `requisition-reports` x export, which is a separate grant -- so a reader
 # of the tab is not automatically a downloader of the register.
 REQUISITION_REPORTS = 'requisition-reports'

@@ -167,6 +167,7 @@ class AttendancePayrollRule(models.Model):
     # imports. Re-declaring them here would be a second source of truth for the same
     # strings, which is the exact problem AttendanceStatus was created to end.
     STATUS_ON_LEAVE_UNPAID = attendance_rules.STATUS_ON_LEAVE_UNPAID
+    STATUS_UNRECORDED = attendance_rules.STATUS_UNRECORDED
     RULE_STATUS_CHOICES = attendance_rules.RULE_STATUS_CHOICES
     MODE_PER_OCCURRENCE = attendance_rules.MODE_PER_OCCURRENCE
     MODE_THRESHOLD = attendance_rules.MODE_THRESHOLD
@@ -2586,8 +2587,12 @@ class OutstandingDeductionsSystemGenerated(models.Model):
     payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE)
     payroll_record = models.ForeignKey(PayrollRecordSystemGenerated,on_delete=models.CASCADE)
 
-    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0)
     outstanding = models.JSONField(default=dict,null=True,blank=True)
+    outstanding_sources = models.JSONField(
+        default=dict, null=True, blank=True,
+        help_text="Which advance or loan each carried amount came out of. See "
+                  "OutstandingDeductions.outstanding_sources.")
     payment_history = models.JSONField(default=list,null=True,blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -2602,8 +2607,24 @@ class OutstandingDeductions(models.Model):
     payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE)
     payroll_record = models.ForeignKey(PayrollRecord,on_delete=models.CASCADE)
 
-    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0)
     outstanding = models.JSONField(default=dict,null=True,blank=True)
+    #: ``{"Outstanding Advance Recovery": [{"source_type": "ADVANCE", "source_id": 59,
+    #:   "amount": 5000.0}]}`` — which recorded balance each carried amount came out of.
+    #:
+    #: An arrear against a salary advance or a loan is the *same debt* as the balance still
+    #: sitting on that advance, and this is what says so. Without it the two ledgers could
+    #: not be reconciled and were not: the balance only moves at approval and only for a
+    #: deduction that was collected, so a shortfall stayed in ``remaining_balance`` as well
+    #: as in ``outstanding`` here, and the next run billed a fresh installment for money it
+    #: was already owed as arrears. The employee then paid it twice whenever the salary
+    #: could cover both, and the arrears half was invisible because it arrived in the
+    #: current month's "Advance Recovery" column.
+    #:
+    #: Keys mirror ``outstanding``. Only keys with a balance behind them appear — mess
+    #: fooding and tax arrears have no source, because this row *is* their ledger. Rows
+    #: written before this field existed have ``{}`` and behave as they always did.
+    outstanding_sources = models.JSONField(default=dict, null=True, blank=True)
     payment_history = models.JSONField(default=list,null=True,blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)

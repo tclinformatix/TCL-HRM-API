@@ -158,3 +158,6 @@ test-results/
 # Logs
 logs/
 *.log
+
+# Timestamped .env backups (taken before editing broker/Redis settings)
+.env.backup-*

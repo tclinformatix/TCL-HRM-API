@@ -25,7 +25,8 @@ from business_company.models import (
 )
 from employee.models import EmployeeBasicInformation, EmployeeSpecificHoliday
 from service_payroll.models import (
-    EmployeeSalaryStructure, PayPeriod, PayrollRun, PayrollSettings, SalaryStructure,
+    AttendancePayrollRule, EmployeeSalaryStructure, PayPeriod, PayrollRun,
+    PayrollSettings, SalaryStructure,
 )
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
@@ -212,8 +213,11 @@ class WorkingDayCountTests(WorkingDataTestCase):
         Deriving *present* as the remainder had the opposite failure: a month the sync
         never ran for reported every employee present for every working day, on no
         records whatsoever. Those days are `days_unrecorded` now - claimed by neither
-        side, priced by nothing, so the pay is unchanged and the record stops asserting
-        an attendance nobody took.
+        side, so the record stops asserting an attendance nobody took.
+
+        What they *cost* is a separate question, and the company's to answer: the
+        `unrecorded` attendance rule prices them, seeded at full pay so the default is
+        unchanged. See `UnrecordedDayPricingTests`.
         """
         data = PayrollUtils._calculate_working_data(self.employee, self.period)
 
@@ -570,4 +574,129 @@ class AttendanceDeductionTests(WorkingDataTestCase):
         self.assertEqual(result['line_items'], [])
         self.assertEqual(
             result['total_salary_deduction_due_to_late_and_absent'], Decimal('0.00'),
+        )
+
+
+class UnrecordedDayPricingTests(WorkingDataTestCase):
+    """What a working day with no attendance record costs.
+
+    The bucket used to be unpriceable rather than free: it was deliberately kept out of
+    ``attendance_rules.counts_for_rules``, so no rule could reach it and a pay period the
+    attendance sync never covered paid a full month on no evidence at all - with no way
+    for a company to decide otherwise. It is now a real rule status, seeded at full pay,
+    so the default is exactly the old behaviour and the choice belongs to the company.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.run = PayrollRun.objects.create(
+            company=self.company, pay_period=self.period, run_name='Run', status='DRAFT',
+        )
+
+    def _line_items(self, working_data):
+        return get_employee_salary_for_the_month(
+            self.employee, working_data, False, self.run,
+        )['line_items']
+
+    def _set_unrecorded_pay_percentage(self, percentage):
+        """Point the seeded company-wide rule at a different pay percentage."""
+        AttendancePayrollRule.objects.filter(
+            company=self.company, status=AttendancePayrollRule.STATUS_UNRECORDED,
+            location__isnull=True, department__isnull=True,
+        ).update(pay_percentage=Decimal(str(percentage)))
+
+    def test_the_rule_is_seeded_at_full_pay(self):
+        """The default has to be free, or this change would move every stored payslip."""
+        rule = AttendancePayrollRule.objects.get(
+            company=self.company, status=AttendancePayrollRule.STATUS_UNRECORDED,
+            location__isnull=True, department__isnull=True,
+        )
+
+        self.assertEqual(rule.pay_percentage, Decimal('100.00'))
+        self.assertTrue(rule.is_active)
+        self.assertEqual(rule.mode, AttendancePayrollRule.MODE_PER_OCCURRENCE)
+
+    def test_unrecorded_days_cost_nothing_by_default(self):
+        result = self._line_items({
+            'days_absent': 0, 'days_late': 0, 'unpaid_days': 0, 'days_unrecorded': 22,
+        })
+
+        self.assertEqual(result['line_items'], [])
+        self.assertEqual(
+            result['total_salary_deduction_due_to_late_and_absent'], Decimal('0.00'),
+        )
+
+    def test_a_company_can_make_unrecorded_days_deduct(self):
+        self._set_unrecorded_pay_percentage(0)
+
+        result = self._line_items({
+            'days_absent': 0, 'days_late': 0, 'unpaid_days': 0, 'days_unrecorded': 22,
+        })
+
+        by_description = {i['description']: i['amount'] for i in result['line_items']}
+        # 30000 / 30 (use_fixed_30_days) = 1000 a day.
+        self.assertEqual(by_description['Unrecorded Deduction'], Decimal('22000'))
+        self.assertEqual(
+            result['total_salary_deduction_due_to_late_and_absent'], Decimal('22000'),
+        )
+
+    def test_a_partial_pay_percentage_deducts_the_remainder(self):
+        self._set_unrecorded_pay_percentage(50)
+
+        result = self._line_items({
+            'days_absent': 0, 'days_late': 0, 'unpaid_days': 0, 'days_unrecorded': 10,
+        })
+
+        by_description = {i['description']: i['amount'] for i in result['line_items']}
+        self.assertEqual(by_description['Unrecorded Deduction'], Decimal('5000'))
+
+    def test_an_unrecorded_month_deducts_a_whole_month_and_no_more(self):
+        """A future pay period, calculated before it has happened, at 0% pay.
+
+        Every working day is unrecorded, so the deduction is the whole month's salary and
+        the cap in ``get_employee_salary_for_the_month`` is what stops it exceeding that.
+        This is the December-2026 case: without the rule the run paid full gross for a
+        month nobody had worked yet.
+        """
+        self._set_unrecorded_pay_percentage(0)
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+        self.assertEqual(data['days_unrecorded'], data['total_working_days'])
+
+        result = self._line_items(data)
+
+        self.assertEqual(
+            result['total_salary_deduction_due_to_late_and_absent'],
+            Decimal('22000'),   # 22 working days x 1000, under the 30-day cap
+        )
+
+    def test_recording_attendance_shrinks_the_deduction(self):
+        """The deduction is a claim about missing evidence, so evidence must clear it."""
+        self._set_unrecorded_pay_percentage(0)
+        # 5-9 January 2025 is Sunday to Thursday - five working days. The 10th is a
+        # Friday, and a record on a weekly off would not consume a working day at all.
+        for day in (5, 6, 7, 8, 9):
+            self._record(self.employee, day, AttendanceStatus.PRESENT)
+
+        data = PayrollUtils._calculate_working_data(self.employee, self.period)
+        result = self._line_items(data)
+
+        # 5 of the 22 working days now have a record, so 17 are left unrecorded.
+        self.assertEqual(data['days_unrecorded'], 17)
+        self.assertEqual(
+            result['total_salary_deduction_due_to_late_and_absent'], Decimal('17000'),
+        )
+
+    def test_unrecorded_and_absent_are_priced_separately(self):
+        """Both buckets bill, and neither absorbs the other's days."""
+        self._set_unrecorded_pay_percentage(0)
+
+        result = self._line_items({
+            'days_absent': 3, 'days_late': 0, 'unpaid_days': 0, 'days_unrecorded': 5,
+        })
+
+        by_description = {i['description']: i['amount'] for i in result['line_items']}
+        self.assertEqual(by_description['Absent Deduction'], Decimal('3000'))
+        self.assertEqual(by_description['Unrecorded Deduction'], Decimal('5000'))
+        self.assertEqual(
+            result['total_salary_deduction_due_to_late_and_absent'], Decimal('8000'),
         )

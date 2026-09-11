@@ -18,6 +18,45 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
             id=hrm_object_id
         ).first()
 
+    @staticmethod
+    def _notify_payroll_watchers(payroll, title, description):
+        """Tell everyone who runs payroll that this run was approved or rejected.
+
+        Swallows its own failures deliberately. These handlers are called by ERP over
+        HTTP, and everything that matters — the status, the loan and advance decrements,
+        the mess fooding collection, the queued accrual — is already committed by the time
+        this runs. Letting a notification error escape turns a finished approval into a 500
+        for ERP, which then records the signatory request as failed while HRM has the run
+        APPROVED and the money moved: the two services disagree about whether payroll
+        happened, and nothing retries because the work is done.
+
+        That was not hypothetical. The query below asked for `actions__name__in` after
+        `Permission` was refactored from an M2M `actions` to a single `action` FK, so it
+        raised FieldError on *every* approval and *every* rejection.
+        """
+        try:
+            link = notification_service.generate_link(
+                f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
+            )
+            notification = notification_service.create_notification(
+                title=title,
+                description=description,
+                link=link,
+                company=payroll.company,
+            )
+            permissions = Permission.objects.filter(
+                feature__name='payroll-run-management',
+                action__name__in=['calculate', 'finalize'],
+            )
+            users = ManagePermission.get_users_with_permission(permissions)
+            notification_service.send_to_multiple_users(notification=notification, users=users)
+        except Exception:
+            logger.exception(
+                "Payroll run %s: could not notify watchers (%s). The run's own state is "
+                "already committed and is unaffected.",
+                payroll.pk, title,
+            )
+
     def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
         payroll = self._get_payroll(hrm_object_id)
         if not payroll:
@@ -69,18 +108,11 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
                 lambda: post_payroll_accrual.delay(str(payroll.pk), approver)
             )
 
-        link = notification_service.generate_link(
-            f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
-        )
-        notification = notification_service.create_notification(
+        self._notify_payroll_watchers(
+            payroll,
             title=f"Payroll Approved for the Month {payroll.pay_period.start_date.strftime('%B')}",
             description=f"Payroll Run for the Month of {payroll.pay_period.start_date.strftime('%B')} has been approved.",
-            link=link,
-            company=payroll.company,
         )
-        permissions = Permission.objects.filter(feature__name='payroll-run-management',actions__name__in=['calculate', 'finalize'])
-        users = ManagePermission.get_users_with_permission(permissions)
-        notification_service.send_to_multiple_users(notification=notification,users=users)
 
     def on_rejected(self, hrm_object_id, payload):
         payroll = self._get_payroll(hrm_object_id)
@@ -126,18 +158,11 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
             payroll.status = 'CALCULATED'
             payroll.save(update_fields=['status'])
 
-        link = notification_service.generate_link(
-            f'payroll/payroll-run-management/{payroll.pk}?company={payroll.company.pk}'
-        )
-        notification = notification_service.create_notification(
+        self._notify_payroll_watchers(
+            payroll,
             title=f"Payroll Rejected for the Month {payroll.pay_period.start_date.strftime('%B')}",
             description=f"Payroll Run for the Month of {payroll.pay_period.start_date.strftime('%B')} has been rejected.",
-            link=link,
-            company=payroll.company,
         )
-        permissions = Permission.objects.filter(feature__name='payroll-run-management',actions__name__in=['calculate', 'finalize'])
-        users = ManagePermission.get_users_with_permission(permissions)
-        notification_service.send_to_multiple_users(notification=notification,users=users)
 
 
 def register():

@@ -47,10 +47,28 @@ ZERO = Decimal('0.00')
 #: describes attendance and nothing else.
 STATUS_ON_LEAVE_UNPAID = 'on_leave_unpaid'
 
+#: A working day with no attendance record of any kind — see
+#: ``PayrollUtils._calculate_working_data``'s ``days_unrecorded``. Like
+#: :data:`STATUS_ON_LEAVE_UNPAID` this is not an ``AttendanceStatus``: there is no record
+#: to carry a status, which is precisely what defines the bucket.
+#:
+#: It is priced by a rule like any other status, and **seeded at full pay**, so a company
+#: that changes nothing keeps paying these days exactly as it always did. What the rule
+#: adds is the ability to decide otherwise: a company that requires attendance to be
+#: recorded before it will pay for a day can set this below 100%, and then a pay period the
+#: attendance sync never covered stops paying a full month on no evidence. That choice
+#: belongs to the company, not to this module — which is why the bucket used to be
+#: unpriceable and is now merely free by default.
+STATUS_UNRECORDED = 'unrecorded'
+
 #: Every status a rule can be written for. ``AttendancePayrollRule`` takes its
 #: ``choices`` from here; the strings themselves still come from ``AttendanceStatus``.
+#: This list is also what the payroll settings page offers in its status dropdown
+#: (``AttendancePayRulesTab`` reads it through the viewset's choices payload), so a status
+#: added here becomes configurable in the UI with no frontend change.
 RULE_STATUS_CHOICES = list(AttendanceStatus.choices) + [
     (STATUS_ON_LEAVE_UNPAID, 'On Leave (Unpaid)'),
+    (STATUS_UNRECORDED, 'Unrecorded (No Attendance Record)'),
 ]
 
 MODE_PER_OCCURRENCE = 'PER_OCCURRENCE'
@@ -78,6 +96,7 @@ ATTENDANCE_DEDUCTION_DESCRIPTIONS = {
     AttendanceStatus.EXCHANGED_LEAVE: 'Exchanged Leave Deduction',
     AttendanceStatus.HOLIDAY: 'Holiday Deduction',
     AttendanceStatus.PRESENT: 'Present Day Deduction',
+    STATUS_UNRECORDED: 'Unrecorded Deduction',
 }
 
 #: The description used for the employment-period proration, which is not a rule
@@ -93,7 +112,8 @@ ALL_ATTENDANCE_DESCRIPTIONS = (
 
 #: Order the line items are emitted in. Absent then late first, because that is the
 #: order the hardcoded implementation emitted them in and the stored column order of
-#: every existing payroll run depends on it.
+#: every existing payroll run depends on it. New statuses are **appended** for the same
+#: reason: inserting one would shift the deduction columns of every run already stored.
 STATUS_EMISSION_ORDER = (
     AttendanceStatus.ABSENT,
     AttendanceStatus.LATE,
@@ -103,6 +123,7 @@ STATUS_EMISSION_ORDER = (
     AttendanceStatus.EXCHANGED_LEAVE,
     AttendanceStatus.HOLIDAY,
     AttendanceStatus.PRESENT,
+    STATUS_UNRECORDED,
 )
 
 
@@ -186,9 +207,14 @@ def default_rule_specs(payroll_settings, unpaid_leave_effective_from=None):
 
     # Free before, free now. Present at anything other than 100 would be nonsense, but
     # the row exists so the page can list every status rather than a subset.
+    #
+    # `unrecorded` is in here for exactly that reason: those days were structurally free
+    # before this row existed, seeding it at full pay keeps them free, and the row is what
+    # lets a company decide they should not be. It is the one status where 100% is a real
+    # policy choice rather than a formality, so it must stay at 100 here.
     for status in (AttendanceStatus.HALF_DAY, AttendanceStatus.ON_LEAVE,
                    AttendanceStatus.EXCHANGED_LEAVE, AttendanceStatus.HOLIDAY,
-                   AttendanceStatus.PRESENT):
+                   AttendanceStatus.PRESENT, STATUS_UNRECORDED):
         specs.append(per_occurrence(status, 100))
 
     # The one behaviour change, date-fenced by the caller.
@@ -335,12 +361,19 @@ def counts_for_rules(working_data):
       top-level counter — and are then **subtracted from** ``present``, because
       ``days_present`` is computed as a remainder and already contains them.
 
-    ``days_unrecorded`` — working days no attendance record covers — is deliberately
-    **not** in this partition, and must never be added to it. It is the one bucket with
-    no evidence behind it, and every status here is priced by a rule; giving it a status
-    would give it a price. Its absence is what keeps a period the attendance sync never
-    covered paying in full, which is the behaviour the remainder used to provide by
-    quietly calling those days present.
+    * ``unrecorded`` comes from ``days_unrecorded`` — working days no attendance record
+      covers. It is disjoint from all of the above by construction: ``_calculate_working_data``
+      derives it as ``total_working_days - recorded_days``, so a day in it has no record
+      and therefore cannot be in any of the record-derived counts. That is what makes it
+      safe to price here without double-counting.
+
+      It was deliberately left out of this partition for a while, on the grounds that
+      deducting pay needs positive evidence and every status here is priced by a rule. The
+      reasoning was sound but the conclusion was too strong: it made the bucket
+      *unpriceable* rather than *free*, so a company that wants attendance recorded before
+      it will pay for a day had no way to say so, and a pay period the sync never covered
+      paid a full month on no evidence at all. The rule is now seeded at full pay, which
+      preserves exactly that old behaviour by default, and the company decides.
 
     Reads every key defensively: ``get_employee_salary_for_the_month`` is called
     from tests and from the record-update path with partial dicts.
@@ -356,7 +389,7 @@ def counts_for_rules(working_data):
 
     # Working days with a record of their own are already counted above; whatever is
     # left of the remainder is a day actually worked. Days the sync never covered are
-    # not in here at all - they are `days_unrecorded`, and nothing prices them.
+    # not in here - they are `days_unrecorded`, counted separately below.
     present = max(0, _as_int(working_data.get('days_present')) - exchanged - holiday)
 
     return {
@@ -368,6 +401,7 @@ def counts_for_rules(working_data):
         AttendanceStatus.EXCHANGED_LEAVE: exchanged,
         AttendanceStatus.HOLIDAY: holiday,
         AttendanceStatus.PRESENT: present,
+        STATUS_UNRECORDED: _as_int(working_data.get('days_unrecorded')),
     }
 
 

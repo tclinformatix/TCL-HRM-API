@@ -53,12 +53,17 @@ def write_line_items(line_item_model, record, line_items):
 
 
 def write_outstanding(outstanding_model, employee, payroll_run, record,
-                      total_outstanding, outstanding):
-    """Raise this month's shortfall, for a later run to collect."""
+                      total_outstanding, outstanding, outstanding_sources=None):
+    """Raise this month's shortfall, for a later run to collect.
+
+    ``outstanding_sources`` names the advance or loan behind each carried key, so the later
+    run collects the arrear *instead of* re-billing the balance rather than as well as it.
+    """
     return outstanding_model.objects.create(
         employee=employee,
         payroll_run=payroll_run,
         payroll_record=record,
         total_outstanding=total_outstanding,
         outstanding=outstanding,
+        outstanding_sources=outstanding_sources or {},
     )
