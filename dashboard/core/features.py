@@ -47,6 +47,11 @@ SALARY_ADVANCE_REPORTS = 'salary-advance-reports'
 # registry, so the manifest needs the names to decide which ERP tabs to offer.
 PF_DASHBOARD = 'pf-dashboard'
 ACCOUNTING_REPORTS = 'accounting-reports'
+# Treasury, gated separately from the report hub on purpose: somebody who may
+# run a trial balance is not automatically somebody who may see which bank
+# account the money is sitting in, or how much of it is restricted.
+CASH_MANAGEMENT = 'cash-management'
+BANK_RECONCILIATION = 'bank-reconciliation'
 PROCUREMENT_REPORTS = 'procurement-reports'
 INVENTORY_REPORTS = 'inventory-reports'
 STOCK_ANALYTICS = 'stock-analytics'

@@ -471,7 +471,16 @@ class CrossServiceParameterTest(WorkspaceTestBase):
     PERIODIC_REPORTS = {
         'Purchase commitment', 'PO status & fulfilment', 'Vendor performance',
         'Spend analysis',
+        # The accounting hub. Each of these was checked against its own
+        # `build()` for a `ctx.date_range(params, company)` call rather than
+        # inferred from its name -- which is the whole point of this set.
+        # Absent deliberately: 'Payables ageing' (takes `as_of` only), 'GR-IR
+        # reconciliation' (takes no date at all) and 'P&L comparative' (columns
+        # a fiscal year it resolves itself).
         'Trial balance', 'Balance sheet', 'Income statement', 'Voucher pipeline',
+        'Statement of changes in equity', 'Financial ratios',
+        'Cash flow statement', 'Voucher reversals', 'Voucher sequence audit',
+        'General ledger', 'Voucher register', 'Journal line register',
         # The workforce hubs. The ones absent from this list -- employee master,
         # leave balance, leave liability, profile completeness, org structure,
         # approval workload -- read no period at all: a roster and a reporting
