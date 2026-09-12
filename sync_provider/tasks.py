@@ -7,6 +7,10 @@ Celery tasks for the HRM -> ERP real-time push outbox.
   whose delivery was lost (e.g. the broker was down at commit time) or whose
   retry time has come.
 - ``cleanup_sync_outbox`` purges old delivered rows so the table stays small.
+
+``attempt_delivery`` is the one place a delivery attempt is made and recorded. The Celery
+task and the inline ``manage.py drain_sync_outbox`` command both use it, so a row gets the
+same attempt, backoff and dead-letter bookkeeping whichever of them delivered it.
 """
 
 import logging
@@ -29,6 +33,45 @@ def _backoff_for(attempts):
     return _BACKOFF[min(attempts, len(_BACKOFF) - 1)]
 
 
+def attempt_delivery(row):
+    """
+    Make one delivery attempt for ``row`` and record the outcome on it.
+
+    Returns the row's resulting status: ``STATUS_DELIVERED``, ``STATUS_FAILED`` once
+    ``max_attempts`` is reached, or ``STATUS_PENDING`` with ``next_retry_at`` set.
+    """
+    envelope = build_envelope(row.entity_type, row.entity_id, row.action, row.payload)
+    ok, status_code, error = deliver_envelope(envelope)
+
+    row.attempts += 1
+    if ok:
+        row.status = SyncOutbox.STATUS_DELIVERED
+        row.delivered_at = timezone.now()
+        row.next_retry_at = None
+        row.last_error = None
+        row.save(update_fields=['status', 'delivered_at', 'next_retry_at',
+                                'last_error', 'attempts', 'updated_at'])
+        return SyncOutbox.STATUS_DELIVERED
+
+    row.last_error = error
+    if row.attempts >= row.max_attempts:
+        row.status = SyncOutbox.STATUS_FAILED
+        row.next_retry_at = None
+        row.save(update_fields=['status', 'next_retry_at', 'last_error',
+                                'attempts', 'updated_at'])
+        logger.error(
+            "Sync event %s dead-lettered after %s attempts: %s",
+            row.id, row.attempts, error,
+        )
+        return SyncOutbox.STATUS_FAILED
+
+    row.status = SyncOutbox.STATUS_PENDING
+    row.next_retry_at = timezone.now() + timedelta(seconds=_backoff_for(row.attempts))
+    row.save(update_fields=['status', 'next_retry_at', 'last_error',
+                            'attempts', 'updated_at'])
+    return SyncOutbox.STATUS_PENDING
+
+
 @shared_task(bind=True, max_retries=None)
 def deliver_sync_event(self, outbox_id):
     """
@@ -47,37 +90,8 @@ def deliver_sync_event(self, outbox_id):
     if row.status == SyncOutbox.STATUS_DELIVERED:
         return
 
-    envelope = build_envelope(row.entity_type, row.entity_id, row.action, row.payload)
-    ok, status_code, error = deliver_envelope(envelope)
-
-    row.attempts += 1
-    if ok:
-        row.status = SyncOutbox.STATUS_DELIVERED
-        row.delivered_at = timezone.now()
-        row.next_retry_at = None
-        row.last_error = None
-        row.save(update_fields=['status', 'delivered_at', 'next_retry_at',
-                                'last_error', 'attempts', 'updated_at'])
-        return
-
-    row.last_error = error
-    if row.attempts >= row.max_attempts:
-        row.status = SyncOutbox.STATUS_FAILED
-        row.next_retry_at = None
-        row.save(update_fields=['status', 'next_retry_at', 'last_error',
-                                'attempts', 'updated_at'])
-        logger.error(
-            "Sync event %s dead-lettered after %s attempts: %s",
-            outbox_id, row.attempts, error,
-        )
-        return
-
-    delay = _backoff_for(row.attempts)
-    row.status = SyncOutbox.STATUS_PENDING
-    row.next_retry_at = timezone.now() + timedelta(seconds=delay)
-    row.save(update_fields=['status', 'next_retry_at', 'last_error',
-                            'attempts', 'updated_at'])
-    raise self.retry(countdown=delay)
+    if attempt_delivery(row) == SyncOutbox.STATUS_PENDING:
+        raise self.retry(countdown=_backoff_for(row.attempts))
 
 
 @shared_task

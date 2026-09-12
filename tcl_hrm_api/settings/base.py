@@ -215,6 +215,9 @@ DJANGORESIZED_DEFAULT_NORMALIZE_ROTATION = True
 
 # Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Keeps tests from calling the live ERP server. See tcl_hrm_api/test_runner.py.
+TEST_RUNNER = 'tcl_hrm_api.test_runner.OfflineERPRunner'
     
 # Celery Configuration
 CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'

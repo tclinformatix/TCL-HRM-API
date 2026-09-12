@@ -8,21 +8,35 @@ bridge (ERP only knows the approval chain; HRM owns the business record).
 """
 
 import logging
+
+from django.db import transaction
 from django.utils import timezone
+
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
-from employee.models import EmployeeBasicInformation
+from signatory_bridge.status_sync import (
+    ERP_CANCELLED, ERP_COMPLETED, ERP_DISBURSED, register_status_sync,
+)
 
 logger = logging.getLogger(__name__)
+
+TASK_TYPE = 'salary_advance'
 
 
 class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
 
-    def _get_salary_advance(self, hrm_object_id):
+    APPROVABLE_STATUSES = ('PENDING', 'REJECTED')
+    REJECTABLE_STATUSES = ('PENDING', 'APPROVED')
+    #: Paid out (PAID is the retired name for DISBURSED) or fully recovered. See
+    #: EmployeeLoanSignatoryHandler.MONEY_MOVED_STATUSES for what the old guards allowed.
+    MONEY_MOVED_STATUSES = ('DISBURSED', 'PAID', 'RECOVERED')
+
+    def _get_salary_advance(self, hrm_object_id, lock=False):
         from ...models import SalaryAdvance
-        return SalaryAdvance.objects.select_related('employee', 'employee__employee_company').filter(
-            id=hrm_object_id
-        ).first()
+        queryset = SalaryAdvance.objects.select_related('employee', 'employee__employee_company')
+        if lock:
+            queryset = queryset.select_for_update(of=('self',))
+        return queryset.filter(id=hrm_object_id).first()
 
     def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
         """
@@ -33,94 +47,126 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         salary_advance = self._get_salary_advance(hrm_object_id)
         if not salary_advance:
             return
-        link = notification_service.generate_link(
-            f'salary/salary-advance-management/{salary_advance.pk}?company_id={salary_advance.employee.employee_company.pk}'
-        )
         if salary_advance.status == 'REJECTED':
             salary_advance.status = 'PENDING'
             salary_advance.save(update_fields=['status'])
 
+        link = notification_service.generate_link(
+            f'salary/salary-advance-management/{salary_advance.pk}?company_id={salary_advance.employee.employee_company.pk}'
+        )
         for approver in pending_approvers:
-            notification = notification_service.create_notification(
-                title="Approval Required for Salary Advance Request",
-                link=link,
-                description=(
-                    f"Employee, {salary_advance.employee.employee_full_name()}"
-                    f"({salary_advance.employee.employee_id}), has a salary advance "
-                    f"request of amount: {salary_advance.advance_amount}"
-                ),
-                company=salary_advance.employee.employee_company,
-            )
-            notification_service.send_to_user(notification, approver.get('employee_id'))
+            def send(approver=approver):
+                notification = notification_service.create_notification(
+                    title="Approval Required for Salary Advance Request",
+                    link=link,
+                    description=(
+                        f"Employee, {salary_advance.employee.employee_full_name()}"
+                        f"({salary_advance.employee.employee_id}), has a salary advance "
+                        f"request of amount: {salary_advance.advance_amount}"
+                    ),
+                    company=salary_advance.employee.employee_company,
+                )
+                notification_service.send_to_user(notification, approver.get('employee_id'))
+            self.notify_safely(f'{TASK_TYPE}:{hrm_object_id} approver', send)
 
     def on_approved(self, hrm_object_id, payload):
-        salary_advance = self._get_salary_advance(hrm_object_id)
-        if not salary_advance or salary_advance.status == 'APPROVED':
-            return
+        with transaction.atomic():
+            salary_advance = self._get_salary_advance(hrm_object_id, lock=True)
+            if not salary_advance:
+                return
+            if salary_advance.status not in self.APPROVABLE_STATUSES:
+                if salary_advance.status != 'APPROVED':
+                    self.refuse(TASK_TYPE, hrm_object_id, 'approval', salary_advance.status)
+                return
 
-        salary_advance.status = 'APPROVED'
-        salary_advance.save(update_fields=['status'])
-        salary_advance.approved_at = timezone.now()
-        salary_advance.approved_by = EmployeeBasicInformation.objects.get(employee_id=payload.get('actor'))
-        salary_advance.save(update_fields=['status','approved_at','approved_by'])
+            # One write, not two: the status used to be saved on its own first, so a failure
+            # resolving the approver left the advance APPROVED with nobody recorded as
+            # having approved it.
+            salary_advance.status = 'APPROVED'
+            salary_advance.approved_at = timezone.now()
+            salary_advance.approved_by = self.actor_employee(payload)
+            salary_advance.save(update_fields=['status', 'approved_at', 'approved_by'])
 
-        link = notification_service.generate_link(
-            f'employees/employee-salary-advance-request/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
-        )
-        notification = notification_service.create_notification(
-            title="Salary Advance Approved",
-            description=f"Your salary advance of amount {salary_advance.advance_amount} has been approved.",
-            link=link,
-            company=salary_advance.employee.employee_company,
-        )
-        notification_service.send_to_user(notification, salary_advance.employee.employee_id)
-
-        if salary_advance.created_by != salary_advance.employee:
-            link = notification_service.generate_link(
-                f'salary/salary-advance-management/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
-            )
-            notification = notification_service.create_notification(
-                title="Salary Advance Approved",
-                description=f"Salary Advance of Amount {salary_advance.advance_amount} has been Approved for the Employee: {salary_advance.employee.employee_full_name()}({salary_advance.employee.employee_id}).",
-                link=link,
-                company=salary_advance.employee.employee_company,
-            )
-            notification_service.send_to_user(notification, salary_advance.created_by.employee_id)
+        self.notify_safely(f'{TASK_TYPE}:{hrm_object_id} approved',
+                           lambda: self._notify_decision(salary_advance, approved=True))
 
     def on_rejected(self, hrm_object_id, payload):
-        from ...models import SalaryAdvance
-        salary_advance = self._get_salary_advance(hrm_object_id)
-        if not salary_advance or salary_advance.status == 'REJECTED':
-            return
+        with transaction.atomic():
+            salary_advance = self._get_salary_advance(hrm_object_id, lock=True)
+            if not salary_advance:
+                return
+            if salary_advance.status in self.MONEY_MOVED_STATUSES:
+                self.refuse(TASK_TYPE, hrm_object_id, 'rejection', salary_advance.status,
+                            "The advance has been paid out; reverse the disbursement first.")
+                return
+            if salary_advance.status not in self.REJECTABLE_STATUSES:
+                return
 
-        salary_advance.status = 'REJECTED'
-        salary_advance.save(update_fields=['status'])
+            update_fields = ['status']
+            if salary_advance.status == 'APPROVED':
+                salary_advance.approved_at = None
+                salary_advance.approved_by = None
+                update_fields += ['approved_at', 'approved_by']
+            salary_advance.status = 'REJECTED'
+            salary_advance.save(update_fields=update_fields)
+
+        self.notify_safely(f'{TASK_TYPE}:{hrm_object_id} rejected',
+                           lambda: self._notify_decision(salary_advance, approved=False))
+
+    @staticmethod
+    def _notify_decision(salary_advance, approved):
+        employee = salary_advance.employee
+        company = employee.employee_company
+        word = 'Approved' if approved else 'Rejected'
 
         link = notification_service.generate_link(
-            f'employees/employee-salary-advance-request/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
+            f'employees/employee-salary-advance-request/{salary_advance.pk}?company={company.pk}'
         )
+        if approved:
+            title = "Salary Advance Approved"
+            description = f"Your salary advance of amount {salary_advance.advance_amount} has been approved."
+        else:
+            title = "Salary Advance Rejected"
+            description = (
+                f"Salary Advance for employee, {employee.employee_full_name()}"
+                f"({employee.employee_id}) has been rejected."
+            )
         notification = notification_service.create_notification(
-            title="Salary Advance Rejected",
-            description=(
-                f"Salary Advance for employee, {salary_advance.employee.employee_full_name()}"
-                f"({salary_advance.employee.employee_id}) has been rejected."
-            ),
-            link=link,
-            company=salary_advance.employee.employee_company,
+            title=title, description=description, link=link, company=company,
         )
-        notification_service.send_to_user(notification, salary_advance.employee.employee_id)
-        if salary_advance.created_by != salary_advance.employee:
+        notification_service.send_to_user(notification, employee.employee_id)
+
+        if salary_advance.created_by_id and salary_advance.created_by_id != employee.pk:
             link = notification_service.generate_link(
-                f'salary/salary-advance-management/{salary_advance.pk}?company={salary_advance.employee.employee_company.pk}'
+                f'salary/salary-advance-management/{salary_advance.pk}?company={company.pk}'
             )
             notification = notification_service.create_notification(
-                title="Salary Advance Rejected",
-                description=f"Salary Advance of Amount {salary_advance.advance_amount} has been Rejected for the Employee: {salary_advance.employee.employee_full_name()}({salary_advance.employee.employee_id}).",
+                title=f"Salary Advance {word}",
+                description=(
+                    f"Salary Advance of Amount {salary_advance.advance_amount} has been {word} "
+                    f"for the Employee: {employee.employee_full_name()}({employee.employee_id})."
+                ),
                 link=link,
-                company=salary_advance.employee.employee_company,
+                company=company,
             )
             notification_service.send_to_user(notification, salary_advance.created_by.employee_id)
 
 
 def register():
-    register_task_handler('salary_advance', SalaryAdvanceSignatoryHandler())
+    from ...models import SalaryAdvance
+
+    register_task_handler(TASK_TYPE, SalaryAdvanceSignatoryHandler())
+    register_status_sync(
+        TASK_TYPE, SalaryAdvance,
+        {
+            'DRAFT': 'draft',
+            'PENDING': 'pending',
+            'APPROVED': 'approved',
+            'REJECTED': 'rejected',
+            'DISBURSED': ERP_DISBURSED,
+            'PAID': ERP_DISBURSED,
+            'RECOVERED': ERP_COMPLETED,
+            'CANCELLED': ERP_CANCELLED,
+        },
+        company_getter=lambda advance: advance.employee.employee_company_id,
+    )
