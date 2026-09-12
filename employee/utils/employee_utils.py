@@ -333,6 +333,11 @@ class EmployeeUtils(AuditLogMixin):
             user.set_password(f"{pre_fix}@{employee.employee_id}")
             user.save()
 
+        # Day-one self-service access (workspace, leave, loans, payslips...).
+        # Imported here: manage_permissions reaches back into employee models.
+        from manage_permissions.utils.util_default_permissions import ensure_default_role
+        ensure_default_role(User.objects.filter(username=employee.employee_id).first())
+
         company_leave_policies = CompanyLeavePolicy.objects.filter(
             company=employee.employee_company, is_active=True
         ).exclude(include_earned_leave=True)

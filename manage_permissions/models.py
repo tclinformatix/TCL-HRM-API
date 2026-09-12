@@ -357,6 +357,73 @@ class RegistrySnapshot(models.Model):
         return max_age is not None and self.age > max_age
 
 
+class PermissionBulkOperation(models.Model):
+    """
+    A restore point for one bulk access change.
+
+    Grant-all and revoke-all can rewrite every employee's access in one request,
+    so each run stores exactly what its subjects held beforehand — direct grants,
+    denies, bucket windows and roles for users; permission keys for roles. Undo
+    writes that state back verbatim and records itself as another operation, so
+    an undo can in turn be undone.
+
+    Keys are stored as 'feature:action' rather than Permission ids: they stay
+    meaningful in an audit read-out and survive a permission row being recreated.
+    """
+
+    GRANT_ALL = 'GRANT_ALL'
+    REVOKE_ALL = 'REVOKE_ALL'
+    APPLY_DEFAULTS = 'APPLY_DEFAULTS'
+    SEED_DEFAULTS = 'SEED_DEFAULTS'
+    UNDO = 'UNDO'
+    OPERATION_CHOICES = [
+        (GRANT_ALL, 'Grant all permissions'),
+        (REVOKE_ALL, 'Revoke all permissions'),
+        (APPLY_DEFAULTS, 'Apply default permissions'),
+        (SEED_DEFAULTS, 'Seed default permissions'),
+        (UNDO, 'Undo'),
+    ]
+
+    TARGET_USER = 'USER'
+    TARGET_ROLE = 'ROLE'
+    TARGET_CHOICES = [
+        (TARGET_USER, 'Employees'),
+        (TARGET_ROLE, 'Roles'),
+    ]
+
+    operation = models.CharField(max_length=20, choices=OPERATION_CHOICES)
+    target_type = models.CharField(max_length=10, choices=TARGET_CHOICES)
+    target_all = models.BooleanField(default=False, help_text="Targeted every employee/role rather than a selection")
+    options = models.JSONField(default=dict, blank=True)
+    snapshot = models.JSONField(default=dict, blank=True,
+                                help_text="State of every subject before the operation ran")
+    summary = models.JSONField(default=dict, blank=True)
+    reason = models.TextField(null=True, blank=True)
+    performed_by = models.ForeignKey(HRMUser, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='permission_bulk_operations')
+    created_at = models.DateTimeField(auto_now_add=True)
+    undone_at = models.DateTimeField(null=True, blank=True)
+    undone_by = models.ForeignKey(HRMUser, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='undone_permission_bulk_operations')
+    undo_of = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name='undos')
+
+    class Meta:
+        verbose_name = 'Permission Bulk Operation'
+        verbose_name_plural = 'Permission Bulk Operations'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['target_type', '-created_at'], name='perm_bulk_op_target_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.get_operation_display()} ({self.target_type}) @ {self.created_at:%Y-%m-%d %H:%M}"
+
+    @property
+    def is_undone(self):
+        return self.undone_at is not None
+
+
 class RoleExtentededPermission(models.Model):
 
     role = models.ForeignKey(Role,on_delete=models.CASCADE,blank=False, null=False,related_name='role_extended_permission')

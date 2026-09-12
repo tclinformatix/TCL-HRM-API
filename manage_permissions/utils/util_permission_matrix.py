@@ -18,6 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from ..constants import action_sort_key
+from .util_bulk_permissions import ensure_active_bucket
 from ..models import (
     Action,
     Feature,
@@ -99,42 +100,100 @@ def user_role_keys(user_id, company_id=None):
     )
 
 
-def _visible_features(search=None, feature_names=None, include_inactive=False):
+SEARCH_MATCH = 'match'            # the feature itself matched the search
+SEARCH_DESCENDANT = 'descendant'  # sits under a feature whose name/label matched
+SEARCH_ANCESTOR = 'ancestor'      # shown only so a match is not orphaned
+
+
+def _feature_tree():
+    """
+    `{id: (parent_id, name, label)}` for every feature, in one query.
+
+    Ancestry used to be walked through `feature.parent_feature`, which
+    `select_related` only pre-loads one level deep — every deeper step was a
+    query, repeated for each sort key and each row.
+    """
+    return {
+        feature_id: (parent_id, name, description or name)
+        for feature_id, parent_id, name, description in Feature.objects.values_list(
+            'id', 'parent_feature_id', 'name', 'description',
+        )
+    }
+
+
+def _visible_features(search=None, feature_names=None, include_inactive=False, tree=None):
+    """
+    The features a grid shows, plus why each is there when searching.
+
+    Returns:
+        (queryset, search_match) — `search_match` maps feature id to
+        SEARCH_MATCH / SEARCH_DESCENDANT / SEARCH_ANCESTOR, and is empty when
+        there is no search.
+
+    Searching a feature's name or label brings its whole subtree with it:
+    searching "dashboard" is a request to manage dashboards, and the old filter
+    kept `dashboards` but dropped `hr-analytics`, `analytics` and every other
+    row under it because their own names do not contain the term. A feature
+    found only through one of its actions does not pull in children —
+    searching "view" would otherwise return everything.
+    """
     queryset = Feature.objects.all() if include_inactive else Feature.objects.filter(is_active=True)
 
     if feature_names:
         queryset = queryset.filter(name__in=feature_names)
 
-    if search:
-        term = search.strip()
+    search_match = {}
+    term = (search or '').strip()
+    if term:
+        tree = tree if tree is not None else _feature_tree()
+        candidates = Feature.objects.all() if include_inactive else Feature.objects.filter(is_active=True)
+
+        named = set(
+            candidates.filter(Q(name__icontains=term) | Q(description__icontains=term))
+            .values_list('id', flat=True)
+        )
         # Searching an action name must surface the features that expose it —
         # the old UI matched feature names only, so searching "approve" found
         # nothing at all.
-        matching = Feature.objects.filter(
-            Q(name__icontains=term)
-            | Q(description__icontains=term)
-            | Q(permissions__action__name__icontains=term)
-            | Q(permissions__action__display_name__icontains=term)
-        ).values_list('id', flat=True).distinct()
+        by_action = set(
+            candidates.filter(
+                Q(permissions__action__name__icontains=term)
+                | Q(permissions__action__display_name__icontains=term),
+                permissions__is_active=True,
+            ).values_list('id', flat=True)
+        )
 
-        matching_ids = set(matching)
-        # Keep ancestors so matched rows aren't orphaned in the tree, but never
-        # render a parent with nothing under it (the old filter did exactly that).
-        parents = dict(Feature.objects.values_list('id', 'parent_feature_id'))
-        keep = set(matching_ids)
-        for feature_id in matching_ids:
-            parent = parents.get(feature_id)
-            seen = set()
-            while parent and parent not in seen:
-                seen.add(parent)
-                keep.add(parent)
-                parent = parents.get(parent)
-        queryset = queryset.filter(id__in=keep)
+        for feature_id in named | by_action:
+            search_match[feature_id] = SEARCH_MATCH
 
-    return queryset.select_related('parent_feature').order_by('name')
+        children = {}
+        for feature_id, (parent_id, _, _) in tree.items():
+            if parent_id:
+                children.setdefault(parent_id, []).append(feature_id)
+
+        stack, seen = list(named), set(named)
+        while stack:
+            for child_id in children.get(stack.pop(), []):
+                if child_id in seen:
+                    continue
+                seen.add(child_id)
+                search_match.setdefault(child_id, SEARCH_DESCENDANT)
+                stack.append(child_id)
+
+        # Keep ancestors so a matched row isn't orphaned in the tree.
+        for feature_id in list(search_match):
+            parent_id, guard = tree.get(feature_id, (None,))[0], set()
+            while parent_id and parent_id not in guard:
+                guard.add(parent_id)
+                search_match.setdefault(parent_id, SEARCH_ANCESTOR)
+                parent_id = tree.get(parent_id, (None,))[0]
+
+        queryset = queryset.filter(id__in=list(search_match))
+
+    return queryset.order_by('name'), search_match
 
 
-def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=None):
+def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=None, compact=False):
     """
     Build the grid for a role or a user.
 
@@ -144,14 +203,20 @@ def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=
         company_id: optional company scope.
         search: free text over feature name, label and action name.
         feature_names: restrict to these feature keys.
+        compact: cells as `{action: state}` with unavailable cells omitted.
+            The full shape repeats `{'state': 'unavailable', 'source': None}`
+            for most of ~9,000 cells and weighs ~800KB; `source` follows from
+            `state` (inherited = role, anything else = direct).
 
     Returns:
         {'scope', 'subject', 'company_id', 'actions': [...],
-         'features': [{'id','name','label','parent','depth',
-                       'cells': {action: {'state','source'}}}],
+         'features': [{'id','name','label','parent','depth','search_match',
+                       'cells': {action: {'state','source'}} | {action: state}}],
          'totals': {...}}
     """
-    features = list(_visible_features(search=search, feature_names=feature_names))
+    tree = _feature_tree()
+    queryset, search_match = _visible_features(search=search, feature_names=feature_names, tree=tree)
+    features = list(queryset)
     feature_ids = [f.id for f in features]
 
     # Which (feature, action) pairs are grantable at all.
@@ -185,26 +250,25 @@ def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=
         for a in sorted(action_rows, key=lambda a: action_sort_key(a.name))
     ]
 
-    depth_cache = {}
+    ancestry_cache = {}
 
-    def depth_of(feature):
-        if feature.id in depth_cache:
-            return depth_cache[feature.id]
-        depth, parent, seen = 0, feature.parent_feature, set()
-        while parent is not None and parent.id not in seen:
-            seen.add(parent.id)
+    def ancestry(feature_id):
+        """(depth, module_id) from the in-memory tree; a root is its own module."""
+        if feature_id in ancestry_cache:
+            return ancestry_cache[feature_id]
+        depth, current, seen = 0, feature_id, {feature_id}
+        parent_id = tree.get(current, (None,))[0]
+        while parent_id and parent_id not in seen:
+            seen.add(parent_id)
             depth += 1
-            parent = parent.parent_feature
-        depth_cache[feature.id] = depth
-        return depth
+            current = parent_id
+            parent_id = tree.get(current, (None,))[0]
+        ancestry_cache[feature_id] = (depth, current)
+        return depth, current
 
-    def module_of(feature):
-        """The root feature a row belongs under; a root is its own module."""
-        current, seen = feature, set()
-        while current.parent_feature_id and current.id not in seen:
-            seen.add(current.id)
-            current = current.parent_feature
-        return current
+    def module_label(feature_id):
+        module_id = ancestry(feature_id)[1]
+        return (tree.get(module_id, (None, '', ''))[2] or '').lower()
 
     # Group by module: modules alphabetical, each immediately followed by its
     # own children alphabetically.
@@ -215,8 +279,8 @@ def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=
     features = sorted(
         features,
         key=lambda f: (
-            (module_of(f).label or module_of(f).name).lower(),
-            module_of(f).id,
+            module_label(f.id),
+            ancestry(f.id)[1],
             0 if not f.parent_feature_id else 1,   # module row leads its group
             (f.label or f.name).lower(),
         ),
@@ -233,36 +297,41 @@ def build_matrix(scope, subject_id, company_id=None, search=None, feature_names=
             key = f"{feature.name}:{action_name}"
 
             if action_name not in available:
-                cells[action_name] = {'state': STATE_UNAVAILABLE, 'source': None}
+                if not compact:
+                    cells[action_name] = {'state': STATE_UNAVAILABLE, 'source': None}
                 continue
 
             if key in denied:
-                cells[action_name] = {'state': STATE_DENIED, 'source': 'direct'}
+                state, source = STATE_DENIED, 'direct'
                 denied_count += 1
             elif key in direct:
-                cells[action_name] = {'state': STATE_GRANTED, 'source': 'direct'}
+                state, source = STATE_GRANTED, 'direct'
                 granted_count += 1
             elif key in inherited:
-                cells[action_name] = {'state': STATE_INHERITED, 'source': 'role'}
+                state, source = STATE_INHERITED, 'role'
                 granted_count += 1
             else:
-                cells[action_name] = {'state': STATE_NONE, 'source': None}
+                state, source = STATE_NONE, None
 
-        module = module_of(feature)
+            cells[action_name] = state if compact else {'state': state, 'source': source}
+
+        depth, module_id = ancestry(feature.id)
+        _, module_name, module_display = tree.get(module_id, (None, feature.name, feature.label))
         rows.append({
             'id': feature.id,
             'name': feature.name,
             'label': feature.label,
-            'parent': feature.parent_feature.name if feature.parent_feature_id else None,
+            'parent': tree[feature.parent_feature_id][1] if feature.parent_feature_id in tree else None,
             'parent_id': feature.parent_feature_id,
-            'depth': depth_of(feature),
+            'depth': depth,
             'source': feature.source,
             # Which module heading this row belongs under. Kept as flat fields
             # rather than nesting `features`, because the frontend's
             # toggleColumn/toggleRow/cellState all iterate it as a flat array.
-            'module': module.name,
-            'module_label': module.label,
+            'module': module_name,
+            'module_label': module_display,
             'is_module_root': not feature.parent_feature_id,
+            'search_match': search_match.get(feature.id),
             'cells': cells,
         })
 
@@ -347,10 +416,10 @@ def apply_user_matrix_diff(user, grants, revokes, denies=None, undenies=None,
     to_undeny, unknown_undenies = resolve_permissions(undenies or [])
 
     def bucket(permission_type):
-        row, _ = UserPermission.objects.get_or_create(
-            user=user, permission_type=permission_type,
-            defaults={'assigned_by': assigned_by, 'reason': reason, 'is_active': True},
-        )
+        # Not a plain get_or_create: the legacy remove endpoint leaves an
+        # emptied bucket inactive with an expired window, and grants added to
+        # it were silently ignored by every check.
+        row = ensure_active_bucket(user, permission_type, assigned_by=assigned_by, reason=reason)
         if reason and row.reason != reason:
             row.reason = reason
             row.save(update_fields=['reason'])
@@ -441,12 +510,20 @@ def effective_access(user, company_id=None):
                 'source_detail': f"Role: {role_source[key]}",
             })
 
-    labels = dict(
-        Feature.objects.filter(name__in={e['feature'] for e in entries})
-        .values_list('name', 'description')
-    )
+    # Label plus ancestor path, so the panel's search can match a parent the
+    # same way the grid does: searching "dashboard" finds what sits under it.
+    tree = _feature_tree()
+    by_name = {name: (feature_id, parent_id, label) for feature_id, (parent_id, name, label) in tree.items()}
     for entry in entries:
-        entry['feature_label'] = labels.get(entry['feature']) or entry['feature']
+        info = by_name.get(entry['feature'])
+        entry['feature_label'] = info[2] if info else entry['feature']
+        path, parent_id, guard = [], info[1] if info else None, set()
+        while parent_id and parent_id in tree and parent_id not in guard:
+            guard.add(parent_id)
+            parent_parent, parent_name, parent_label = tree[parent_id]
+            path.append({'name': parent_name, 'label': parent_label})
+            parent_id = parent_parent
+        entry['feature_path'] = list(reversed(path))
 
     return {
         'user': {'id': user.pk, 'username': user.username},

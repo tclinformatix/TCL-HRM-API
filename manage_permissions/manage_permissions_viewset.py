@@ -15,7 +15,8 @@ from .models import (
 from .serializers import (
     FeatureSerializer, ActionSerializer, PermissionSerializer,
     RoleSerializer, RolePermissionSerializer, UserRoleSerializer,
-    UserPermissionSerializer, UserExtentededPermissionSerializer, RoleExtentededPermissionSerializer
+    UserPermissionSerializer, UserExtentededPermissionSerializer, RoleExtentededPermissionSerializer,
+    with_role_counts,
 )
 from business_company.models import Company, CompanyLocation
 from system_manager.utils.private_user_data import PrivateUserData
@@ -27,7 +28,12 @@ from .constants import humanise_action
 from .utils.util_manage_permission import FeatureUtils,PermissionCheckUtils
 from .matrix_actions import (
     EffectiveAccessMixin, FeatureRegistrySyncMixin, HistoryActionsMixin,
-    PermissionMatrixMixin, RoleMatrixMixin, UserMatrixMixin, UserRoleBulkMixin,
+    PermissionDirectoryMixin, PermissionMatrixMixin, RoleMatrixMixin, UserMatrixMixin,
+    UserRoleBulkMixin,
+)
+from .bulk_actions import (
+    DefaultPermissionViewSet, PermissionBulkOperationViewSet, RoleBulkAccessMixin,
+    UserBulkAccessMixin,
 )
 from authentication.utils.service_auth import ServiceAuthentication
 
@@ -236,7 +242,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({'error': 'Action not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
-class PermissionViewSet(PermissionMatrixMixin, AuditLogMixin, viewsets.ViewSet):
+class PermissionViewSet(PermissionMatrixMixin, PermissionDirectoryMixin, AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for Permission model providing CRUD operations.
     Manages specific permissions (feature + actions combination).
@@ -368,7 +374,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_roles(self, request):
         """Retrieves all roles."""
-        roles = Role.objects.filter(is_active=True).order_by('-pk','name')
+        roles = with_role_counts(Role.objects.filter(is_active=True)).order_by('-pk','name')
         serializer = RoleSerializer(roles, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
     
@@ -564,7 +570,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
             }, status=status.HTTP_404_NOT_FOUND)
 
 
-class RolePermissionViewSet(RoleMatrixMixin, AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
+class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
     """
     ViewSet for RolePermission model providing CRUD operations.
     Links roles with their permissions.
@@ -1104,7 +1110,7 @@ class UserRoleViewSet(UserRoleBulkMixin, HistoryActionsMixin, AuditLogMixin, Hie
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
 
-class UserPermissionViewSet(UserMatrixMixin, HistoryActionsMixin, AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
+class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActionsMixin, AuditLogMixin, HierarchicalPermissionMixin, viewsets.ViewSet):
     history_model = HRMUser
     history_label = 'Access'
     history_by_user = True

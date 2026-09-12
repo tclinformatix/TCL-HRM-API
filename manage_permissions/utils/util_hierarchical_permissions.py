@@ -11,7 +11,9 @@ class HierarchicalPermissionMixin:
     def get_feature_hierarchy(self, super_user=False, features_name=[]):
         """Get the hierarchy of features starting from a given feature"""
         hierarchy = {}
-        all_features = Feature.objects.filter(is_active=True)
+        # `select_related`: every child reads `feature.parent_feature` below,
+        # which was one query per feature — 283 on each sidebar load, app-wide.
+        all_features = Feature.objects.filter(is_active=True).select_related('parent_feature')
         
         for feature in all_features:
             has_permission = super_user or feature.name in features_name

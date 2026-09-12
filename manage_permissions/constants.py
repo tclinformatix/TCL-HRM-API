@@ -57,6 +57,10 @@ ACTION_LABELS = {
     'post': 'Post',
     'release': 'Release',
     'allocate': 'Allocate',
+    # Whole-catalogue access changes. Kept apart from create/update so the
+    # ability to hand out (or strip) everything at once is granted deliberately.
+    'grant-all': 'Grant All',
+    'revoke-all': 'Revoke All',
 }
 
 # The verbs the UI offers as a one-click preset when granting a whole module.
@@ -106,6 +110,60 @@ HIGH_CONSEQUENCE_ACTIONS = frozenset({
     'delete', 'approve', 'reject', 'post', 'release', 'reverse',
     'finalize', 'mark-as-pay', 'freeze', 'baseline', 'override',
 })
+
+
+# Phrases a caller must type back before a bulk change may target everyone.
+# Checked server-side: a UI-only guard is one crafted request away from wiping
+# every employee's access.
+BULK_CONFIRMATION_PHRASES = {
+    'GRANT_ALL': 'GRANT ALL',
+    'REVOKE_ALL': 'REVOKE ALL',
+}
+
+# The role every employee holds by default. It already existed as an ordinary
+# role that 459 of 501 users happened to hold; `seed_default_permissions` marks
+# it a system role and new employees receive it on creation.
+DEFAULT_EMPLOYEE_ROLE = 'General Employee'
+
+# What an employee can do on day one: their own workspace, attendance, leave,
+# loans, advances and requests — never anything that lists other people.
+#
+# Deliberately absent: `employees:view` and `employee-hierarchy:view` (org-wide
+# data), and create/update/delete on `employee-investment` (view only).
+DEFAULT_PERMISSION_SET = {
+    # Workspace, own dashboard and payslip download all ride on analytics:view.
+    'analytics': ('view',),
+    'dashboards': ('view',),
+    'my-attendance-report': ('view', 'export'),
+    # Leave: apply, history, balance, cancel.
+    'my-leave-requests': ('view', 'create', 'update', 'cancel', 'export'),
+    'leave-management': ('view',),
+    'leave-policy': ('view',),
+    # Loans and advances.
+    'my-loans': ('view', 'create', 'update', 'submit', 'delete'),
+    'my-advances': ('view', 'create', 'update', 'submit', 'delete'),
+    'loan': ('view',),
+    'loan-types': ('view',),
+    'loan-calculator': ('view', 'calculate'),
+    # Attendance and holidays.
+    'attendance': ('view',),
+    'attendance-regularization-request': ('view', 'create', 'update', 'delete', 'submit'),
+    'holiday': ('view',),
+    'workshifts': ('view',),
+    # Early payouts and HR self-requests.
+    'my-payroll-payment-collection': ('view', 'create', 'update', 'delete', 'submit', 'export'),
+    'employee-resignation': ('view', 'create', 'update', 'delete'),
+    'employee-investment': ('view',),
+    'employee-working-location-transfer': ('view',),
+    # ERP asset requests.
+    'my-asset-requests': ('view', 'create', 'update', 'delete', 'submit', 'resubmit'),
+    'my-asset-return-requests': ('view', 'create', 'update', 'delete'),
+    # Legacy self-service routes still in use.
+    'employee-leave': ('view', 'create', 'update', 'delete'),
+    'employee-loan-request': ('view', 'create', 'update', 'delete', 'submit'),
+    'employee-salary-advance-request': ('view', 'create', 'update', 'delete', 'submit'),
+    'employee-salary-advance': ('view', 'create', 'update', 'delete', 'submit'),
+}
 
 
 def humanise_action(name):

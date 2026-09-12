@@ -97,6 +97,9 @@ PERMISSION_REGISTRY_SERVICES = {}
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Compresses /api/service_permission/ responses only; placed early so it
+    # runs after every other middleware has finished writing the body.
+    'manage_permissions.middleware.PermissionApiGZipMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
