@@ -28,8 +28,8 @@ from mess_fooding.models import (
 from service_payroll.models import (
     AdvanceRecovery, DeductionType, EmployeeLoan, EmployeeSalaryStructure, LoanRepayment,
     LoanType, OutstandingDeductions, OutstandingDeductionsSystemGenerated, PayPeriod,
-    PayrollRecord, PayrollRecordSystemGenerated, PayrollRun, PayrollSettings, SalaryAdvance,
-    SalaryStructure,
+    PayrollLineItem, PayrollRecord, PayrollRecordSystemGenerated, PayrollRun, PayrollSettings,
+    SalaryAdvance, SalaryStructure,
 )
 from service_payroll.reports.base import recovery
 from system_manager.utils.private_user_data import PrivateUserData
@@ -1205,6 +1205,212 @@ class SystemOwnedDeductionTests(PayrollEngineTestCase):
 
         self.assertEqual(Decimal(str(record.loan_deductions[description])),
                          Decimal('400.00'))
+
+
+class EchoedDeductionTests(PayrollEngineTestCase):
+    """A figure the client merely echoed back is not an operator's edit.
+
+    The record sheet posts the *whole row*, so every deduction the record already held
+    arrives looking exactly like a deliberate override. Taken at face value it re-bills a
+    number nobody chose, and the two families that hurt are the two the waterfall rewrites:
+
+    * ``attendance_deductions`` comes back priced off the *old* day counts and overwrote the
+      figures just re-derived from the new ones, so editing days_present moved the day count
+      and nothing else — not Total Income, not Net Wages;
+    * ``loan_deductions`` comes back holding what the waterfall *part-paid*, not the
+      installment, so a loan short-paid once stayed capped at that figure for life.
+
+    The scenario these were reported from: a 20,000 loan and a 15,000 advance, both single
+    instalment, against a salary that only 7 days of attendance had earned.
+    """
+
+    def _run_with_recoveries(self):
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        run.include_loans = True
+        run.include_advances = True
+        run.save()
+        return run
+
+    def _edit(self, record, **overrides):
+        """The payload the sheet actually sends: the whole row, echoed back."""
+        payload = {
+            'id': record.pk,
+            'base_salary': str(record.base_salary),
+            'allowances': record.allowances or {},
+            'attendance_deductions': record.attendance_deductions or {},
+            'loan_deductions': record.loan_deductions or {},
+            'advance_deductions': record.advance_deductions or {},
+            'outstanding_deductions_for_current_month':
+                record.outstanding_deductions_for_current_month or {},
+            'days_present': record.days_present,
+        }
+        payload.update(overrides)
+        PayrollUtils.update_payroll_record_calculation(payload)
+        record.refresh_from_db()
+        return record
+
+    def test_an_echoed_part_paid_loan_is_rebilled_at_the_full_installment(self):
+        # An installment far larger than the salary, so the waterfall part-pays it and
+        # stores the part-payment where the installment used to be.
+        self._loan(self.employee_a, amount='200000.00', installment='200000.00')
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        description = next(iter(record.loan_deductions))
+        part_paid = Decimal(str(record.loan_deductions[description]))
+        self.assertLess(part_paid, Decimal('200000.00'))
+
+        # Nothing edited but the echo itself.
+        record = self._edit(record)
+
+        # The installment is re-derived, so the shortfall carried forward is the full
+        # remainder rather than nothing. Before the fix the echoed part-payment became the
+        # bill, it fitted exactly, and the carry-forward silently vanished.
+        self.assertEqual(
+            Decimal(str(record.original_loan_deductions[description])),
+            Decimal('200000.00'),
+        )
+        self.assertGreater(
+            Decimal(str(record.outstanding_deductions_for_current_month
+                        .get(f'Outstanding {description}', 0))),
+            Decimal('0.00'),
+        )
+
+    def _mostly_absent(self, record):
+        """Price the row off a heavy absence, so there is an attendance deduction to echo."""
+        working_days = record.total_working_days
+        return self._edit(
+            record, days_present=1, days_absent=working_days - 1,
+        )
+
+    def test_an_echoed_attendance_deduction_does_not_survive_a_day_count_edit(self):
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+
+        record = self._mostly_absent(record)
+        self.assertTrue(record.attendance_deductions)
+        absent_deduction = Decimal(str(record.attendance_deductions['Absent Deduction']))
+        absent_pay = Decimal(str(record.net_salary))
+
+        # The reported edit: move the day counts and change nothing else. The old absence
+        # figure rides along in the payload, and used to overwrite the re-priced one.
+        record = self._edit(record, days_present=record.total_working_days, days_absent=0)
+
+        self.assertLess(
+            Decimal(str(record.attendance_deductions.get('Absent Deduction', 0))),
+            absent_deduction,
+        )
+        self.assertGreater(Decimal(str(record.net_salary)), absent_pay)
+
+    def test_a_differing_attendance_figure_is_still_honoured(self):
+        """The operator still owns this family — only the echo is ignored."""
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        record = self._mostly_absent(record)
+
+        record = self._edit(record, attendance_deductions={'Absent Deduction': 250.0})
+
+        self.assertEqual(Decimal(str(record.attendance_deductions['Absent Deduction'])),
+                         Decimal('250.00'))
+
+    def test_an_override_on_two_loans_of_one_type_is_split_across_both(self):
+        """One column, two loans: the override is the column's total, not each loan's."""
+        first = self._loan(self.employee_a, amount='12000.00', installment='1000.00')
+        second = self._loan(self.employee_a, amount='12000.00', installment='1000.00')
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        description = next(iter(record.loan_deductions))
+
+        record = self._edit(record, loan_deductions={description: 1500.0})
+
+        # The column totals what the operator asked for...
+        self.assertEqual(Decimal(str(record.loan_deductions[description])),
+                         Decimal('1500.00'))
+        # ...and both loans still carry their own line item, so approval credits each.
+        recovered = {
+            item.loan_id: item.amount
+            for item in PayrollLineItem.objects.filter(
+                payroll_record=record, loan__isnull=False,
+            )
+        }
+        self.assertEqual(recovered.keys(), {first.pk, second.pk})
+        self.assertEqual(sum(recovered.values()), Decimal('1500.00'))
+
+    def test_an_echoed_advance_recovery_falls_back_to_the_system_figure(self):
+        self._advance(self.employee_a, amount='6000.00')
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        system_figure = Decimal(str(record.original_advance_deductions['Advance Recovery']))
+
+        record = self._edit(record)
+
+        self.assertEqual(
+            Decimal(str(record.advance_deductions['Advance Recovery'])), system_figure,
+        )
+
+
+class CarriedToNextPeriodTests(PayrollEngineTestCase):
+    """What a record hands forward is not only what it billed and could not collect.
+
+    A recovery carried whole out of one month is correctly *not* re-billed the next — the
+    loan and advance calculators net it off against `live_arrears_by_source` — so the next
+    month's own carry dict is empty even while it still owes the remainder. Read off the
+    stored field alone, a row showing 845 collected against 15,000 owed announced that
+    nothing at all was carried forward.
+    """
+
+    def test_the_unpaid_part_of_a_brought_forward_arrear_is_carried(self):
+        record = SimpleNamespace(
+            outstanding_deductions_for_current_month={},
+            arrears_owed_at_period_start={
+                'Outstanding Personal Loan': 6662.0,
+                'Outstanding Advance Recovery': 15000.0,
+            },
+            outstanding_deductions={
+                'Paid Outstanding Personal Loan': 6662.0,
+                'Paid Outstanding Advance Recovery': 845.0,
+            },
+        )
+
+        carried = outstanding_recovery.carried_to_next_period(record)
+
+        # The loan cleared; the advance did not, and 14,155 is still owed.
+        self.assertNotIn('Outstanding Personal Loan', carried)
+        self.assertEqual(carried['Outstanding Advance Recovery'], 14155.0)
+
+    def test_this_months_own_shortfall_is_added_to_it(self):
+        record = SimpleNamespace(
+            outstanding_deductions_for_current_month={'Outstanding Mess Fooding': 500.0},
+            arrears_owed_at_period_start={'Outstanding Mess Fooding': 200.0},
+            outstanding_deductions={'Paid Outstanding Mess Fooding': 50.0},
+        )
+
+        carried = outstanding_recovery.carried_to_next_period(record)
+
+        self.assertEqual(carried['Outstanding Mess Fooding'], 650.0)
+
+    def test_collecting_more_than_was_owed_never_reads_as_a_credit(self):
+        """A run can collect an arrear raised after the snapshot; that is not money owed back."""
+        record = SimpleNamespace(
+            outstanding_deductions_for_current_month={},
+            arrears_owed_at_period_start={'Outstanding Advance Recovery': 1000.0},
+            outstanding_deductions={'Paid Outstanding Advance Recovery': 2500.0},
+        )
+
+        self.assertEqual(outstanding_recovery.carried_to_next_period(record), {})
+
+    def test_a_record_that_owes_nothing_carries_nothing(self):
+        record = SimpleNamespace(
+            outstanding_deductions_for_current_month={},
+            arrears_owed_at_period_start={},
+            outstanding_deductions={},
+        )
+
+        self.assertEqual(outstanding_recovery.carried_to_next_period(record), {})
 
 
 class RejectionReversesApprovalTests(PayrollEngineTestCase):

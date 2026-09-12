@@ -1,6 +1,6 @@
 from collections import Counter
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Dict, List, Tuple
 from django.db.models import Sum, Q, Count
 from django.db import transaction
@@ -1923,9 +1923,54 @@ class PayrollUtils(AuditLogMixin):
         
         return response
  
-    @staticmethod 
+    @staticmethod
+    def _operator_edits_only(user_dict, stored_dict):
+        """The keys of ``user_dict`` an operator actually changed.
+
+        The record sheet posts the *whole row* back, so every deduction figure the record
+        already held arrives in the request looking exactly like a deliberate override. It
+        is not one, and taking it at face value re-bills a number that was never an amount
+        anybody chose:
+
+        * ``attendance_deductions`` comes back priced off the *old* day counts, and the
+          override block below then overwrites the figures just re-derived from the new
+          ones — so editing days_present moved the day count and nothing else, not Total
+          Income and not Net Wages.
+        * ``loan_deductions`` comes back holding what the waterfall *part-paid*, not the
+          installment. A 20,000 installment short-paid at 13,338 is stored as 13,338, and
+          echoing it makes 13,338 the new bill: the loan can never again recover more than
+          the month it went short in, however much salary later months have.
+
+        A figure identical to the one on the record is therefore read as an echo and
+        dropped, leaving the caller on its freshly calculated system amount; a figure that
+        differs is a real edit and is kept. Same reasoning as the
+        ``outstanding_deductions_for_current_month`` filter in the caller, which has had to
+        ignore the client's stale echo since carry-forward was added.
+
+        The cost of reading it this way is that an override re-sent *unchanged* reverts to
+        the system figure on the next save. That is the intended trade: an operator who
+        still wants the override retypes it, whereas the alternative silently persists
+        money nobody asked for.
+        """
+        edits = {}
+        stored_dict = stored_dict or {}
+
+        for key, value in (user_dict or {}).items():
+            if key in stored_dict:
+                try:
+                    if Decimal(str(value)) == Decimal(str(stored_dict[key])):
+                        continue
+                except (InvalidOperation, TypeError, ValueError):
+                    # Unparseable either side: not demonstrably an echo, so treat it as an
+                    # edit and let the normal conversion below reject it.
+                    pass
+            edits[key] = value
+
+        return edits
+
+    @staticmethod
     def update_payroll_record_calculation(record_data):
-        
+
         try:
             with transaction.atomic():
                 pk = record_data.get('id')
@@ -1936,6 +1981,15 @@ class PayrollUtils(AuditLogMixin):
                     
                 payroll_record = get_object_or_404(PayrollRecord, pk=pk)
                 base_salary = Decimal(str(record_data['base_salary'])) if record_data.get('base_salary') is not None else payroll_record.base_salary
+
+                # What the record holds *before* this update touches it, which is what the
+                # client was shown and is therefore what it echoes back. Snapshotted here
+                # because everything below eventually overwrites these fields, and an echo
+                # can only be recognised against the value it echoed.
+                # See `_operator_edits_only`.
+                stored_loan_deductions = payroll_record.loan_deductions or {}
+                stored_advance_deductions = payroll_record.advance_deductions or {}
+                stored_attendance_deductions = payroll_record.attendance_deductions or {}
 
                 if payroll_record.payroll_run.status not in ['DRAFT','CALCULATED','FINALIZED']:
                     return Response({"error": "You cannot update payroll records as already approved"}, status=status.HTTP_400_BAD_REQUEST)
@@ -2125,10 +2179,21 @@ class PayrollUtils(AuditLogMixin):
                 # they are statutory/system-owned amounts, so the freshly calculated figures above
                 # (tax_data and original_deduction_data) are the only ones used, and whatever the
                 # salary cannot cover is carried forward by the normal deduction waterfall.
-                user_loan_deductions = record_data.get('loan_deductions', {}) if payroll_run.include_loans and not skip_loan else {}
-                user_advance_deductions = record_data.get('advance_deductions', {}) if payroll_run.include_advances else {}
+                #
+                # The three families the operator *does* own are filtered down to the figures
+                # that differ from the ones on the record: a client posting the whole row back
+                # echoes the rest, and an echoed figure is last month's arithmetic, not an
+                # instruction. See `_operator_edits_only` for what that costs and why.
+                user_loan_deductions = PayrollUtils._operator_edits_only(
+                    record_data.get('loan_deductions', {}), stored_loan_deductions,
+                ) if payroll_run.include_loans and not skip_loan else {}
+                user_advance_deductions = PayrollUtils._operator_edits_only(
+                    record_data.get('advance_deductions', {}), stored_advance_deductions,
+                ) if payroll_run.include_advances else {}
                 user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
-                user_absent_late_deductions = record_data.get('attendance_deductions',{})
+                user_absent_late_deductions = PayrollUtils._operator_edits_only(
+                    record_data.get('attendance_deductions', {}), stored_attendance_deductions,
+                )
 
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
@@ -2287,7 +2352,10 @@ class PayrollUtils(AuditLogMixin):
                             line_items.append(item_data)
                     return line_items
                 
-                # Process attendance deductions
+                # Process attendance deductions. `monthly_salary_line_items` is priced off the
+                # day counts settled above, so a request that only echoes the stored figures
+                # leaves this stage on the re-derived amounts - which is the whole point of
+                # editing days_present, and what the echo used to undo.
                 attendance_line_items = monthly_salary_line_items.copy()
                 if user_absent_late_deductions:
                     # An identity map over every attendance deduction the rule engine can
@@ -2375,18 +2443,79 @@ class PayrollUtils(AuditLogMixin):
                     f"Outstanding {item['description']}" for item in original_deduction_data['line_items']
                 }
 
+                # Loans start from this period's scheduled installments and take the operator's
+                # overrides on top - the same shape as the attendance stage above, and for the
+                # same reason. Building the stage out of the request alone meant the amount
+                # billed was whatever the record last held, which after a shortfall is the
+                # part-payment rather than the installment: a loan short-paid once stayed
+                # capped at that figure for the rest of its life.
+                #
+                # `original_loan_data` is the fresh calculation from further up - real `loan`
+                # FKs, and already netted against `live_arrears_by_source`, so an installment
+                # sitting in arrears is not billed twice.
+                loan_stage_items = [dict(item) for item in original_loan_data['line_items']]
+
+                # The sheet shows one column per loan *name* and the record stores the sum
+                # under it, so an override is an instruction about that total - and two loans
+                # of the same type share it (`LoanType.allow_multiple`). Spread it over them
+                # oldest first, each taking up to its own installment and the last absorbing
+                # anything left over, so every loan keeps its own line item and FK. Building
+                # one item straight from the dict key, as this used to, attributed the whole
+                # combined figure to whichever loan the description happened to resolve to
+                # and left the other uncredited at approval - the same defect
+                # `_split_advance_amount` exists to prevent on the advance side.
+                remaining_override = {
+                    description: Decimal(str(amount))
+                    for description, amount in user_loan_deductions.items()
+                }
+                last_index_of = {
+                    item['description']: index
+                    for index, item in enumerate(loan_stage_items)
+                }
+                for index, item in enumerate(loan_stage_items):
+                    description = item['description']
+                    if description not in remaining_override:
+                        continue
+                    original_amount = Decimal(str(item['amount']))
+                    if index == last_index_of[description]:
+                        override_amount = remaining_override[description]
+                    else:
+                        override_amount = min(remaining_override[description], original_amount)
+                    remaining_override[description] -= override_amount
+                    loan_stage_items[index] = {
+                        **item,
+                        'amount': override_amount,
+                        'explanation': f'Manually updated by user. Original system calculated amount: {original_amount}',
+                        'formula': f'User specified amount: {override_amount}',
+                    }
+
+                # A description the schedule did not produce is the operator adding a recovery
+                # by hand; it keeps the old conversion so the loan FK is still resolved from
+                # the record's previous line items.
+                scheduled_descriptions = {item['description'] for item in loan_stage_items}
+                loan_stage_items.extend(convert_dict_to_line_items(
+                    {
+                        description: amount
+                        for description, amount in user_loan_deductions.items()
+                        if description not in scheduled_descriptions
+                    },
+                    'MONTHLY-LOAN', original_loan_references, 'loan',
+                ))
+
+                # Nothing to deduct is not a line item: a zeroed override, or a loan wholly in
+                # arrears, must not reach the waterfall as a 0.00 row.
                 loan_line_items = waterfall.apply_stage(
-                    convert_dict_to_line_items(
-                        user_loan_deductions, 'MONTHLY-LOAN',
-                        original_loan_references, 'loan',
-                    ),
+                    [item for item in loan_stage_items
+                     if Decimal(str(item['amount'])) > Decimal('0.00')],
                     state,
                 )
 
                 # The user edits one combined "Advance Recovery" amount; split it across the
                 # employee's advances oldest-first so each SalaryAdvance gets its own line
                 # item and FK (approval settles per advance). Falls back to the freshly
-                # calculated system total when the request omits an override.
+                # calculated system total when the request omits an override - which now
+                # includes the request merely echoing the stored figure back, so a recovery
+                # the waterfall part-paid is re-derived instead of re-billed at what it paid.
                 advance_total = Decimal(str(
                     user_advance_deductions.get(
                         'Advance Recovery',

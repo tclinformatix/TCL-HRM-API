@@ -23,6 +23,7 @@ from business_company.models import CompanyDepartment,Designation
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils
+from service_payroll.utils.utils_payroll.calculation.outstanding import carried_to_next_period
 from django.db.models.functions import Coalesce
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from system_manager.utils.error_handler import flatten_error
@@ -1339,7 +1340,11 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'Payment Method': payment_method_type,
                     'Bank Name': bank_name,
                     'Account Number': account_number,
-                    'Outstanding for Current Month':record.outstanding_deductions_for_current_month
+                    # Everything handed to the next period, not just what this month billed
+                    # and could not collect: a month that only part-paid an arrear carries
+                    # the rest, and reading the stored field alone reported that as nothing.
+                    # See calculation.outstanding.carried_to_next_period.
+                    'Outstanding for Current Month': carried_to_next_period(record)
                 })
                 if export_settings['include_overtime']:
                     row_data.update({'Overtime Hours': float(record.overtime_hours or 0)})
@@ -1402,7 +1407,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 row_data_pdf['Total'] =  row_data_pdf['Adv'] + row_data_pdf['Loan'] + deduction_total + row_data_pdf['Adjust'] + row_data_pdf['AIT']
                 row_data_pdf['Net Wages'] = max(0,((record.gross_salary) - record.total_deductions))
                 row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
-                row_data_pdf['Outstanding for Current Month'] = record.outstanding_deductions_for_current_month
+                row_data_pdf['Outstanding for Current Month'] = carried_to_next_period(record)
 
                 row_data_excel = dict(row_data_pdf)
                 row_data_excel['Payment Method'] = payment_method_type

@@ -3901,7 +3901,13 @@ def payroll_collection_breakdown(collection):
 
     net_wage = total_income - total_other
 
-    outstanding = _amount_rows(record.outstanding_deductions_for_current_month,
+    # Everything this period hands to the next one: its own shortfall plus whatever it was
+    # owed coming in and could not clear. `shortfall` above stays on the raw field on
+    # purpose - it marks *this month's* deduction rows as short, and an unpaid arrear from
+    # an earlier period would wrongly flag a row that was in fact deducted in full.
+    from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
+
+    outstanding = _amount_rows(outstanding_recovery.carried_to_next_period(record),
                                strip_prefix=ordering.CARRIED_FORWARD_PREFIX)
     total_outstanding = _total_of(outstanding)
 

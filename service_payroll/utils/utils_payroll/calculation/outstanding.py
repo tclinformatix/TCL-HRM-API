@@ -141,6 +141,54 @@ def arrears_owed(model, employee, company, pay_period):
     return {key: float(amount) for key, amount in totals.items()}
 
 
+def carried_to_next_period(record):
+    """``{key: float}`` this record actually hands to the period after it.
+
+    Two things are owed going out, and the column only ever showed the first:
+
+    * what *this* month's waterfall billed and could not collect —
+      ``outstanding_deductions_for_current_month``; and
+    * what this month was **owed coming in** and did not fully collect —
+      ``arrears_owed_at_period_start`` less the matching ``Paid <key>`` in
+      ``outstanding_deductions``.
+
+    Missing the second reads as zero in exactly the month it matters. A 15,000 advance
+    carried whole out of September is not billed again in October — the loan and advance
+    calculators net it off via :func:`live_arrears_by_source`, correctly — so October's own
+    carry dict is empty, and a sheet showing 845 collected against 15,000 owed still
+    announced that nothing was carried forward. The 14,155 was never lost: it sits on
+    September's row, which is why November's brought-forward figure was right all along.
+
+    **Derived, and it has to stay derived.** The dict this reads is the same one handed to
+    ``OutstandingDeductions.objects.create(outstanding=...)``. Folding the unpaid
+    brought-forward balance into the stored field would raise a *second* arrears row for a
+    debt the earlier period's row still holds, and :func:`arrears_owed` sums every row it
+    can see — so the next month would be owed the same taka twice, and collect it twice
+    whenever the salary could cover both. That is the bug ``outstanding_sources`` was added
+    to stop; this is the display half of the same rule.
+
+    Keys are the carried-forward keys (``Outstanding Advance Recovery``), matching both
+    inputs: :func:`arrears_owed` copies them verbatim and the payment columns prefix them
+    with ``Paid ``.
+    """
+    carried = {}
+
+    for key, amount in (getattr(record, 'outstanding_deductions_for_current_month', None) or {}).items():
+        amount = _as_decimal(amount)
+        if amount > Decimal('0.00'):
+            carried[key] = carried.get(key, Decimal('0.00')) + amount
+
+    paid = getattr(record, 'outstanding_deductions', None) or {}
+    for key, owed in (getattr(record, 'arrears_owed_at_period_start', None) or {}).items():
+        # Never negative: a month may collect an arrear raised *after* the snapshot was
+        # taken, and reporting that as a credit against next month would understate the debt.
+        unpaid = _as_decimal(owed) - _as_decimal(paid.get(f'Paid {key}', 0))
+        if unpaid > Decimal('0.00'):
+            carried[key] = carried.get(key, Decimal('0.00')) + unpaid
+
+    return {key: float(amount) for key, amount in carried.items()}
+
+
 def live_arrears_by_source(model, employee, company, pay_period):
     """``{(source_type, source_id): Decimal}`` still owed as arrears by this employee.
 

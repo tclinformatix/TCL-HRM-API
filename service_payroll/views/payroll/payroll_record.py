@@ -11,7 +11,9 @@ from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd
 from collections import OrderedDict
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils, PayrollUtils
-from service_payroll.utils.utils_payroll.calculation.outstanding import ARREARS_OWED_PREFIX
+from service_payroll.utils.utils_payroll.calculation.outstanding import (
+    ARREARS_OWED_PREFIX, carried_to_next_period,
+)
 from service_leave_management.models import CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.metadata_builder import MetadataBuilder
@@ -768,9 +770,21 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                         dict_found = True
 
-                                    # Check outstanding deductions for current month
-                                    elif column in current_outstanding_deductions_for_current_month:
-                                        old_value = current_outstanding_deductions_for_current_month[column]
+                                    # Check outstanding deductions for current month.
+                                    #
+                                    # Matched by prefix, not just by what the record stores:
+                                    # the carry-forward columns are now everything handed to
+                                    # the next period, so a month that carried only the
+                                    # unpaid part of an arrear it was owed emits a column its
+                                    # own dict does not hold. Without the prefix that column
+                                    # falls through to the category fallback below, which
+                                    # files an unrecognised name under *allowances* and would
+                                    # inflate the gross salary on re-upload. A key that is
+                                    # not genuinely this month's shortfall is dropped anyway
+                                    # by the filter in `update_payroll_record_calculation`.
+                                    elif (column in current_outstanding_deductions_for_current_month
+                                          or column.startswith('Outstanding ')):
+                                        old_value = current_outstanding_deductions_for_current_month.get(column, 0)
                                         try:
                                             new_value = float(new_value) if pd.notna(new_value) else 0.0
                                         except (ValueError, TypeError):
@@ -1214,10 +1228,13 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 if record.advance_deductions and export_settings['include_advances']:
                     all_deductions.update(record.advance_deductions.keys())
                 
-                # Collect outstanding deductions
-                if record.outstanding_deductions_for_current_month:
-                    for key in record.outstanding_deductions_for_current_month.keys():
-                        all_outstanding.add(f"Outstanding {key.replace('Outstanding ', '')}")
+                # Collect outstanding deductions. Everything handed to the next period, which
+                # is this month's own shortfall *plus* whatever it was owed coming in and
+                # could not clear - see calculation.outstanding.carried_to_next_period. Taken
+                # from the record's own dict alone, a month that collected part of an arrear
+                # and billed nothing new produced no column at all.
+                for key in carried_to_next_period(record).keys():
+                    all_outstanding.add(f"Outstanding {key.replace('Outstanding ', '')}")
 
                 # What was owed when the period opened. Prefixed, because every downstream
                 # sectioning rule routes by column name: an unprefixed 'Outstanding ...'
@@ -1250,11 +1267,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         if key.startswith('Paid Outstanding'):
                             paid_outstanding_total += float(value)
                 
-                # Calculate total outstanding for current month
-                total_outstanding_current = 0
-                if record.outstanding_deductions_for_current_month:
-                    for value in record.outstanding_deductions_for_current_month.values():
-                        total_outstanding_current += float(value)
+                # Calculate total outstanding carried into the next period
+                carried_forward = carried_to_next_period(record)
+                total_outstanding_current = sum(float(v) for v in carried_forward.values())
                 
                 # Build row data with hierarchical structure
                 row_data = OrderedDict()
@@ -1370,12 +1385,11 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Outstanding This Month (dynamic columns)
                 for outstanding_name in sorted(all_outstanding):
                     value = 0
-                    if record.outstanding_deductions_for_current_month:
-                        # Map the outstanding name to the actual key in the dictionary
-                        for key, val in record.outstanding_deductions_for_current_month.items():
-                            if outstanding_name in key or key in outstanding_name:
-                                value = float(val)
-                                break
+                    # Map the outstanding name to the actual key in the dictionary
+                    for key, val in carried_forward.items():
+                        if outstanding_name in key or key in outstanding_name:
+                            value = float(val)
+                            break
                     row_data[outstanding_name] = value
                 
                 row_data['Total Outstanding'] = total_outstanding_current
