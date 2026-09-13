@@ -1,3 +1,4 @@
+from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django_resized import ResizedImageField
 from business_company.models import *
@@ -144,6 +145,32 @@ class EmployeeBasicInformation(models.Model):
         null=True,
         blank=True,
         verbose_name="Inactive Date"
+    )
+
+    # ── Search columns ───────────────────────────────────────────────────────
+    # Maintained entirely by a BEFORE INSERT/UPDATE trigger (see employee
+    # migration 0039), never by application code. A trigger rather than a
+    # save() hook because employees arrive through bulk_create, bulk_update,
+    # queryset .update(), the admin, the bulk-upload importer and external
+    # scripts — a Python-side hook would miss most of those and leave rows
+    # silently unsearchable.
+    #
+    # Whatever the ORM writes here is overwritten by the trigger; the fields
+    # exist so queries can filter on the indexed columns.
+    search_full_name = models.TextField(
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="Search: Normalised Full Name",
+    )
+    # soundex() of each name word, so "toton" finds "Tutan". Trigram
+    # similarity cannot do this — the two share no trigram at all.
+    search_phonetic = ArrayField(
+        models.TextField(),
+        default=list,
+        blank=True,
+        editable=False,
+        verbose_name="Search: Phonetic Codes",
     )
 
     class Meta:

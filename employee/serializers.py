@@ -23,6 +23,12 @@ from core_hr.models import DocumentRequest
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Max
 
+# Columns on EmployeeBasicInformation that exist purely to make the employee
+# list searchable (normalised name + soundex codes, maintained by a database
+# trigger). They are never part of an API payload, so serializers that would
+# otherwise pick up every model field exclude them.
+SEARCH_INDEX_FIELDS = ('search_full_name', 'search_phonetic')
+
 class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     employee_full_name = serializers.SerializerMethodField()
     employee_formatted_name = serializers.SerializerMethodField()
@@ -43,7 +49,8 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = EmployeeBasicInformation
-        fields = '__all__'
+        # See SEARCH_INDEX_FIELDS — trigger-maintained search columns.
+        exclude = SEARCH_INDEX_FIELDS
 
     def validate(self, data):
 
@@ -432,8 +439,10 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = EmployeeBasicInformation
-        fields = '__all__'
-    
+        # search_full_name / search_phonetic are trigger-maintained search
+        # indexes, not employee data — keep them out of the API payload.
+        exclude = SEARCH_INDEX_FIELDS
+
     def get_personal_information(self, obj):
         request = self.context.get('request')
         try:
