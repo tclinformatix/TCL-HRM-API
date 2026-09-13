@@ -632,7 +632,7 @@ class SalaryStructureAdvancedViewSet(AuditLogMixin, viewsets.ViewSet):
                     'company_name': structure.company.name,
                     'employee_name': employee_name,
                     'structure_name': structure.structure_name,
-                    'generated_date': timezone.now().date().isoformat()
+                    'generated_date': timezone.localdate().isoformat()
                 },
                 'earnings': {
                     'base_salary': breakdown['base_salary'],

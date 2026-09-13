@@ -104,10 +104,22 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
     # salary itself, so it stays identical to the old day-count clamp
     # (`min(days_absent, total_days - unpaid_days)`) under a salary that does not
     # divide evenly.
+    #
+    # ...but never more than the salary actually being paid. `salary_per_day_this_month` is
+    # rounded to whole taka, so days x rate overshoots the real salary by up to half the
+    # divisor - 767 x 30 = 23,010 against a salary of 23,000. That was unreachable in
+    # practice while only absence and lateness could fill the budget; once the `unrecorded`
+    # rule can bill an entire month at once it is the *normal* case for a period with no
+    # attendance imported, and a payslip is not allowed to show a deduction larger than the
+    # pay it is deducted from. Net salary was already clamped at zero, so this changes no
+    # take-home figure - it stops the total from claiming more than it took.
     remaining_budget = max(
         Decimal('0.00'),
-        Decimal(salary_per_day_this_month)
-        * (total_working_days_in_the_current_month - unpaid_days),
+        min(
+            Decimal(salary_per_day_this_month)
+            * (total_working_days_in_the_current_month - unpaid_days),
+            Decimal(employee_salary) - Decimal(salary_deducted_for_unpaid_days),
+        ),
     )
 
     location, department = attendance_rules.scope_for_employee(employee)

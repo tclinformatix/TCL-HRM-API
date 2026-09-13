@@ -167,6 +167,7 @@ class AttendancePayrollRule(models.Model):
     # imports. Re-declaring them here would be a second source of truth for the same
     # strings, which is the exact problem AttendanceStatus was created to end.
     STATUS_ON_LEAVE_UNPAID = attendance_rules.STATUS_ON_LEAVE_UNPAID
+    STATUS_UNRECORDED = attendance_rules.STATUS_UNRECORDED
     RULE_STATUS_CHOICES = attendance_rules.RULE_STATUS_CHOICES
     MODE_PER_OCCURRENCE = attendance_rules.MODE_PER_OCCURRENCE
     MODE_THRESHOLD = attendance_rules.MODE_THRESHOLD
@@ -1954,6 +1955,11 @@ class PayrollRecordSystemGenerated(models.Model):
     advance_deductions = models.JSONField(default=dict,null=True,blank=True)
     outstanding_deductions = models.JSONField(default=dict,null=True,blank=True)
     outstanding_deductions_for_current_month = models.JSONField(default=dict,null=True,blank=True)
+    #: Arrears owed at the start of the period, read from
+    #: ``OutstandingDeductionsSystemGenerated`` — so this legitimately differs from the live
+    #: record's once anyone edits the sheet. See
+    #: ``PayrollRecord.arrears_owed_at_period_start``.
+    arrears_owed_at_period_start = models.JSONField(default=dict, null=True, blank=True)
     attendance_deductions =models.JSONField(default=dict,null=True,blank=True)
 
     total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
@@ -2027,7 +2033,18 @@ class PayrollRecordSystemGenerated(models.Model):
         self.total_allowances = total_allowance
 
     def calculate_total_deductions(self):
+        """Gross-based: every deduction actually taken, attendance included.
 
+        The list is explicit, and the two JSON blobs left out of it are left out
+        deliberately. ``outstanding_deductions_for_current_month`` is this month's
+        carry-forward — owed, not deducted — and ``arrears_owed_at_period_start`` is an
+        opening balance. Adding either would inflate ``total_deductions`` and then, through
+        ``calculate_net_salary``, wipe out the net pay: 150,000 of gross with a 555,555
+        advance owed would come out negative and clamp to zero. This runs from ``save()``
+        on any write that does not pass ``skip_recalculate=True`` — including
+        ``PayrollRecordSerializer.update`` — so a new blob added to the list is felt
+        immediately and silently.
+        """
         total_deductions = Decimal('0.00')
 
         for field in [
@@ -2092,6 +2109,22 @@ class PayrollRecord(models.Model):
     advance_deductions = models.JSONField(default=dict,null=True,blank=True)
     outstanding_deductions = models.JSONField(default=dict,null=True,blank=True)
     outstanding_deductions_for_current_month = models.JSONField(default=dict,null=True,blank=True)
+    #: ``{"Outstanding Advance Recovery": 670555.0}`` — what this employee owed as arrears at
+    #: the *start* of this pay period, snapshotted before the recovery drew it down.
+    #:
+    #: A balance, not a deduction, and never part of ``total_deductions``. It exists because
+    #: the debt was otherwise invisible in the month it was owed: the other outstanding
+    #: columns are either what a record *raised* (``outstanding_deductions_for_current_month``,
+    #: which is the carry *out* of this month) or what it *paid* ("Paid Outstanding ..."), and
+    #: ``consume`` returns early when there is no salary left to pay with. So an employee
+    #: whose salary was already exhausted showed a 555,555 advance nowhere at all — not on
+    #: the month that billed it, and not on the month that owed it.
+    #:
+    #: Keys mirror ``OutstandingDeductions.outstanding``. Records calculated before this
+    #: field existed carry ``{}``: once the recovery has drawn those rows down the opening
+    #: balance cannot be reconstructed. Written from
+    #: ``calculation.outstanding.arrears_owed``.
+    arrears_owed_at_period_start = models.JSONField(default=dict, null=True, blank=True)
     attendance_deductions =models.JSONField(default=dict,null=True,blank=True)
 
     total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
@@ -2186,7 +2219,18 @@ class PayrollRecord(models.Model):
         self.total_allowances = total_allowance
 
     def calculate_total_deductions(self):
+        """Gross-based: every deduction actually taken, attendance included.
 
+        The list is explicit, and the two JSON blobs left out of it are left out
+        deliberately. ``outstanding_deductions_for_current_month`` is this month's
+        carry-forward — owed, not deducted — and ``arrears_owed_at_period_start`` is an
+        opening balance. Adding either would inflate ``total_deductions`` and then, through
+        ``calculate_net_salary``, wipe out the net pay: 150,000 of gross with a 555,555
+        advance owed would come out negative and clamp to zero. This runs from ``save()``
+        on any write that does not pass ``skip_recalculate=True`` — including
+        ``PayrollRecordSerializer.update`` — so a new blob added to the list is felt
+        immediately and silently.
+        """
         total_deductions = Decimal('0.00')
 
         for field in [
@@ -2586,8 +2630,12 @@ class OutstandingDeductionsSystemGenerated(models.Model):
     payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE)
     payroll_record = models.ForeignKey(PayrollRecordSystemGenerated,on_delete=models.CASCADE)
 
-    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0)
     outstanding = models.JSONField(default=dict,null=True,blank=True)
+    outstanding_sources = models.JSONField(
+        default=dict, null=True, blank=True,
+        help_text="Which advance or loan each carried amount came out of. See "
+                  "OutstandingDeductions.outstanding_sources.")
     payment_history = models.JSONField(default=list,null=True,blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -2602,8 +2650,24 @@ class OutstandingDeductions(models.Model):
     payroll_run = models.ForeignKey(PayrollRun,on_delete=models.CASCADE)
     payroll_record = models.ForeignKey(PayrollRecord,on_delete=models.CASCADE)
 
-    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    total_outstanding =  models.DecimalField(max_digits=15, decimal_places=2, default=0)
     outstanding = models.JSONField(default=dict,null=True,blank=True)
+    #: ``{"Outstanding Advance Recovery": [{"source_type": "ADVANCE", "source_id": 59,
+    #:   "amount": 5000.0}]}`` — which recorded balance each carried amount came out of.
+    #:
+    #: An arrear against a salary advance or a loan is the *same debt* as the balance still
+    #: sitting on that advance, and this is what says so. Without it the two ledgers could
+    #: not be reconciled and were not: the balance only moves at approval and only for a
+    #: deduction that was collected, so a shortfall stayed in ``remaining_balance`` as well
+    #: as in ``outstanding`` here, and the next run billed a fresh installment for money it
+    #: was already owed as arrears. The employee then paid it twice whenever the salary
+    #: could cover both, and the arrears half was invisible because it arrived in the
+    #: current month's "Advance Recovery" column.
+    #:
+    #: Keys mirror ``outstanding``. Only keys with a balance behind them appear — mess
+    #: fooding and tax arrears have no source, because this row *is* their ledger. Rows
+    #: written before this field existed have ``{}`` and behave as they always did.
+    outstanding_sources = models.JSONField(default=dict, null=True, blank=True)
     payment_history = models.JSONField(default=list,null=True,blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)

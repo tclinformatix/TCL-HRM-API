@@ -71,35 +71,110 @@ class PermissionAuditService:
     """
 
     @staticmethod
-    def _write(request, action, model_name, record_id, operation, changes=None):
-        try:
-            actor = None
-            ip_address = None
-            user_agent = ''
-            if request is not None:
-                user = getattr(request, 'user', None)
-                if user is not None and getattr(user, 'is_authenticated', False):
-                    actor = user
-                ip_address = PrivateUserData._get_client_ip(request)
-                user_agent = request.META.get('HTTP_USER_AGENT', '')
+    def _entry(request, action, model_name, record_id, operation, changes=None):
+        """An unsaved CRUDLog row, so bulk callers can write many in one INSERT."""
+        actor = None
+        ip_address = None
+        user_agent = ''
+        if request is not None:
+            user = getattr(request, 'user', None)
+            if user is not None and getattr(user, 'is_authenticated', False):
+                actor = user
+            ip_address = PrivateUserData._get_client_ip(request)
+            user_agent = request.META.get('HTTP_USER_AGENT', '')
 
-            CRUDLog.objects.create(
-                user=actor,
-                user_display_name=get_actor_display_name(actor),
-                action=action,
-                model_name=model_name,
-                record_id=str(record_id) if record_id is not None else None,
-                operation=operation,
-                timestamp=timezone.now(),
-                ip_address=ip_address,
-                user_agent=user_agent,
-                changes=changes or {},
-            )
+        return CRUDLog(
+            user=actor,
+            user_display_name=get_actor_display_name(actor),
+            action=action,
+            model_name=model_name,
+            record_id=str(record_id) if record_id is not None else None,
+            operation=operation,
+            timestamp=timezone.now(),
+            ip_address=ip_address,
+            user_agent=user_agent,
+            changes=changes or {},
+        )
+
+    @classmethod
+    def _write(cls, request, action, model_name, record_id, operation, changes=None):
+        try:
+            cls._entry(request, action, model_name, record_id, operation, changes).save()
         except Exception:
             logger.exception(
                 "Failed to write permission audit entry (action=%s model=%s record=%s)",
                 action, model_name, record_id,
             )
+
+    # ------------------------------------------------------------------
+    # Bulk operations (grant-all / revoke-all / defaults / undo)
+    # ------------------------------------------------------------------
+    _BULK_ACTIONS = {
+        'GRANT_ALL': 'GRANT',
+        'REVOKE_ALL': 'REVOKE',
+        'APPLY_DEFAULTS': 'ASSIGN',
+        'SEED_DEFAULTS': 'SYNC',
+        'UNDO': 'SYNC',
+    }
+
+    @classmethod
+    def log_bulk_operation(cls, request, operation):
+        """
+        One readable entry for the run, plus one compact entry per subject.
+
+        Per-subject entries carry counts and a pointer to the operation, never a
+        per-permission change dict: grant-all across every employee would
+        otherwise write ~1.3M change keys. The full before-state already lives
+        on the operation's snapshot.
+        """
+        try:
+            snapshot = operation.snapshot or {}
+            summary = operation.summary or {}
+            users = snapshot.get('users') or {}
+            roles = snapshot.get('roles') or {}
+            is_user_target = operation.target_type == 'USER'
+            label = operation.get_operation_display()
+            action = cls._BULK_ACTIONS.get(operation.operation, 'SYNC')
+
+            subject_count = len(users) + len(roles)
+            if operation.target_all:
+                audience = 'all employees' if is_user_target else 'all roles'
+            else:
+                audience = f"{subject_count} {'employee(s)' if is_user_target else 'role(s)'}"
+
+            numbers = {
+                key: value for key, value in summary.items()
+                if isinstance(value, int) and not isinstance(value, bool)
+            }
+            text = f"{label} for {audience}"
+            if numbers:
+                text += ' (' + ', '.join(f"{key.replace('_', ' ')}: {value}" for key, value in numbers.items()) + ')'
+            if operation.reason:
+                text += f" — reason: {operation.reason}"
+
+            changes = {'operation': {'old': 'N/A', 'new': label},
+                       'subjects': {'old': 'N/A', 'new': str(subject_count)}}
+            for key, value in numbers.items():
+                changes[key] = {'old': 'N/A', 'new': str(value)}
+
+            pointer = {'bulk_operation': {'old': 'N/A', 'new': f"#{operation.pk} {label}"}}
+            entries = [cls._entry(request, action, 'PermissionBulkOperation', operation.pk, text, changes)]
+            entries += [
+                cls._entry(request, action, 'HRMUser', user_id,
+                           f"{label} applied to {state.get('username') or user_id} "
+                           f"(bulk operation #{operation.pk})", pointer)
+                for user_id, state in users.items()
+            ]
+            entries += [
+                cls._entry(request, action, 'Role', role_id,
+                           f"{label} applied to role '{state.get('name') or role_id}' "
+                           f"(bulk operation #{operation.pk})", pointer)
+                for role_id, state in roles.items()
+            ]
+            CRUDLog.objects.bulk_create(entries, batch_size=1000)
+        except Exception:
+            logger.exception("Failed to write bulk permission audit entries (operation=%s)",
+                             getattr(operation, 'pk', None))
 
     @staticmethod
     def _permission_changes(granted, revoked, denied=None):

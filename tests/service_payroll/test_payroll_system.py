@@ -30,7 +30,11 @@ from service_payroll.models import (
     PayrollRun, PayrollRecord, PaymentMethod,
     PayPeriod, SalaryStructure,
     AllowanceType, DeductionType, EmployeeLoan, SalaryAdvance, OvertimeRecord, BonusRecord, BonusType, LoanType,
-    TaxBracket, PayrollSettings, EmployeeSalaryStructure, OvertimeType
+    TaxBracket, PayrollSettings, EmployeeSalaryStructure, OvertimeType,
+    OutstandingDeductions,
+)
+from service_payroll.utils.utils_payroll.calculation import (
+    outstanding as outstanding_recovery,
 )
 from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingError,
@@ -356,6 +360,108 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('EMP003', str(response.data))
         self.assertFalse(PayrollRun.objects.filter(run_name='Ineligible Employee').exists())
+
+    def test_create_payroll_run_rejects_an_employee_already_paid_this_period(self):
+        """Paying someone twice for one month is the expensive mistake, so it is refused.
+
+        Nothing enforced this. The only thing preventing it was that the excluded-employee
+        list never offered such a person — protection by omission, which stopped being
+        protection the moment that list started showing everyone with a reason. The error
+        names the run that already paid them, because that is what the operator has to go
+        and look at.
+        """
+        first = self.make_payroll_run(run_name='First Run For The Month', status='DRAFT')
+        first.employees.set([self.employee1])
+        PayrollRecord.objects.create(payroll_run=first, employee=self.employee1)
+
+        url = f'{self.base_url}create/'
+        data = {
+            'company': self.company.id,
+            'pay_period': self.pay_period.id,
+            'location': [self.location.id],
+            'employees': [self.employee1.pk],
+            'run_name': 'Second Run Same Month',
+        }
+
+        response = self.client.post(url, data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('already been paid', str(response.data))
+        self.assertIn('First Run For The Month', str(response.data))
+        self.assertFalse(PayrollRun.objects.filter(run_name='Second Run Same Month').exists())
+
+    def test_updating_a_run_does_not_count_its_own_records_as_a_double_payment(self):
+        """The run re-sends the employees it already has; that is not paying them twice."""
+        run = self.make_payroll_run(run_name='Editable Run', status='DRAFT')
+        run.employees.set([self.employee1])
+        PayrollRecord.objects.create(payroll_run=run, employee=self.employee1)
+
+        response = self.client.patch(
+            f'{self.base_url}{run.id}/update/',
+            {'employees': [self.employee1.pk], 'notes': 'Still the same people'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def _excluded(self):
+        response = self.client.get(
+            f'{self.base_url}verify/excluded/',
+            {
+                'company_id': self.company.id,
+                'pay_period_id': self.pay_period.id,
+                'location_ids': [self.location.id],
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {row['employee_id']: row['excluded_reason'] for row in response.data['results']}
+
+    def test_excluded_employees_each_carry_the_rule_that_excluded_them(self):
+        """One banner over the list said "No Salary Structure" for everyone.
+
+        Four different rules drop people, and labelling every row with the last of them told
+        an operator that someone was missing a salary structure when they were really
+        sitting in another run, or had left before the period began. Worse, three of the
+        four never appeared at all: the list was built by subtracting from a queryset that
+        had already removed them.
+        """
+        already_paid = self.make_payroll_run(run_name='Ran Earlier', status='DRAFT')
+        already_paid.employees.set([self.employee1])
+        PayrollRecord.objects.create(payroll_run=already_paid, employee=self.employee1)
+
+        EmployeeBasicInformation.objects.create(
+            employee_id='EMP-LATE', employee_first_name='Late', employee_last_name='Joiner',
+            employee_company=self.company, employee_department=self.department,
+            employee_working_location=self.location, employee_status='Active',
+            employee_joining_date=date(2030, 1, 1),
+        )
+        EmployeeBasicInformation.objects.create(
+            employee_id='EMP-GONE', employee_first_name='Long', employee_last_name='Gone',
+            employee_company=self.company, employee_department=self.department,
+            employee_working_location=self.location, employee_status='Resigned',
+            employee_joining_date=date(2020, 1, 1),
+            employee_resigned_date=date(2021, 1, 1),
+        )
+
+        reasons = self._excluded()
+
+        self.assertIn('Ran Earlier', reasons['EMP001'])
+        self.assertIn('already paid', reasons['EMP001'].lower())
+        self.assertIn('after this pay period ended', reasons['EMP-LATE'])
+        self.assertIn('before this pay period began', reasons['EMP-GONE'])
+
+    def test_an_employee_with_no_salary_structure_still_says_so(self):
+        """The one reason that was reported before must keep being reported."""
+        EmployeeBasicInformation.objects.create(
+            employee_id='EMP-NOSAL', employee_first_name='No', employee_last_name='Salary',
+            employee_company=self.company, employee_department=self.department,
+            employee_working_location=self.location, employee_status='Active',
+            employee_joining_date=date(2020, 1, 1),
+        )
+
+        self.assertEqual(
+            self._excluded()['EMP-NOSAL'], 'No salary structure covering this pay period',
+        )
 
     def test_update_payroll_run(self):
         """Test updating a payroll run"""
@@ -1368,3 +1474,91 @@ class PayrollErrorHandlingTestCase(BasePayrollTestCase):
         record = payroll_run.payroll_records.first()
         self.assertEqual(record.employee, self.employee2)
         self.assertEqual(record.employee, self.employee2)
+
+class CancelReversesArrearsThroughTheApiTestCase(BasePayrollTestCase):
+    """The cancel endpoint, end to end, over the arrears a run had collected.
+
+    The unit tests in ``test_payroll_calculation`` pin ``reverse_run`` itself. This pins the
+    route an operator actually takes: POST the bulk CANCEL action and check that the arrears
+    an earlier period was still owed are owed again, and that the response says so. Until
+    ``reverse_run`` learned to reverse the arrears recovery, cancelling an approved run left
+    a carried-forward mess fooding shortfall collected by nobody — no voucher, no payment,
+    and no balance behind it to re-bill from.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.url = '/api/service_payroll/payroll-runs/bulk-action/'
+
+        # December raised the shortfall; January collects it.
+        self.december = PayPeriod.objects.create(
+            company=self.company, period_name='December 2024',
+            start_date=date(2024, 12, 1), end_date=date(2024, 12, 31),
+            payment_date=date(2025, 1, 5), status='OPEN',
+        )
+        earlier_run = PayrollRun.objects.create(
+            company=self.company, pay_period=self.december,
+            run_name='December', status='PAID',
+        )
+        self.arrears = OutstandingDeductions.objects.create(
+            employee=self.employee1, payroll_run=earlier_run,
+            payroll_record=PayrollRecord.objects.create(
+                payroll_run=earlier_run, employee=self.employee1),
+            total_outstanding=Decimal('9000.00'),
+            outstanding={'Outstanding Mess Fooding': 9000.0},
+        )
+
+        self.run = PayrollRun.objects.create(
+            company=self.company, pay_period=self.pay_period,
+            run_name='January', status='APPROVED',
+        )
+        self.run.location.set([self.location])
+        self.run.employees.set([self.employee1])
+        outstanding_recovery.consume(
+            OutstandingDeductions, self.employee1, self.run,
+            Decimal('30000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+        self.arrears.refresh_from_db()
+        self.assertEqual(self.arrears.total_outstanding, Decimal('0.00'))
+
+    def _cancel(self):
+        """Only the ERP voucher reversal is stubbed — it crosses the network."""
+        with mock.patch(
+            'service_payroll.utils.utils_payroll.utils_payroll_reversal_workflow'
+            '.reverse_payroll_run_vouchers', return_value=[],
+        ):
+            return self.client.post(self.url, {
+                'payroll_run_ids': [self.run.id],
+                'action': 'CANCEL',
+                'notes': 'wrong period',
+            }, format='json')
+
+    def test_cancelling_through_the_api_gives_the_arrears_back(self):
+        response = self._cancel()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, msg=response.data)
+        self.assertEqual(response.data['updated_count'], 1)
+        self.arrears.refresh_from_db()
+        self.assertEqual(self.arrears.total_outstanding, Decimal('9000.00'))
+        self.assertEqual(self.arrears.outstanding['Outstanding Mess Fooding'], 9000.0)
+
+    def test_the_response_reports_what_the_cancellation_unwound(self):
+        """`reverse_run` returns a summary so the caller can show it; the endpoint used to
+        read one key off it and throw the rest away."""
+        response = self._cancel()
+
+        reversals = response.data.get('reversals')
+        self.assertTrue(reversals, msg=response.data)
+        self.assertEqual(reversals[0]['payroll_run_id'], self.run.id)
+        self.assertEqual(reversals[0]['status'], 'CANCELLED')
+        self.assertEqual(reversals[0]['arrears_restored'], 1)
+
+    def test_the_cancelled_run_is_not_left_holding_the_collection(self):
+        self._cancel()
+
+        self.run.refresh_from_db()
+        self.arrears.refresh_from_db()
+        self.assertEqual(self.run.status, 'CANCELLED')
+        # The history entry is removed with the money, so a later recalculation cannot try
+        # to give the same payment back a second time.
+        self.assertEqual(self.arrears.payment_history, [])

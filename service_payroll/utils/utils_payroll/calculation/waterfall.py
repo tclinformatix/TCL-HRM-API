@@ -36,9 +36,42 @@ ZERO = Decimal('0.00')
 #: the ``Mess Fooding`` deduction, and is what next month's run collects.
 CARRIED_FORWARD_PREFIX = 'Outstanding '
 
+#: Which balance a carried-forward shortfall came out of. A deduction that draws down a
+#: recorded balance -- a salary advance, a loan -- has to say so when it is carried, because
+#: two ledgers now describe the same debt and they have to agree:
+#:
+#: * ``SalaryAdvance.remaining_balance`` / ``EmployeeLoan.remaining_balance``, which only
+#:   move at approval and only for a deduction that was actually collected, and
+#: * the arrears row, which holds what was *not* collected.
+#:
+#: Without attribution the two cannot be reconciled, and they were not: a 1-installment
+#: advance short-paid in one month left its full amount in ``remaining_balance`` *and* in
+#: arrears, so the next run billed a fresh installment for money it was already owed as
+#: arrears -- the same taka in this month's "Advance Recovery" column and in last month's
+#: arrears at once, collected twice whenever the salary could cover both.
+SOURCE_ADVANCE = 'ADVANCE'
+SOURCE_LOAN = 'LOAN'
+
 
 def carried_forward_key(description):
     return f'{CARRIED_FORWARD_PREFIX}{description}'
+
+
+def source_of(item):
+    """``(source_type, source_id)`` for a line item that draws down a recorded balance.
+
+    ``(None, None)`` for everything else — mess fooding, tax, attendance — which have no
+    balance behind them and so need no attribution: the arrears row *is* their ledger.
+    """
+    advance = item.get('advance')
+    if advance is not None and getattr(advance, 'pk', None) is not None:
+        return SOURCE_ADVANCE, advance.pk
+
+    loan = item.get('loan')
+    if loan is not None and getattr(loan, 'pk', None) is not None:
+        return SOURCE_LOAN, loan.pk
+
+    return None, None
 
 
 def _shortfall_explanation(description, actual_amount, amount_paid):
@@ -69,7 +102,7 @@ def apply_stage(line_items, state):
 
         if state.carry_forward or state.net_salary <= ZERO:
             # The salary is already spent. This deduction does not happen at all.
-            state.carry(item['description'], amount)
+            state.carry(item['description'], amount, item)
             continue
 
         if amount <= state.net_salary:
@@ -86,7 +119,7 @@ def apply_stage(line_items, state):
 
         state.net_salary -= amount_paid
         state.total_deductions += amount_paid
-        state.carry(item['description'], amount - amount_paid)
+        state.carry(item['description'], amount - amount_paid, item)
         state.carry_forward = True
         surviving.append(item)
 
@@ -104,25 +137,60 @@ class WaterfallState:
     """
 
     def __init__(self, net_salary, total_deductions=ZERO, total_outstanding=ZERO,
-                 outstanding=None, carry_forward=False):
+                 outstanding=None, carry_forward=False, outstanding_sources=None):
         self.net_salary = Decimal(str(net_salary))
         self.total_deductions = Decimal(str(total_deductions))
         self.total_outstanding = Decimal(str(total_outstanding))
         self.outstanding = outstanding if outstanding is not None else {}
+        #: ``{carried key: [{source_type, source_id, amount}]}`` — which advance or loan each
+        #: carried taka came out of. Only the keys with a balance behind them appear; see
+        #: :func:`source_of`. Every list sums to at most ``outstanding[key]``, and to exactly
+        #: it when the whole key came from tracked balances.
+        self.outstanding_sources = (
+            outstanding_sources if outstanding_sources is not None else {}
+        )
         self.carry_forward = carry_forward
 
-    def carry(self, description, amount):
+    def carry(self, description, amount, item=None):
         """Record ``amount`` of ``description`` as carried into next month.
 
         Accumulates. The hand-written stages assigned instead, so two deductions sharing a
         description within one stage lost the first of the two — the employee's arrears were
         understated by exactly that amount.
+
+        ``item`` is the line item being carried, and is what lets the arrears be attributed
+        back to the advance or loan it came out of. Optional so the tax stage — which has no
+        line-item dict at this point and no balance to attribute to — can keep calling this
+        with two arguments.
         """
         if amount <= ZERO:
             return
         key = carried_forward_key(description)
         self.outstanding[key] = float(Decimal(str(self.outstanding.get(key, 0))) + amount)
         self.total_outstanding += amount
+
+        if item is None:
+            return
+        source_type, source_id = source_of(item)
+        if source_type is None:
+            return
+
+        # One entry per (source_type, source_id): several line items can share a
+        # description — every advance's item is called 'Advance Recovery' — and an advance
+        # that is short-paid in the same run it is carried in reaches here twice.
+        allocations = self.outstanding_sources.setdefault(key, [])
+        for allocation in allocations:
+            if (allocation['source_type'] == source_type
+                    and allocation['source_id'] == source_id):
+                allocation['amount'] = float(
+                    Decimal(str(allocation['amount'])) + amount
+                )
+                return
+        allocations.append({
+            'source_type': source_type,
+            'source_id': source_id,
+            'amount': float(amount),
+        })
 
     def as_tuple(self):
         """``(net_salary, total_deductions, total_outstanding, carry_forward)``."""

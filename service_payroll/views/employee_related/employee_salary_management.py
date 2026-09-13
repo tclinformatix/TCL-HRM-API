@@ -32,7 +32,7 @@ class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
             if calculation_date:
                 calc_date = datetime.strptime(calculation_date, '%Y-%m-%d').date()
             else:
-                calc_date = timezone.now().date()
+                calc_date = timezone.localdate()
 
             # Get current salary structure
             salary_assignment = EmployeeSalaryStructure.objects.filter(
@@ -127,7 +127,7 @@ class EmployeeSalaryManagementViewSet(AuditLogMixin, viewsets.ViewSet):
         company_id = request.query_params.get('company_id')
 
         try:
-            today = timezone.now().date()
+            today = timezone.localdate()
 
             # Get employees with active salary structures
             employees_with_structures = EmployeeSalaryStructure.objects.filter(

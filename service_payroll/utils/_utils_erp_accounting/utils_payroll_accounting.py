@@ -43,6 +43,19 @@ ROUNDING_TOLERANCE = Decimal('1.00')
 # maps 'ROUNDING' to a round-off account in ERP's Payroll Component Account Map.
 ROUNDING_REF_ID = 'ROUNDING'
 
+# Component id mess fooding is mapped under, so ERP can post it to an account of its own
+# instead of the other-deductions catch-all.
+#
+# Like ROUNDING this is a sentinel rather than a DeductionType id, and for the same reason:
+# a mess fooding charge is not built from a DeductionType at all. The payroll engine emits
+# it from the mess_fooding module's own tables (see
+# `utils_payroll.deductions.mess_fooding`), so the line item carries no `deduction_type` FK
+# and nothing identified it on the wire — it reached ERP as an anonymous entry in the
+# label-keyed `deductions` list, indistinguishable from any other regular deduction, and
+# landed in whatever catch-all account was configured. The canteen's money was in the
+# ledger but had no account of its own to be read from.
+MESS_FOODING_REF_ID = 'MESS_FOODING'
+
 
 def money(value):
     """Two decimal places, ROUND_HALF_UP — the precision every amount is compared at."""
@@ -60,20 +73,36 @@ def _sum_json(field):
     return total
 
 
-def _components_from_json(field):
+def _components_from_json(field, mark_mess_fooding=False):
     """
     ``[{'component_ref_id': None, 'label': ..., 'amount': ...}]`` from a JSON dict.
 
     No component id, because the dict is keyed by label — ERP maps these to the configured
     default account for their kind, which is exactly what a catch-all default is for.
+
+    Mess fooding is the exception: with ``mark_mess_fooding``, a label naming it is given the
+    :data:`MESS_FOODING_REF_ID` sentinel so ERP can route it to its own account. Recognised
+    with ``deductions.mess_fooding.is_mess_fooding_deduction`` rather than by comparing
+    strings here, so the one definition of the name serves both the payroll engine and this.
+
+    Off by default, and passed only for ``regular_deductions`` — the one dict the mess
+    fooding charge is written into. An *allowance* a company happens to have named "Mess
+    Fooding" is a meal benefit paid out, not meal money withheld, and must not be routed to
+    the collection account.
     """
+    from service_payroll.utils.utils_payroll.deductions import mess_fooding
+
     components = []
     for label, value in (field or {}).items():
         amount = money(value)
         if amount == ZERO:
             continue
         components.append({
-            'component_ref_id': None,
+            'component_ref_id': (
+                MESS_FOODING_REF_ID
+                if mark_mess_fooding and mess_fooding.is_mess_fooding_deduction(label)
+                else None
+            ),
             'label': str(label),
             'amount': str(amount),
         })
@@ -146,7 +175,59 @@ def _line_item_components(line_items, type_field):
     ]
 
 
-def _employee_accrual_row(record, payroll_run, line_items_by_type):
+def _split_mess_fooding_by_mess(components, splits):
+    """Replace the single mess fooding component with one per mess that fed this employee.
+
+    Each carries ``cost_center_location_ref``: the location of the mess fooding sheet the
+    money was charged under, which ERP resolves to a cost centre for that line alone. The
+    rest of the employee's lines keep their own cost centre — the salary expense belongs to
+    the project that employs them, but the recovery belongs to the project that fronted the
+    food, because that is the project whose advance it clears.
+
+    ``splits`` comes from ``mess_fooding_payroll_collection_util.mess_fooding_splits_for_run``
+    — the same apportionment the mess fooding page reports, so the two cannot diverge.
+
+    If the split is unavailable or does not add up to the deduction, the original component
+    is left alone: a voucher that credits the right total to a less precise cost centre is
+    a far better failure than one that silently credits a different total.
+    """
+    if not splits:
+        return components
+
+    out, mess = [], []
+    for component in components:
+        if component.get('component_ref_id') == MESS_FOODING_REF_ID:
+            mess.append(component)
+        else:
+            out.append(component)
+
+    if not mess:
+        return components
+
+    deducted = sum((money(c['amount']) for c in mess), ZERO)
+    allocated = sum((money(s['amount']) for s in splits), ZERO)
+    if deducted != allocated:
+        logger.warning(
+            "Mess fooding split does not match the deduction (%s split vs %s deducted); "
+            "posting it against the employee's own cost centre instead.",
+            allocated, deducted,
+        )
+        return components
+
+    for split in splits:
+        out.append({
+            'component_ref_id': MESS_FOODING_REF_ID,
+            'label': (
+                f"Mess Fooding - {split['location_name']}"
+                if split.get('location_name') else 'Mess Fooding'
+            ),
+            'amount': str(money(split['amount'])),
+            'cost_center_location_ref': split.get('location_ref') or None,
+        })
+    return out
+
+
+def _employee_accrual_row(record, payroll_run, line_items_by_type, mess_fooding_splits=()):
     """
     One employee's slice of the accrual voucher, balanced.
 
@@ -219,10 +300,11 @@ def _employee_accrual_row(record, payroll_run, line_items_by_type):
     # Everything else withheld. Loan, advance and tax are already accounted for above and
     # post to their own accounts, so they must not appear here as well.
     other_deductions = (
-        _components_from_json(record.regular_deductions)
+        _components_from_json(record.regular_deductions, mark_mess_fooding=True)
         + _components_from_json(record.outstanding_deductions)
         + _components_from_json(record.attendance_deductions)
     )
+    other_deductions = _split_mess_fooding_by_mess(other_deductions, mess_fooding_splits)
 
     net_salary = money(record.net_salary)
     # Every credit leg, including interest. Interest is part of what was withheld from the
@@ -299,6 +381,14 @@ def build_accrual_payload(payroll_run, submitted_by_employee_id=None):
         .order_by('employee__employee_id')
     )
 
+    # One query for the whole run: which mess fed each employee, and for how much. Used to
+    # credit each mess's own cost centre rather than the eater's — see
+    # _split_mess_fooding_by_mess.
+    from mess_fooding.util.mess_fooding_payroll_collection_util import (
+        mess_fooding_splits_for_run,
+    )
+    mess_fooding_splits = mess_fooding_splits_for_run(payroll_run)
+
     employees = []
     for record in records:
         by_type = {}
@@ -308,7 +398,10 @@ def build_accrual_payload(payroll_run, submitted_by_employee_id=None):
             # line_item_type is the composed MONTHLY-... string, not the bare choice.
             if item.allowance_type_id:
                 by_type.setdefault('ALLOWANCE', []).append(item)
-        employees.append(_employee_accrual_row(record, payroll_run, by_type))
+        employees.append(_employee_accrual_row(
+            record, payroll_run, by_type,
+            mess_fooding_splits.get(record.employee_id, ()),
+        ))
 
     if not employees:
         raise ValidationError(

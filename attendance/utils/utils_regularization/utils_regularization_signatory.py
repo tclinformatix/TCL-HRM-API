@@ -6,15 +6,25 @@ from signatory_bridge.registry import SignatoryTaskHandler, register_task_handle
 logger = logging.getLogger(__name__)
 
 
+TASK_TYPE = 'attendance_regularization_request'
+
+
 class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
 
-    def _get_regularization(self, hrm_object_id):
+    #: Awaiting a decision, or rejected at a layer and being re-decided. A draft was never
+    #: submitted, so a decision arriving for one belongs to a chain that no longer applies.
+    APPROVABLE_STATUSES = ('pending', 'rejected')
+    #: Awaiting a decision, or approved and now being reversed (which restores attendance).
+    REJECTABLE_STATUSES = ('pending', 'approved')
+
+    def _get_regularization(self, hrm_object_id, lock=False):
         from attendance.models import AttendanceRegularizationRequest
-        return AttendanceRegularizationRequest.objects.select_related(
+        queryset = AttendanceRegularizationRequest.objects.select_related(
             'employee', 'employee__employee_company', 'attendance_record'
-        ).filter(
-            pk=hrm_object_id
-        ).first()
+        )
+        if lock:
+            queryset = queryset.select_for_update(of=('self',))
+        return queryset.filter(pk=hrm_object_id).first()
 
     def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
         regularization_req = self._get_regularization(hrm_object_id)
@@ -26,64 +36,75 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         if regularization_req.status == 'rejected':
             regularization_req.status = 'pending'
             regularization_req.save(update_fields=['status'])
-            
+
         for approver in pending_approvers:
-            notification = notification_service.create_notification(
-                title="Approval Required for Attendance Regularization Request",
-                link=link,
-                description=(
-                    f"Employee, {regularization_req.employee.employee_full_name()}"
-                    f"({regularization_req.employee.employee_id}), has a regularization request "
-                    f"on: {regularization_req.date}"
-                ),
-                company=regularization_req.employee.employee_company,
-            )
-            notification_service.send_to_user(notification, approver.get('employee_id'))
+            def send(approver=approver):
+                notification = notification_service.create_notification(
+                    title="Approval Required for Attendance Regularization Request",
+                    link=link,
+                    description=(
+                        f"Employee, {regularization_req.employee.employee_full_name()}"
+                        f"({regularization_req.employee.employee_id}), has a regularization request "
+                        f"on: {regularization_req.date}"
+                    ),
+                    company=regularization_req.employee.employee_company,
+                )
+                notification_service.send_to_user(notification, approver.get('employee_id'))
+            self.notify_safely(f'{TASK_TYPE}:{hrm_object_id} approver', send)
 
     def on_approved(self, hrm_object_id, payload):
-        regularization_req = self._get_regularization(hrm_object_id)
-        if not regularization_req or regularization_req.status == 'approved':
-            return None
-
         with transaction.atomic():
+            # Locked, so a retried delivery waits for this one and then sees 'approved',
+            # instead of both applying the regularization to the attendance record.
+            regularization_req = self._get_regularization(hrm_object_id, lock=True)
+            if not regularization_req:
+                return None
+            if regularization_req.status not in self.APPROVABLE_STATUSES:
+                if regularization_req.status != 'approved':
+                    self.refuse(TASK_TYPE, hrm_object_id, 'approval', regularization_req.status)
+                return None
+
             regularization_req.status = 'approved'
             regularization_req.save(update_fields=['status'])
             self.update_attendance_record(regularization_req)
 
-        link = notification_service.generate_link(
-            f'attendance/my-regularization-request/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
-        )
-        notification = notification_service.create_notification(
-            title="Regularization Request Approved",
-            description=f"Your regularization request on {regularization_req.date} has been approved.",
-            link=link,
-            company=regularization_req.employee.employee_company,
-        )
-        notification_service.send_to_user(notification, regularization_req.employee.employee_id)
-
+        def send():
+            link = notification_service.generate_link(
+                f'attendance/my-regularization-request/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
+            )
+            notification = notification_service.create_notification(
+                title="Regularization Request Approved",
+                description=f"Your regularization request on {regularization_req.date} has been approved.",
+                link=link,
+                company=regularization_req.employee.employee_company,
+            )
+            notification_service.send_to_user(notification, regularization_req.employee.employee_id)
+        self.notify_safely(f'{TASK_TYPE}:{hrm_object_id} approved', send)
 
     def on_rejected(self, hrm_object_id, payload):
-        regularization_req = self._get_regularization(hrm_object_id)
-        if not regularization_req or regularization_req.status == 'rejected':
-            return
-
         with transaction.atomic():
+            regularization_req = self._get_regularization(hrm_object_id, lock=True)
+            if not regularization_req or regularization_req.status not in self.REJECTABLE_STATUSES:
+                return
+
             if regularization_req.status == 'approved':
                 self.revert_attendance_record(regularization_req)
 
             regularization_req.status = 'rejected'
             regularization_req.save(update_fields=['status'])
 
-        link = notification_service.generate_link(
-            f'attendance/my-regularization-request/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
-        )
-        notification = notification_service.create_notification(
-            title="Regularization Request Rejected",
-            description=f"Your regularization request on {regularization_req.date} has been rejected.",
-            link=link,
-            company=regularization_req.employee.employee_company,
-        )
-        notification_service.send_to_user(notification, regularization_req.employee.employee_id)
+        def send():
+            link = notification_service.generate_link(
+                f'attendance/my-regularization-request/{regularization_req.pk}?company={regularization_req.employee.employee_company.pk}'
+            )
+            notification = notification_service.create_notification(
+                title="Regularization Request Rejected",
+                description=f"Your regularization request on {regularization_req.date} has been rejected.",
+                link=link,
+                company=regularization_req.employee.employee_company,
+            )
+            notification_service.send_to_user(notification, regularization_req.employee.employee_id)
+        self.notify_safely(f'{TASK_TYPE}:{hrm_object_id} rejected', send)
 
     def revert_attendance_record(self, regularization_request):
         """
@@ -358,4 +379,4 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
 
 
 def register():
-    register_task_handler('attendance_regularization_request', AttendanceRegularizationSignatoryHandler())
+    register_task_handler(TASK_TYPE, AttendanceRegularizationSignatoryHandler())

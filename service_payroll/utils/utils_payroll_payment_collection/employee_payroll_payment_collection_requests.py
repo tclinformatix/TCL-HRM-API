@@ -287,7 +287,7 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
         if record.is_paid:
             raise ValidationError("This payroll has already been paid; nothing to collect.")
 
-        payment_date = self.request.data.get('payment_date') or timezone.now().date()
+        payment_date = self.request.data.get('payment_date') or timezone.localdate()
         send_emails = self.request.data.get('send_emails', True)
 
         # The same body the payroll run's mark-as-paid endpoint takes: method,

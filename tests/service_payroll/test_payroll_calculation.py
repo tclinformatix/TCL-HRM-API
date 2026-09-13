@@ -27,8 +27,9 @@ from mess_fooding.models import (
 )
 from service_payroll.models import (
     AdvanceRecovery, DeductionType, EmployeeLoan, EmployeeSalaryStructure, LoanRepayment,
-    LoanType, OutstandingDeductions, PayPeriod, PayrollRecord, PayrollRecordSystemGenerated,
-    PayrollRun, PayrollSettings, SalaryAdvance, SalaryStructure,
+    LoanType, OutstandingDeductions, OutstandingDeductionsSystemGenerated, PayPeriod,
+    PayrollLineItem, PayrollRecord, PayrollRecordSystemGenerated, PayrollRun, PayrollSettings,
+    SalaryAdvance, SalaryStructure,
 )
 from service_payroll.reports.base import recovery
 from system_manager.utils.private_user_data import PrivateUserData
@@ -1206,6 +1207,212 @@ class SystemOwnedDeductionTests(PayrollEngineTestCase):
                          Decimal('400.00'))
 
 
+class EchoedDeductionTests(PayrollEngineTestCase):
+    """A figure the client merely echoed back is not an operator's edit.
+
+    The record sheet posts the *whole row*, so every deduction the record already held
+    arrives looking exactly like a deliberate override. Taken at face value it re-bills a
+    number nobody chose, and the two families that hurt are the two the waterfall rewrites:
+
+    * ``attendance_deductions`` comes back priced off the *old* day counts and overwrote the
+      figures just re-derived from the new ones, so editing days_present moved the day count
+      and nothing else — not Total Income, not Net Wages;
+    * ``loan_deductions`` comes back holding what the waterfall *part-paid*, not the
+      installment, so a loan short-paid once stayed capped at that figure for life.
+
+    The scenario these were reported from: a 20,000 loan and a 15,000 advance, both single
+    instalment, against a salary that only 7 days of attendance had earned.
+    """
+
+    def _run_with_recoveries(self):
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        run.include_loans = True
+        run.include_advances = True
+        run.save()
+        return run
+
+    def _edit(self, record, **overrides):
+        """The payload the sheet actually sends: the whole row, echoed back."""
+        payload = {
+            'id': record.pk,
+            'base_salary': str(record.base_salary),
+            'allowances': record.allowances or {},
+            'attendance_deductions': record.attendance_deductions or {},
+            'loan_deductions': record.loan_deductions or {},
+            'advance_deductions': record.advance_deductions or {},
+            'outstanding_deductions_for_current_month':
+                record.outstanding_deductions_for_current_month or {},
+            'days_present': record.days_present,
+        }
+        payload.update(overrides)
+        PayrollUtils.update_payroll_record_calculation(payload)
+        record.refresh_from_db()
+        return record
+
+    def test_an_echoed_part_paid_loan_is_rebilled_at_the_full_installment(self):
+        # An installment far larger than the salary, so the waterfall part-pays it and
+        # stores the part-payment where the installment used to be.
+        self._loan(self.employee_a, amount='200000.00', installment='200000.00')
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        description = next(iter(record.loan_deductions))
+        part_paid = Decimal(str(record.loan_deductions[description]))
+        self.assertLess(part_paid, Decimal('200000.00'))
+
+        # Nothing edited but the echo itself.
+        record = self._edit(record)
+
+        # The installment is re-derived, so the shortfall carried forward is the full
+        # remainder rather than nothing. Before the fix the echoed part-payment became the
+        # bill, it fitted exactly, and the carry-forward silently vanished.
+        self.assertEqual(
+            Decimal(str(record.original_loan_deductions[description])),
+            Decimal('200000.00'),
+        )
+        self.assertGreater(
+            Decimal(str(record.outstanding_deductions_for_current_month
+                        .get(f'Outstanding {description}', 0))),
+            Decimal('0.00'),
+        )
+
+    def _mostly_absent(self, record):
+        """Price the row off a heavy absence, so there is an attendance deduction to echo."""
+        working_days = record.total_working_days
+        return self._edit(
+            record, days_present=1, days_absent=working_days - 1,
+        )
+
+    def test_an_echoed_attendance_deduction_does_not_survive_a_day_count_edit(self):
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+
+        record = self._mostly_absent(record)
+        self.assertTrue(record.attendance_deductions)
+        absent_deduction = Decimal(str(record.attendance_deductions['Absent Deduction']))
+        absent_pay = Decimal(str(record.net_salary))
+
+        # The reported edit: move the day counts and change nothing else. The old absence
+        # figure rides along in the payload, and used to overwrite the re-priced one.
+        record = self._edit(record, days_present=record.total_working_days, days_absent=0)
+
+        self.assertLess(
+            Decimal(str(record.attendance_deductions.get('Absent Deduction', 0))),
+            absent_deduction,
+        )
+        self.assertGreater(Decimal(str(record.net_salary)), absent_pay)
+
+    def test_a_differing_attendance_figure_is_still_honoured(self):
+        """The operator still owns this family — only the echo is ignored."""
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        record = self._mostly_absent(record)
+
+        record = self._edit(record, attendance_deductions={'Absent Deduction': 250.0})
+
+        self.assertEqual(Decimal(str(record.attendance_deductions['Absent Deduction'])),
+                         Decimal('250.00'))
+
+    def test_an_override_on_two_loans_of_one_type_is_split_across_both(self):
+        """One column, two loans: the override is the column's total, not each loan's."""
+        first = self._loan(self.employee_a, amount='12000.00', installment='1000.00')
+        second = self._loan(self.employee_a, amount='12000.00', installment='1000.00')
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        description = next(iter(record.loan_deductions))
+
+        record = self._edit(record, loan_deductions={description: 1500.0})
+
+        # The column totals what the operator asked for...
+        self.assertEqual(Decimal(str(record.loan_deductions[description])),
+                         Decimal('1500.00'))
+        # ...and both loans still carry their own line item, so approval credits each.
+        recovered = {
+            item.loan_id: item.amount
+            for item in PayrollLineItem.objects.filter(
+                payroll_record=record, loan__isnull=False,
+            )
+        }
+        self.assertEqual(recovered.keys(), {first.pk, second.pk})
+        self.assertEqual(sum(recovered.values()), Decimal('1500.00'))
+
+    def test_an_echoed_advance_recovery_falls_back_to_the_system_figure(self):
+        self._advance(self.employee_a, amount='6000.00')
+        run = self._run_with_recoveries()
+        self._calculate(run, self.employee_a)
+        record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
+        system_figure = Decimal(str(record.original_advance_deductions['Advance Recovery']))
+
+        record = self._edit(record)
+
+        self.assertEqual(
+            Decimal(str(record.advance_deductions['Advance Recovery'])), system_figure,
+        )
+
+
+class CarriedToNextPeriodTests(PayrollEngineTestCase):
+    """What a record hands forward is not only what it billed and could not collect.
+
+    A recovery carried whole out of one month is correctly *not* re-billed the next — the
+    loan and advance calculators net it off against `live_arrears_by_source` — so the next
+    month's own carry dict is empty even while it still owes the remainder. Read off the
+    stored field alone, a row showing 845 collected against 15,000 owed announced that
+    nothing at all was carried forward.
+    """
+
+    def test_the_unpaid_part_of_a_brought_forward_arrear_is_carried(self):
+        record = SimpleNamespace(
+            outstanding_deductions_for_current_month={},
+            arrears_owed_at_period_start={
+                'Outstanding Personal Loan': 6662.0,
+                'Outstanding Advance Recovery': 15000.0,
+            },
+            outstanding_deductions={
+                'Paid Outstanding Personal Loan': 6662.0,
+                'Paid Outstanding Advance Recovery': 845.0,
+            },
+        )
+
+        carried = outstanding_recovery.carried_to_next_period(record)
+
+        # The loan cleared; the advance did not, and 14,155 is still owed.
+        self.assertNotIn('Outstanding Personal Loan', carried)
+        self.assertEqual(carried['Outstanding Advance Recovery'], 14155.0)
+
+    def test_this_months_own_shortfall_is_added_to_it(self):
+        record = SimpleNamespace(
+            outstanding_deductions_for_current_month={'Outstanding Mess Fooding': 500.0},
+            arrears_owed_at_period_start={'Outstanding Mess Fooding': 200.0},
+            outstanding_deductions={'Paid Outstanding Mess Fooding': 50.0},
+        )
+
+        carried = outstanding_recovery.carried_to_next_period(record)
+
+        self.assertEqual(carried['Outstanding Mess Fooding'], 650.0)
+
+    def test_collecting_more_than_was_owed_never_reads_as_a_credit(self):
+        """A run can collect an arrear raised after the snapshot; that is not money owed back."""
+        record = SimpleNamespace(
+            outstanding_deductions_for_current_month={},
+            arrears_owed_at_period_start={'Outstanding Advance Recovery': 1000.0},
+            outstanding_deductions={'Paid Outstanding Advance Recovery': 2500.0},
+        )
+
+        self.assertEqual(outstanding_recovery.carried_to_next_period(record), {})
+
+    def test_a_record_that_owes_nothing_carries_nothing(self):
+        record = SimpleNamespace(
+            outstanding_deductions_for_current_month={},
+            arrears_owed_at_period_start={},
+            outstanding_deductions={},
+        )
+
+        self.assertEqual(outstanding_recovery.carried_to_next_period(record), {})
+
+
 class RejectionReversesApprovalTests(PayrollEngineTestCase):
     """Rejecting an APPROVED run must undo what approval wrote — not just relabel it.
 
@@ -1321,6 +1528,37 @@ class RejectionReversesApprovalTests(PayrollEngineTestCase):
             'Advance recorded as recovered beyond the amount advanced.',
         )
 
+    def test_rejecting_gives_back_the_arrears_it_collected(self):
+        """The path ERP actually takes, over the ledger that had no balance behind it.
+
+        `on_rejected` is the production entry point, and it reverses through the same
+        workflow — so the arrears an earlier period was still owed have to be owed again
+        before the run is corrected and recalculated.
+        """
+        earlier = self._payroll_run(
+            self.period_dec, [self.location_a], [self.employee_a], 'December',
+        )
+        arrears = OutstandingDeductions.objects.create(
+            employee=self.employee_a, payroll_run=earlier,
+            payroll_record=PayrollRecord.objects.create(
+                payroll_run=earlier, employee=self.employee_a),
+            total_outstanding=Decimal('4000.00'),
+            outstanding={'Outstanding Mess Fooding': 4000.0},
+        )
+        run, _, _ = self._approved_run_with_recoveries()
+        outstanding_recovery.consume(
+            OutstandingDeductions, self.employee_a, run,
+            Decimal('30000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('0.00'))
+
+        self._reject(run)
+
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('4000.00'))
+        self.assertEqual(arrears.outstanding['Outstanding Mess Fooding'], 4000.0)
+
     def test_a_finalized_run_is_only_relabelled(self):
         """Nothing was written before approval, so rejection must not attempt a reversal."""
         loan = self._loan(self.employee_a)
@@ -1334,6 +1572,233 @@ class RejectionReversesApprovalTests(PayrollEngineTestCase):
         loan.refresh_from_db()
         self.assertEqual(run.status, 'CALCULATED')
         self.assertEqual(loan.remaining_balance, Decimal('12000.00'))
+
+
+class ReversalRestoresArrearsTests(PayrollEngineTestCase):
+    """Reversing a run must give back the arrears it collected off an earlier run's row.
+
+    ``reverse_run`` restored every other ledger approval had touched — loan balances,
+    advance balances, overtime, bonuses, mess fooding, payments — but never called
+    ``reverse_consumption``. So the ``OutstandingDeductions`` row a previous period raised
+    stayed drawn down while the deduction that paid it had been reversed in ERP and the
+    balance behind it handed back here.
+
+    For an arrear attributed to an advance or a loan the damage was partly self-correcting:
+    the restored ``remaining_balance`` gets re-billed next month. For an arrear with **no**
+    source it was not correctable at all — mess fooding and tax arrears *are* their own
+    ledger, so the money simply stopped being owed by anyone, with no voucher and no payment
+    behind it. Cancellation is terminal, so that loss was permanent.
+    """
+
+    def _arrears(self, employee, amount='30000.00', key='Outstanding Mess Fooding',
+                 sources=None, mirror=True):
+        """An arrears row raised by December, for a January run to collect."""
+        earlier = self._payroll_run(
+            self.period_dec, [self.location_a], [employee], 'December',
+        )
+        record = PayrollRecord.objects.create(payroll_run=earlier, employee=employee)
+        row = OutstandingDeductions.objects.create(
+            employee=employee, payroll_run=earlier, payroll_record=record,
+            total_outstanding=Decimal(amount), outstanding={key: float(amount)},
+            outstanding_sources=sources or {},
+        )
+        if mirror:
+            OutstandingDeductionsSystemGenerated.objects.create(
+                employee=employee, payroll_run=earlier,
+                payroll_record=PayrollRecordSystemGenerated.objects.create(
+                    payroll_run=earlier, employee=employee),
+                total_outstanding=Decimal(amount), outstanding={key: float(amount)},
+                outstanding_sources=sources or {},
+            )
+        return row
+
+    def _collect(self, row, net_salary='30000.00', name='January'):
+        """A January run that collects against ``row``, then reaches APPROVED."""
+        run = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], name,
+        )
+        for model in (OutstandingDeductions, OutstandingDeductionsSystemGenerated):
+            outstanding_recovery.consume(
+                model, self.employee_a, run,
+                Decimal(net_salary), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+            )
+        run.status = 'APPROVED'
+        run.save(update_fields=['status'])
+        return run
+
+    def _reverse(self, run, **kwargs):
+        """Drive the real reversal with only the ERP call stubbed."""
+        from unittest import mock
+        from service_payroll.utils.utils_payroll.utils_payroll_reversal_workflow import (
+            PayrollReversalUtils,
+        )
+
+        with mock.patch(
+            'service_payroll.utils.utils_payroll.utils_payroll_reversal_workflow'
+            '.reverse_payroll_run_vouchers', return_value=[],
+        ):
+            return PayrollReversalUtils().reverse_run(run, **kwargs)
+
+    # ------------------------------------------------------------ cancellation
+
+    def test_cancelling_gives_back_an_unattributed_arrear(self):
+        """The permanent-loss case: mess fooding arrears have no balance behind them."""
+        row = self._arrears(self.employee_a, '30000.00')
+        run = self._collect(row)
+
+        row.refresh_from_db()
+        self.assertEqual(row.total_outstanding, Decimal('0.00'))
+
+        self._reverse(run)
+
+        row.refresh_from_db()
+        self.assertEqual(row.total_outstanding, Decimal('30000.00'))
+        self.assertEqual(row.outstanding['Outstanding Mess Fooding'], 30000.0)
+        self.assertEqual(row.payment_history, [])
+
+    def test_cancelling_gives_back_the_mirror_row_too(self):
+        """The "as calculated" copy consumes its own rows and needs its own reversal."""
+        self._arrears(self.employee_a, '30000.00')
+        run = self._collect(self._arrears(self.employee_a, '0.01', key='Outstanding Other'))
+
+        self._reverse(run)
+
+        mirror = OutstandingDeductionsSystemGenerated.objects.filter(
+            employee=self.employee_a, outstanding__has_key='Outstanding Mess Fooding',
+        ).first()
+        self.assertIsNotNone(mirror)
+        self.assertEqual(mirror.total_outstanding, Decimal('30000.00'))
+
+    def test_the_reversal_reports_what_it_restored(self):
+        """A reversal that silently restored nothing looks like one with nothing to restore."""
+        row = self._arrears(self.employee_a, '30000.00')
+        run = self._collect(row)
+
+        summary = self._reverse(run)
+
+        self.assertEqual(summary['arrears_restored'], 2, summary)
+
+    def test_reversing_twice_does_not_give_the_money_back_twice(self):
+        row = self._arrears(self.employee_a, '30000.00')
+        run = self._collect(row)
+
+        self._reverse(run)
+        second = self._reverse(run, set_status=None)
+
+        row.refresh_from_db()
+        self.assertEqual(row.total_outstanding, Decimal('30000.00'))
+        self.assertEqual(second['arrears_restored'], 0)
+
+    def test_a_cancelled_runs_own_arrears_are_kept_but_not_collectable(self):
+        """Its own rows were written by calculation, not approval, so the inverse of
+        approval leaves them — and the period scoping is what makes them harmless."""
+        run = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        record = PayrollRecord.objects.create(payroll_run=run, employee=self.employee_a)
+        own = OutstandingDeductions.objects.create(
+            employee=self.employee_a, payroll_run=run, payroll_record=record,
+            total_outstanding=Decimal('7000.00'),
+            outstanding={'Outstanding Mess Fooding': 7000.0},
+        )
+        run.status = 'APPROVED'
+        run.save(update_fields=['status'])
+
+        self._reverse(run)
+
+        own.refresh_from_db()
+        self.assertEqual(own.total_outstanding, Decimal('7000.00'))
+        self.assertEqual(
+            list(outstanding_recovery.arrears_rows(
+                OutstandingDeductions, self.employee_a, self.company, self.period_feb,
+            )),
+            [],
+            'a cancelled run\'s shortfall must not be collectable',
+        )
+
+    # --------------------------------------------------------------- rejection
+
+    def test_rejecting_gives_back_the_arrears_and_re_attributes_them(self):
+        """Rejection returns the run to CALCULATED for correction; the arrears it drew down
+        have to be back before it is recalculated, attribution included."""
+        advance = self._advance(self.employee_a, amount='30000.00')
+        row = self._arrears(
+            self.employee_a, '30000.00', key='Outstanding Advance Recovery',
+            sources={'Outstanding Advance Recovery': [
+                {'source_type': waterfall.SOURCE_ADVANCE,
+                 'source_id': advance.pk, 'amount': 30000.0},
+            ]},
+        )
+        run = self._collect(row)
+
+        self._reverse(run, set_status='CALCULATED')
+
+        row.refresh_from_db()
+        run.refresh_from_db()
+        self.assertEqual(run.status, 'CALCULATED')
+        self.assertEqual(row.total_outstanding, Decimal('30000.00'))
+        self.assertEqual(
+            row.outstanding_sources['Outstanding Advance Recovery'],
+            [{'source_type': waterfall.SOURCE_ADVANCE,
+              'source_id': advance.pk, 'amount': 30000.0}],
+        )
+
+    # ----------------------------------------------------- the money, end to end
+
+    def test_after_a_reversal_the_debt_is_owed_once_and_billed_once(self):
+        """The point of restoring *both* ledgers.
+
+        Approval had decremented the advance and drawn the arrears down. The reversal hands
+        the balance back; if it did not also hand the arrears back, the next run would see an
+        advance with a full balance and no arrears against it, and would bill a fresh
+        installment for money that was supposed to be collected as arrears. Restore both and
+        the netting guard sees the debt exactly once.
+        """
+        advance = self._advance(self.employee_a, amount='30000.00')
+        row = self._arrears(
+            self.employee_a, '30000.00', key='Outstanding Advance Recovery',
+            sources={'Outstanding Advance Recovery': [
+                {'source_type': waterfall.SOURCE_ADVANCE,
+                 'source_id': advance.pk, 'amount': 30000.0},
+            ]},
+        )
+        run = self._collect(row)
+        advance.remaining_balance = Decimal('0.00')
+        advance.total_recovered = Decimal('30000.00')
+        advance.status = 'RECOVERED'
+        advance.save(update_fields=['remaining_balance', 'total_recovered', 'status'])
+        AdvanceRecovery.objects.create(
+            advance=advance, pay_period=self.period_jan,
+            payroll_record=PayrollRecord.objects.create(
+                payroll_run=run, employee=self.employee_a),
+            recovery_date=self.period_jan.payment_date,
+            amount_recovered=Decimal('30000.00'),
+        )
+
+        self._reverse(run)
+
+        advance.refresh_from_db()
+        row.refresh_from_db()
+        # Both halves of the same debt are back, which is the pre-approval state.
+        self.assertEqual(advance.remaining_balance, Decimal('30000.00'))
+        self.assertEqual(advance.status, 'DISBURSED')
+        self.assertEqual(row.total_outstanding, Decimal('30000.00'))
+
+        # And the guard therefore counts it once, so February bills nothing fresh for it.
+        carried = outstanding_recovery.live_arrears_by_source(
+            OutstandingDeductions, self.employee_a, self.company, self.period_feb,
+        )
+        self.assertEqual(
+            carried[(waterfall.SOURCE_ADVANCE, advance.pk)], Decimal('30000.00'),
+        )
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        record = self._calculate(february, self.employee_a)
+        self.assertEqual(
+            record.advance_deductions, {},
+            'the advance was billed again for arrears that are still owed',
+        )
 
 
 class ApprovalIdempotencyTests(PayrollEngineTestCase):
@@ -1366,3 +1831,577 @@ class ApprovalIdempotencyTests(PayrollEngineTestCase):
             first_advances,
             'Approving twice wrote a second AdvanceRecovery for the same deduction.',
         )
+
+
+class AdvanceArrearsAreNotReBilledTests(PayrollEngineTestCase):
+    """An advance short-paid in one month must not be billed again in the next.
+
+    Two ledgers describe one debt. ``SalaryAdvance.remaining_balance`` only moves at
+    approval, and only for an installment actually collected; the shortfall the waterfall
+    could not collect goes to an ``OutstandingDeductions`` row instead. Nothing connected
+    them, so the shortfall sat in *both*: the next run re-derived a fresh installment from
+    the balance and billed money the arrears row was about to collect. The employee was
+    charged twice whenever the salary could cover both, and the arrears half was invisible
+    because it arrived in the current month's "Advance Recovery" column rather than under
+    "Paid Outstanding Advance Recovery".
+    """
+
+    def _big_advance(self, employee, amount='50000.00'):
+        """One installment, larger than a month's salary - so it cannot be collected."""
+        return SalaryAdvance.objects.create(
+            employee=employee, advance_amount=Decimal(amount),
+            advance_date=date(2024, 12, 1), recovery_start_period=self.period_dec,
+            recovery_installments=1, installment_amount=Decimal(amount),
+            remaining_balance=Decimal(amount), status='DISBURSED',
+        )
+
+    def _approve(self, run):
+        from service_payroll.utils.utils_payroll.utils_payroll_approval import (
+            PayrollApprovalUtil,
+        )
+        PayrollApprovalUtil()._process_financial_updates(run)
+
+    def test_a_short_paid_advance_carries_its_shortfall_with_attribution(self):
+        advance = self._big_advance(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        self._calculate(run, self.employee_a)
+
+        arrears = OutstandingDeductions.objects.get(
+            employee=self.employee_a, payroll_run=run,
+        )
+        # 50,000 billed against a 30,000 salary: 30,000 collected, 20,000 carried.
+        self.assertEqual(arrears.outstanding['Outstanding Advance Recovery'], 20000.0)
+        self.assertEqual(
+            arrears.outstanding_sources['Outstanding Advance Recovery'],
+            [{'source_type': waterfall.SOURCE_ADVANCE,
+              'source_id': advance.pk, 'amount': 20000.0}],
+        )
+
+    def test_the_shortfall_is_not_billed_again_next_month(self):
+        advance = self._big_advance(self.employee_a)
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        self._calculate(january, self.employee_a)
+        self._approve(january)
+
+        advance.refresh_from_db()
+        self.assertEqual(advance.remaining_balance, Decimal('20000.00'))
+
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        record = self._calculate(february, self.employee_a)
+
+        # The 20,000 still on the balance is the same 20,000 sitting in arrears, so
+        # February bills no fresh installment for it...
+        self.assertEqual(record.advance_deductions, {})
+        # ...and collects it as arrears instead, under its own column.
+        self.assertEqual(
+            record.outstanding_deductions['Paid Outstanding Advance Recovery'], 20000.0,
+        )
+
+    def test_collecting_the_arrear_settles_the_advance(self):
+        advance = self._big_advance(self.employee_a)
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        self._calculate(january, self.employee_a)
+        self._approve(january)
+
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        self._calculate(february, self.employee_a)
+        self._approve(february)
+
+        advance.refresh_from_db()
+        self.assertEqual(advance.remaining_balance, Decimal('0.00'))
+        self.assertEqual(advance.total_recovered, Decimal('50000.00'))
+        self.assertEqual(advance.status, 'RECOVERED')
+
+    def test_a_current_month_advance_still_bills_alongside_an_arrear(self):
+        """The split the sheet is supposed to show: this month's, and last month's."""
+        self._big_advance(self.employee_a)
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        self._calculate(january, self.employee_a)
+        self._approve(january)
+
+        # A second, smaller advance taken out this month - nothing to do with the arrear.
+        SalaryAdvance.objects.create(
+            employee=self.employee_a, advance_amount=Decimal('3000.00'),
+            advance_date=date(2025, 2, 1), recovery_start_period=self.period_feb,
+            recovery_installments=1, installment_amount=Decimal('3000.00'),
+            remaining_balance=Decimal('3000.00'), status='DISBURSED',
+        )
+
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        record = self._calculate(february, self.employee_a)
+
+        self.assertEqual(record.advance_deductions['Advance Recovery'], 3000.0)
+        self.assertEqual(
+            record.outstanding_deductions['Paid Outstanding Advance Recovery'], 20000.0,
+        )
+
+    def test_reversing_the_collection_restores_the_attribution(self):
+        """Reversal has to give back which advance owes it, not only how much.
+
+        An arrear handed back without its attribution reads as unattributed next time, and
+        the advance is billed a fresh installment for it - the double-bill returning by the
+        back door.
+        """
+        advance = self._big_advance(self.employee_a)
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        self._calculate(january, self.employee_a)
+        self._approve(january)
+
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        self._calculate(february, self.employee_a)
+
+        outstanding_recovery.reverse_consumption(february)
+
+        arrears = OutstandingDeductions.objects.get(
+            employee=self.employee_a, payroll_run=january,
+        )
+        self.assertEqual(arrears.outstanding['Outstanding Advance Recovery'], 20000.0)
+        self.assertEqual(
+            arrears.outstanding_sources['Outstanding Advance Recovery'],
+            [{'source_type': waterfall.SOURCE_ADVANCE,
+              'source_id': advance.pk, 'amount': 20000.0}],
+        )
+
+    def test_live_arrears_ignores_a_key_already_paid_down(self):
+        """A settled allocation must stop suppressing the installment.
+
+        Allocations are left at zero rather than deleted so a reversal can find them again,
+        so the lookup has to read the key's remaining amount, not the allocation list.
+        """
+        advance = self._big_advance(self.employee_a)
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        self._calculate(january, self.employee_a)
+        self._approve(january)
+
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        self._calculate(february, self.employee_a)
+
+        carried = outstanding_recovery.live_arrears_by_source(
+            OutstandingDeductions, self.employee_a, self.company, self.period_feb,
+        )
+
+        self.assertEqual(
+            carried.get((waterfall.SOURCE_ADVANCE, advance.pk), Decimal('0.00')),
+            Decimal('0.00'),
+        )
+
+    def test_two_arrears_sharing_a_key_are_both_reported(self):
+        """The 'Paid Outstanding ...' accumulator used to keep only the last of them.
+
+        The guard tested the raw description against a dict keyed 'Paid <description>', so
+        it never matched and reset the running total to zero on every repeat. Total
+        deductions counted both; the column and the sheet's Adjust total showed one.
+        """
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        for amount in ('1000.00', '2500.00'):
+            earlier = self._payroll_run(
+                self.period_dec, [self.location_a], [self.employee_a], f'Dec {amount}',
+            )
+            record = PayrollRecord.objects.create(
+                payroll_run=earlier, employee=self.employee_a,
+            )
+            OutstandingDeductions.objects.create(
+                employee=self.employee_a, payroll_run=earlier, payroll_record=record,
+                total_outstanding=Decimal(amount),
+                outstanding={'Outstanding Mess Fooding': float(amount)},
+            )
+
+        result = outstanding_recovery.consume(
+            OutstandingDeductions, self.employee_a, run,
+            Decimal('30000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+
+        collected = {}
+        for item in result['line_items']:
+            key = f"Paid {item['description']}"
+            collected.setdefault(key, Decimal('0.00'))
+            collected[key] += item['amount']
+
+        self.assertEqual(collected['Paid Outstanding Mess Fooding'], Decimal('3500.00'))
+        self.assertEqual(result['total_deductions'], Decimal('3500.00'))
+
+
+class ArrearsArePeriodScopedTests(PayrollEngineTestCase):
+    """Arrears belong to the period whose salary fell short, and only earlier ones count.
+
+    The lookup filtered on employee, company and a positive balance, and ordered by
+    ``created_at``. Nothing said "earlier period". Periods are routinely calculated out of
+    order, so TCL10005 ended up carrying 737,000 of loan arrears raised by a *December* run
+    that was created before September's was calculated — and September would have collected
+    it first, against a salary the employee had not earned yet.
+    """
+
+    def _arrears(self, employee, period, amount, name=None, key='Outstanding Mess Fooding',
+                 status='DRAFT'):
+        run = self._payroll_run(
+            period, [self.location_a], [employee], name or period.period_name,
+        )
+        run.status = status
+        run.save()
+        record = PayrollRecord.objects.create(payroll_run=run, employee=employee)
+        return OutstandingDeductions.objects.create(
+            employee=employee, payroll_run=run, payroll_record=record,
+            total_outstanding=Decimal(amount), outstanding={key: float(amount)},
+        )
+
+    def _consume(self, run, net_salary='30000.00'):
+        return outstanding_recovery.consume(
+            OutstandingDeductions, self.employee_a, run,
+            Decimal(net_salary), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+
+    def test_a_later_periods_arrear_is_not_collected(self):
+        """The live failure: a February shortfall must not be collected in January."""
+        later = self._arrears(self.employee_a, self.period_feb, '5000.00')
+        # Created *before* the January row, which is exactly what made the old
+        # `order_by('created_at')` collect it first.
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+
+        result = self._consume(january)
+
+        later.refresh_from_db()
+        self.assertEqual(later.total_outstanding, Decimal('5000.00'))
+        self.assertEqual(result['total_deductions'], Decimal('0.00'))
+        self.assertEqual(result['line_items'], [])
+
+    def test_a_later_periods_arrear_does_not_suppress_this_months_installment(self):
+        """The mirror image, and the worse half.
+
+        If a later period's arrear were netted off the installment, the employee would be
+        billed nothing this month *and* the arrear would not be collected either — the debt
+        would simply stop being recovered.
+        """
+        advance = SalaryAdvance.objects.create(
+            employee=self.employee_a, advance_amount=Decimal('8000.00'),
+            advance_date=date(2025, 1, 1), recovery_start_period=self.period_jan,
+            recovery_installments=1, installment_amount=Decimal('8000.00'),
+            remaining_balance=Decimal('8000.00'), status='DISBURSED',
+        )
+        record = PayrollRecord.objects.create(
+            payroll_run=self._payroll_run(
+                self.period_feb, [self.location_a], [self.employee_a], 'February',
+            ),
+            employee=self.employee_a,
+        )
+        OutstandingDeductions.objects.create(
+            employee=self.employee_a, payroll_run=record.payroll_run,
+            payroll_record=record, total_outstanding=Decimal('8000.00'),
+            outstanding={'Outstanding Advance Recovery': 8000.0},
+            outstanding_sources={'Outstanding Advance Recovery': [
+                {'source_type': waterfall.SOURCE_ADVANCE,
+                 'source_id': advance.pk, 'amount': 8000.0},
+            ]},
+        )
+
+        carried = outstanding_recovery.live_arrears_by_source(
+            OutstandingDeductions, self.employee_a, self.company, self.period_jan,
+        )
+
+        self.assertEqual(carried, {})
+
+    def test_arrears_are_paid_oldest_pay_period_first(self):
+        """Oldest *debt*, not oldest row — so the order cannot depend on calculation order."""
+        december = self._arrears(self.employee_a, self.period_dec, '20000.00', 'Dec')
+        # Raised for an earlier period but created second, to prove the ordering key.
+        november = self._pay_period('November 2024', date(2024, 11, 1),
+                                    date(2024, 11, 30), date(2024, 12, 5))
+        november_arrears = self._arrears(self.employee_a, november, '20000.00', 'Nov')
+
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        # Only enough to settle one of them.
+        self._consume(january, '20000.00')
+
+        november_arrears.refresh_from_db()
+        december.refresh_from_db()
+        self.assertEqual(november_arrears.total_outstanding, Decimal('0.00'))
+        self.assertEqual(december.total_outstanding, Decimal('20000.00'))
+
+    def test_two_rows_sharing_a_pay_period_are_both_collected(self):
+        """One period, two runs — one per working location. Both debts are real."""
+        first = self._arrears(self.employee_a, self.period_dec, '1000.00', 'Dec A')
+        second = self._arrears(self.employee_a, self.period_dec, '2000.00', 'Dec B',
+                               key='Outstanding Advance Recovery')
+
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        result = self._consume(january)
+
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.total_outstanding, Decimal('0.00'))
+        self.assertEqual(second.total_outstanding, Decimal('0.00'))
+        self.assertEqual(result['total_deductions'], Decimal('3000.00'))
+
+    def test_a_cancelled_runs_arrear_is_not_collected(self):
+        """Cancelling a run does not clear its arrears, and an employee can be put in a
+        replacement run for the same period. A shortfall from a run that was thrown away is
+        not a debt anybody should be collecting."""
+        cancelled = self._arrears(self.employee_a, self.period_dec, '4000.00',
+                                  'Dec cancelled', status='CANCELLED')
+
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        result = self._consume(january)
+
+        cancelled.refresh_from_db()
+        self.assertEqual(cancelled.total_outstanding, Decimal('4000.00'))
+        self.assertEqual(result['total_deductions'], Decimal('0.00'))
+
+    def test_reversal_still_reaches_a_row_the_scope_now_excludes(self):
+        """Load-bearing: `reverse_consumption` must not inherit the period predicate.
+
+        It gives back what a run actually collected, and runs collected from rows the
+        predicate now refuses — both before this change shipped and on any row the scope
+        later narrows. Scoping it would strand that money on the row with the employee
+        credited for nothing.
+        """
+        later = self._arrears(self.employee_a, self.period_feb, '5000.00')
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        # A payment made under the old, unscoped behaviour.
+        later.outstanding = {'Outstanding Mess Fooding': 2000.0}
+        later.total_outstanding = Decimal('2000.00')
+        later.payment_history = [{
+            'payroll_run_id': january.pk, 'key': 'Outstanding Mess Fooding',
+            'amount_paid': 3000.0, 'old_amount': 5000.0, 'new_amount': 2000.0,
+        }]
+        later.save()
+
+        outstanding_recovery.reverse_consumption(january)
+
+        later.refresh_from_db()
+        self.assertEqual(later.total_outstanding, Decimal('5000.00'))
+        self.assertEqual(later.outstanding['Outstanding Mess Fooding'], 5000.0)
+
+
+class ArrearsOwedSnapshotTests(PayrollEngineTestCase):
+    """What the employee owed when the period opened, recorded on the record itself.
+
+    Nothing on a payroll record said what was simply *owed*. The outstanding columns are
+    either what the record raised — the carry *out* of this month — or what it managed to
+    pay, and the recovery returns early when there is no salary left to pay with. So an
+    employee whose salary was already exhausted showed a 555,555 advance nowhere at all:
+    not on the month that billed it, and not on the month that owed it.
+    """
+
+    def _arrears(self, employee, period, amount, key='Outstanding Mess Fooding'):
+        run = self._payroll_run(
+            period, [self.location_a], [employee], period.period_name,
+        )
+        record = PayrollRecord.objects.create(payroll_run=run, employee=employee)
+        for model, mirror_record in (
+            (OutstandingDeductions, record),
+            (OutstandingDeductionsSystemGenerated,
+             PayrollRecordSystemGenerated.objects.create(
+                 payroll_run=run, employee=employee)),
+        ):
+            model.objects.create(
+                employee=employee, payroll_run=run, payroll_record=mirror_record,
+                total_outstanding=Decimal(amount), outstanding={key: float(amount)},
+            )
+        return run
+
+    def test_an_exhausted_salary_still_reports_what_is_owed(self):
+        """The October reproduction: consume returns early, the debt must still show."""
+        self._arrears(self.employee_a, self.period_dec, '555555.00',
+                      key='Outstanding Advance Recovery')
+        # A deduction that takes the whole salary, so the recovery has nothing to work with
+        # and returns before it looks at a single arrears row.
+        deduction = DeductionType.objects.create(
+            company=self.company, deduction_name='Everything', deduction_code='ALL',
+            category='OTHER', calculation_type='FIXED',
+            default_amount=Decimal('30000.00'), is_active=True,
+        )
+        self.structure.deductions.add(deduction)
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+
+        record = self._calculate(january, self.employee_a)
+
+        self.assertEqual(record.net_salary, Decimal('0.00'))
+        self.assertEqual(record.outstanding_deductions, {})
+        self.assertEqual(
+            record.arrears_owed_at_period_start,
+            {'Outstanding Advance Recovery': 555555.0},
+        )
+
+    def test_the_snapshot_is_the_balance_before_collection(self):
+        """Not what survived the run — what was owed when it started."""
+        self._arrears(self.employee_a, self.period_dec, '40000.00')
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        january_record = self._calculate(january, self.employee_a)
+
+        # 30,000 of salary against 40,000 owed: 30,000 collected, 10,000 left.
+        self.assertEqual(
+            january_record.arrears_owed_at_period_start,
+            {'Outstanding Mess Fooding': 40000.0},
+        )
+        self.assertEqual(
+            january_record.outstanding_deductions['Paid Outstanding Mess Fooding'],
+            30000.0,
+        )
+
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        february_record = self._calculate(february, self.employee_a)
+
+        self.assertEqual(
+            february_record.arrears_owed_at_period_start,
+            {'Outstanding Mess Fooding': 10000.0},
+        )
+
+    def test_the_snapshot_clears_once_the_arrears_are_collected(self):
+        self._arrears(self.employee_a, self.period_dec, '4000.00')
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        self._calculate(january, self.employee_a)
+
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        record = self._calculate(february, self.employee_a)
+
+        self.assertEqual(record.arrears_owed_at_period_start, {})
+
+    def test_a_later_periods_arrear_is_not_reported_as_owed(self):
+        """The snapshot shares the collection's scope, or it reports a debt from the future."""
+        self._arrears(self.employee_a, self.period_feb, '5000.00')
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+
+        record = self._calculate(january, self.employee_a)
+
+        self.assertEqual(record.arrears_owed_at_period_start, {})
+
+    def test_the_two_totals_each_tie_to_their_own_starting_point(self):
+        """The bug the sheet showed: `total_deductions` beside `total_income`.
+
+        There are two totals and they are different numbers. `total_deductions` counts
+        attendance and nets off the gross; `total` excludes it because `total_income` has
+        already taken it off. The sheet's Total column sits under Total Income, rendered
+        `total_deductions`, and so reported 150,000 of deductions on a row whose own
+        deduction columns summed to 20,000.
+        """
+        from service_payroll.serializers import PayrollRecordSerializer
+
+        deduction = DeductionType.objects.create(
+            company=self.company, deduction_name='Welfare', deduction_code='WELF',
+            category='OTHER', calculation_type='FIXED',
+            default_amount=Decimal('5000.00'), is_active=True,
+        )
+        self.structure.deductions.add(deduction)
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        record = self._calculate(january, self.employee_a)
+        data = PayrollRecordSerializer(record).data
+
+        gross = Decimal(str(data['gross_salary']))
+        total_income = Decimal(str(data['total_income']))
+        total = Decimal(str(data['total']))
+        total_deductions = Decimal(str(data['total_deductions']))
+        net = Decimal(str(data['net_salary']))
+
+        self.assertEqual(total_income - total, net)
+        self.assertEqual(gross - total_deductions, net)
+        self.assertEqual(total, Decimal('5000.00'))
+
+    def test_the_snapshot_is_never_folded_into_total_deductions(self):
+        """`save()` re-derives the totals unless told not to — and the serializer's `update`
+        does exactly that. A balance counted as a deduction would wipe out the net pay."""
+        self._arrears(self.employee_a, self.period_dec, '4000.00')
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        record = self._calculate(january, self.employee_a)
+        record.arrears_owed_at_period_start = {'Outstanding Advance Recovery': 555555.0}
+        total_deductions, net_salary = record.total_deductions, record.net_salary
+
+        record.save()
+
+        record.refresh_from_db()
+        self.assertEqual(record.total_deductions, total_deductions)
+        self.assertEqual(record.net_salary, net_salary)
+
+
+class LoanArrearsAreNotReBilledTests(PayrollEngineTestCase):
+    """Loans carry the same defect and take the same fix - see the advance tests."""
+
+    def _approve(self, run):
+        from service_payroll.utils.utils_payroll.utils_payroll_approval import (
+            PayrollApprovalUtil,
+        )
+        PayrollApprovalUtil()._process_financial_updates(run)
+
+    def test_a_short_paid_loan_installment_is_not_billed_again(self):
+        loan = self._loan(self.employee_a, amount='90000.00', installment='45000.00')
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        self._calculate(january, self.employee_a)
+
+        arrears = OutstandingDeductions.objects.get(
+            employee=self.employee_a, payroll_run=january,
+        )
+        carried_key = 'Outstanding Personal Loan'
+        self.assertEqual(arrears.outstanding[carried_key], 15000.0)
+        self.assertEqual(
+            arrears.outstanding_sources[carried_key],
+            [{'source_type': waterfall.SOURCE_LOAN,
+              'source_id': loan.pk, 'amount': 15000.0}],
+        )
+
+        self._approve(january)
+        loan.refresh_from_db()
+        # 30,000 of the installment was collected; the balance still carries the rest.
+        self.assertEqual(loan.remaining_balance, Decimal('60000.00'))
+
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        record = self._calculate(february, self.employee_a)
+
+        # The installment is 45,000 and the balance would support it, but 15,000 of it is
+        # already owed as arrears — so February bills 30,000, not 45,000. Billing the full
+        # installment is the double-bill: the arrears row holds the other 15,000.
+        self.assertEqual(record.loan_deductions['Personal Loan'], 30000.0)
+
+        # That exhausts the salary, so the arrear itself is not collected this month and
+        # stays outstanding — the waterfall runs arrears recovery last on purpose.
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.outstanding[carried_key], 15000.0)
+        self.assertEqual(record.outstanding_deductions, {})

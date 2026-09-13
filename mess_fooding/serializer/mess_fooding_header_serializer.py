@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from ..models import MessFoodingHeader
+from ..util.mess_fooding_payroll_collection_util import collections_for_headers
 from .mess_fooding_serializer import MessFoodingListSerializer
 from service_payroll.serializers import PayPeriodListSerializer
 
@@ -9,32 +10,49 @@ class MessFoodingHeaderListSerializer(serializers.ModelSerializer):
     mess_fooding_location = serializers.CharField(source='mess_fooding.location.name', read_only=True)
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     status = serializers.SerializerMethodField()
+    payroll_collections = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingHeader
-        fields = ['pk', 'mess_fooding_company', 'mess_fooding_location', 'pay_period_name','status']
+        fields = ['pk', 'mess_fooding_company', 'mess_fooding_location', 'pay_period_name',
+                  'status', 'payroll_collections']
 
     def get_status(self,obj):
         return obj.get_status_display()
+
+    def get_payroll_collections(self, obj):
+        """What payroll withheld against this header, with the accrual voucher's status.
+
+        Read out of a map the caller built for the whole page — one query for the collections
+        and one for the vouchers, rather than two per row. A caller that does not supply it
+        gets an empty list rather than a hidden N+1.
+        """
+        return (self.context.get('payroll_collections') or {}).get(obj.pk, [])
 
 
 class MessFoodingHeaderDetailSerializer(serializers.ModelSerializer):
     mess_fooding_information = serializers.SerializerMethodField()
     pay_period_information = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
+    payroll_collections = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingHeader
-        fields = ['pk', 'mess_fooding_information', 'pay_period_information','status']
+        fields = ['pk', 'mess_fooding_information', 'pay_period_information','status',
+                  'payroll_collections']
 
     def get_mess_fooding_information(self, obj):
         return MessFoodingListSerializer(obj.mess_fooding).data
 
     def get_pay_period_information(self, obj):
         return PayPeriodListSerializer(obj.pay_period).data
-    
+
     def get_status(self,obj):
         return obj.get_status_display()
+
+    def get_payroll_collections(self, obj):
+        """One header, so this resolves it directly rather than through page context."""
+        return collections_for_headers([obj.pk]).get(obj.pk, [])
 
 
 class MessFoodingHeaderCreateSerializer(serializers.ModelSerializer):

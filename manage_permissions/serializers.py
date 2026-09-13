@@ -139,12 +139,40 @@ class PermissionSerializer(serializers.ModelSerializer):
         return bool(obj.permission_name and obj.permission_name.startswith('[Auto]'))
 
 
+def with_role_counts(queryset):
+    """
+    Annotate `permissions_count_val` / `users_count_val` as correlated subqueries.
+
+    Two `Count()`s over `role_permissions__permission` and `user_roles` in one
+    query would join both to each role — 1,305 permissions x 459 members is a
+    ~600k-row intermediate for the default role alone.
+    """
+    from django.db.models import Count, IntegerField, OuterRef, Subquery
+    from django.db.models.functions import Coalesce
+
+    now = timezone.now()
+    permission_counts = (
+        RolePermission.permission.through.objects.filter(rolepermission__role_id=OuterRef('pk'))
+        .order_by().values('rolepermission__role_id').annotate(total=Count('id')).values('total')
+    )
+    user_counts = (
+        UserRole.role.through.objects.filter(
+            role_id=OuterRef('pk'), userrole__is_active=True, userrole__effective_from__lte=now,
+        ).filter(Q(userrole__effective_to__isnull=True) | Q(userrole__effective_to__gte=now))
+        .order_by().values('role_id').annotate(total=Count('id')).values('total')
+    )
+    return queryset.annotate(
+        permissions_count_val=Coalesce(Subquery(permission_counts, output_field=IntegerField()), 0),
+        users_count_val=Coalesce(Subquery(user_counts, output_field=IntegerField()), 0),
+    )
+
+
 class RoleSerializer(serializers.ModelSerializer):
     """Serializer for Role model."""
-    
+
     permissions_count = serializers.SerializerMethodField()
     users_count = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = Role
         fields = [
@@ -152,13 +180,22 @@ class RoleSerializer(serializers.ModelSerializer):
             'permissions_count', 'users_count', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
-    
+
     def get_permissions_count(self, obj):
-        """Get count of permissions associated with this role."""
-        return RolePermission.objects.filter(role=obj).count()
-    
+        """
+        Number of permissions the role grants.
+
+        Previously counted `RolePermission` rows, of which a role has at most
+        one, so every badge read 0 or 1.
+        """
+        if hasattr(obj, 'permissions_count_val'):
+            return obj.permissions_count_val
+        return RolePermission.permission.through.objects.filter(rolepermission__role=obj).count()
+
     def get_users_count(self, obj):
         """Get count of users with this role."""
+        if hasattr(obj, 'users_count_val'):
+            return obj.users_count_val
         current_time = timezone.now()
         
         return UserRole.objects.filter(

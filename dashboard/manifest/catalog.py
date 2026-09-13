@@ -31,7 +31,7 @@ from dashboard.core import features as F
 # Bumped whenever this file changes shape. Combined with the permission version
 # into the manifest ETag, so a catalogue edit invalidates every client's copy
 # without touching the permission counter.
-CATALOG_VERSION = 16
+CATALOG_VERSION = 19
 
 HRM = 'hrm'
 ERP = 'erp'
@@ -1342,6 +1342,30 @@ FINANCE_PARAMS = {COMPANY: 'company_id'}
 FINANCE_EXPORT_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
 FINANCE_POSITION_PARAMS = {COMPANY: 'company_id'}
 
+# Who may see a ledger figure. Reusing `accounting-reports` means anyone who
+# can already run a trial balance can see the tab that summarises one, and
+# nobody needs a second grant to reach a page whose every number they could
+# already produce as a PDF. The two treasury widgets are the exception and say
+# so where they are declared.
+FINANCE_VIEWERS = ((F.ACCOUNTING_REPORTS, F.VIEW),)
+
+# The period is the SHELL's control now, not the tab's. It used to be both: the
+# tab drew its own "Last 3/6/12 months" select while `DATE_RANGE` in `filters`
+# made the shell draw a range picker beside it, and only the tab's affected the
+# charts. Declaring the range here is what lets the tab delete its own control
+# and read `queryParams` like every other tab.
+FINANCE_PERIOD_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
+
+# Only the series takes a granularity. Handing it to the position widgets would
+# have them name a parameter they ignore, which is the same lie as dropping one
+# they want -- `dropped_filters` would stop mentioning it and the UI would fall
+# silent about a control that does nothing there.
+FINANCE_SERIES_PARAMS = {
+    COMPANY: 'company_id',
+    DATE_RANGE: ('date_from', 'date_to'),
+    GRANULARITY: 'granularity',
+}
+
 FINANCE = Tab(
     key='finance',
     label='Finance & Accounting',
@@ -1349,7 +1373,7 @@ FINANCE = Tab(
     service=ERP,
     order=50,
     description='Financial position, performance and unposted work.',
-    filters=(COMPANY, DATE_RANGE),
+    filters=(COMPANY, DATE_RANGE, GRANULARITY),
     widgets=(
         Widget(
             key='finance.summary',
@@ -1363,10 +1387,24 @@ FINANCE = Tab(
                 'balance-sheet identity checked rather than assumed.'
             ),
             refresh_seconds=600,
-            filters=(COMPANY,),
-            param_map=FINANCE_PARAMS,
+            # The position is as-at, but the performance block beside it is a
+            # period figure, so the range is not dropped here -- it is read.
+            filters=(COMPANY, DATE_RANGE),
+            param_map=FINANCE_PERIOD_PARAMS,
             drilldown='/accounting/reports',
             order=10,
+            # The statements. Every one of these already exists in
+            # `accounting/reports/` with a `preview`/`pdf`/`excel` triple; none
+            # is new. They are grouped onto the position widget because that is
+            # the tile a reader is looking at when they want one.
+            #
+            # Each is offered only to a caller holding `accounting-reports:
+            # export` -- `Widget.serialize` drops the rest before the manifest
+            # is sent, so the menu cannot show a download that would 403.
+            #
+            # `FINANCE_EXPORT_PARAMS` on all four because all four read
+            # `ctx.date_range(params, company)`; verified against their
+            # `build()`, not assumed.
             exports=(
                 Export(
                     label='Trial balance',
@@ -1382,6 +1420,20 @@ FINANCE = Tab(
                     feature=F.ACCOUNTING_REPORTS,
                     param_map=FINANCE_EXPORT_PARAMS,
                 ),
+                Export(
+                    label='Statement of changes in equity',
+                    service=ERP,
+                    path='/api/accounting/reports/equity-changes/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Financial ratios',
+                    service=ERP,
+                    path='/api/accounting/reports/financial-ratios/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
             ),
         ),
         Widget(
@@ -1391,10 +1443,13 @@ FINANCE = Tab(
             service=ERP,
             endpoint='/api/analytics/finance/series/',
             requires=((F.ACCOUNTING_REPORTS, F.VIEW),),
-            description='Month by month across the selected period.',
+            description=(
+                'Bucket by bucket across the selected period, with the same '
+                'window one period earlier for comparison.'
+            ),
             refresh_seconds=600,
-            filters=(COMPANY,),
-            param_map=FINANCE_PARAMS,
+            filters=(COMPANY, DATE_RANGE, GRANULARITY),
+            param_map=FINANCE_SERIES_PARAMS,
             order=20,
             exports=(
                 Export(
@@ -1404,24 +1459,59 @@ FINANCE = Tab(
                     feature=F.ACCOUNTING_REPORTS,
                     param_map=FINANCE_EXPORT_PARAMS,
                 ),
+                Export(
+                    label='Cash flow statement',
+                    service=ERP,
+                    path='/api/accounting/reports/cash-flow-statement/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+                # The one performance report that is NOT period-driven: it
+                # columns a whole fiscal year by month or quarter and resolves
+                # the year itself, so handing it this page's range would name a
+                # parameter it never reads. Declared as a position export so
+                # the menu says the period is dropped rather than implying the
+                # download honours it.
+                Export(
+                    label='P&L comparative',
+                    service=ERP,
+                    path='/api/accounting/reports/pl-comparative/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_POSITION_PARAMS,
+                ),
             ),
         ),
+        # `finance.alerts` replaces `finance.attention`, which only ever
+        # counted unposted vouchers. That count is now ONE of eleven derived
+        # signals; the widget key changed because the shape did -- a client
+        # reading `{total, groups}` off the old key would have found the same
+        # keys carrying a different meaning, which is worse than a widget that
+        # disappears. `/api/analytics/finance/attention/` stays mounted and
+        # marked deprecated for one release for anything else that reads it.
         Widget(
-            key='finance.attention',
-            label='Unposted work',
+            key='finance.alerts',
+            label='Risk & compliance',
             kind='attention',
             service=ERP,
-            endpoint='/api/analytics/finance/attention/',
+            endpoint='/api/analytics/finance/alerts/',
             requires=((F.ACCOUNTING_REPORTS, F.VIEW),),
             description=(
-                'Vouchers that move no balance yet, so every figure on this tab '
-                'excludes them.'
+                'Eleven derived signals -- an unbalanced ledger, an unposted '
+                'backlog, overdue payables, numbering gaps, unreconciled banks, '
+                'periods left open and missing setup.'
             ),
-            refresh_seconds=300,
-            filters=(COMPANY,),
-            param_map=FINANCE_PARAMS,
+            refresh_seconds=120,
+            # `date_to` bounds the backlog to the window's end; `date_from`
+            # deliberately does not bound it, because a draft from before the
+            # window is still unposted work and hiding it is how a backlog
+            # grows unseen.
+            filters=(COMPANY, DATE_RANGE),
+            param_map=FINANCE_PERIOD_PARAMS,
             drilldown='/accounting/journal',
             order=30,
+            # The ledger detail and the voucher-process reports. These answer
+            # "is the book being kept properly", which is the question the
+            # unposted-work widget raises, so they hang off it.
             exports=(
                 Export(
                     label='Voucher pipeline',
@@ -1430,9 +1520,191 @@ FINANCE = Tab(
                     feature=F.ACCOUNTING_REPORTS,
                     param_map=FINANCE_EXPORT_PARAMS,
                 ),
-                # Payables ageing is offered here and receivables ageing is not,
-                # and that asymmetry is real: vendor bills carry due dates,
-                # nothing in this system records a customer invoice.
+                Export(
+                    label='Voucher reversals',
+                    service=ERP,
+                    path='/api/accounting/reports/voucher-reversal/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Voucher sequence audit',
+                    service=ERP,
+                    path='/api/accounting/reports/voucher-sequence-audit/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='General ledger',
+                    service=ERP,
+                    path='/api/accounting/reports/general-ledger/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Voucher register',
+                    service=ERP,
+                    path='/api/accounting/reports/voucher-register/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Journal line register',
+                    service=ERP,
+                    path='/api/accounting/reports/journal-line-register/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+                # The two payables exports moved to `finance.ap_ageing`, which
+                # is the widget that now shows the same figures on screen. An
+                # export belongs on the widget whose numbers it prints.
+            ),
+        ),
+
+        # ------------------------------------------------------------------
+        # Liquidity and cash flow.
+        #
+        # The two cash widgets require `cash-management`, NOT the report
+        # feature the rest of this tab uses. A bank balance is treasury
+        # information: somebody who may run a trial balance is not
+        # automatically somebody who may see which account holds the money.
+        # A caller without it simply does not receive these widgets, so the
+        # band never mounts and its query never runs.
+
+        Widget(
+            key='finance.cash_position',
+            label='Cash position',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/analytics/finance/cash-position/',
+            requires=((F.CASH_MANAGEMENT, F.VIEW),),
+            description=(
+                'GL balance, restricted cash and available funds, per bank '
+                'account. Outstanding cheques are a memo, not a deduction.'
+            ),
+            refresh_seconds=300,
+            # An as-at position: the period control does not narrow it, and
+            # saying so is why it takes the position map rather than the
+            # period one.
+            filters=(COMPANY,),
+            param_map=FINANCE_POSITION_PARAMS,
+            drilldown='/accounting/cash-management',
+            order=25,
+            # No exports: the bank/treasury reports are plain JSON actions with
+            # no PDF or Excel renderer, and `Export` assumes both.
+            exports=(),
+        ),
+        Widget(
+            key='finance.cash_forecast',
+            label='Cash forecast',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/finance/cash-forecast/',
+            requires=((F.CASH_MANAGEMENT, F.VIEW),),
+            description=(
+                'The most recent generated forecast, with the date cover runs '
+                'out. Read as it was left; viewing never regenerates it.'
+            ),
+            refresh_seconds=600,
+            # The forecast carries its own `as_of` and horizon from when it was
+            # generated; this page's period cannot narrow it.
+            filters=(COMPANY,),
+            param_map=FINANCE_POSITION_PARAMS,
+            drilldown='/accounting/cash-management',
+            order=26,
+            exports=(),
+        ),
+        Widget(
+            key='finance.cashflow',
+            label='Cash flow',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/finance/cashflow/',
+            requires=FINANCE_VIEWERS,
+            description=(
+                'Operating, investing and financing over the period, '
+                'reconciled to the movement in cash.'
+            ),
+            refresh_seconds=900,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=FINANCE_PERIOD_PARAMS,
+            drilldown='/accounting/accounting-reports',
+            order=40,
+            exports=(
+                Export(
+                    label='Cash flow statement',
+                    service=ERP,
+                    path='/api/accounting/reports/cash-flow-statement/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='finance.cashflow_series',
+            label='Cash flow trend',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/finance/cashflow-series/',
+            requires=FINANCE_VIEWERS,
+            description='The same three sections per bucket, over a running cash balance.',
+            refresh_seconds=900,
+            filters=(COMPANY, DATE_RANGE, GRANULARITY),
+            param_map=FINANCE_SERIES_PARAMS,
+            order=41,
+            exports=(),
+        ),
+
+        # ------------------------------------------------------------------
+        # Profitability and working capital.
+
+        Widget(
+            key='finance.margins',
+            label='Margins',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/finance/margins/',
+            requires=FINANCE_VIEWERS,
+            description=(
+                'Net margin over the period, gross margin when the chart of '
+                'accounts identifies a cost-of-sales subtotal, and where the '
+                'period\'s spend went.'
+            ),
+            refresh_seconds=600,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=FINANCE_PERIOD_PARAMS,
+            drilldown='/accounting/accounting-reports',
+            order=45,
+            # No exports of its own. The two reports that print these figures
+            # -- the comparative P&L and the financial ratios -- are already
+            # offered on `finance.series` and `finance.summary`, and the
+            # reports menu is one list across the whole tab: naming them again
+            # here would put the same download in it twice.
+            exports=(),
+        ),
+        Widget(
+            key='finance.ap_ageing',
+            label='Payables ageing',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/finance/ap-ageing/',
+            requires=FINANCE_VIEWERS,
+            description=(
+                'Invoiced payables and goods-received-not-invoiced, bucketed by '
+                'age. Aged from the supplier invoice date, not the due date.'
+            ),
+            refresh_seconds=600,
+            # An as-at position over the whole open book: `ap_aging` takes
+            # `as_of` and nothing else, so the period is declared dropped
+            # rather than named and ignored.
+            filters=(COMPANY,),
+            param_map=FINANCE_POSITION_PARAMS,
+            drilldown='/accounting/payment-management',
+            order=50,
+            # Both reports read no date range for the same reason the widget
+            # does not -- `ap-aging` takes `as_of` only, `gr-ir` takes no date
+            # at all.
+            exports=(
                 Export(
                     label='Payables ageing',
                     service=ERP,
@@ -1440,7 +1712,59 @@ FINANCE = Tab(
                     feature=F.ACCOUNTING_REPORTS,
                     param_map=FINANCE_POSITION_PARAMS,
                 ),
+                Export(
+                    label='GR-IR reconciliation',
+                    service=ERP,
+                    path='/api/accounting/reports/gr-ir/',
+                    feature=F.ACCOUNTING_REPORTS,
+                    param_map=FINANCE_POSITION_PARAMS,
+                ),
             ),
+        ),
+        Widget(
+            key='finance.ar_by_party',
+            label='Receivables by party',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/finance/ar-by-party/',
+            requires=FINANCE_VIEWERS,
+            description=(
+                'The AR control balance split by subsidiary entity. Not an '
+                'ageing -- this system records no customer invoice to age.'
+            ),
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=FINANCE_POSITION_PARAMS,
+            drilldown='/accounting/accounting-reports',
+            order=51,
+            # The subsidiary-ledger statement is the report behind this widget,
+            # and it is a plain JSON viewset with no PDF or Excel renderer, so
+            # it cannot be an `Export`. The general ledger on `finance.alerts`
+            # is the closest downloadable equivalent.
+            exports=(),
+        ),
+        Widget(
+            key='finance.budget_variance',
+            label='Budget vs actual',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/finance/budget-variance/',
+            # NOT the report feature. There is no GL budget in this system:
+            # every figure here comes from the project budget engine, so it is
+            # project data and carries the project grant.
+            requires=((F.PROJECT_REPORTS, F.VIEW),),
+            description=(
+                'Planned against committed and actual, per project and cost '
+                'type, as at the last budget sync. Viewing never re-syncs.'
+            ),
+            refresh_seconds=900,
+            # The variance rows are materialised at their own `as_of_date`;
+            # this page's period cannot narrow them.
+            filters=(COMPANY,),
+            param_map=FINANCE_POSITION_PARAMS,
+            drilldown='/project-management/planning-and-forecasting',
+            order=60,
+            exports=(),
         ),
     ),
 )

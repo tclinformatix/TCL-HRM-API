@@ -10,7 +10,10 @@ from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd
 from collections import OrderedDict
-from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils, PayrollUtils
+from service_payroll.utils.utils_payroll.calculation.outstanding import (
+    ARREARS_OWED_PREFIX, carried_to_next_period,
+)
 from service_leave_management.models import CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.metadata_builder import MetadataBuilder
@@ -641,10 +644,17 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         system_owned_columns = set(system_owned_names)
                         system_owned_columns.update(f"Outstanding {name}" for name in system_owned_names)
 
-                        # Process all columns except ignored ones
+                        # Process all columns except ignored ones.
+                        #
+                        # `ignored_columns` is a set of literal names, so the two families
+                        # with dynamic names have to be matched by prefix here. Missing one
+                        # is not a no-op: an unrecognised column falls through to the
+                        # category fallback further down, which files it under *allowances*
+                        # and would inflate the gross salary on the next re-upload.
                         for column in df.columns:
                             if (column in ignored_columns or
-                                column.startswith('Paid Outstanding')):
+                                column.startswith('Paid Outstanding') or
+                                column.startswith(ARREARS_OWED_PREFIX)):
                                 continue
 
                             if column in system_owned_columns:
@@ -760,9 +770,21 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                             updated_fields.append({'field': column, 'old_value': old_value, 'new_value': new_value})
                                         dict_found = True
 
-                                    # Check outstanding deductions for current month
-                                    elif column in current_outstanding_deductions_for_current_month:
-                                        old_value = current_outstanding_deductions_for_current_month[column]
+                                    # Check outstanding deductions for current month.
+                                    #
+                                    # Matched by prefix, not just by what the record stores:
+                                    # the carry-forward columns are now everything handed to
+                                    # the next period, so a month that carried only the
+                                    # unpaid part of an arrear it was owed emits a column its
+                                    # own dict does not hold. Without the prefix that column
+                                    # falls through to the category fallback below, which
+                                    # files an unrecognised name under *allowances* and would
+                                    # inflate the gross salary on re-upload. A key that is
+                                    # not genuinely this month's shortfall is dropped anyway
+                                    # by the filter in `update_payroll_record_calculation`.
+                                    elif (column in current_outstanding_deductions_for_current_month
+                                          or column.startswith('Outstanding ')):
+                                        old_value = current_outstanding_deductions_for_current_month.get(column, 0)
                                         try:
                                             new_value = float(new_value) if pd.notna(new_value) else 0.0
                                         except (ValueError, TypeError):
@@ -1174,6 +1196,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             all_allowances = set()
             all_deductions = set()
             all_outstanding = set()
+            all_arrears_owed = set()
             all_attendance_deductions = set()
             # Tax and regular (dynamic) deductions are system owned: they are always
             # recalculated on update, so their columns - and the carry forward they
@@ -1205,11 +1228,22 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 if record.advance_deductions and export_settings['include_advances']:
                     all_deductions.update(record.advance_deductions.keys())
                 
-                # Collect outstanding deductions
-                if record.outstanding_deductions_for_current_month:
-                    for key in record.outstanding_deductions_for_current_month.keys():
-                        all_outstanding.add(f"Outstanding {key.replace('Outstanding ', '')}")
-                
+                # Collect outstanding deductions. Everything handed to the next period, which
+                # is this month's own shortfall *plus* whatever it was owed coming in and
+                # could not clear - see calculation.outstanding.carried_to_next_period. Taken
+                # from the record's own dict alone, a month that collected part of an arrear
+                # and billed nothing new produced no column at all.
+                for key in carried_to_next_period(record).keys():
+                    all_outstanding.add(f"Outstanding {key.replace('Outstanding ', '')}")
+
+                # What was owed when the period opened. Prefixed, because every downstream
+                # sectioning rule routes by column name: an unprefixed 'Outstanding ...'
+                # would collide with the carry-forward column above, and a bare 'Personal
+                # Loan' would be swept in as a deduction.
+                if record.arrears_owed_at_period_start:
+                    for key in record.arrears_owed_at_period_start.keys():
+                        all_arrears_owed.add(f"{ARREARS_OWED_PREFIX}{key}")
+
                 # Collect attendance deductions
                 if record.attendance_deductions:
                     all_attendance_deductions.update(record.attendance_deductions.keys())
@@ -1233,11 +1267,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                         if key.startswith('Paid Outstanding'):
                             paid_outstanding_total += float(value)
                 
-                # Calculate total outstanding for current month
-                total_outstanding_current = 0
-                if record.outstanding_deductions_for_current_month:
-                    for value in record.outstanding_deductions_for_current_month.values():
-                        total_outstanding_current += float(value)
+                # Calculate total outstanding carried into the next period
+                carried_forward = carried_to_next_period(record)
+                total_outstanding_current = sum(float(v) for v in carried_forward.values())
                 
                 # Build row data with hierarchical structure
                 row_data = OrderedDict()
@@ -1297,7 +1329,18 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Total Income
                 attendance_deduction_total = sum(float(v) for v in (record.attendance_deductions or {}).values())
                 row_data['Total Income'] = max(0, float(record.gross_salary or 0) - attendance_deduction_total)
-                
+
+                # What was already owed when the period opened, before any of this month's
+                # deductions. A balance, sitting between Total Income and the deductions so
+                # the row reads "you owed this, here is what we could take". Outside the
+                # Adv..Adjust span on purpose - it is not a deduction and must never be
+                # summed into a total.
+                for arrears_name in sorted(all_arrears_owed):
+                    key = arrears_name[len(ARREARS_OWED_PREFIX):]
+                    row_data[arrears_name] = float(
+                        (record.arrears_owed_at_period_start or {}).get(key, 0) or 0
+                    )
+
                 # Other Deductions (dynamic columns)
                 for deduction_name in sorted(all_deductions):
                     value = 0
@@ -1319,21 +1362,34 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 # Adjust (sum of all Paid Outstanding)
                 row_data['Adjust'] = paid_outstanding_total
                 
-                # Total Deductions
-                row_data['Total Deductions'] = float(record.total_deductions or 0)
-                
+                # The deductions taken *after* Total Income - the same figure the PDF and
+                # Excel builders write as their 'Total' column, and what this position on the
+                # sheet has always meant. `record.total_deductions` is gross-based: it counts
+                # the attendance deductions that Total Income directly above has already
+                # netted off, so putting it here double-counted them. On a 150,000 salary
+                # with 130,000 of unrecorded days it read 150,000 beside deduction columns
+                # summing to 20,000. Now `Total Income - this == Net Wages`, and it ties to
+                # the columns either side of it. The column name is left alone because the
+                # ordering, locking and re-upload lists all key on it by string.
+                row_data['Total Deductions'] = (
+                    PayrollRunExportUtils.generate_total(record.advance_deductions)
+                    + PayrollRunExportUtils.generate_total(record.loan_deductions)
+                    + PayrollRunExportUtils.generate_total(record.tax_deductions)
+                    + PayrollRunExportUtils.generate_total(record.regular_deductions)
+                    + PayrollRunExportUtils.generate_total(record.outstanding_deductions)
+                )
+
                 # Net Wages
                 row_data['Net Wages'] = max(0, float(record.net_salary or 0))
                 
                 # Outstanding This Month (dynamic columns)
                 for outstanding_name in sorted(all_outstanding):
                     value = 0
-                    if record.outstanding_deductions_for_current_month:
-                        # Map the outstanding name to the actual key in the dictionary
-                        for key, val in record.outstanding_deductions_for_current_month.items():
-                            if outstanding_name in key or key in outstanding_name:
-                                value = float(val)
-                                break
+                    # Map the outstanding name to the actual key in the dictionary
+                    for key, val in carried_forward.items():
+                        if outstanding_name in key or key in outstanding_name:
+                            value = float(val)
+                            break
                     row_data[outstanding_name] = value
                 
                 row_data['Total Outstanding'] = total_outstanding_current

@@ -47,12 +47,22 @@ SALARY_ADVANCE_REPORTS = 'salary-advance-reports'
 # registry, so the manifest needs the names to decide which ERP tabs to offer.
 PF_DASHBOARD = 'pf-dashboard'
 ACCOUNTING_REPORTS = 'accounting-reports'
+# Treasury, gated separately from the report hub on purpose: somebody who may
+# run a trial balance is not automatically somebody who may see which bank
+# account the money is sitting in, or how much of it is restricted.
+CASH_MANAGEMENT = 'cash-management'
+BANK_RECONCILIATION = 'bank-reconciliation'
 PROCUREMENT_REPORTS = 'procurement-reports'
 INVENTORY_REPORTS = 'inventory-reports'
 STOCK_ANALYTICS = 'stock-analytics'
 WAREHOUSE_MANAGEMENT = 'warehouse-management'
-REQUISITION = 'requisition'
-# The requisition ANALYTICS are gated on `requisition`; its reports carry their
+# `requisition-list`, the menu key, not `requisition`. ERP's requisition endpoints -- the
+# analytics bundle this tab reads included -- used to name a second feature, `requisition`,
+# that the menu never declared, so HRM created it under the ERP service root and the page
+# and its own endpoints ended up on different features. They are consolidated on the menu
+# key, and this tab is gated by the same grant that opens the page it drills into.
+REQUISITION = 'requisition-list'
+# The requisition ANALYTICS are gated on `requisition-list`; its reports carry their
 # own `requisition-reports` x export, which is a separate grant -- so a reader
 # of the tab is not automatically a downloader of the register.
 REQUISITION_REPORTS = 'requisition-reports'

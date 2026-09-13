@@ -33,6 +33,7 @@ from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client imp
 )
 from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
     as_link, get_reference, record_posted, record_posted_batch, record_reversed,
+    refresh_statuses,
 )
 
 logger = logging.getLogger(__name__)
@@ -446,9 +447,23 @@ class DisbursementUtilsBase:
         "which cheque was that?", which is the question actually asked.
         """
         parent = self._get_parent(pk)
+        disbursements = list(self.model.objects.filter(**{self.parent_field: parent}))
+        references = {
+            disbursement.pk: get_reference(self.source_type, disbursement.pk)
+            for disbursement in disbursements
+        }
+        # Re-read the vouchers from ERP before showing them. A disbursement voucher is
+        # raised SUBMITTED and posted later by finance, in ERP, with nothing sent back; the
+        # payroll run page already refreshed its own vouchers this way, and nothing did it
+        # for loans and advances, so their vouchers read "awaiting posting" indefinitely.
+        # Never raises — an unreachable ERP just leaves the stored status.
+        refresh_statuses(
+            [reference for reference in references.values() if reference],
+            company=self.parent_company(parent),
+        )
         rows = []
-        for disbursement in self.model.objects.filter(**{self.parent_field: parent}):
-            reference = get_reference(self.source_type, disbursement.pk)
+        for disbursement in disbursements:
+            reference = references[disbursement.pk]
             rows.append({
                 'id': disbursement.pk,
                 'disbursed_amount': str(disbursement.disbursed_amount),

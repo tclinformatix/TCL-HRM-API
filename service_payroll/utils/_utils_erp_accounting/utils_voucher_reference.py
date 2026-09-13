@@ -419,6 +419,38 @@ def refresh_payroll_run_statuses(payroll_run_id, *, company=None):
     return refresh_statuses(references, company=company)
 
 
+def refresh_live_references(*, source_types=None, company_id=None, chunk_size=100):
+    """
+    Refresh every voucher that can still move, across every source type. Never raises.
+
+    ``refresh_payroll_run_statuses`` is the only caller the run page has, and it covers the
+    payroll's own two source types. Nothing ever re-read a loan or advance disbursement
+    voucher, so one ERP had posted stayed SUBMITTED in HRM indefinitely. This is what the
+    ``refresh_voucher_statuses`` command and the disbursement views call.
+
+    ``refresh_statuses`` scopes its ERP lookup to one company, so references are grouped by
+    company and sent in chunks. Returns the number of rows whose status changed.
+    """
+    references = ERPVoucherReference.objects.filter(
+        status__in=ERPVoucherReference.LIVE_STATUSES,
+        journal_entry_id__isnull=False,
+    )
+    if source_types:
+        references = references.filter(source_type__in=list(source_types))
+    if company_id is not None:
+        references = references.filter(company_id=company_id)
+
+    by_company = {}
+    for reference in references.order_by('company_id', 'pk'):
+        by_company.setdefault(reference.company_id, []).append(reference)
+
+    changed = 0
+    for company, rows in by_company.items():
+        for start in range(0, len(rows), chunk_size):
+            changed += refresh_statuses(rows[start:start + chunk_size], company=company)
+    return changed
+
+
 def vouchers_for_payroll_run(payroll_run_id):
     """
     Every voucher posted for one payroll run: the accrual, plus a row per payment batch.

@@ -1,6 +1,6 @@
 from collections import Counter
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Dict, List, Tuple
 from django.db.models import Sum, Q, Count
 from django.db import transaction
@@ -69,8 +69,10 @@ from django.db.models.functions import Coalesce
 from service_payroll.utils.utils_payroll.employment_period import (
     annotate_exit_date,
     employment_overlap_filter,
+    get_exit_date,
     get_paid_window,
     get_salary_structure_for_period,
+    is_employed_during,
     validate_employees_for_pay_period,
 )
 from service_payroll.serializers import PayrollRunListSerializer,PayrollRunSerializer
@@ -167,6 +169,54 @@ class PayrollUtils(AuditLogMixin):
         except Exception:
             raise
 
+    #: Employment statuses payroll will pay. Anything else — a candidate, a draft record —
+    #: is not an employment relationship this period can owe money to.
+    PAYROLL_ELIGIBLE_EMPLOYEE_STATUSES = [
+        'Active',
+        'Resigned',
+        'On Leave',
+        'Retired',
+        'Terminated',
+        'Inactive',
+    ]
+
+    @staticmethod
+    def _exclusion_reason(employee, pay_period, already_paid_by_run):
+        """Why this employee is not in the run — the specific rule that left them out.
+
+        Returned per employee rather than as one banner over the whole list. The list is
+        built by subtracting the eligible set from everyone at the selected locations, and
+        four different rules do that subtracting; labelling every row with the last of
+        them told an operator that someone was missing a salary structure when they were
+        really sitting in another run, or had left before the period began.
+
+        Checked in the order an operator would want to hear it. Someone who both resigned
+        and was already paid is reported as already paid, because that is the fact that
+        decides whether anything is wrong.
+        """
+        def _on(value):
+            return value.strftime('%d %b %Y') if value else None
+
+        run_name = already_paid_by_run.get(employee.pk)
+        if run_name:
+            return f'Already paid in this pay period by "{run_name}"'
+
+        if not employee.employee_joining_date:
+            return 'No joining date on record'
+
+        if employee.employee_joining_date > pay_period.end_date:
+            return f'Joined {_on(employee.employee_joining_date)}, after this pay period ended'
+
+        exit_date = get_exit_date(employee)
+        if exit_date and exit_date < pay_period.start_date:
+            return f'Left {_on(exit_date)}, before this pay period began'
+
+        status = employee.employee_status
+        if status not in PayrollUtils.PAYROLL_ELIGIBLE_EMPLOYEE_STATUSES:
+            return f'Employee status is "{status}"'
+
+        return 'No salary structure covering this pay period'
+
     def _resolve_payroll_verification_context(self):
         company_id = self.request.query_params.get('company_id')
         pay_period_id = self.request.query_params.get('pay_period_id')
@@ -195,14 +245,22 @@ class PayrollUtils(AuditLogMixin):
         if not company or not pay_period or not locations.exists():
             raise ValidationError("Invalid data provided for verification")
 
-        employee_ids_already_in_pay_period = (
+        # Employee -> the run that already paid them in this period. A name, not just a
+        # set, because "already in run X" is the one exclusion an operator is most likely
+        # to want to go and look at.
+        already_paid_by_run = {}
+        for employee_id, run_name in (
             PayrollRecord.objects
             .filter(payroll_run__pay_period=pay_period)
             .exclude(payroll_run__status='CANCELLED')
-            .values_list('employee_id', flat=True)
-        )
+            .values_list('employee_id', 'payroll_run__run_name')
+        ):
+            already_paid_by_run.setdefault(employee_id, run_name)
 
-        base_queryset = (
+        # Everyone at the selected locations, before any eligibility rule is applied.
+        # `base_queryset` narrows this down and the difference is what the excluded list
+        # reports on, so each rule below can be named as the reason one person is out.
+        population = (
             annotate_exit_date(EmployeeBasicInformation.objects)
             .annotate(
                 effective_location=Coalesce(
@@ -213,17 +271,7 @@ class PayrollUtils(AuditLogMixin):
             .filter(
                 employee_company=company,
                 effective_location__in=locations,
-                employee_status__in=[
-                    'Active',
-                    'Resigned',
-                    'On Leave',
-                    'Retired',
-                    'Terminated',
-                    'Inactive'
-                ]
             )
-            .filter(employment_overlap_filter(pay_period))
-            .exclude(pk__in=employee_ids_already_in_pay_period)
             .select_related(
                 'employee_department',
                 'employee_designation',
@@ -233,12 +281,19 @@ class PayrollUtils(AuditLogMixin):
             .distinct()
         )
         if search:
-            base_queryset = base_queryset.filter(
+            population = population.filter(
                 Q(employee_id__icontains=search) |
                 Q(employee_first_name__icontains=search) |
                 Q(employee_middle_name__icontains=search) |
                 Q(employee_last_name__icontains=search)
             )
+
+        base_queryset = (
+            population
+            .filter(employee_status__in=self.PAYROLL_ELIGIBLE_EMPLOYEE_STATUSES)
+            .filter(employment_overlap_filter(pay_period))
+            .exclude(pk__in=list(already_paid_by_run.keys()))
+        )
 
         # `is_active` is deliberately not a hard filter here - it must match
         # get_salary_structure_for_period(), which the calculation path uses.
@@ -257,7 +312,14 @@ class PayrollUtils(AuditLogMixin):
             .distinct()
         )
 
-        return company, pay_period, base_queryset, company_employees_with_salary_structure
+        return (
+            company,
+            pay_period,
+            population,
+            already_paid_by_run,
+            base_queryset,
+            company_employees_with_salary_structure,
+        )
 
     @staticmethod
     def _serialize_verification_employee(emp):
@@ -295,6 +357,8 @@ class PayrollUtils(AuditLogMixin):
             (
                 company,
                 pay_period,
+                population,
+                already_paid_by_run,
                 base_queryset,
                 company_employees_with_salary_structure,
             ) = self._resolve_payroll_verification_context()
@@ -303,23 +367,27 @@ class PayrollUtils(AuditLogMixin):
                 company_employees_with_salary_structure.values_list('pk', flat=True)
             )
 
-            # The complement of the included set: same company, locations,
-            # status and employment-period eligibility as base_queryset, minus
-            # everyone who has a salary structure covering the pay period.
-            # Search and the already-in-pay-period exclusion are already applied
-            # by _resolve_payroll_verification_context.
+            # The complement of the included set against *everyone* at the selected
+            # locations — not against base_queryset, which has already dropped the people
+            # who were paid by another run, left before the period, or are not in a
+            # payable status. Subtracting from the narrowed set made those three
+            # disappear from the screen entirely: an operator saw 283 included out of an
+            # apparent 301 and no sign of the other 46.
             company_employees_excluded = (
-                base_queryset
+                population
                 .exclude(pk__in=employee_ids_with_salary_structure)
                 .order_by('employee_id')
             )
 
             paginator = Pagination()
             page = paginator.paginate_queryset(company_employees_excluded, self.request)
-            excluded_employees = [
-                self._serialize_verification_employee(emp)
-                for emp in page
-            ]
+            excluded_employees = []
+            for emp in page:
+                row = self._serialize_verification_employee(emp)
+                row["excluded_reason"] = self._exclusion_reason(
+                    emp, pay_period, already_paid_by_run,
+                )
+                excluded_employees.append(row)
             return paginator.get_paginated_response(excluded_employees)
         except Exception:
             raise
@@ -347,7 +415,7 @@ class PayrollUtils(AuditLogMixin):
             raise
 
     @staticmethod
-    def _assert_employees_eligible(pay_period, employees):
+    def _assert_employees_eligible(pay_period, employees, exclude_run_pk=None):
         """Reject employees who cannot be paid for this pay period.
 
         The verify endpoints are only a preview - the client POSTs an arbitrary
@@ -357,6 +425,30 @@ class PayrollUtils(AuditLogMixin):
             return
 
         ineligible = validate_employees_for_pay_period(pay_period, employees)
+
+        # Being paid twice for one period is the costly mistake here, and until now
+        # nothing refused it: the excluded list simply never offered such an employee, so
+        # the only protection was that the screen did not show them. It shows them now —
+        # with "already paid by <run>" against their name — and anyone can still drag one
+        # across, so the rule has to be enforced where the run is actually written.
+        already_paid = {}
+        for employee_id, run_name in (
+            PayrollRecord.objects
+            .filter(payroll_run__pay_period=pay_period)
+            .exclude(payroll_run__status='CANCELLED')
+            .exclude(payroll_run__pk=exclude_run_pk)
+            .values_list('employee_id', 'payroll_run__run_name')
+        ):
+            already_paid.setdefault(employee_id, run_name)
+
+        for employee in employees:
+            run_name = already_paid.get(employee.pk)
+            if run_name:
+                ineligible.append((
+                    employee,
+                    f'has already been paid for this pay period by "{run_name}"',
+                ))
+
         if ineligible:
             raise ValidationError({
                 'employees': [
@@ -382,6 +474,10 @@ class PayrollUtils(AuditLogMixin):
             self._assert_employees_eligible(
                 serializer.validated_data.get('pay_period', payroll_run.pay_period),
                 serializer.validated_data.get('employees') or [],
+                # This run's own records are not a double payment — an update re-sends the
+                # employees it already has, and counting them would make every edit of a
+                # calculated run fail.
+                exclude_run_pk=payroll_run.pk,
             )
             locations = serializer.validated_data.get('location', None)
             updated_payroll_run = serializer.save(updated_by_id=self.request.user.username)
@@ -521,7 +617,9 @@ class PayrollUtils(AuditLogMixin):
             )
 
         # The verification queryset is a preview; eligibility is enforced here too.
-        self._assert_employees_eligible(payroll_run.pay_period, candidates)
+        self._assert_employees_eligible(
+            payroll_run.pay_period, candidates, exclude_run_pk=payroll_run.pk,
+        )
 
         payroll_run.employees.add(*candidates)
 
@@ -884,7 +982,13 @@ class PayrollUtils(AuditLogMixin):
                 'total_gross_pay': Decimal('0.00'),
                 'total_deductions': Decimal('0.00'),
                 'total_net_pay': Decimal('0.00'),
-                'calculation_errors': []
+                # Per-employee failures: one entry means one person has no payroll record.
+                'calculation_errors': [],
+                # Whole-run conditions that cost money but skip nobody. Kept apart because
+                # the screen counts `calculation_errors` and says "N employee(s) were
+                # skipped" — which read as one skipped employee when what had actually
+                # happened was that thirteen sites went without their mess fooding.
+                'calculation_warnings': [],
             }
 
             for employee, reason in ineligible_employees:
@@ -896,7 +1000,7 @@ class PayrollUtils(AuditLogMixin):
             # for their meals, and nothing anywhere used to say so.
             mess_fooding_warning = mess_fooding.unready_header_warning(payroll_run)
             if mess_fooding_warning:
-                calculation_summary['calculation_errors'].append(mess_fooding_warning)
+                calculation_summary['calculation_warnings'].append(mess_fooding_warning)
                 errors.append(mess_fooding_warning)
 
             fiscal_start_year = ""
@@ -965,9 +1069,10 @@ class PayrollUtils(AuditLogMixin):
             if calculation_summary['total_employees'] == 0:
                 raise ValidationError({
                     'error': 'No payroll records could be calculated for this run.',
-                    'details': calculation_summary['calculation_errors'] or [
-                        'No eligible employees were found for this payroll run.'
-                    ],
+                    'details': (
+                        calculation_summary['calculation_errors']
+                        + calculation_summary['calculation_warnings']
+                    ) or ['No eligible employees were found for this payroll run.'],
                 })
 
             #rebate checking
@@ -1558,8 +1663,12 @@ class PayrollUtils(AuditLogMixin):
         }
         non_editable_columns.update(extra_non_editable_columns or set())
 
-        # Add non-editable patterns
-        non_editable_patterns = ['Paid Outstanding','Leave']
+        # Add non-editable patterns. The arrears-owed prefix covers every dynamic name the
+        # snapshot can produce - it is a balance carried in from an earlier period, not
+        # something this sheet may change.
+        non_editable_patterns = [
+            'Paid Outstanding', 'Leave', outstanding_recovery.ARREARS_OWED_PREFIX,
+        ]
         
         if not hierarchical_data:
             return Response({"error": "No data to export"}, status=status.HTTP_400_BAD_REQUEST)
@@ -1649,10 +1758,33 @@ class PayrollUtils(AuditLogMixin):
         # 8. Total Income
         if 'Total Income' in all_columns:
             ordered_columns.append('Total Income')
-        
+
+        # 8b. Arrears already owed when the period opened. Placed here, between Total Income
+        # and the deductions, so the row reads "you owed this much coming in, here is what we
+        # could take" - and deliberately *outside* the Adv..Adjust span the other builders
+        # sum, because this is a balance and not a deduction.
+        ordered_columns.extend(sorted(
+            col for col in all_columns
+            if col.startswith(outstanding_recovery.ARREARS_OWED_PREFIX)
+        ))
+
         # 9. Other Deductions (dynamic)
         other_deductions_cols = []
         for col in all_columns:
+            # Balances, not deductions, and both are placed by their own section — the
+            # owed snapshot at 8b above and the carried-forward columns at 12 below.
+            #
+            # The keyword branch at the end of this loop matches on substrings, so it
+            # claimed 'Owed: Personal Loan' and 'Outstanding Personal Loan' ("loan"),
+            # 'Owed: Outstanding Mess Fooding' ("mess"), and anything ending in
+            # "Deduction". Its `col not in ordered_columns` guard could not stop the
+            # carried-forward ones because section 12 has not run yet — so a carried
+            # 737,000 was listed inside the deduction block as though it had been
+            # deducted, and then again in its own section, which `reindex` renders as a
+            # duplicated column.
+            if (col.startswith(outstanding_recovery.ARREARS_OWED_PREFIX)
+                    or (col.startswith('Outstanding') and col != 'Total Outstanding')):
+                continue
             if col in ['Monthly Tax', 'Personal Loan', 'Mess Fooding']:
                 other_deductions_cols.append(col)
             elif col.startswith('Paid Outstanding'):
@@ -1791,9 +1923,54 @@ class PayrollUtils(AuditLogMixin):
         
         return response
  
-    @staticmethod 
+    @staticmethod
+    def _operator_edits_only(user_dict, stored_dict):
+        """The keys of ``user_dict`` an operator actually changed.
+
+        The record sheet posts the *whole row* back, so every deduction figure the record
+        already held arrives in the request looking exactly like a deliberate override. It
+        is not one, and taking it at face value re-bills a number that was never an amount
+        anybody chose:
+
+        * ``attendance_deductions`` comes back priced off the *old* day counts, and the
+          override block below then overwrites the figures just re-derived from the new
+          ones — so editing days_present moved the day count and nothing else, not Total
+          Income and not Net Wages.
+        * ``loan_deductions`` comes back holding what the waterfall *part-paid*, not the
+          installment. A 20,000 installment short-paid at 13,338 is stored as 13,338, and
+          echoing it makes 13,338 the new bill: the loan can never again recover more than
+          the month it went short in, however much salary later months have.
+
+        A figure identical to the one on the record is therefore read as an echo and
+        dropped, leaving the caller on its freshly calculated system amount; a figure that
+        differs is a real edit and is kept. Same reasoning as the
+        ``outstanding_deductions_for_current_month`` filter in the caller, which has had to
+        ignore the client's stale echo since carry-forward was added.
+
+        The cost of reading it this way is that an override re-sent *unchanged* reverts to
+        the system figure on the next save. That is the intended trade: an operator who
+        still wants the override retypes it, whereas the alternative silently persists
+        money nobody asked for.
+        """
+        edits = {}
+        stored_dict = stored_dict or {}
+
+        for key, value in (user_dict or {}).items():
+            if key in stored_dict:
+                try:
+                    if Decimal(str(value)) == Decimal(str(stored_dict[key])):
+                        continue
+                except (InvalidOperation, TypeError, ValueError):
+                    # Unparseable either side: not demonstrably an echo, so treat it as an
+                    # edit and let the normal conversion below reject it.
+                    pass
+            edits[key] = value
+
+        return edits
+
+    @staticmethod
     def update_payroll_record_calculation(record_data):
-        
+
         try:
             with transaction.atomic():
                 pk = record_data.get('id')
@@ -1804,6 +1981,15 @@ class PayrollUtils(AuditLogMixin):
                     
                 payroll_record = get_object_or_404(PayrollRecord, pk=pk)
                 base_salary = Decimal(str(record_data['base_salary'])) if record_data.get('base_salary') is not None else payroll_record.base_salary
+
+                # What the record holds *before* this update touches it, which is what the
+                # client was shown and is therefore what it echoes back. Snapshotted here
+                # because everything below eventually overwrites these fields, and an echo
+                # can only be recognised against the value it echoed.
+                # See `_operator_edits_only`.
+                stored_loan_deductions = payroll_record.loan_deductions or {}
+                stored_advance_deductions = payroll_record.advance_deductions or {}
+                stored_attendance_deductions = payroll_record.attendance_deductions or {}
 
                 if payroll_record.payroll_run.status not in ['DRAFT','CALCULATED','FINALIZED']:
                     return Response({"error": "You cannot update payroll records as already approved"}, status=status.HTTP_400_BAD_REQUEST)
@@ -1993,10 +2179,21 @@ class PayrollUtils(AuditLogMixin):
                 # they are statutory/system-owned amounts, so the freshly calculated figures above
                 # (tax_data and original_deduction_data) are the only ones used, and whatever the
                 # salary cannot cover is carried forward by the normal deduction waterfall.
-                user_loan_deductions = record_data.get('loan_deductions', {}) if payroll_run.include_loans and not skip_loan else {}
-                user_advance_deductions = record_data.get('advance_deductions', {}) if payroll_run.include_advances else {}
+                #
+                # The three families the operator *does* own are filtered down to the figures
+                # that differ from the ones on the record: a client posting the whole row back
+                # echoes the rest, and an echoed figure is last month's arithmetic, not an
+                # instruction. See `_operator_edits_only` for what that costs and why.
+                user_loan_deductions = PayrollUtils._operator_edits_only(
+                    record_data.get('loan_deductions', {}), stored_loan_deductions,
+                ) if payroll_run.include_loans and not skip_loan else {}
+                user_advance_deductions = PayrollUtils._operator_edits_only(
+                    record_data.get('advance_deductions', {}), stored_advance_deductions,
+                ) if payroll_run.include_advances else {}
                 user_outstanding_deduction_for_current_month = record_data.get('outstanding_deductions_for_current_month',{})
-                user_absent_late_deductions = record_data.get('attendance_deductions',{})
+                user_absent_late_deductions = PayrollUtils._operator_edits_only(
+                    record_data.get('attendance_deductions', {}), stored_attendance_deductions,
+                )
 
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
@@ -2155,7 +2352,10 @@ class PayrollUtils(AuditLogMixin):
                             line_items.append(item_data)
                     return line_items
                 
-                # Process attendance deductions
+                # Process attendance deductions. `monthly_salary_line_items` is priced off the
+                # day counts settled above, so a request that only echoes the stored figures
+                # leaves this stage on the re-derived amounts - which is the whole point of
+                # editing days_present, and what the echo used to undo.
                 attendance_line_items = monthly_salary_line_items.copy()
                 if user_absent_late_deductions:
                     # An identity map over every attendance deduction the rule engine can
@@ -2243,18 +2443,79 @@ class PayrollUtils(AuditLogMixin):
                     f"Outstanding {item['description']}" for item in original_deduction_data['line_items']
                 }
 
+                # Loans start from this period's scheduled installments and take the operator's
+                # overrides on top - the same shape as the attendance stage above, and for the
+                # same reason. Building the stage out of the request alone meant the amount
+                # billed was whatever the record last held, which after a shortfall is the
+                # part-payment rather than the installment: a loan short-paid once stayed
+                # capped at that figure for the rest of its life.
+                #
+                # `original_loan_data` is the fresh calculation from further up - real `loan`
+                # FKs, and already netted against `live_arrears_by_source`, so an installment
+                # sitting in arrears is not billed twice.
+                loan_stage_items = [dict(item) for item in original_loan_data['line_items']]
+
+                # The sheet shows one column per loan *name* and the record stores the sum
+                # under it, so an override is an instruction about that total - and two loans
+                # of the same type share it (`LoanType.allow_multiple`). Spread it over them
+                # oldest first, each taking up to its own installment and the last absorbing
+                # anything left over, so every loan keeps its own line item and FK. Building
+                # one item straight from the dict key, as this used to, attributed the whole
+                # combined figure to whichever loan the description happened to resolve to
+                # and left the other uncredited at approval - the same defect
+                # `_split_advance_amount` exists to prevent on the advance side.
+                remaining_override = {
+                    description: Decimal(str(amount))
+                    for description, amount in user_loan_deductions.items()
+                }
+                last_index_of = {
+                    item['description']: index
+                    for index, item in enumerate(loan_stage_items)
+                }
+                for index, item in enumerate(loan_stage_items):
+                    description = item['description']
+                    if description not in remaining_override:
+                        continue
+                    original_amount = Decimal(str(item['amount']))
+                    if index == last_index_of[description]:
+                        override_amount = remaining_override[description]
+                    else:
+                        override_amount = min(remaining_override[description], original_amount)
+                    remaining_override[description] -= override_amount
+                    loan_stage_items[index] = {
+                        **item,
+                        'amount': override_amount,
+                        'explanation': f'Manually updated by user. Original system calculated amount: {original_amount}',
+                        'formula': f'User specified amount: {override_amount}',
+                    }
+
+                # A description the schedule did not produce is the operator adding a recovery
+                # by hand; it keeps the old conversion so the loan FK is still resolved from
+                # the record's previous line items.
+                scheduled_descriptions = {item['description'] for item in loan_stage_items}
+                loan_stage_items.extend(convert_dict_to_line_items(
+                    {
+                        description: amount
+                        for description, amount in user_loan_deductions.items()
+                        if description not in scheduled_descriptions
+                    },
+                    'MONTHLY-LOAN', original_loan_references, 'loan',
+                ))
+
+                # Nothing to deduct is not a line item: a zeroed override, or a loan wholly in
+                # arrears, must not reach the waterfall as a 0.00 row.
                 loan_line_items = waterfall.apply_stage(
-                    convert_dict_to_line_items(
-                        user_loan_deductions, 'MONTHLY-LOAN',
-                        original_loan_references, 'loan',
-                    ),
+                    [item for item in loan_stage_items
+                     if Decimal(str(item['amount'])) > Decimal('0.00')],
                     state,
                 )
 
                 # The user edits one combined "Advance Recovery" amount; split it across the
                 # employee's advances oldest-first so each SalaryAdvance gets its own line
                 # item and FK (approval settles per advance). Falls back to the freshly
-                # calculated system total when the request omits an override.
+                # calculated system total when the request omits an override - which now
+                # includes the request merely echoing the stored figure back, so a recovery
+                # the waterfall part-paid is re-derived instead of re-billed at what it paid.
                 advance_total = Decimal(str(
                     user_advance_deductions.get(
                         'Advance Recovery',
@@ -2315,6 +2576,14 @@ class PayrollUtils(AuditLogMixin):
                     f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-'
                     f'{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
                 )
+                # Before consuming, or the opening balance is already spent. Only the live
+                # copy: this path does not touch the mirror, so the mirror keeps the figure
+                # the original calculation gave it — which is the point of the mirror.
+                arrears_owed = outstanding_recovery.arrears_owed(
+                    OutstandingDeductions, employee, payroll_run.company,
+                    payroll_run.pay_period,
+                )
+
                 recovered = outstanding_recovery.consume(
                     OutstandingDeductions, employee, payroll_run,
                     net_salary, total_deductions, outstanding_line_item_type,
@@ -2323,11 +2592,13 @@ class PayrollUtils(AuditLogMixin):
                 net_salary = recovered['net_salary']
                 total_deductions = recovered['total_deductions']
 
+                # Keyed on the prefixed name, not the raw description — see the equivalent
+                # loop in `_calculate_employee_payroll` for what the mismatched guard cost.
                 outstanding_deduction_dict = {}
                 for item in line_items:
-                    if item['description'] not in outstanding_deduction_dict:
-                        outstanding_deduction_dict[f"Paid {item['description']}"] = float(0)
-                    outstanding_deduction_dict[f"Paid {item['description']}"] += float(item['amount'])
+                    key = f"Paid {item['description']}"
+                    outstanding_deduction_dict.setdefault(key, float(0))
+                    outstanding_deduction_dict[key] += float(item['amount'])
 
                 # ============================================================================
                 # STEP 7: VALIDATE CALCULATION AND UPDATE RECORD
@@ -2414,7 +2685,8 @@ class PayrollUtils(AuditLogMixin):
                 payroll_record.outstanding_deductions = outstanding_deduction_dict
                 payroll_record.attendance_deductions = paid_attendance_dict
                 payroll_record.outstanding_deductions_for_current_month = outstanding_dict
-                
+                payroll_record.arrears_owed_at_period_start = arrears_owed
+
                 # ORIGINAL amounts (what should have been deducted) - Add these fields to your model if not present
                 payroll_record.original_regular_deductions = original_regular_deduction_dict
                 payroll_record.original_loan_deductions = original_loan_dict
@@ -2478,7 +2750,10 @@ class PayrollUtils(AuditLogMixin):
                         payroll_run=payroll_run,
                         payroll_record=payroll_record,
                         total_outstanding=total_outstanding,
-                        outstanding=outstanding_dict
+                        outstanding=outstanding_dict,
+                        # Which advance or loan each carried amount belongs to, so next
+                        # month collects the arrear instead of re-billing the balance.
+                        outstanding_sources=state.outstanding_sources,
                     )
                 
                 # Create all line items
@@ -2963,6 +3238,18 @@ class PayrollUtils(AuditLogMixin):
                     f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-'
                     f'{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
                 )
+                # Read what is owed *before* consuming: consume draws the same rows down in
+                # place, so afterwards the opening balance is gone. One snapshot per copy,
+                # because each consumes its own rows.
+                arrears_owed = outstanding_recovery.arrears_owed(
+                    OutstandingDeductions, employee, payroll_run.company,
+                    payroll_run.pay_period,
+                )
+                arrears_owed_copy = outstanding_recovery.arrears_owed(
+                    OutstandingDeductionsSystemGenerated, employee, payroll_run.company,
+                    payroll_run.pay_period,
+                )
+
                 recovered = outstanding_recovery.consume(
                     OutstandingDeductions, employee, payroll_run,
                     net_salary, total_deductions, outstanding_line_item_type,
@@ -2979,18 +3266,26 @@ class PayrollUtils(AuditLogMixin):
                 net_salary_copy = recovered_system_generated['net_salary']
                 total_deductions_copy = recovered_system_generated['total_deductions']
 
+                # The guard has to test the *prefixed* key, which is the one being written.
+                # Testing `item['description']` against a dict keyed 'Paid <description>'
+                # never matched, so the accumulator was reset to zero on every repeat and
+                # only the last item of a repeated key survived: `total_deductions` counted
+                # them all while the 'Paid Outstanding ...' column and the sheet's Adjust
+                # total showed one. Repeats are now the normal case rather than the corner
+                # one - arrears against several advances share a description, and each
+                # arrives as its own line item so approval can settle its own balance.
                 outstanding_deduction_system_generated_dict = {}
                 for item in line_items_system_generated:
-                    if item['description'] not in outstanding_deduction_system_generated_dict:
-                        outstanding_deduction_system_generated_dict[f"Paid {item['description']}"] = float(0)
-                    outstanding_deduction_system_generated_dict[f"Paid {item['description']}"] += float(item['amount'])
+                    key = f"Paid {item['description']}"
+                    outstanding_deduction_system_generated_dict.setdefault(key, float(0))
+                    outstanding_deduction_system_generated_dict[key] += float(item['amount'])
                     outstanding_deduction_system_generated += item['amount']
 
                 outstanding_deduction_dict = {}
                 for item in line_items:
-                    if item['description'] not in outstanding_deduction_dict:
-                        outstanding_deduction_dict[f"Paid {item['description']}"] = float(0)
-                    outstanding_deduction_dict[f"Paid {item['description']}"] += float(item['amount'])
+                    key = f"Paid {item['description']}"
+                    outstanding_deduction_dict.setdefault(key, float(0))
+                    outstanding_deduction_dict[key] += float(item['amount'])
                     outstanding_deduction += item['amount']
 
                 # ============================================================================
@@ -3047,6 +3342,7 @@ class PayrollUtils(AuditLogMixin):
                     {
                         'total_deductions': Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                         'net_salary': max(0, Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                        'arrears_owed_at_period_start': arrears_owed,
                     },
                     originals,
                 )
@@ -3056,6 +3352,7 @@ class PayrollUtils(AuditLogMixin):
                     {
                         'total_deductions': Decimal(total_deductions_copy).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                         'net_salary': max(0, Decimal(net_salary_copy).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                        'arrears_owed_at_period_start': arrears_owed_copy,
                     },
                     originals,
                 )
@@ -3063,11 +3360,12 @@ class PayrollUtils(AuditLogMixin):
                 if total_outstanding > Decimal('0.00'):
                     persistence.write_outstanding(
                         OutstandingDeductions, employee, payroll_run, payroll_record,
-                        total_outstanding, outstanding_dict,
+                        total_outstanding, outstanding_dict, state.outstanding_sources,
                     )
                     persistence.write_outstanding(
                         OutstandingDeductionsSystemGenerated, employee, payroll_run,
                         payroll_record_system_generated, total_outstanding, outstanding_dict,
+                        state.outstanding_sources,
                     )
 
                 # Line items, in the order the engine produced them — which is the order the
@@ -3116,13 +3414,17 @@ class PayrollUtils(AuditLogMixin):
 
         Absent, late, half day and leave are counted from actual attendance records;
         present is the remainder *of the days that have a record*, and ``days_unrecorded``
-        is everything else. Deducting pay needs positive evidence, so a working day the
-        attendance sync never covered is still paid rather than penalised - no attendance
-        rule prices ``days_unrecorded`` - see the comment at the counting step for why
-        deriving *absent* as the remainder instead would zero the salary of anyone with no
-        attendance data. What ``days_unrecorded`` changes is only the *claim*: a month
-        nobody recorded attendance for used to report every employee present for every
-        working day, and now reports what it actually knows, which is nothing.
+        is everything else. See the comment at the counting step for why deriving *absent*
+        as the remainder instead would zero the salary of anyone with no attendance data.
+        What ``days_unrecorded`` changes first is the *claim*: a month nobody recorded
+        attendance for used to report every employee present for every working day, and now
+        reports what it actually knows, which is nothing.
+
+        What those days *cost* is a company policy, priced by the ``unrecorded`` attendance
+        rule (``attendance_rules.STATUS_UNRECORDED``). It is seeded at full pay, so the
+        default is what it has always been - a working day the sync never covered is still
+        paid rather than penalised - and a company that requires attendance to be recorded
+        before it will pay for a day can set the rule below 100% instead.
 
         The previous implementation summed four independent terms - stored 'absent'
         records, a loop over days not yet reached, days before joining and days after
@@ -3279,10 +3581,13 @@ class PayrollUtils(AuditLogMixin):
         )
 
         # The working days no attendance record covers. Not present - nobody has said
-        # anybody was there - and deliberately not absent either: deducting pay needs
-        # positive evidence, and no attendance rule prices this bucket, so a period the
-        # sync missed still pays in full exactly as it did before. Splitting these out of
+        # anybody was there - and deliberately not absent either: absence is a recorded
+        # judgement and this bucket has no record behind it at all. Splitting these out of
         # `days_present` is what stops an unrecorded month from claiming attendance.
+        #
+        # Priced by the `unrecorded` attendance rule, which is seeded at full pay: a period
+        # the sync missed pays in full exactly as it did before unless the company says
+        # otherwise. See `attendance_rules.counts_for_rules`.
         days_unrecorded = total_working_days - recorded_days
         days_worked = days_present + days_late + days_half_day
 
@@ -4106,6 +4411,13 @@ class PayrollUtils(AuditLogMixin):
         # which only governs whether a second loan of a type can be created.
         loans_to_process = list(active_loans)
 
+        # Same rule as advances: an installment already carried into arrears is money this
+        # run's `consume` will collect, so re-deriving it from `remaining_balance` — which
+        # the shortfall never left — bills it twice. See `_calculate_advance_deductions`.
+        carried = outstanding_recovery.live_arrears_by_source(
+            OutstandingDeductions, employee, employee.employee_company, pay_period,
+        )
+
         loan_deductions = Decimal('0.00')
         line_items = []
 
@@ -4130,7 +4442,13 @@ class PayrollUtils(AuditLogMixin):
                 deduction_amount = PayrollUtils._calculate_monthly_loan_deduction(
                     loan, pay_period
                 )
-                
+                deduction_amount = max(
+                    Decimal('0.00'),
+                    deduction_amount - carried.get(
+                        (waterfall.SOURCE_LOAN, loan.pk), Decimal('0.00'),
+                    ),
+                )
+
                 if deduction_amount > Decimal('0.00'):
                     loan_deductions += deduction_amount
                     line_items.append({
@@ -4321,11 +4639,26 @@ class PayrollUtils(AuditLogMixin):
             recovery_start_period__start_date__lte=pay_period.end_date,
         ).order_by('advance_date')
 
+        # An advance's balance still contains whatever an earlier run short-paid and carried
+        # into arrears, so allocating against the raw balance would let a manual edit
+        # re-introduce exactly the double-bill `_calculate_advance_deductions` avoids.
+        carried = outstanding_recovery.live_arrears_by_source(
+            OutstandingDeductions, employee, employee.employee_company, pay_period,
+        )
+
         items = []
         for advance in advances:
             if remaining <= Decimal('0.00'):
                 break
-            alloc = min(remaining, advance.remaining_balance).quantize(
+            billable = max(
+                Decimal('0.00'),
+                advance.remaining_balance - carried.get(
+                    (waterfall.SOURCE_ADVANCE, advance.pk), Decimal('0.00'),
+                ),
+            )
+            if billable <= Decimal('0.00'):
+                continue
+            alloc = min(remaining, billable).quantize(
                 Decimal('1'), rounding=ROUND_HALF_UP
             )
             if alloc > Decimal('0.00'):
@@ -4365,6 +4698,20 @@ class PayrollUtils(AuditLogMixin):
             recovery_start_period__start_date__lte=end_date
         ).select_related('recovery_start_period').order_by('advance_date')
 
+        # What is already owed as arrears must not be billed a second time.
+        #
+        # `remaining_balance` only moves at approval, and only for an installment that was
+        # actually collected — so an installment the waterfall short-paid and carried
+        # forward is still sitting in it. Re-deriving the installment from that balance
+        # bills money the arrears row is about to collect: the same taka in this month's
+        # "Advance Recovery" column and in the "Paid Outstanding Advance Recovery" column
+        # at once, taken twice whenever the salary could cover both. It also made an
+        # earlier month's shortfall look like a fresh advance, which is what somebody
+        # reading the sheet actually noticed.
+        carried = outstanding_recovery.live_arrears_by_source(
+            OutstandingDeductions, employee, employee.employee_company, pay_period,
+        )
+
         advance_deductions = Decimal('0.00')
         line_items = []
 
@@ -4388,6 +4735,12 @@ class PayrollUtils(AuditLogMixin):
                 # Calculate monthly advance deduction
                 deduction_amount = PayrollUtils._calculate_monthly_advance_deduction(
                     advance, pay_period
+                )
+                deduction_amount = max(
+                    Decimal('0.00'),
+                    deduction_amount - carried.get(
+                        (waterfall.SOURCE_ADVANCE, advance.pk), Decimal('0.00'),
+                    ),
                 )
 
                 if deduction_amount > Decimal('0.00'):
@@ -4419,7 +4772,7 @@ class PayrollUtils(AuditLogMixin):
                 advance=advance,
                 pay_period=pay_period,
                 payroll_record = None,
-                recovery_date = timezone.now().date(),
+                recovery_date = timezone.localdate(),
                 amount_recovered = deduction_amount
             )
             advance_recovery.save()
@@ -6327,7 +6680,12 @@ class PayrollRunExportUtils:
                     'EMP.ID', 'Name', 'Loc', 'Designation', 'J.Date', 'Gross Salary', 'Work Days',
                     'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay',
                     'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
-                    'Absent Days','Late Days','AIT','S/N'
+                    'Absent Days','Late Days','AIT','S/N',
+                    # Attendance, already netted off into Total Income.
+                    'Other Att.',
+                    # A dict, so the isinstance test below skips it; named for the day it
+                    # is not.
+                    'Arrears Owed',
                 }
                 for key in record_data.keys():
                     if key not in exclude_fields and isinstance(record_data.get(key), (int, float, Decimal)):
@@ -6391,7 +6749,7 @@ class PayrollRunExportUtils:
             # leave_cols is now dynamic
             benefit_cols = ['Benefits']
             gross_pay_cols = ['Gross Pay']
-            absent_deduction_cols = ['Absent', 'Late']  # These are attendance deductions
+            absent_deduction_cols = ['Absent', 'Late', 'Other Att.']  # These are attendance deductions
             total_income_cols = ['Total Income']
             # Other Deductions run in this order: Adv, Loan, every dynamic deduction
             # type, then AIT as the final column before Adjustments/Total.
@@ -6479,6 +6837,7 @@ class PayrollRunExportUtils:
             'Absent': {'min': 25, 'pref': 30},
             'Holidays': {'min': 25, 'pref': 35},
             'Late': {'min': 25, 'pref': 30},
+            'Other Att.': {'min': 30, 'pref': 38},
             'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
             'Gross Pay': {'min': 50, 'pref': 60},              # Increased more for large totals
             'Total Income': {'min': 50, 'pref': 65},
@@ -6548,6 +6907,7 @@ class PayrollRunExportUtils:
                     'gross_pay': 0,
                     'absent_deduction': 0,
                     'late_deduction': 0,
+                    'other_attendance': 0,
                     'total_income': 0,
                     'adv': 0,
                     'loan': 0,
@@ -6622,6 +6982,9 @@ class PayrollRunExportUtils:
 
                     absent_deduction = f"{record_data.get('Absent', 0):,.0f}"
                     late_deduction = f"{record_data.get('Late', 0):,.0f}"
+                    # Every other priced attendance rule, in one column - the header block
+                    # is built from absent_deduction_cols, so it expects a value here.
+                    other_attendance = f"{record_data.get('Other Att.', 0):,.0f}"
 
                     total_income = f"{record_data.get('Total Income', 0):,.0f}"
 
@@ -6656,7 +7019,7 @@ class PayrollRunExportUtils:
                     # Continue with remaining columns
                     row_data.extend([
                         benefits, gross_pay,
-                        absent_deduction, late_deduction,
+                        absent_deduction, late_deduction, other_attendance,
                         total_income,
                         adv, loan
                     ])
@@ -6681,6 +7044,7 @@ class PayrollRunExportUtils:
                     totals['gross_pay'] += record_data.get('Gross Pay', 0)
                     totals['absent_deduction'] += record_data.get('Absent', 0)
                     totals['late_deduction'] += record_data.get('Late', 0)
+                    totals['other_attendance'] += record_data.get('Other Att.', 0)
                     totals['total_income'] += record_data.get('Total Income', 0)
                     totals['adv'] += record_data.get('Adv', 0)
                     totals['loan'] += record_data.get('Loan', 0)
@@ -6715,6 +7079,7 @@ class PayrollRunExportUtils:
                     wrap_total(totals['gross_pay']),
                     wrap_total(totals['absent_deduction']),
                     wrap_total(totals['late_deduction']),
+                    wrap_total(totals['other_attendance']),
                     wrap_total(totals['total_income']),
                     wrap_total(totals['adv']),
                     wrap_total(totals['loan']),
@@ -6840,29 +7205,31 @@ class PayrollRunExportUtils:
                 elements.append(Spacer(1, 6))
                 elements.append(build_employee_table(location_records))
 
-            def get_all_outstanding_headers(records):
-                """Get all unique outstanding deduction types across all employees"""
-                headers = set()
-                for record_data in records:
-                    outstanding = record_data.get('Outstanding for Current Month', {})
-                    if isinstance(outstanding, dict):
-                        headers.update(outstanding.keys())
-                return sorted(list(headers))
+            def append_balance_table(source_key, title):
+                """One appendix page per per-employee balance dict carried on the row.
 
-            outstanding_headers = get_all_outstanding_headers(data)
-            if outstanding_headers:
+                Built once and called twice. Two of these are needed now - what is carried
+                out of this period, and what was already owed coming into it - and they
+                differ only in which key they read and what they are called. The second
+                exists because a debt the salary could not reach appeared on no page of this
+                report at all.
+                """
+                headers = set()
+                for record_data in data:
+                    balances = record_data.get(source_key, {})
+                    if isinstance(balances, dict):
+                        headers.update(balances.keys())
+                headers = sorted(headers)
+                if not headers:
+                    return
+
                 elements.append(PageBreak())
 
-                # Outstanding deductions table
-                outstanding_table_data = []
+                table_data = [[Paragraph(f'<b>{title}</b>',
+                    ParagraphStyle('BalanceMainHeader', fontSize=12, alignment=TA_CENTER,
+                                fontName='Helvetica-Bold', textColor=colors.white))]]
 
-                # Main header row
-                outstanding_table_data.append([Paragraph('<b>Outstandings to be Adjusted Next Month</b>',
-                    ParagraphStyle('OutstandingMainHeader', fontSize=12, alignment=TA_CENTER,
-                                fontName='Helvetica-Bold', textColor=colors.white))])
-
-                # Sub-header row
-                sub_header_style = ParagraphStyle('OutstandingSubHeader', fontSize=9,
+                sub_header_style = ParagraphStyle('BalanceSubHeader', fontSize=9,
                                                 alignment=TA_CENTER, fontName='Helvetica-Bold',
                                                 textColor=colors.black)
                 sub_headers = [
@@ -6872,98 +7239,91 @@ class PayrollRunExportUtils:
                     Paragraph('Designation', sub_header_style),
                     Paragraph('Joining Date', sub_header_style)
                 ]
-                for header in outstanding_headers:
+                for header in headers:
                     sub_headers.append(Paragraph(header, sub_header_style))
-                outstanding_table_data.append(sub_headers)
+                table_data.append(sub_headers)
 
-                # Initialize totals dictionary
-                totals = {header: 0 for header in outstanding_headers}
+                totals = {header: 0 for header in headers}
 
-                # Data rows
                 for idx, record_data in enumerate(data, 1):
-                    outstanding_dict = record_data.get('Outstanding for Current Month', {})
+                    balances = record_data.get(source_key, {}) or {}
 
-                    # Check if any outstanding value is greater than 0
-                    has_outstanding = any(float(outstanding_dict.get(header, 0) or 0) > 0 for header in outstanding_headers)
+                    # Only employees who actually carry one of these balances.
+                    if not any(float(balances.get(header, 0) or 0) > 0 for header in headers):
+                        continue
 
-                    if has_outstanding:
-                        row_style = ParagraphStyle('OutstandingData', fontSize=8, alignment=TA_CENTER)
-                        row = [
-                            Paragraph(str(idx), row_style),
-                            Paragraph(str(record_data.get('EMP.ID', '')), row_style),
-                            Paragraph(str(record_data.get('Name', '')), row_style),
-                            Paragraph(str(record_data.get('Designation', '')), row_style),
-                            Paragraph(str(record_data.get('J.Date', '')), row_style)
-                        ]
+                    row_style = ParagraphStyle('BalanceData', fontSize=8, alignment=TA_CENTER)
+                    row = [
+                        Paragraph(str(idx), row_style),
+                        Paragraph(str(record_data.get('EMP.ID', '')), row_style),
+                        Paragraph(str(record_data.get('Name', '')), row_style),
+                        Paragraph(str(record_data.get('Designation', '')), row_style),
+                        Paragraph(str(record_data.get('J.Date', '')), row_style)
+                    ]
 
-                        for header in outstanding_headers:
-                            value = outstanding_dict.get(header, 0)
-                            # Add to totals
-                            totals[header] += float(value) if value else 0
-                            formatted_value = f"{float(value):,.2f}" if value else "0.00"
-                            row.append(Paragraph(formatted_value, row_style))
+                    for header in headers:
+                        value = balances.get(header, 0)
+                        totals[header] += float(value) if value else 0
+                        row.append(Paragraph(
+                            f"{float(value):,.2f}" if value else "0.00", row_style))
 
-                        outstanding_table_data.append(row)
+                    table_data.append(row)
 
-                # Add totals row
-                total_row_style = ParagraphStyle('OutstandingTotal', fontSize=9,
+                total_row_style = ParagraphStyle('BalanceTotal', fontSize=9,
                                                 alignment=TA_CENTER, fontName='Helvetica-Bold')
                 total_row = [
-                    Paragraph('', total_row_style),  # S/N
-                    Paragraph('', total_row_style),  # Employee ID
-                    Paragraph('', total_row_style),  # Name
-                    Paragraph('', total_row_style),  # Designation
-                    Paragraph('<b>Total:</b>', total_row_style)  # Joining Date column shows "Total:"
+                    Paragraph('', total_row_style),
+                    Paragraph('', total_row_style),
+                    Paragraph('', total_row_style),
+                    Paragraph('', total_row_style),
+                    Paragraph('<b>Total:</b>', total_row_style)
                 ]
-                for header in outstanding_headers:
-                    total_value = totals[header]
-                    formatted_total = f"{total_value:,.2f}"
-                    total_row.append(Paragraph(f'<b>{formatted_total}</b>', total_row_style))
-                outstanding_table_data.append(total_row)
+                for header in headers:
+                    total_row.append(Paragraph(f'<b>{totals[header]:,.2f}</b>', total_row_style))
+                table_data.append(total_row)
 
-                # Calculate column widths
-                num_cols = 5 + len(outstanding_headers)
-                col_widths = [30, 80, 120, 100, 80] + [100] * len(outstanding_headers)
+                col_widths = [30, 80, 120, 100, 80] + [100] * len(headers)
+                table = Table(table_data, colWidths=col_widths, repeatRows=2)
 
-                # Create table
-                outstanding_table = Table(outstanding_table_data, colWidths=col_widths, repeatRows=2)
-
-                # Style the table
                 table_styles = [
-                    # Main header styling
                     ('SPAN', (0, 0), (-1, 0)),
                     ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
                     ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
                     ('BOTTOMPADDING', (0, 0), (-1, 0), 10),
                     ('TOPPADDING', (0, 0), (-1, 0), 10),
 
-                    # Sub-header styling
                     ('BACKGROUND', (0, 1), (-1, 1), colors.lightgreen),
                     ('BOTTOMPADDING', (0, 1), (-1, 1), 8),
                     ('TOPPADDING', (0, 1), (-1, 1), 8),
 
-                    # Data rows styling
                     ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                     ('LEFTPADDING', (0, 0), (-1, -1), 5),
                     ('RIGHTPADDING', (0, 0), (-1, -1), 5),
 
-                    # Totals row styling
                     ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
                     ('TOPPADDING', (0, -1), (-1, -1), 10),
                     ('BOTTOMPADDING', (0, -1), (-1, -1), 10),
                     ('LINEABOVE', (0, -1), (-1, -1), 2, colors.black),
                 ]
 
-                # Add alternating row colors for data (excluding header and total rows)
-                for i in range(2, len(outstanding_table_data) - 1, 2):
+                for i in range(2, len(table_data) - 1, 2):
                     table_styles.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor('#f0f0f0')))
 
-                outstanding_table.setStyle(TableStyle(table_styles))
+                table.setStyle(TableStyle(table_styles))
 
                 elements.append(Spacer(1, 0.3*inch))
-                elements.append(outstanding_table)
+                elements.append(table)
                 elements.append(PageBreak())
+
+            append_balance_table(
+                'Arrears Owed',
+                'Outstanding Brought Forward from Earlier Periods',
+            )
+            append_balance_table(
+                'Outstanding for Current Month',
+                'Outstandings to be Adjusted Next Month',
+            )
 
         try:
             doc.build(elements,canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, request=request, **kwargs))
@@ -7583,6 +7943,15 @@ class PayrollRunExportUtils:
 
         df.rename(columns=lambda x: x.replace("Outstanding to be Adjusted Next Month.", ""), inplace=True)
 
+        # `Arrears Owed` arrives as a dict and json_normalize has flattened it into
+        # "Arrears Owed.<key>" columns. Renamed to the shared prefix so the placement below
+        # and every other export agree on one name; without being placed explicitly these
+        # would fall through to benefit_cols and print under Benefits.
+        df.rename(
+            columns=lambda x: x.replace('Arrears Owed.', outstanding_recovery.ARREARS_OWED_PREFIX),
+            inplace=True,
+        )
+
         base_order = [
             'S/N', 'EMP.ID', 'Location', 'Name', 'Designation', 'J.Date',
             'Gross Salary', 'Work Days', 'Absent Days', 'Holidays', 'Late Days'
@@ -7594,6 +7963,9 @@ class PayrollRunExportUtils:
               ('Leave' in c and c not in base_order and c not in ['Leave Types'])]
         
         outstanding_cols = [c for c in all_columns if c.startswith('Outstanding') and 'Outstanding for Current Month' not in c]
+
+        owed_cols = sorted(c for c in all_columns
+                           if c.startswith(outstanding_recovery.ARREARS_OWED_PREFIX))
         
         if outstanding_cols:
             df['Outstanding Total'] = df[outstanding_cols].sum(axis=1)
@@ -7601,16 +7973,16 @@ class PayrollRunExportUtils:
         else:
             outstanding_cols_with_total = outstanding_cols
         
-        exclude_from_benefits = base_order + leave_cols + [
-            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 
+        exclude_from_benefits = base_order + leave_cols + owed_cols + [
+            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Other Att.', 'Total Income',
             'Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
             'Payment Method', 'Bank Name', 'Account Number', 'Leave Types'
         ]
         benefit_cols = [c for c in all_columns if c not in exclude_from_benefits and 
                         not c.startswith('Outstanding')]
         
-        standard_fields = base_order + leave_cols + benefit_cols + [
-            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 
+        standard_fields = base_order + leave_cols + benefit_cols + owed_cols + [
+            'Benefits', 'Gross Pay', 'Absent', 'Late', 'Other Att.', 'Total Income',
             'Adv', 'Loan', 'AIT', 'Adjust', 'Total', 'Net Wages', 'Remarks',
             'Payment Method', 'Bank Name', 'Account Number', 'Leave Types'
         ]
@@ -7620,7 +7992,11 @@ class PayrollRunExportUtils:
             base_order[:11] +
             leave_cols +
             benefit_cols +
-            ['Benefits', 'Gross Pay', 'Absent', 'Late', 'Total Income', 'Adv', 'Loan', 'AIT'] +
+            ['Benefits', 'Gross Pay', 'Absent', 'Late', 'Other Att.', 'Total Income'] +
+            # Owed coming in, between Total Income and the deductions - a balance, so it sits
+            # outside the block that makes up Total.
+            owed_cols +
+            ['Adv', 'Loan', 'AIT'] +
             deduction_cols +
             ['Adjust', 'Total', 'Net Wages'] +
             outstanding_cols_with_total
@@ -8026,7 +8402,12 @@ class PayrollRunExportUtils:
             'EMP.ID', 'Name', 'Loc', 'Designation', 'J.Date', 'Gross Salary', 'Work Days',
             'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay',
             'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
-            'Absent Days', 'Late Days', 'AIT', 'S/N'
+            'Absent Days', 'Late Days', 'AIT', 'S/N',
+            # Attendance, netted off into Total Income - not a deduction column.
+            'Other Att.',
+            # A dict, so the isinstance test below already skips it. Named anyway, because
+            # the day it becomes a number it must not turn into a deduction column.
+            'Arrears Owed',
         }
         all_leave_types = set()
         all_deduction_types = set()
@@ -8047,7 +8428,7 @@ class PayrollRunExportUtils:
         attendance_cols = ['Work Days', 'Absent Days', 'Holidays', 'Late Days']
         benefit_cols = ['Benefits']
         gross_pay_cols = ['Gross Pay']
-        absent_deduction_cols = ['Absent', 'Late']
+        absent_deduction_cols = ['Absent', 'Late', 'Other Att.']
         total_income_cols = ['Total Income']
         leading_other_deduction_cols = ['Adv', 'Loan']
         trailing_other_deduction_cols = ['AIT']
@@ -8127,6 +8508,7 @@ class PayrollRunExportUtils:
                     'Loan': float(record_data.get('Loan', 0) or 0),
                     'AIT': float(record_data.get('AIT', 0) or 0),
                     'Adjust': float(record_data.get('Adjust', 0) or 0),
+                    'Other Att.': float(record_data.get('Other Att.', 0) or 0),
                     'Remarks': record_data.get('Remarks', '') or '',
                 }
                 for leave_type in leave_cols:
@@ -8138,7 +8520,16 @@ class PayrollRunExportUtils:
                     if name == 'Gross Pay':
                         value = f"={col_letter['Gross Salary']}{row_num}+{col_letter['Benefits']}{row_num}"
                     elif name == 'Total Income':
-                        value = f"=MAX(0,{col_letter['Gross Pay']}{row_num}-{col_letter['Absent']}{row_num}-{col_letter['Late']}{row_num})"
+                        # The whole attendance block, as a range rather than two named
+                        # columns. Naming Absent and Late individually meant any other
+                        # priced attendance rule - unrecorded days especially - was simply
+                        # not subtracted, so this sheet's Total Income disagreed with the
+                        # web sheet and the PDF by exactly that amount.
+                        value = (
+                            f"=MAX(0,{col_letter['Gross Pay']}{row_num}"
+                            f"-SUM({col_letter[absent_deduction_cols[0]]}{row_num}:"
+                            f"{col_letter[absent_deduction_cols[-1]]}{row_num}))"
+                        )
                     elif name == 'Total':
                         value = f"=SUM({col_letter['Adv']}{row_num}:{col_letter['Adjust']}{row_num})"
                     elif name == 'Net Wages':

@@ -97,7 +97,7 @@ class EmployeeSalaryStructureViewSet(AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            today = timezone.now().date()
+            today = timezone.localdate()
             assignment = self.get_queryset(request).filter(
                 employee_id=employee_id,
                 effective_from__lte=today,

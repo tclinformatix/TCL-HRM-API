@@ -24,6 +24,19 @@ old code reverse correctly too.
 
 from decimal import Decimal
 
+from . import waterfall
+
+#: Column-name prefix for the arrears-owed snapshot in every export.
+#:
+#: The exports route columns by name — one builder sections them with ``startswith
+#: ('Outstanding')``, another with substring tests for ``'loan'``, ``'tax'`` and
+#: ``'mess'``, and an unrecognised name falls through to a default that files it under
+#: allowances. So the owed figure needs a name no other rule can claim: unprefixed it
+#: collides with the carry-forward column that uses the same keys, and a bare
+#: ``'Personal Loan'`` would be summed as a deduction. Tested before the keyword rules,
+#: never after.
+ARREARS_OWED_PREFIX = 'Owed: '
+
 
 def _as_decimal(value):
     try:
@@ -32,15 +45,20 @@ def _as_decimal(value):
         return Decimal('0.00')
 
 
-def _record_payment(outstanding_record, payroll_run, key, old_amount, amount_paid):
+def _record_payment(outstanding_record, payroll_run, key, old_amount, amount_paid,
+                    allocations_paid=None):
     """Append one structured history entry.
 
     The legacy display fields (``<key>`` and ``remaining_amount``) are written alongside the
     structured ones so anything still reading the old shape keeps working — including the
     string-parsing restore in ``update_payroll_record_calculation``.
+
+    ``allocations_paid`` is ``[{source_type, source_id, amount}]`` naming which advances or
+    loans this payment drew down, so :func:`reverse_consumption` can put the attribution
+    back as well as the money.
     """
     new_amount = old_amount - amount_paid
-    outstanding_record.payment_history.append({
+    entry = {
         'payroll_run_id': payroll_run.pk,
         'key': key,
         'amount_paid': float(amount_paid),
@@ -48,30 +66,194 @@ def _record_payment(outstanding_record, payroll_run, key, old_amount, amount_pai
         'new_amount': float(new_amount),
         f'{key}': f'old amount: {float(old_amount)}, new amount: {float(new_amount)}',
         'remaining_amount': float(new_amount),
-    })
+    }
+    if allocations_paid:
+        entry['allocations_paid'] = allocations_paid
+    outstanding_record.payment_history.append(entry)
+
+
+def arrears_rows(model, employee, company, pay_period):
+    """This employee's arrears rows that ``pay_period`` is entitled to see, oldest first.
+
+    One queryset, three callers — :func:`consume`, :func:`live_arrears_by_source` and
+    :func:`arrears_owed`. They must agree exactly: a row that is collectable but not
+    netted off bills the same debt twice, and a row that is reported as owed but never
+    collected is a balance the sheet shows forever.
+
+    **Only earlier periods.** A shortfall belongs to the period whose salary could not
+    cover it, so a row raised by a *later* period is a debt against a salary nobody has
+    earned yet. That is not hypothetical: TCL10005 carried 737,000 of loan arrears raised
+    by a December run that was calculated before September's, and because the old lookup
+    ordered by ``created_at`` with no period predicate at all, September would have
+    collected it first. The employee's own run cannot appear here either — one employee
+    cannot be in two live runs in one period (``_validate_no_duplicate_employees_in_pay_period``),
+    and rows this run raised are deleted with its records before any recalculation.
+
+    **Not a cancelled run's.** ``_resolve_addable_employees`` deliberately lets an employee
+    join a replacement run in the same period as a cancelled one, and cancelling a run does
+    not clear the arrears it raised, so those rows sit there live. A shortfall from a run
+    that was thrown away is not a debt anyone should be collecting.
+
+    Company-scoped because arrears raised by another company's payroll are not this run's
+    to collect, so they are not this run's to net off or report either.
+
+    Ordered by the *period* the shortfall arose in, not by ``created_at``: periods are
+    frequently calculated out of order, and "oldest arrears first" means oldest debt, not
+    oldest row. ``created_at`` and ``pk`` are tiebreakers because two runs legitimately
+    share one pay period — one per working location.
+    """
+    return model.objects.filter(
+        employee=employee,
+        total_outstanding__gt=0,
+        employee__employee_company=company,
+        payroll_run__pay_period__end_date__lt=pay_period.start_date,
+    ).exclude(
+        payroll_run__status='CANCELLED',
+    ).order_by('payroll_run__pay_period__start_date', 'created_at', 'pk')
+
+
+def arrears_owed(model, employee, company, pay_period):
+    """``{key: float}`` this employee owes as arrears at the *start* of ``pay_period``.
+
+    Snapshotted onto the payroll record so the sheet can say what is owed in the month it
+    is owed. Until this existed the debt was invisible unless it happened to be collected:
+    :func:`consume` returns early when there is no salary left, and the sheet's outstanding
+    columns are either what this record *raised* or what it *paid*. An employee whose
+    salary was already exhausted therefore showed a 555,555 advance nowhere at all, on
+    either the month that billed it or the month that owed it.
+
+    Must be read **before** :func:`consume` runs — it draws the same rows down in place, so
+    afterwards the opening balance is unrecoverable.
+
+    Keyed the same way ``OutstandingDeductions.outstanding`` is, so the owed figure and the
+    "Paid Outstanding ..." figure line up key for key on the sheet.
+    """
+    totals = {}
+    rows = arrears_rows(model, employee, company, pay_period).values_list('outstanding', flat=True)
+
+    for outstanding in rows:
+        for key, amount in (outstanding or {}).items():
+            amount = _as_decimal(amount)
+            if amount <= Decimal('0.00'):
+                continue
+            totals[key] = totals.get(key, Decimal('0.00')) + amount
+
+    return {key: float(amount) for key, amount in totals.items()}
+
+
+def carried_to_next_period(record):
+    """``{key: float}`` this record actually hands to the period after it.
+
+    Two things are owed going out, and the column only ever showed the first:
+
+    * what *this* month's waterfall billed and could not collect —
+      ``outstanding_deductions_for_current_month``; and
+    * what this month was **owed coming in** and did not fully collect —
+      ``arrears_owed_at_period_start`` less the matching ``Paid <key>`` in
+      ``outstanding_deductions``.
+
+    Missing the second reads as zero in exactly the month it matters. A 15,000 advance
+    carried whole out of September is not billed again in October — the loan and advance
+    calculators net it off via :func:`live_arrears_by_source`, correctly — so October's own
+    carry dict is empty, and a sheet showing 845 collected against 15,000 owed still
+    announced that nothing was carried forward. The 14,155 was never lost: it sits on
+    September's row, which is why November's brought-forward figure was right all along.
+
+    **Derived, and it has to stay derived.** The dict this reads is the same one handed to
+    ``OutstandingDeductions.objects.create(outstanding=...)``. Folding the unpaid
+    brought-forward balance into the stored field would raise a *second* arrears row for a
+    debt the earlier period's row still holds, and :func:`arrears_owed` sums every row it
+    can see — so the next month would be owed the same taka twice, and collect it twice
+    whenever the salary could cover both. That is the bug ``outstanding_sources`` was added
+    to stop; this is the display half of the same rule.
+
+    Keys are the carried-forward keys (``Outstanding Advance Recovery``), matching both
+    inputs: :func:`arrears_owed` copies them verbatim and the payment columns prefix them
+    with ``Paid ``.
+    """
+    carried = {}
+
+    for key, amount in (getattr(record, 'outstanding_deductions_for_current_month', None) or {}).items():
+        amount = _as_decimal(amount)
+        if amount > Decimal('0.00'):
+            carried[key] = carried.get(key, Decimal('0.00')) + amount
+
+    paid = getattr(record, 'outstanding_deductions', None) or {}
+    for key, owed in (getattr(record, 'arrears_owed_at_period_start', None) or {}).items():
+        # Never negative: a month may collect an arrear raised *after* the snapshot was
+        # taken, and reporting that as a credit against next month would understate the debt.
+        unpaid = _as_decimal(owed) - _as_decimal(paid.get(f'Paid {key}', 0))
+        if unpaid > Decimal('0.00'):
+            carried[key] = carried.get(key, Decimal('0.00')) + unpaid
+
+    return {key: float(amount) for key, amount in carried.items()}
+
+
+def live_arrears_by_source(model, employee, company, pay_period):
+    """``{(source_type, source_id): Decimal}`` still owed as arrears by this employee.
+
+    What a deduction must **not** bill again. An advance short-paid in an earlier run has
+    its shortfall sitting in an arrears row, and that row will be collected by
+    :func:`consume` this run — so re-deriving a fresh installment from
+    ``remaining_balance``, which the shortfall never left, bills the same taka twice.
+
+    Scoped identically to :func:`consume` — see :func:`arrears_rows`. Netting off a row
+    this run cannot collect would suppress a legitimate installment forever.
+    """
+    totals = {}
+    rows = arrears_rows(model, employee, company, pay_period).values_list(
+        'outstanding', 'outstanding_sources',
+    )
+
+    for outstanding, sources in rows:
+        outstanding = outstanding or {}
+        for key, allocations in (sources or {}).items():
+            # An allocation is only owed while its key still is. A key already paid down
+            # to zero has allocations left in place as history, and counting those would
+            # suppress a legitimate installment forever.
+            remaining_on_key = _as_decimal(outstanding.get(key, 0))
+            if remaining_on_key <= Decimal('0.00'):
+                continue
+
+            for allocation in allocations or []:
+                amount = _as_decimal(allocation.get('amount'))
+                if amount <= Decimal('0.00'):
+                    continue
+                # Never claim more is owed for a source than the key still holds: a
+                # part-paid key draws its allocations down in order, and the arithmetic
+                # below cannot know which without re-reading the history.
+                amount = min(amount, remaining_on_key)
+                source = (allocation.get('source_type'), allocation.get('source_id'))
+                totals[source] = totals.get(source, Decimal('0.00')) + amount
+
+    return totals
 
 
 def consume(model, employee, payroll_run, net_salary, total_deductions, line_item_type):
     """
     Pay down this employee's carried-forward arrears from what is left of their salary.
 
-    Walks the employee's outstanding rows oldest first, paying each key in full until the
-    salary runs out; the key that runs out is part-paid and everything after it is left for
-    next month. Returns ``{'line_items', 'net_salary', 'total_deductions'}``.
+    Walks the rows :func:`arrears_rows` allows this period to see, oldest debt first, paying
+    each key in full until the salary runs out; the key that runs out is part-paid and
+    everything after it is left for next month. Returns
+    ``{'line_items', 'net_salary', 'total_deductions'}``.
 
     ``model`` is ``OutstandingDeductions`` or its system-generated mirror, so the real
     waterfall and the untouched "as calculated" one each consume their own rows.
+
+    Where a key names the advance or loan it came out of (``outstanding_sources``), the
+    payment is drawn down those sources and emitted as one line item per source, carrying
+    the FK — which is what lets approval credit the balance for arrears the employee has
+    actually paid.
     """
+    from service_payroll.models import EmployeeLoan, SalaryAdvance
+
     line_items = []
     exhausted = False
 
-    # Scoped to the run's company: an employee's arrears from a different company's payroll
-    # are not this run's to collect. The lookup had no company filter at all.
-    outstanding_records = model.objects.filter(
-        employee=employee,
-        total_outstanding__gt=0,
-        employee__employee_company=payroll_run.company,
-    ).order_by('created_at', 'pk')
+    outstanding_records = arrears_rows(
+        model, employee, payroll_run.company, payroll_run.pay_period,
+    )
 
     if net_salary <= Decimal('0.00'):
         return {'line_items': line_items, 'net_salary': net_salary,
@@ -81,6 +263,7 @@ def consume(model, employee, payroll_run, net_salary, total_deductions, line_ite
         if exhausted:
             break
         outstanding = outstanding_record.outstanding or {}
+        sources = outstanding_record.outstanding_sources or {}
         changed = False
 
         for key in list(outstanding.keys()):
@@ -103,38 +286,145 @@ def consume(model, employee, payroll_run, net_salary, total_deductions, line_ite
             outstanding_record.total_outstanding -= amount_paid
             changed = True
 
-            line_items.append({
-                'line_item_type': line_item_type,
-                'description': key,
-                'amount': amount_paid,
-                'explanation': (
-                    f'Paid: {amount_paid} for the outstanding deduction: {key}. '
-                    f'Remaining: {old_amount - amount_paid}'
-                ),
-                'created_at': _now(),
-            })
-            _record_payment(outstanding_record, payroll_run, key, old_amount, amount_paid)
+            # Draw the payment down the key's source allocations, oldest first, and emit one
+            # line item per source drawn. Approval settles a balance from the line items that
+            # carry its FK, so an arrear collected against an advance has to arrive as its
+            # own item with that FK or the advance is never credited for money the employee
+            # has actually paid — which is how the same 5,000 came to sit in
+            # `remaining_balance` for months after it was collected.
+            #
+            # The items share one description, so they still add up into a single
+            # "Paid Outstanding ..." column on the record.
+            allocations_paid = _draw_down_allocations(
+                sources, key, amount_paid,
+            )
+            if allocations_paid:
+                for allocation in allocations_paid:
+                    line_items.append({
+                        'line_item_type': line_item_type,
+                        'description': key,
+                        'amount': _as_decimal(allocation['amount']),
+                        'explanation': (
+                            f'Paid: {allocation["amount"]} for the outstanding deduction: '
+                            f'{key}. Remaining: {old_amount - amount_paid}'
+                        ),
+                        'created_at': _now(),
+                        **_source_reference(allocation, SalaryAdvance, EmployeeLoan),
+                    })
+                # Whatever the key holds beyond its attributed sources — a key can be part
+                # attributed and part not, and an unattributed remainder is still owed.
+                unattributed = amount_paid - sum(
+                    (_as_decimal(a['amount']) for a in allocations_paid), Decimal('0.00'),
+                )
+                if unattributed > Decimal('0.00'):
+                    line_items.append({
+                        'line_item_type': line_item_type,
+                        'description': key,
+                        'amount': unattributed,
+                        'explanation': (
+                            f'Paid: {unattributed} for the outstanding deduction: {key}. '
+                            f'Remaining: {old_amount - amount_paid}'
+                        ),
+                        'created_at': _now(),
+                    })
+            else:
+                line_items.append({
+                    'line_item_type': line_item_type,
+                    'description': key,
+                    'amount': amount_paid,
+                    'explanation': (
+                        f'Paid: {amount_paid} for the outstanding deduction: {key}. '
+                        f'Remaining: {old_amount - amount_paid}'
+                    ),
+                    'created_at': _now(),
+                })
+
+            _record_payment(outstanding_record, payroll_run, key, old_amount, amount_paid,
+                            allocations_paid=allocations_paid)
 
             if net_salary <= Decimal('0.00'):
                 exhausted = True
 
         if changed:
             outstanding_record.outstanding = outstanding
+            outstanding_record.outstanding_sources = sources
             outstanding_record.save()
 
     return {'line_items': line_items, 'net_salary': net_salary,
             'total_deductions': total_deductions}
 
 
+def _draw_down_allocations(sources, key, amount_paid):
+    """Spend ``amount_paid`` against ``sources[key]``, oldest allocation first.
+
+    Mutates the allocations in place — an allocation drawn to zero is left at zero rather
+    than removed, because :func:`reverse_consumption` puts the money back onto it by
+    ``(source_type, source_id)``. Returns ``[{source_type, source_id, amount}]`` naming what
+    was actually drawn, which is both the line items to emit and the history to record.
+    """
+    allocations = (sources or {}).get(key) or []
+    remaining = _as_decimal(amount_paid)
+    drawn = []
+
+    for allocation in allocations:
+        if remaining <= Decimal('0.00'):
+            break
+        available = _as_decimal(allocation.get('amount'))
+        if available <= Decimal('0.00'):
+            continue
+        taken = min(available, remaining)
+        allocation['amount'] = float(available - taken)
+        remaining -= taken
+        drawn.append({
+            'source_type': allocation.get('source_type'),
+            'source_id': allocation.get('source_id'),
+            'amount': float(taken),
+        })
+
+    return drawn
+
+
+def _source_reference(allocation, advance_model, loan_model):
+    """``{'advance': <SalaryAdvance>}`` or ``{'loan': <EmployeeLoan>}`` for a line item.
+
+    Resolved to an instance because ``PayrollLineItem`` carries real FKs, and those FKs are
+    the only thing approval looks at when it decides which balance a collection settles.
+    An id that no longer resolves yields no reference rather than an error: the money was
+    still collected, and refusing to record it would be worse than recording it unattributed.
+    """
+    source_type = allocation.get('source_type')
+    source_id = allocation.get('source_id')
+    if source_id is None:
+        return {}
+
+    if source_type == waterfall.SOURCE_ADVANCE:
+        advance = advance_model.objects.filter(pk=source_id).first()
+        return {'advance': advance} if advance is not None else {}
+    if source_type == waterfall.SOURCE_LOAN:
+        loan = loan_model.objects.filter(pk=source_id).first()
+        return {'loan': loan} if loan is not None else {}
+    return {}
+
+
 def reverse_consumption(payroll_run, employees=None):
     """
     Give back every arrear this payroll run collected, on both the real and mirror rows.
 
-    Called before a recalculation. Without it a second calculate collects the same arrears
-    again — see the module docstring.
+    Returns the number of rows money was actually given back to, which the reversal
+    workflow reports to whoever cancelled the run — a reversal that silently restored
+    nothing looks identical to one that had nothing to restore.
+
+    Called before a recalculation, and by ``PayrollReversalUtils.reverse_run``. Without it a
+    second calculate collects the same arrears again — see the module docstring.
 
     ``employees`` narrows the reversal to a subset, which is what the single-record edit path
     needs: recalculating one row must not hand back arrears the other rows are still holding.
+
+    **This must not use :func:`arrears_rows`.** It is driven by ``payment_history``, and it
+    has to reach every row this run actually paid — including rows the period predicate now
+    refuses to collect from, and payments made before that predicate existed. Narrowing it
+    to "rows this run would be allowed to collect today" would strand that money on the row
+    forever, with the employee credited for nothing.
     """
     from service_payroll.models import (
         OutstandingDeductions, OutstandingDeductionsSystemGenerated,
@@ -142,6 +432,8 @@ def reverse_consumption(payroll_run, employees=None):
 
     if employees is None:
         employees = list(payroll_run.employees.all())
+
+    rows_restored = 0
     for model in (OutstandingDeductions, OutstandingDeductionsSystemGenerated):
         # Rows this run raised are deleted with its payroll records (the FK cascades), so
         # only rows belonging to *earlier* runs can still hold its payments.
@@ -152,6 +444,7 @@ def reverse_consumption(payroll_run, employees=None):
             history = record.payment_history or []
             kept, restored = [], Decimal('0.00')
             outstanding = record.outstanding or {}
+            sources = record.outstanding_sources or {}
 
             for entry in history:
                 if not isinstance(entry, dict) or entry.get('payroll_run_id') != payroll_run.pk:
@@ -160,13 +453,54 @@ def reverse_consumption(payroll_run, employees=None):
                 key, amount = _entry_payment(entry)
                 if key is not None:
                     outstanding[key] = float(_as_decimal(outstanding.get(key, 0)) + amount)
+                    # The attribution has to come back with the money, or the next
+                    # calculate sees an unattributed arrear and bills the advance a fresh
+                    # installment for it — the very double-bill the attribution prevents.
+                    _restore_allocations(sources, key, entry.get('allocations_paid'))
                 restored += amount
 
             if restored > Decimal('0.00') or len(kept) != len(history):
                 record.outstanding = outstanding
+                record.outstanding_sources = sources
                 record.total_outstanding = record.total_outstanding + restored
                 record.payment_history = kept
                 record.save()
+                if restored > Decimal('0.00'):
+                    rows_restored += 1
+
+    return rows_restored
+
+
+def _restore_allocations(sources, key, allocations_paid):
+    """Put a reversed payment back onto the allocations it was drawn from.
+
+    Matched by ``(source_type, source_id)`` rather than by position: ``_draw_down_allocations``
+    leaves an exhausted allocation in place at zero precisely so this can find it again.
+    An entry naming a source the key no longer lists is appended rather than dropped — the
+    money is owed either way, and losing which balance owes it is what this whole field
+    exists to prevent.
+    """
+    if not allocations_paid:
+        return
+
+    allocations = sources.setdefault(key, [])
+    for paid in allocations_paid:
+        amount = _as_decimal(paid.get('amount'))
+        if amount <= Decimal('0.00'):
+            continue
+        for allocation in allocations:
+            if (allocation.get('source_type') == paid.get('source_type')
+                    and allocation.get('source_id') == paid.get('source_id')):
+                allocation['amount'] = float(
+                    _as_decimal(allocation.get('amount')) + amount
+                )
+                break
+        else:
+            allocations.append({
+                'source_type': paid.get('source_type'),
+                'source_id': paid.get('source_id'),
+                'amount': float(amount),
+            })
 
 
 def _entry_payment(entry):

@@ -23,6 +23,7 @@ from .cache import get_version
 from .models import Feature, Role, RolePermission, UserPermission, UserRole
 from .manage_permission_decorators import require_permission
 from .utils.util_permission_audit import PermissionAuditService
+from .utils.util_permission_directory import build_directory
 from .utils.util_permission_matrix import (
     apply_role_matrix_diff,
     apply_user_matrix_diff,
@@ -166,9 +167,42 @@ class PermissionMatrixMixin:
                 company_id=_int_or_none(request.query_params.get('company_id')),
                 search=request.query_params.get('search'),
                 feature_names=feature_names,
+                compact=str(request.query_params.get('compact', '')).lower() in {'1', 'true', 'yes'},
             ),
             status=status.HTTP_200_OK,
         )
+
+
+class PermissionDirectoryMixin:
+    """
+    `GET permission/directory/` and `permission/directory/<employee_id>/`.
+
+    Everything the access-control pages show about people, in a handful of flat
+    queries — see `util_permission_directory` for what it replaces.
+    """
+
+    @action(detail=False, methods=['GET'], url_path='directory', url_name='directory')
+    @require_permission(['employee-permissions', 'role-permissions', 'default-permissions'], ['view'])
+    def directory(self, request):
+        return Response(build_directory(request), status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['GET'], url_path=r'directory/(?P<employee_id>[^/]+)',
+            url_name='directory-entry')
+    @require_permission(['employee-permissions', 'role-permissions', 'default-permissions'], ['view'])
+    def directory_entry(self, request, employee_id=None):
+        data = build_directory(request, employee_id=employee_id)
+        if not data['employees']:
+            # Route params are usernames; they equal the employee id in practice,
+            # but resolve through the login rather than assume it.
+            user = _resolve_user(employee_id)
+            if user is not None and user.employee_profile_id and user.employee_profile_id != employee_id:
+                data = build_directory(request, employee_id=user.employee_profile_id)
+        if not data['employees']:
+            return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({
+            'employee': data['employees'][0],
+            'default_role_id': data['default_role_id'],
+        }, status=status.HTTP_200_OK)
 
 
 class RoleMatrixMixin:
@@ -489,7 +523,7 @@ class EffectiveAccessMixin:
 
         queryset = CRUDLog.objects.filter(
             model_name__in=['Role', 'Feature', 'UserRole', 'UserPermission',
-                            'HRMUser', 'Permission', 'RolePermission'],
+                            'HRMUser', 'Permission', 'RolePermission', 'PermissionBulkOperation'],
             action__in=['GRANT', 'REVOKE', 'DENY', 'ASSIGN', 'UNASSIGN', 'SYNC'],
         ).select_related('user')
 

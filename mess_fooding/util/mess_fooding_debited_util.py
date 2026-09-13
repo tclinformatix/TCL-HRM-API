@@ -1,5 +1,8 @@
 from django.db.models import Q, Sum
-from ..models import MessFoodingCredited, MessFoodingDebited, MessFoodingHeader
+from ..models import (
+    MessFoodingCredited, MessFoodingDebited, MessFoodingHeader,
+    MessFoodingPayrollCollection,
+)
 from .mess_fooding_debited_excel_util import _ROW_DATA_START, _COL_EMP, _COL_DATE, _COL_AMOUNT
 import openpyxl
 from datetime import datetime as _dt
@@ -157,9 +160,24 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             serializer = MessFoodingDebitedListSerializer(page, many=True)
 
             total_debited_page = sum(item.amount for item in page) if page else 0
+
+            # What payroll actually withheld against the headers this filter covers. The
+            # debited total above is what the sheet *asked for*; this is what was taken, and
+            # they differ whenever a salary could not cover the deduction. The page called
+            # the debited figure "collectable" and had nothing to put beside it, so there was
+            # no way to see whether the money had actually come in.
+            #
+            # Scoped to the same headers rather than the same rows: a collection belongs to a
+            # header and a run, not to one employee's debit line, so filtering it by employee
+            # would report a per-header total under a per-employee filter.
+            collections = MessFoodingPayrollCollection.objects.filter(
+                mess_fooding_header__in=qs.values('mess_fooding_header').distinct()
+            ).aggregate(total=Sum('amount'))['total'] or 0
+
             data = paginator.get_paginated_response(serializer.data)
             data['grand_total_credited'] = total_credited
             data['grand_total_debited'] = total_debited_all
+            data['grand_total_collected_by_payroll'] = collections
             data['total_debited_current_page'] = total_debited_page
 
             self.log_action(

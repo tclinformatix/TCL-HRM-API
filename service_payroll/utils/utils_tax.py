@@ -28,7 +28,12 @@ class TaxCalculationService:
             QuerySet of applicable tax brackets ordered by min_amount
         """
         if calculation_date is None:
-            calculation_date = timezone.now().date()
+            # `localdate()`, not `now().date()`. USE_TZ is on and TIME_ZONE is Asia/Dhaka,
+            # so `timezone.now()` is UTC and taking `.date()` off it yields *yesterday*
+            # between 18:00 and midnight local — six hours a day in which a bracket an
+            # operator had just made effective "today" matched nothing, and payroll
+            # calculated with no tax brackets at all.
+            calculation_date = timezone.localdate()
         
         # Handle company ID
         if isinstance(company, int):
