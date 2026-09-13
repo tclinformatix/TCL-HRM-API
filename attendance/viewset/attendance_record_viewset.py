@@ -2163,21 +2163,26 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Punches come from local storage, so rendering a daily report no longer
             # authenticates against BioTime and crawls the whole company's punches
             # inside the request.
+            # Read unconditionally. `strict_attendance` decides how the day's *hours*
+            # are computed (session pairing vs first-in/last-out); it says nothing
+            # about whether punches exist. Gating the punch list on it meant every
+            # non-strict company saw an empty "All Punch Times" table while its punches
+            # sat in BiotimePunch - and a single read failure used to flip
+            # `strict_attendance` off, misreporting the company's own mode back to the
+            # client for the rest of the response.
             all_punches = []
             punch_fetch_error = None
 
-            if strict_attendance:
-                try:
-                    ctx = ReportContext(
-                        company, [employee], target_date, target_date, with_punches=True,
-                    )
-                    all_punches = self._display_punches(
-                        ctx, employee, target_date,
-                        pytz.timezone(attendance_settings.time_zone),
-                    )
-                except Exception as e:
-                    punch_fetch_error = f"Error reading punch data: {str(e)}"
-                    strict_attendance = False
+            try:
+                ctx = ReportContext(
+                    company, [employee], target_date, target_date, with_punches=True,
+                )
+                all_punches = self._display_punches(
+                    ctx, employee, target_date,
+                    pytz.timezone(attendance_settings.time_zone),
+                )
+            except Exception as e:
+                punch_fetch_error = f"Error reading punch data: {str(e)}"
             
             # Get basic attendance info
             worked_hours = 0
@@ -2237,13 +2242,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             response_data['attendance_data']['leave_details'] = self.get_leave_details_for(employee, target_date)
             response_data['attendance_data']['regularization_details'] = self.get_regularization_details_for(employee, target_date)
 
-            # Add punch data only if strict_attendance is enabled
-            if strict_attendance:
-                response_data['punch_details'] = {
-                    'all_punch_times': all_punches,
-                    'total_punches': len(all_punches),
-                    'punch_fetch_error': punch_fetch_error
-                }
+            # Always present, so the client can render the punch log (or say there is
+            # none) without having to know the company's attendance mode.
+            response_data['punch_details'] = {
+                'all_punch_times': all_punches,
+                'total_punches': len(all_punches),
+                'punch_fetch_error': punch_fetch_error
+            }
 
             return Response(response_data)
             
@@ -2316,21 +2321,26 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             # Punches come from local storage, so rendering a daily report no longer
             # authenticates against BioTime and crawls the whole company's punches
             # inside the request.
+            # Read unconditionally. `strict_attendance` decides how the day's *hours*
+            # are computed (session pairing vs first-in/last-out); it says nothing
+            # about whether punches exist. Gating the punch list on it meant every
+            # non-strict company saw an empty "All Punch Times" table while its punches
+            # sat in BiotimePunch - and a single read failure used to flip
+            # `strict_attendance` off, misreporting the company's own mode back to the
+            # client for the rest of the response.
             all_punches = []
             punch_fetch_error = None
 
-            if strict_attendance:
-                try:
-                    ctx = ReportContext(
-                        company, [employee], target_date, target_date, with_punches=True,
-                    )
-                    all_punches = self._display_punches(
-                        ctx, employee, target_date,
-                        pytz.timezone(attendance_settings.time_zone),
-                    )
-                except Exception as e:
-                    punch_fetch_error = f"Error reading punch data: {str(e)}"
-                    strict_attendance = False
+            try:
+                ctx = ReportContext(
+                    company, [employee], target_date, target_date, with_punches=True,
+                )
+                all_punches = self._display_punches(
+                    ctx, employee, target_date,
+                    pytz.timezone(attendance_settings.time_zone),
+                )
+            except Exception as e:
+                punch_fetch_error = f"Error reading punch data: {str(e)}"
             
             # Get basic attendance info
             worked_hours = 0
@@ -2387,13 +2397,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 }
             }
             
-            # Add punch data only if strict_attendance is enabled
-            if strict_attendance:
-                response_data['punch_details'] = {
-                    'all_punch_times': all_punches,
-                    'total_punches': len(all_punches),
-                    'punch_fetch_error': punch_fetch_error
-                }
+            # Always present, so the client can render the punch log (or say there is
+            # none) without having to know the company's attendance mode.
+            response_data['punch_details'] = {
+                'all_punch_times': all_punches,
+                'total_punches': len(all_punches),
+                'punch_fetch_error': punch_fetch_error
+            }
             
             return Response(response_data)
             

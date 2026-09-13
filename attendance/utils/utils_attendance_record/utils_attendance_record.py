@@ -1,8 +1,9 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.pagination import Pagination
 from business_company.serializers import (CompanyListSerializer)
-from ...models import AttendanceRecord, AttendanceRegularizationRequest
+from ...models import AttendanceRecord, AttendanceRegularizationRequest, BiotimePunch
 from ...serializers.attendance_record_serializer import AttendanceRecordSerializer
+from ...shift_resolver import company_tz, ownership_window, resolve_window
 from business_company.models import CompanyLocation,Company,Holiday
 from employee.models import EmployeeBasicInformation
 from django.core.exceptions import ValidationError
@@ -12,6 +13,10 @@ from django.shortcuts import get_object_or_404
 from system_manager.utils.metadata_builder import MetadataBuilder
 from django.db.models import Count
 from system_manager.utils.name_search import NameSearch
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 class AttendanceRecordUtil:
 
@@ -141,15 +146,140 @@ class AttendanceRecordUtil:
             raise
 
     def fetch_attendnace_record_detail(self,record_id):
+        """
+        One record, with its punches read from storage rather than left inside a
+        sentence.
+
+        The punch block used to exist only as prose in ``notes``, and the client
+        re-derived the punch list, the punch count and the shift by regex. The note's
+        wording is not an API - when the sync rewrite changed it from
+        ``Total punches: 4 ... ALL punches: ['09:00 AM', ...]`` to
+        ``4 punch(es) (3 in, 1 out) ... All punches: 09 Mar 09:00:00 AM, ...`` every
+        one of those regexes stopped matching, so the view modal showed "Total
+        Punches: 0" and no punch list at all while the punches themselves were sitting
+        in ``BiotimePunch``. Serve the structured data; the text stays for display.
+        """
         try:
-            attendance_record = get_object_or_404(AttendanceRecord, id=record_id)
+            attendance_record = get_object_or_404(
+                AttendanceRecord.objects.select_related(
+                    'employee', 'employee__employee_company',
+                ),
+                id=record_id,
+            )
+
+            # Same company scoping the list endpoint applies. Without it any user
+            # holding 'record-attendance: view' could read any company's record by id.
+            company = attendance_record.employee.employee_company if attendance_record.employee else None
+            if company:
+                PrivateUserData.can_action(self.request, company.pk)
+
+            punch_details = AttendanceRecordUtil.get_punch_details(attendance_record)
+            display_notes = AttendanceRecordUtil.get_display_notes(attendance_record)
+
             return {
-                'diplay_notes': AttendanceRecordUtil.get_display_notes(attendance_record),
+                'id': attendance_record.id,
+                'date': attendance_record.date,
+                'employee_id': attendance_record.employee.employee_id if attendance_record.employee else None,
+                'employee_name': attendance_record.employee.employee_full_name() if attendance_record.employee else None,
+                'status': attendance_record.status,
+                # Both spellings: 'diplay_notes' is the typo this endpoint has always
+                # returned and clients key off it.
+                'diplay_notes': display_notes,
+                'display_notes': display_notes,
                 "notes": attendance_record.notes,
                 "manually_attendance_notes": attendance_record.manually_attendance_notes,
+                **punch_details,
             }
         except Exception:
             raise
+
+    @staticmethod
+    def get_punch_details(record):
+        """
+        Every punch this record's shift owns, formatted in the company's timezone.
+
+        Ownership - not calendar date - decides which punches belong here, so an
+        overnight shift's early-morning exit is listed against the shift that started
+        the evening before rather than against the next day.
+
+        A record with no stored punches (manual entry, or a day that predates punch
+        storage) returns an empty list and still reports the record's own check-in and
+        check-out, which is what the client shows for those.
+        """
+        empty = {
+            'total_punches': 0,
+            'punches': [],
+            'first_check_in': None,
+            'last_check_out': None,
+            'check_in_time': None,
+            'check_out_time': None,
+            'shift': None,
+        }
+
+        employee = getattr(record, 'employee', None)
+        company = getattr(employee, 'employee_company', None) if employee else None
+        if employee is None or company is None:
+            return empty
+
+        try:
+            tz = company_tz(company)
+            window = resolve_window(employee, record.date)
+        except Exception:
+            logger.exception(
+                "Could not resolve the shift for attendance record %s; "
+                "returning it without punch details", record.pk,
+            )
+            return empty
+
+        def _time(moment):
+            return moment.astimezone(tz).strftime('%I:%M:%S %p') if moment else None
+
+        lower, upper = ownership_window(window)
+        rows = (
+            BiotimePunch.objects
+            .filter(
+                company=company,
+                employee=employee,
+                punch_time__gte=lower,
+                punch_time__lt=upper,
+            )
+            .order_by('punch_time', 'biotime_id')
+        )
+
+        punches = [
+            {
+                'sequence': index,
+                'time': _time(punch.punch_time),
+                'date_time': punch.punch_time.astimezone(tz).strftime('%d %b %Y %I:%M:%S %p'),
+                'punch_state': punch.get_punch_state_display(),
+                'location': punch.area_alias or 'Unknown',
+                'terminal': punch.terminal_alias or 'Unknown',
+            }
+            for index, punch in enumerate(rows, start=1)
+        ]
+
+        return {
+            'total_punches': len(punches),
+            'punches': punches,
+            # The day's ends as the reader saw them, which is what the record itself
+            # was computed from - not simply punches[0]/punches[-1], because a record
+            # can carry an assumed check-out that never had a punch behind it.
+            'first_check_in': _time(record.check_in_time) or (punches[0]['time'] if punches else None),
+            'last_check_out': _time(record.check_out_time) or (punches[-1]['time'] if len(punches) > 1 else None),
+            'check_in_time': _time(record.check_in_time),
+            'check_out_time': _time(record.check_out_time),
+            'shift': {
+                'start': window.start_dt.astimezone(tz).strftime('%d %b %Y %I:%M %p'),
+                'end': window.end_dt.astimezone(tz).strftime('%d %b %Y %I:%M %p'),
+                'start_time': window.start_dt.astimezone(tz).strftime('%I:%M %p'),
+                'end_time': window.end_dt.astimezone(tz).strftime('%I:%M %p'),
+                'is_night_shift': window.is_night,
+                'is_24_hour_shift': window.is_24h,
+                # 'default' means no work schedule was found and a generic shift was
+                # assumed - worth saying out loud rather than presenting as fact.
+                'source': window.source,
+            },
+        }
 
     def _get_holiday(self, company_id, date, location_id=None):
         try:
