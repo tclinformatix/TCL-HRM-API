@@ -1,6 +1,7 @@
 from django.db.models import Q
 from django.core.exceptions import ValidationError
 from system_manager.utils.private_user_data import PrivateUserData
+from system_manager.utils.query_params import csv_int_params
 
 
 class MetadataBuilder:
@@ -138,9 +139,11 @@ class MetadataBuilder:
             Q(location__in=self.user_locations) | Q(location__isnull=True),
             company__id=self.company_id,
         ).order_by('-created_at')
-        location_id = self.request.query_params.get("location_id")
-        if location_id:
-            queryset = queryset.filter(location__id=location_id)
+        # The location filter is multi-select in the UI (`?location_id=20,19,1`),
+        # so it is matched with `__in` rather than equality.
+        location_ids = csv_int_params(self.request.query_params.get("location_id"))
+        if location_ids:
+            queryset = queryset.filter(location__id__in=location_ids)
         self.add_queryset(
             key=key,
             queryset=queryset,
@@ -154,14 +157,8 @@ class MetadataBuilder:
         from business_company.models import CompanyDepartment
         self.require_company()
         queryset = CompanyDepartment.objects.filter(company__id=self.company_id,location__in=self.user_locations).order_by('-created_at')
-        location_ids = self.request.query_params.get("location_id")
+        location_ids = csv_int_params(self.request.query_params.get("location_id"))
         if location_ids:
-            location_ids = [
-                int(location_id.strip())
-                for location_id in location_ids.split(",")
-                if location_id.strip().isdigit()
-            ]
-
             queryset = queryset.filter(location__id__in=location_ids)
         self.add_queryset(
             key=key,
@@ -192,12 +189,13 @@ class MetadataBuilder:
                                                            employee_working_location__in=self.user_locations)
         if status != []:
             queryset = queryset.filter(employee_status__in=status)
-        location_id = self.request.query_params.get('location_id')
-        if location_id:
-            queryset = queryset.filter(employee_working_location__id=location_id)
-        department_id = self.request.query_params.get("department_id")
-        if department_id:
-            queryset = queryset.filter(employee_department__id=department_id)
+        # Both filters are multi-select in the UI (`?location_id=20,19,1`).
+        location_ids = csv_int_params(self.request.query_params.get('location_id'))
+        if location_ids:
+            queryset = queryset.filter(employee_working_location__id__in=location_ids)
+        department_ids = csv_int_params(self.request.query_params.get("department_id"))
+        if department_ids:
+            queryset = queryset.filter(employee_department__id__in=department_ids)
         self.add_queryset(
             key=key,
             queryset=queryset,

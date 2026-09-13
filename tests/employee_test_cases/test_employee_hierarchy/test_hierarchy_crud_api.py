@@ -2,7 +2,9 @@
 
 from rest_framework import status
 
+from business_company.models import CompanyDepartment
 from employee.models import EmployeeReportingHierarchy
+from manage_permissions.models import UserExtentededPermission
 from tests.employee_test_cases.test_employee_hierarchy.hierarchy_test_base import HierarchyAPITestBase
 
 
@@ -112,6 +114,141 @@ class HierarchyListEndpointTest(HierarchyAPITestBase):
         self.assertEqual(row['employee_designation'], 'Engineer')
         self.assertEqual(row['manager_designation'], 'Engineering Lead')
         self.assertEqual(row['department_name'], 'Engineering')
+
+
+class HierarchyMultiValueFilterTest(HierarchyAPITestBase):
+    """
+    The filter bar is multi-select, so every id filter arrives comma-separated:
+    `?location_id=20,19,1`. Each of these previously went into an equality lookup,
+    which raised on the integer columns and silently matched nothing on the char
+    ones -- selecting a second plant emptied the list instead of widening it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        # A third department and a second location, so a two-value filter can be
+        # distinguished from both "one value" and "no filter at all".
+        self.third_department = CompanyDepartment.objects.create(
+            company=self.company, name='Logistics',
+        )
+        self.storekeeper = self._employee(
+            'EMP005', 'Eli', 'Store', department=self.third_department,
+            designation=self.designation, location=self.other_location,
+        )
+        self._line(self.storekeeper, self.ceo, level=1, primary=True)
+
+        # The pickers are bounded by the locations the user may see, which for a
+        # plain employee is only their own. A multi-location filter is only
+        # meaningful for someone granted several -- which is the case that fails
+        # in production, so the fixture has to reproduce it.
+        extended = UserExtentededPermission.objects.create(user=self.user, is_active=True)
+        extended.companies.set([self.company])
+        extended.locations.set([self.location, self.other_location])
+
+    def _employees(self, **params):
+        response = self.client.get(self.scoped('fetch-all/', **params))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return {row['employee'] for row in response.data['results']}
+
+    def test_filters_by_several_departments(self):
+        returned = self._employees(
+            department_id=f'{self.other_department.id},{self.third_department.id}',
+        )
+
+        self.assertEqual(returned, {'EMP004', 'EMP005'})
+
+    def test_filters_by_several_locations(self):
+        returned = self._employees(
+            location_id=f'{self.location.id},{self.other_location.id}',
+        )
+
+        self.assertEqual(returned, {'EMP002', 'EMP003', 'EMP004', 'EMP005'})
+
+    def test_a_single_location_still_narrows(self):
+        """The multi-value path must not have turned the filter into a no-op."""
+        self.assertEqual(self._employees(location_id=self.other_location.id), {'EMP005'})
+
+    def test_filters_by_several_designations(self):
+        returned = self._employees(
+            designation_id=f'{self.designation.id},{self.lead_designation.id}',
+        )
+
+        self.assertEqual(returned, {'EMP002', 'EMP003', 'EMP004', 'EMP005'})
+
+    def test_filters_by_several_employees(self):
+        self.assertEqual(self._employees(employee_id='EMP003,EMP005'), {'EMP003', 'EMP005'})
+
+    def test_filters_by_several_hierarchy_levels(self):
+        self._line(self.engineer, self.ceo, level=2)
+        self._line(self.storekeeper, self.lead, level=3)
+
+        self.assertEqual(self._employees(hierarchy_level='2,3'), {'EMP003', 'EMP005'})
+
+    def test_a_blank_multi_value_filter_is_not_a_filter(self):
+        """`?location_id=,,` must list everything, not nothing."""
+        self.assertEqual(
+            self._employees(location_id=',,'),
+            {'EMP002', 'EMP003', 'EMP004', 'EMP005'},
+        )
+
+    def test_utils_pickers_accept_several_locations(self):
+        response = self.client.get(
+            self.scoped('utils/', location_id=f'{self.location.id},{self.other_location.id}'),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # The employee picker must widen to cover both plants rather than 400 on
+        # the comma -- this is the request the filter bar sends once a second
+        # location is ticked.
+        self.assertEqual(
+            {row['employee_id'] for row in response.data['employees']['results']},
+            {'EMP001', 'EMP002', 'EMP003', 'EMP004', 'EMP005'},
+        )
+
+    def test_utils_employee_picker_narrows_to_one_location(self):
+        response = self.client.get(self.scoped('utils/', location_id=self.other_location.id))
+
+        self.assertEqual(
+            {row['employee_id'] for row in response.data['employees']['results']}, {'EMP005'},
+        )
+
+    def test_graph_accepts_several_locations(self):
+        response = self.client.get(
+            self.scoped('graph/', location_id=f'{self.location.id},{self.other_location.id}'),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            {node['id'] for node in response.data['nodes']},
+            {'EMP001', 'EMP002', 'EMP003', 'EMP004', 'EMP005'},
+        )
+        self.assertEqual(
+            response.data['scope']['location_id'],
+            [str(self.location.id), str(self.other_location.id)],
+        )
+
+    def test_graph_accepts_several_departments(self):
+        response = self.client.get(
+            self.scoped(
+                'graph/',
+                department_id=f'{self.other_department.id},{self.third_department.id}',
+            ),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # The two filtered reports, plus their manager -- drawn even though the CEO
+        # sits outside the slice, so the lines do not dangle.
+        self.assertEqual(
+            {node['id'] for node in response.data['nodes']}, {'EMP001', 'EMP004', 'EMP005'},
+        )
+        self.assertEqual(response.data['scope']['type'], 'department')
+
+    def test_graph_narrows_to_one_department(self):
+        response = self.client.get(self.scoped('graph/', department_id=self.third_department.id))
+
+        self.assertEqual(
+            {node['id'] for node in response.data['nodes']}, {'EMP001', 'EMP005'},
+        )
 
 
 class HierarchyDetailEndpointTest(HierarchyAPITestBase):

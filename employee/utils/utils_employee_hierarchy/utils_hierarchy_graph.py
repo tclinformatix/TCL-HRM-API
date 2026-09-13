@@ -23,6 +23,7 @@ from collections import defaultdict, deque
 from django.db.models import Q
 
 from employee.models import EmployeeBasicInformation, EmployeeReportingHierarchy
+from system_manager.utils.query_params import csv_params
 
 # A guard against pathological input rather than a product limit: without it a
 # cycle that predates the 0038 constraints would spin the traversal forever.
@@ -101,13 +102,18 @@ class HierarchyGraphBuilder:
             # opposite of what anyone wants -- their reporting line being vacant
             # is exactly the thing that needs to be visible.
 
-        if department_id:
-            queryset = queryset.filter(employee__employee_department_id=department_id)
+        # Both scope filters are multi-select in the UI, so they arrive as
+        # `?location_id=20,19,1` and are matched with `__in`. A single id still
+        # works -- `__in=['4']` is the same query as equality was.
+        department_ids = csv_params(department_id)
+        if department_ids:
+            queryset = queryset.filter(employee__employee_department_id__in=department_ids)
 
-        if location_id:
+        location_ids = csv_params(location_id)
+        if location_ids:
             queryset = queryset.filter(
-                Q(employee__employee_working_location_id=location_id) |
-                Q(employee__employee_appointment_location_id=location_id)
+                Q(employee__employee_working_location_id__in=location_ids) |
+                Q(employee__employee_appointment_location_id__in=location_ids)
             )
 
         return queryset
@@ -258,10 +264,13 @@ class HierarchyGraphBuilder:
 
         return {
             'scope': {
-                'type': 'department' if department_id else 'company',
+                'type': 'department' if csv_params(department_id) else 'company',
                 'company_id': str(company_id) if company_id else None,
-                'department_id': str(department_id) if department_id else None,
-                'location_id': str(location_id) if location_id else None,
+                # Lists, not the raw string: these are multi-select filters, and
+                # echoing "20,19,1" back under a key named `_id` would read as one
+                # identifier rather than the three that were actually applied.
+                'department_id': csv_params(department_id) or None,
+                'location_id': csv_params(location_id) or None,
                 'employee_id': None,
                 'direction': 'down',
                 'depth': None,
@@ -336,8 +345,8 @@ class HierarchyGraphBuilder:
             'scope': {
                 'type': 'employee',
                 'company_id': str(company_id) if company_id else None,
-                'department_id': str(department_id) if department_id else None,
-                'location_id': str(location_id) if location_id else None,
+                'department_id': csv_params(department_id) or None,
+                'location_id': csv_params(location_id) or None,
                 'employee_id': employee_id,
                 'direction': direction,
                 'depth': depth,

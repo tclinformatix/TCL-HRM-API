@@ -26,6 +26,7 @@ from system_manager.utils.audit_log import AuditLogMixin
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
+from system_manager.utils.query_params import csv_params
 
 MODEL_NAME = 'EmployeeReportingHierarchy'
 
@@ -119,23 +120,30 @@ class EmployeeHierarchyUtils(AuditLogMixin):
         if is_primary is not None and is_primary != '':
             queryset = queryset.filter(is_primary=str(is_primary).lower() == 'true')
 
+        # Every filter below is multi-select in the UI: choosing three plants sends
+        # `?location_id=20,19,1`. They are matched with `__in` for that reason --
+        # equality against the raw string matched nothing at best, and raised on the
+        # integer columns at worst, so a second selection emptied the list.
         if params.get('hierarchy_level'):
-            queryset = queryset.filter(hierarchy_level=params['hierarchy_level'])
-        if params.get('department_id'):
-            queryset = queryset.filter(employee__employee_department_id=params['department_id'])
-        if params.get('location_id'):
+            queryset = queryset.filter(hierarchy_level__in=csv_params(params['hierarchy_level']))
+        department_ids = csv_params(params.get('department_id'))
+        if department_ids:
+            queryset = queryset.filter(employee__employee_department_id__in=department_ids)
+        location_ids = csv_params(params.get('location_id'))
+        if location_ids:
             queryset = queryset.filter(
-                Q(employee__employee_working_location_id=params['location_id']) |
-                Q(employee__employee_appointment_location_id=params['location_id'])
+                Q(employee__employee_working_location_id__in=location_ids) |
+                Q(employee__employee_appointment_location_id__in=location_ids)
             )
-        if params.get('designation_id'):
-            queryset = queryset.filter(employee__employee_designation_id=params['designation_id'])
+        designation_ids = csv_params(params.get('designation_id'))
+        if designation_ids:
+            queryset = queryset.filter(employee__employee_designation_id__in=designation_ids)
         if params.get('employee_id'):
-            queryset = queryset.filter(employee__employee_id=params['employee_id'])
+            queryset = queryset.filter(employee__employee_id__in=csv_params(params['employee_id']))
         if params.get('manager_id'):
-            queryset = queryset.filter(manager__employee_id=params['manager_id'])
+            queryset = queryset.filter(manager__employee_id__in=csv_params(params['manager_id']))
         if params.get('employee_status'):
-            queryset = queryset.filter(employee__employee_status=params['employee_status'])
+            queryset = queryset.filter(employee__employee_status__in=csv_params(params['employee_status']))
 
         search = params.get('search')
         if search:
