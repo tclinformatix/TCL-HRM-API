@@ -11,7 +11,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer
 from rest_framework.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
-from business_company.models import CompanyLocation,CompanyDepartment,Company,EmployeeIDCreationSettings
+from business_company.models import CompanyLocation,CompanyDepartment,Company,EmployeeIDCreationSettings,Designation
 from system_manager.utils.audit_log import AuditLogMixin
 from employee.serializer import (
     EmployeeBasicInformationListSerializer,
@@ -75,11 +75,51 @@ from django.db import transaction
 import os
 from authentication.models import HRMUser
 from django.db.models import Q
-from system_manager.utils.name_search import NameSearch
 from system_manager.utils.fuzzy_search import FuzzySearch
 from system_manager.utils.pagination import Pagination
 
 class EmployeeUtils(AuditLogMixin):
+
+    # ── Employee list search configuration ───────────────────────────────────
+    # `search_full_name` is the trigger-maintained column holding the whole
+    # name as one string (employee migration 0039), not a runtime annotation:
+    # it carries a GIN trigram index, so icontains runs off the index instead
+    # of scanning. Matching the whole name rather than the separate first /
+    # middle / last columns is also what lets "sohanur rahman" match a person
+    # whose name is split across two of them.
+    #
+    # employee_id is deliberately NOT trigram-scored, unlike requisition_no in
+    # the ERP. Requisition numbers start with a varying project code (JLB-…,
+    # ST2-…) so similarity discriminates between them; every employee ID shares
+    # the same company prefix, which makes the score meaningless — TCL8017
+    # scores 0.750 against both its own typo TCL8018 and the unrelated TCL8013.
+    # Scoring it turned a pasted ID into a 500-row result set.
+    SEARCH_FUZZY_FIELDS = (
+        'search_full_name',
+    )
+    # soundex codes of each name word, GIN-indexed. This is what finds "Tutan"
+    # when the operator types "toton" — see the migration for why trigram
+    # similarity cannot.
+    SEARCH_PHONETIC_FIELD = 'search_phonetic'
+    # Trigram threshold, used only by the zero-result fallback. Calibrated on
+    # real rows: genuine misspellings bottom out around 0.43 ("Kabeer"→Kabir,
+    # "rehman"→Rahman) while unrelated names top out around 0.40.
+    SEARCH_FUZZY_THRESHOLD = 0.4
+    # Literal-only fields: a near-miss on an ID, status, phone number or email
+    # is noise, not a helpful guess — but they stay searchable so the operator
+    # can combine them with a name ("toton dhaka", "rahim active").
+    #
+    # The contact table is left as a plain join: it is one-to-one and most
+    # employees have no row, so the outer join short-circuits and the whole
+    # group costs ~5ms per search at 50k employees.
+    SEARCH_LITERAL_FIELDS = (
+        'employee_id',
+        'employee_status',
+        'employeecontactinformation__employee_personal_contact_no',
+        'employeecontactinformation__employee_office_contact_no',
+        'employeecontactinformation__employee_personal_email',
+        'employeecontactinformation__employee_office_email',
+    )
 
     def __init__(self,request):
         self.request = request
@@ -163,6 +203,29 @@ class EmployeeUtils(AuditLogMixin):
                         values.append(part_stripped)
         return values
 
+    @staticmethod
+    def _ranked(queryset):
+        """Best match first, with employee_id as a stable tiebreaker."""
+        return queryset.order_by('-_relevance', 'employee_id')
+
+    @staticmethod
+    def _search_related_fields():
+        """
+        Department / designation / location, matched through a subquery on the
+        lookup table instead of an ILIKE against the joined row.
+
+        These three were the most expensive part of the search: as join
+        predicates they cost ~170ms of a ~350ms query at 50k employees,
+        because every candidate row paid three string comparisons. As
+        uncorrelated subqueries the lookup tables are scanned once — they hold
+        tens of rows — and each employee row costs an integer probe.
+        """
+        return {
+            'employee_working_location_id': (CompanyLocation.objects.all(), ('name',)),
+            'employee_department_id': (CompanyDepartment.objects.all(), ('name',)),
+            'employee_designation_id': (Designation.objects.all(), ('title',)),
+        }
+
     def fetch_all(self):
         try:
             company_id = self.request.query_params.get('company_id')
@@ -192,53 +255,40 @@ class EmployeeUtils(AuditLogMixin):
             if designation_ids:
                 queryset = queryset.filter(employee_designation__id__in=designation_ids)
             fuzzy = None
+            scoped_queryset = queryset
             if search:
-                queryset = NameSearch.annotate(queryset)
-                queryset = queryset.filter(NameSearch.build_q(search)|
-                            Q(employee_id__icontains = search)|
-                            Q(employee_working_location__name__icontains = search)|
-                            Q(employee_department__name__icontains = search)|
-                            Q(employee_designation__title__icontains = search)|
-                            Q(employee_status__icontains=search))
-                if not queryset.exists():
-                    # Exact/icontains search found nothing — fall back to
-                    # trigram fuzzy matching to tolerate typos in the name.
-                    fuzzy = FuzzySearch(
-                        fields=[
-                            'employee_first_name',
-                            'employee_middle_name',
-                            'employee_last_name',
-                        ],
-                        extra_fields=[
-                            'employee_id',
-                            'employee_working_location__name',
-                            'employee_department__name',
-                            'employee_designation__title',
-                        ],
-                        threshold=0.3,
-                    )
-                    queryset = fuzzy.apply(
-                        EmployeeBasicInformation.objects.filter(
-                            employee_company__id=company_id
-                        ).select_related(
-                            'employee_department',
-                            'employee_designation',
-                            'employee_working_location',
-                            'employeecontactinformation',
-                        ),
-                        search,
-                    )
-                    if statuses:
-                        queryset = queryset.filter(employee_status__in=statuses)
-                    if location_ids:
-                        queryset = queryset.filter(employee_working_location__id__in=location_ids)
-                    if department_ids:
-                        queryset = queryset.filter(employee_department__id__in=department_ids)
-                    if designation_ids:
-                        queryset = queryset.filter(employee_designation__id__in=designation_ids)
+                # Fuzzy search runs on top of the already-scoped queryset, so
+                # the company/location visibility rules and the dropdown
+                # filters above always still apply to what comes back.
+                fuzzy = FuzzySearch(
+                    fields=list(self.SEARCH_FUZZY_FIELDS),
+                    extra_fields=list(self.SEARCH_LITERAL_FIELDS),
+                    phonetic_field=self.SEARCH_PHONETIC_FIELD,
+                    related_fields=self._search_related_fields(),
+                    threshold=self.SEARCH_FUZZY_THRESHOLD,
+                    exact_field='employee_id',
+                    # Every searched relation is a forward FK or a reverse
+                    # one-to-one, so no join can duplicate an employee row.
+                    distinct=False,
+                )
+                queryset = fuzzy.apply(scoped_queryset, search)
+                if fuzzy.relevance_applied:
+                    # A query of only punctuation or whitespace has no tokens
+                    # to match, so it leaves the list untouched and unranked.
+                    queryset = self._ranked(queryset)
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
+
+            if search and not page and fuzzy.has_fallback:
+                # Nothing matched on the indexed pass. Only now is it worth the
+                # sequential scan that trigram matching in a WHERE clause costs,
+                # to catch the misspellings soundex can't — a wrong first letter
+                # above all. The paginator's own count told us the set was
+                # empty, so the fast path spends no extra query on this check.
+                queryset = self._ranked(fuzzy.apply_fallback(scoped_queryset, search))
+                page = paginator.paginate_queryset(queryset, self.request)
+
             serializer = EmployeeBasicInformationListSerializer(page, many=True,context={'request': self.request})
             data = paginator.get_paginated_response(serializer.data)
             
