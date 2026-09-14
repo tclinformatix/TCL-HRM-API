@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import logging
+import threading
 import time
 
 import requests
@@ -23,6 +24,24 @@ SCHEMA_VERSION = 1
 
 # Delivery timeout (seconds) for the outbound POST to ERP.
 DELIVERY_TIMEOUT = 10
+
+# A batch carries up to a few hundred events; ERP only validates and queues them.
+BATCH_DELIVERY_TIMEOUT = 30
+
+_local = threading.local()
+
+
+def _session():
+    """Keep-alive session per worker thread, instead of a new connection per event."""
+    session = getattr(_local, 'session', None)
+    if session is None:
+        session = _local.session = requests.Session()
+    return session
+
+
+def batch_webhook_url(webhook_url):
+    """ERP's batch receiver sits under the single-event webhook path."""
+    return webhook_url.rstrip('/') + '/batch/'
 
 
 def build_envelope(entity_type, entity_id, action, data):
@@ -66,13 +85,29 @@ def deliver_envelope(envelope):
     if not webhook_url:
         return False, None, 'ERP_WEBHOOK_URL is not configured'
 
-    body = json.dumps(envelope)
+    return _post_signed(webhook_url, json.dumps(envelope), DELIVERY_TIMEOUT)
+
+
+def deliver_batch(envelopes):
+    """
+    POST many pre-built envelopes to ERP's batch webhook in one signed request.
+
+    Same return contract as ``deliver_envelope``. A 404/405 means ERP predates the
+    batch receiver; the caller falls back to single deliveries.
+    """
+    webhook_url = getattr(settings, 'ERP_WEBHOOK_URL', None)
+    if not webhook_url:
+        return False, None, 'ERP_WEBHOOK_URL is not configured'
+
+    body = json.dumps({'schema_version': SCHEMA_VERSION, 'events': envelopes})
+    return _post_signed(batch_webhook_url(webhook_url), body, BATCH_DELIVERY_TIMEOUT)
+
+
+def _post_signed(url, body, timeout):
     headers = _sign(body)
 
     try:
-        response = requests.post(
-            webhook_url, data=body, headers=headers, timeout=DELIVERY_TIMEOUT
-        )
+        response = _session().post(url, data=body, headers=headers, timeout=timeout)
     except requests.exceptions.RequestException as e:
         logger.warning("Sync webhook transport error -> ERP: %s", e)
         return False, None, str(e)

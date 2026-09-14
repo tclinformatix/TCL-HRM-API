@@ -22,6 +22,7 @@ import json
 import logging
 
 import requests
+from django.core.cache import cache
 
 from signatory_bridge.client import (
     _breaker_is_open,
@@ -41,6 +42,11 @@ WRITE_TIMEOUT = 45
 READ_TIMEOUT = 8
 
 _BASE = 'sync_consumer/hrm-payroll/'
+
+# Bank/cash accounts and cost centers feed pickers that reopen constantly and change
+# rarely. A minute of staleness is invisible to a user; a call to ERP per open is not.
+# Cheque books are not cached: their free-leaf counts move with every cheque.
+PICKER_CACHE_TTL = 60
 
 
 class ERPAccountingError(Exception):
@@ -227,10 +233,16 @@ class ERPAccountingClient:
 
     def bank_accounts(self, company_reference_id):
         """Bank accounts salary may be paid from, for HRM's picker."""
-        return self._call(
-            'get', 'bank-accounts/',
-            params={'company_reference_id': str(company_reference_id)}, read_only=True,
-        )
+        return self._cached_read('bank-accounts/', {'company_reference_id': str(company_reference_id)})
+
+    def _cached_read(self, endpoint, params):
+        key = f"erp_accounting:{endpoint}:{json.dumps(params, sort_keys=True)}"
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        payload = self._call('get', endpoint, params=params, read_only=True)
+        cache.set(key, payload, PICKER_CACHE_TTL)
+        return payload
 
     def cash_accounts(self, company_reference_id):
         """
@@ -239,10 +251,7 @@ class ERPAccountingClient:
         The cash counterpart to ``bank_accounts``. A company with several floats has to say
         which one a payment came from, or neither can be counted against what it holds.
         """
-        return self._call(
-            'get', 'cash-accounts/',
-            params={'company_reference_id': str(company_reference_id)}, read_only=True,
-        )
+        return self._cached_read('cash-accounts/', {'company_reference_id': str(company_reference_id)})
 
     def cheque_books(self, company_reference_id, bank_account_id=None):
         """
@@ -266,7 +275,7 @@ class ERPAccountingClient:
         params = {'company_reference_id': str(company_reference_id)}
         if location_reference_id:
             params['location_reference_id'] = str(location_reference_id)
-        return self._call('get', 'cost-centers/', params=params, read_only=True)
+        return self._cached_read('cost-centers/', params)
 
     def voucher_status(self, company_reference_id, journal_entry_ids):
         """

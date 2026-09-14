@@ -2071,13 +2071,49 @@ class SignatoryBridgeMixin:
         if cache is None:
             cache = self._signatory_cache = {}
         if obj.pk not in cache:
-            request = self.context.get('request')
-            employee_id = request.user.username if request and request.user.is_authenticated else None
+            self._prefetch_list_signatories(cache)
+        if obj.pk not in cache:
             cache[obj.pk] = fetch_details_and_history(
-                self.signatory_task_type, obj.pk, employee_id,
+                self.signatory_task_type, obj.pk, self._signatory_employee_id(),
                 self.context.get('all_false', False),
             )
         return cache[obj.pk]
+
+    def _signatory_employee_id(self):
+        request = self.context.get('request')
+        return request.user.username if request and request.user.is_authenticated else None
+
+    def _prefetch_list_signatories(self, cache):
+        """
+        In a list render, fetch every row's signatory strip with one bulk ERP call.
+
+        The child serializer is shared by all rows, so this runs on the first row and
+        fills the cache for the rest. If the bulk call fails, rows fall back to their
+        own reads exactly as before.
+        """
+        from signatory_bridge.client import fetch_signatory_bulk
+
+        if getattr(self, '_signatory_list_prefetched', False):
+            return
+        self._signatory_list_prefetched = True
+
+        parent = getattr(self, 'parent', None)
+        if not isinstance(parent, serializers.ListSerializer) or parent.instance is None:
+            return
+        pks = [row.pk for row in parent.instance if getattr(row, 'pk', None) is not None]
+        if len(pks) < 2:
+            return
+
+        bulk = fetch_signatory_bulk(
+            self.signatory_task_type, pks, self._signatory_employee_id(),
+            self.context.get('all_false', False),
+        )
+        if bulk is None:
+            return
+        for pk in pks:
+            parts = bulk.get(str(pk))
+            if parts is not None:
+                cache[pk] = (parts.get('details'), parts.get('history'))
 
     def get_signatory_details(self, obj):
         return self._signatory_payload(obj)[0]

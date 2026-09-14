@@ -1,8 +1,16 @@
+import hashlib
+import json
 import uuid
 
 from django.db import models
 
 # Create your models here.
+
+
+def payload_digest(payload):
+    """sha256 of ``payload`` in canonical form: equal payloads, equal digests."""
+    canonical = json.dumps(payload, sort_keys=True, default=str, separators=(',', ':'))
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
 
 class EmployeeMigrationProxy(models.Model):
     class Meta:
@@ -42,6 +50,9 @@ class SyncOutbox(models.Model):
 
     # The full webhook envelope data (already serialized) that ERP will receive.
     payload = models.JSONField()
+    # Digest of ``payload``: a save that changes nothing ERP receives is not re-sent,
+    # and delivery only marks the version it actually sent as delivered.
+    payload_hash = models.CharField(max_length=64, blank=True, default='')
 
     # Delivery state
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING)
@@ -62,6 +73,9 @@ class SyncOutbox(models.Model):
         indexes = [
             models.Index(fields=['status', 'created_at']),
             models.Index(fields=['entity_type', 'entity_id']),
+            # Every synced save reads the entity's latest event to dedupe against it.
+            models.Index(fields=['entity_type', 'entity_id', '-created_at'],
+                         name='sync_outbox_entity_latest_idx'),
         ]
 
     def __str__(self):
