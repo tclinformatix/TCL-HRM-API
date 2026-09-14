@@ -51,7 +51,7 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
         if employee == "true":
             builder.add_employee(status=['Active'])
         if pay_period == "true":
-            builder.add_pay_period(all=False)
+            builder.add_pay_period(all=False, employee_id=request.query_params.get("employee_id"))
         if location == "true":
             builder.add_location()
 

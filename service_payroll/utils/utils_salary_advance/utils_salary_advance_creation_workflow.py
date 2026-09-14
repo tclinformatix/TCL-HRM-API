@@ -29,7 +29,7 @@ class SalaryAdvanceUtils:
             builder.add_choices("status",SalaryAdvance.STATUS_CHOICES)
             builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if pay_period == "true":
-            builder.add_pay_period(all=False)
+            builder.add_pay_period(all=False, employee_id=self.request.user.username)
 
         return builder.build()
 

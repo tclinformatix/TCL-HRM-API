@@ -2969,10 +2969,28 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         if value.status in ['CLOSED', 'FINALIZED']:
             raise serializers.ValidationError("Cannot set recovery for a closed or finalized pay period.")
 
+        from .models import PayrollRun
+
+        # The employee's payroll for this period is already approved (not yet
+        # paid): salary is computed, so the route is an early payout, not an
+        # advance. Checked first so the error names the right alternative.
+        employee_id = self.initial_data.get('employee') if hasattr(self, 'initial_data') else None
+        if not employee_id and self.instance is not None:
+            employee_id = self.instance.employee.employee_id
+        if employee_id and PayrollRun.objects.filter(
+            pay_period=value,
+            status='APPROVED',
+            payroll_records__employee__employee_id=employee_id,
+            payroll_records__is_paid=False,
+        ).exists():
+            raise serializers.ValidationError(
+                f"The payroll for {value.period_name} is already approved. "
+                "A salary advance cannot be raised against it — request an early payout instead."
+            )
+
         # Recovery can only start in a pay period that comes strictly after the
         # latest approved/paid payroll run's period. Anything on or before an
         # already-processed period cannot be recovered.
-        from .models import PayrollRun
         last_processed_end_date = (
             PayrollRun.objects
             .filter(company_id=value.company_id, status__in=['APPROVED', 'PAID'])

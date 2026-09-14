@@ -1391,7 +1391,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 # compute it here in Python, were right.
                 row_data_pdf['Other Att.'] = max(0, (
                     PayrollRunExportUtils.generate_total(record.attendance_deductions)
-                    - float(row_data_pdf['Absent'] or 0) - float(row_data_pdf['Late'] or 0)
+                    - Decimal(str(row_data_pdf['Absent'] or 0)) - Decimal(str(row_data_pdf['Late'] or 0))
                 ))
                 row_data_pdf['Total Income'] = max(0,record.gross_salary - (PayrollRunExportUtils.generate_total(record.attendance_deductions) if PayrollRunExportUtils.generate_total(record.attendance_deductions) > 0 else 0))
                 # A dict, not a number, and that is load-bearing: both the PDF and Excel

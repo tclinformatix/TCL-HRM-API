@@ -11,7 +11,12 @@ from .base_serializer import (
 )
 
 
-ACCOUNT_NUMBER_REGEX = re.compile(r'^[0-9]{6,50}$')
+# Digit groups separated by single hyphens, e.g. "0016-23243434".
+ACCOUNT_NUMBER_REGEX = re.compile(r'^[0-9]+(-[0-9]+)*$')
+
+
+def account_number_digits(value):
+    return re.sub(r'\D', '', value or '')
 
 # Filling in any of these means the employee's bank details are being recorded,
 # which makes the whole set mandatory.
@@ -92,10 +97,12 @@ class EmployeeBankInformationWriteSerializer(WriteValidationMixin,
         if value is None:
             return value
 
-        value = re.sub(r'[\s-]', '', str(value))
-        if not ACCOUNT_NUMBER_REGEX.match(value):
+        # Keep hyphens as entered; they are part of how banks format account numbers.
+        value = re.sub(r'\s', '', str(value))
+        digit_count = len(account_number_digits(value))
+        if not ACCOUNT_NUMBER_REGEX.match(value) or not 6 <= digit_count <= 50 or len(value) > 50:
             raise serializers.ValidationError(
-                _("Enter a valid account number (6-50 digits).")
+                _("Enter a valid account number (6-50 digits, hyphens allowed).")
             )
         return value
 
@@ -131,12 +138,15 @@ class EmployeeBankInformationWriteSerializer(WriteValidationMixin,
             return
 
         queryset = EmployeeBankInformation.objects.filter(
-            account_number=account_number,
             bank_name__iexact=bank_name,
+            account_number__isnull=False,
         )
         if self.instance is not None:
             queryset = queryset.exclude(pk=self.instance.pk)
-        if queryset.exists():
+        # Compare digits only so "0016-2324..." and "00162324..." count as the same account.
+        digits = account_number_digits(account_number)
+        existing_numbers = queryset.values_list('account_number', flat=True)
+        if any(account_number_digits(existing) == digits for existing in existing_numbers):
             raise serializers.ValidationError({
                 'account_number': [
                     _("This account number is already registered for another employee at this bank.")
