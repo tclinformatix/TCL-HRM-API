@@ -92,12 +92,38 @@ class AttendanceRegularizationRequestDetailSerializer(serializers.ModelSerialize
             return self._is_current_employee_signatory_turn(obj)
         return False
 
+    def _erp_signatory_parts(self, obj):
+        """
+        This record's signatory details, history and (for a pending request) the
+        caller's turn, in one ERP call instead of three. None if the bulk read failed,
+        in which case each field makes its own call as before.
+        """
+        memo = getattr(self, '_erp_signatory_memo', None)
+        if memo is None:
+            memo = self._erp_signatory_memo = {}
+        if obj.pk not in memo:
+            from signatory_bridge.client import fetch_signatory_bulk
+            request = self.context.get('request')
+            employee_id = request.user.username if request and request.user.is_authenticated else None
+            include = ['details', 'history']
+            if employee_id and obj.status == 'pending':
+                include.append('can_action')
+            bulk = fetch_signatory_bulk(
+                'attendance_regularization_request', [obj.pk], employee_id,
+                self.context.get('all_false', False), include=include,
+            )
+            memo[obj.pk] = None if bulk is None else bulk.get(str(obj.pk), {})
+        return memo[obj.pk]
+
     def _is_current_employee_signatory_turn(self, obj):
         from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
         request = self.context.get('request')
         employee_id = request.user.username if request and request.user.is_authenticated else None
         if not employee_id:
             return False
+        parts = self._erp_signatory_parts(obj)
+        if parts is not None and 'can_action' in parts:
+            return bool((parts.get('can_action') or {}).get('can_action'))
         try:
             result = ERPSignatoryClient().can_employee_action('attendance_regularization_request', obj.pk, employee_id)
         except ERPSignatoryError as e:
@@ -173,6 +199,9 @@ class AttendanceRegularizationRequestDetailSerializer(serializers.ModelSerialize
 
     def get_signatory_details(self, obj):
         from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+        parts = self._erp_signatory_parts(obj)
+        if parts is not None:
+            return parts.get('details')
         request = self.context.get('request')
         all_false = self.context.get('all_false',False)
         employee_id = request.user.username if request and request.user.is_authenticated else None
@@ -187,6 +216,9 @@ class AttendanceRegularizationRequestDetailSerializer(serializers.ModelSerialize
 
     def get_signatory_history(self, obj):
         from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+        parts = self._erp_signatory_parts(obj)
+        if parts is not None:
+            return parts.get('history')
         try:
             return ERPSignatoryClient().get_signatory_history('attendance_regularization_request', obj.pk)
         except ERPSignatoryError as e:

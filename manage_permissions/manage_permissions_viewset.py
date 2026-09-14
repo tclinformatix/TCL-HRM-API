@@ -1533,11 +1533,22 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
                     'details': {'source': 'superuser', 'reason': 'User is a superuser'}
                 }, status=status.HTTP_200_OK)
 
-            permission_util = PermissionCheckUtils()
-            has_permission, details = permission_util._check_user_permission_with_hierarchy(
-                user, feature_name, action_name, company_id
-            )
-            
+            from manage_permissions import cache as permission_cache
+            if permission_cache.CACHE_ENABLED:
+                # ERP asks this for every (user, feature, action, company) it has not
+                # cached, and all of them at once after a version bump. Answer from the
+                # cached effective set HRM's own decorators use, instead of 3-4
+                # joined queries per question.
+                has_permission = permission_cache.has_permission(
+                    user, feature_name, action_name, company_id
+                )
+                details = {'source': 'effective_permission_set'}
+            else:
+                permission_util = PermissionCheckUtils()
+                has_permission, details = permission_util._check_user_permission_with_hierarchy(
+                    user, feature_name, action_name, company_id
+                )
+
             return Response({
                 'user': user.username,
                 'feature': feature_name,

@@ -22,6 +22,14 @@ DATABASES = {
             'PASSWORD': os.environ.get('PROD_DATABASE_PASSWORD'),
             'HOST': os.environ.get('PROD_DATABASE_HOST'),
             'PORT': os.environ.get('PROD_DATABASE_PORT'),
+            # HRM is served over ASGI, where Django's persistent connections are not
+            # reused safely, so CONN_MAX_AGE stays 0 and pooling comes from PgBouncer
+            # (TCL ERP API/docs/ops/pgbouncer_runbook.md).
+            # Required behind PgBouncer in transaction mode, harmless without it.
+            'DISABLE_SERVER_SIDE_CURSORS': True,
+            'OPTIONS': {
+                'connect_timeout': 5,
+            },
         }
     }
 
