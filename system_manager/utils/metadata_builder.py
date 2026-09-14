@@ -271,11 +271,13 @@ class MetadataBuilder:
             "results": results,
         }
 
-    def add_pay_period(self,key="payperiods",all=True):
+    def add_pay_period(self,key="payperiods",all=True,employee_id=None):
         from service_payroll.models import PayPeriod, PayrollRun
+        from django.db.models import OuterRef, Subquery
         from django.utils import timezone
         self.require_company()
         queryset = PayPeriod.objects.filter(company__id=self.company_id)
+        values = ["id","period_name","start_date","end_date"]
         if not all:
             last_processed_end_date = (
                 PayrollRun.objects
@@ -286,14 +288,28 @@ class MetadataBuilder:
             )
             if last_processed_end_date:
                 # fetch pay periods that start after the latest approved payroll run's period
-                queryset = queryset.filter(start_date__gt=last_processed_end_date)
+                period_filter = Q(start_date__gt=last_processed_end_date)
             else:
                 today = timezone.now().date()
-                queryset = queryset.filter(end_date__gte=today)
+                period_filter = Q(end_date__gte=today)
+            if employee_id:
+                # A period whose payroll is already approved (but not yet paid) for this
+                # employee is listed too, carrying the run id: salary for it is already
+                # computed, so the UI steers the employee to an early payout instead.
+                approved_run = PayrollRun.objects.filter(
+                    pay_period=OuterRef("pk"),
+                    status="APPROVED",
+                    payroll_records__employee__employee_id=employee_id,
+                    payroll_records__is_paid=False,
+                ).values("id")[:1]
+                queryset = queryset.annotate(approved_payroll_run_id=Subquery(approved_run))
+                period_filter |= Q(approved_payroll_run_id__isnull=False)
+                values.append("approved_payroll_run_id")
+            queryset = queryset.filter(period_filter)
         self.add_queryset(
             key=key,
             queryset=queryset,
-            values=["id","period_name","start_date","end_date"],
+            values=values,
             search=self.request.query_params.get("pay_period_search"),
             search_fields=["period_name"],
             limit=20
