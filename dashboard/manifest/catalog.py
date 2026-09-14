@@ -31,7 +31,7 @@ from dashboard.core import features as F
 # Bumped whenever this file changes shape. Combined with the permission version
 # into the manifest ETag, so a catalogue edit invalidates every client's copy
 # without touching the permission counter.
-CATALOG_VERSION = 19
+CATALOG_VERSION = 20
 
 HRM = 'hrm'
 ERP = 'erp'
@@ -1783,6 +1783,22 @@ PROCUREMENT_POSITION_PARAMS = {COMPANY: 'company_id'}
 
 PROCUREMENT_VIEWERS = ((F.PROCUREMENT_REPORTS, F.VIEW),)
 
+# Anyone who can move a procurement document forward. The ERP endpoint's
+# `@require_any_permission` reads the same pairs (`analytics.procurement.work
+# .GRANTS`), and each group on the widget is computed only for the grant that
+# acts on it -- so this decides whether the panel exists, not what is in it.
+PROCUREMENT_ACTORS = (
+    (F.PURCHASE_ORDER, F.SUBMIT),
+    (F.PURCHASE_ORDER, F.CREATE),
+    (F.COMPARATIVE_STATEMENT, F.CREATE),
+    (F.COMPARATIVE_STATEMENT, F.SUBMIT),
+    (F.GOODS_RECEIPT, F.CREATE),
+    (F.GOODS_RECEIPT, F.SUBMIT),
+    (F.VENDOR_BILL, F.CREATE),
+    (F.VENDOR_BILL, F.SUBMIT),
+    (F.PAYMENT_MANAGEMENT, F.CREATE),
+)
+
 PROCUREMENT = Tab(
     key='procurement',
     label='Procurement',
@@ -1806,7 +1822,7 @@ PROCUREMENT = Tab(
             refresh_seconds=600,
             filters=(COMPANY,),
             param_map=PROCUREMENT_PARAMS,
-            drilldown='/procurement/purchase-order',
+            drilldown='/procurement-management/purchase-order',
             order=10,
             exports=(
                 Export(
@@ -1884,7 +1900,7 @@ PROCUREMENT = Tab(
             refresh_seconds=300,
             filters=(COMPANY,),
             param_map=PROCUREMENT_PARAMS,
-            drilldown='/procurement/purchase-order',
+            drilldown='/procurement-management/purchase-order',
             order=30,
             exports=(
                 Export(
@@ -1909,6 +1925,86 @@ PROCUREMENT = Tab(
                     param_map=PROCUREMENT_POSITION_PARAMS,
                 ),
             ),
+        ),
+        Widget(
+            key='procurement.prices',
+            label='Price movement',
+            kind='table',
+            service=ERP,
+            endpoint='/api/analytics/procurement/prices/',
+            requires=PROCUREMENT_VIEWERS,
+            description=(
+                'Items whose weighted purchase price rose or fell most against the '
+                'stretch before the period, ranked by what the move costs.'
+            ),
+            refresh_seconds=900,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=PROCUREMENT_EXPORT_PARAMS,
+            drilldown='/procurement-management/procurement-reports',
+            order=40,
+            # Price-trend itself is not offered: it needs an item, and the
+            # widget opens the per-item history instead (see `procurement.series`).
+            exports=(
+                Export(
+                    label='Price variance',
+                    service=ERP,
+                    path='/api/procurement/reports/price-variance/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='procurement.payables',
+            label='Supplier payables',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/procurement/payables/',
+            # The vendor-outstanding report's own grant, not `accounting-reports`:
+            # a buyer who can print what each supplier is owed can see it here.
+            requires=PROCUREMENT_VIEWERS,
+            description=(
+                'Invoiced payables aged by invoice date and GR-IR, per supplier, '
+                'with the bills still awaiting approval.'
+            ),
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=PROCUREMENT_PARAMS,
+            drilldown='/procurement-management/vendor-bill',
+            order=50,
+            exports=(
+                Export(
+                    label='Vendor outstanding',
+                    service=ERP,
+                    path='/api/procurement/reports/vendor-outstanding/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_POSITION_PARAMS,
+                ),
+                Export(
+                    label='GR-IR reconciliation',
+                    service=ERP,
+                    path='/api/procurement/reports/gr-ir-reconciliation/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_POSITION_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='procurement.work',
+            label='Your procurement work',
+            kind='attention',
+            service=ERP,
+            endpoint='/api/analytics/procurement/work/',
+            requires=PROCUREMENT_ACTORS,
+            description=(
+                'Drafts to submit, raises to order, receipts to bill and bills to '
+                'pay -- counted only for the steps you can perform.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY,),
+            param_map=PROCUREMENT_PARAMS,
+            order=60,
+            exports=(),
         ),
     ),
 )

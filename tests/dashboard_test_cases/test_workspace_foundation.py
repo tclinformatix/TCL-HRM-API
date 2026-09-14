@@ -470,7 +470,7 @@ class CrossServiceParameterTest(WorkspaceTestBase):
     #: look, rather than copying whichever `param_map` was nearest.
     PERIODIC_REPORTS = {
         'Purchase commitment', 'PO status & fulfilment', 'Vendor performance',
-        'Spend analysis',
+        'Spend analysis', 'Price variance',
         # The accounting hub. Each of these was checked against its own
         # `build()` for a `ctx.date_range(params, company)` call rather than
         # inferred from its name -- which is the whole point of this set.

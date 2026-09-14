@@ -53,6 +53,14 @@ ACCOUNTING_REPORTS = 'accounting-reports'
 CASH_MANAGEMENT = 'cash-management'
 BANK_RECONCILIATION = 'bank-reconciliation'
 PROCUREMENT_REPORTS = 'procurement-reports'
+# The procurement module's own page features, read by the procurement tab's
+# work queue: it offers a count only to somebody who can act on it, and these are
+# the grants the create and submit endpoints behind each count already check.
+PURCHASE_ORDER = 'purchase-order'
+COMPARATIVE_STATEMENT = 'comparative-statement'
+GOODS_RECEIPT = 'manage-meterials-received'  # sic -- the real slug is misspelt
+VENDOR_BILL = 'vendor-bill'
+PAYMENT_MANAGEMENT = 'payment-management'
 INVENTORY_REPORTS = 'inventory-reports'
 STOCK_ANALYTICS = 'stock-analytics'
 WAREHOUSE_MANAGEMENT = 'warehouse-management'
@@ -71,6 +79,8 @@ PROJECT_REPORTS = 'project-reports'
 # Actions. `manage_permissions.constants.ACTION_LABELS` is the full vocabulary;
 # these are the ones the workspace uses.
 VIEW = 'view'
+CREATE = 'create'
+SUBMIT = 'submit'
 EXPORT = 'export'
 ANALYSIS = 'analysis'
 REFRESH = 'refresh'
