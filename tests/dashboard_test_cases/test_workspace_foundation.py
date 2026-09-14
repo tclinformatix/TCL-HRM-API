@@ -392,6 +392,50 @@ class CatalogueTest(WorkspaceTestBase):
         self.assertIn('requisition', keys)
         self.assertNotIn('inventory', keys)
 
+    def _inventory_widget_keys(self, user):
+        for tab, widgets in catalog.visible_tabs(self.context_for(user)):
+            if tab.key == 'inventory':
+                return {widget.key for widget in widgets}
+        return set()
+
+    def test_stock_analytics_reveals_the_inventory_tab_without_inbound_or_work(self):
+        """
+        Pending order values are procurement data and the work queue is for
+        people who can act, so neither rides along on `stock-analytics:view`.
+        """
+        self.grant(self.alice, (F.STOCK_ANALYTICS, F.VIEW))
+
+        keys = self._inventory_widget_keys(self.alice)
+
+        self.assertIn('inventory.summary', keys)
+        self.assertIn('inventory.flow', keys)
+        self.assertNotIn('inventory.inbound', keys)
+        self.assertNotIn('inventory.work', keys)
+
+    def test_a_purchasing_grant_adds_the_inbound_band(self):
+        self.grant(self.alice, (F.STOCK_ANALYTICS, F.VIEW), (F.PURCHASE_ORDER, F.VIEW))
+
+        self.assertIn('inventory.inbound', self._inventory_widget_keys(self.alice))
+
+    def test_the_work_queue_is_offered_only_to_somebody_who_can_act(self):
+        self.grant(self.alice, (F.STOCK_ANALYTICS, F.VIEW), (F.MATERIAL_ISSUE, F.CREATE))
+
+        self.assertIn('inventory.work', self._inventory_widget_keys(self.alice))
+
+    def test_the_retired_inventory_widgets_are_gone(self):
+        """
+        Pins the keys the frontend reads. The old company-summary, warehouse
+        and valuation tiles were replaced by `inventory.summary`, and a key left
+        behind would mount a band nobody maintains.
+        """
+        keys = {widget.key for widget in catalog.INVENTORY.widgets}
+
+        self.assertEqual(keys, {
+            'inventory.summary', 'inventory.flow', 'inventory.series',
+            'inventory.inbound', 'inventory.work', 'inventory.attention',
+            'inventory.aging', 'inventory.abc',
+        })
+
 
 class CrossServiceParameterTest(WorkspaceTestBase):
     """
@@ -488,6 +532,11 @@ class CrossServiceParameterTest(WorkspaceTestBase):
         # pending approval is a right-now question.
         'Headcount movement', 'Attendance summary', 'Attendance register',
         'Attendance exceptions', 'Leave register',
+        # The inventory hub's movement reports, each read off its `build()`.
+        # Absent deliberately: stock on hand, valuation, warehouse distribution,
+        # dead stock, reorder, batch expiry and ageing are as-at positions.
+        'Turnover & days on hand', 'Material consumption', 'Stock movement summary',
+        'Goods receipt register', 'QC register', 'ABC analysis',
     }
 
     def test_every_export_either_takes_the_period_or_declares_it_dropped(self):
