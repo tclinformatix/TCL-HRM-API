@@ -23,10 +23,21 @@ from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 45
+
+# get_erp_company_uuid is called from HRM's common user/company payload on every
+# app load. The mapping never changes once ERP has synced the company.
+COMPANY_UUID_CACHE_TTL = 60 * 60 * 24
+COMPANY_UUID_MISS_TTL = 60
+COMPANY_UUID_ERROR_TTL = 30
+
+# The bulk read serves a whole list page; allow more than a single read.
+BULK_READ_TIMEOUT = 20
+BULK_CHUNK_SIZE = 200
 
 # Ceiling for the read-only getters, which run inline in a request/response
 # cycle rather than in a background job — same reasoning as
@@ -116,6 +127,13 @@ def get_erp_company_uuid(reference_id, timeout=5):
     if reference_id is None:
         return None
 
+    # '' marks a recent miss or failure, so an unsynced company or an unreachable
+    # ERP is not asked again on every request.
+    cache_key = f"erp_company_uuid:{reference_id}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached or None
+
     url = _erp_api_base() + 'sync_consumer/company/lookup/'
     headers = _sign('')
 
@@ -126,12 +144,15 @@ def get_erp_company_uuid(reference_id, timeout=5):
         payload = response.json()
     except (requests.exceptions.RequestException, ValueError) as e:
         logger.warning("ERP company lookup failed for reference_id=%s: %s", reference_id, e)
+        cache.set(cache_key, '', COMPANY_UUID_ERROR_TTL)
         return None
 
-    if not response.ok or not payload.get('success'):
-        return None
-
-    return payload.get('data', {}).get('uuid')
+    uuid = payload.get('data', {}).get('uuid') if response.ok and payload.get('success') else None
+    if uuid:
+        cache.set(cache_key, uuid, COMPANY_UUID_CACHE_TTL)
+    else:
+        cache.set(cache_key, '', COMPANY_UUID_MISS_TTL)
+    return uuid
 
 
 class ERPSignatoryClient:
@@ -313,6 +334,23 @@ class ERPSignatoryClient:
             timeout=READ_TIMEOUT, read_only=True,
         )
 
+    def get_signatory_bulk(self, task_type, hrm_object_ids, employee_id=None, all_false=None,
+                           include=('details', 'history')):
+        """One ERP call for the signatory reads of many records; see fetch_signatory_bulk."""
+        body = {
+            'task_type': task_type,
+            'hrm_object_ids': [str(object_id) for object_id in hrm_object_ids],
+            'include': list(include),
+        }
+        if employee_id:
+            body['employee_id'] = employee_id
+        if all_false is not None:
+            body['all_false'] = bool(all_false)
+        return self._call(
+            'post', 'sync_consumer/hrm-signatory/bulk/', data=body,
+            timeout=BULK_READ_TIMEOUT, read_only=True,
+        )
+
     def can_employee_action(self, task_type, hrm_object_id, employee_id):
         params = {'task_type': task_type, 'hrm_object_id': hrm_object_id, 'employee_id': employee_id}
         return self._call(
@@ -347,6 +385,39 @@ class ERPSignatoryClient:
         """
         payload = {'task_type': task_type, 'hrm_object_id': hrm_object_id}
         return self._call('post', 'sync_consumer/hrm-signatory/delete-approvals/', data=payload)
+
+
+def fetch_signatory_bulk(task_type, hrm_object_ids, employee_id=None, all_false=None,
+                         include=('details', 'history')):
+    """
+    Signatory reads for many records of one task_type: ``{str(pk): {part: payload}}``.
+
+    A part is exactly what the matching single call returns, or None where that call
+    would have failed. Returns None when the bulk call itself fails — ERP unreachable,
+    or an ERP that predates the endpoint — so callers fall back to per-record reads.
+    """
+    keys = list(dict.fromkeys(str(object_id) for object_id in hrm_object_ids))
+    if not keys:
+        return {}
+
+    client = ERPSignatoryClient()
+    results = {}
+    for start in range(0, len(keys), BULK_CHUNK_SIZE):
+        chunk = keys[start:start + BULK_CHUNK_SIZE]
+        try:
+            response = client.get_signatory_bulk(task_type, chunk, employee_id, all_false, include)
+        except ERPSignatoryError as e:
+            logger.warning("ERP signatory bulk read failed for %s (%s records): %s", task_type, len(chunk), e)
+            return None
+        except Exception:
+            logger.exception("Unexpected error in ERP signatory bulk read for %s", task_type)
+            return None
+        for key, parts in (response.get('results') or {}).items():
+            results[str(key)] = {
+                part: None if isinstance(payload, dict) and payload.get('success') is False else payload
+                for part, payload in (parts or {}).items()
+            }
+    return results
 
 
 def fetch_details_and_history(task_type, hrm_object_id, employee_id=None, all_false=None):

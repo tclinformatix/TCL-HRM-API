@@ -29,7 +29,7 @@ from service_payroll.models import EmployeeSalaryStructure
 from service_leave_management.models import LeaveRequest
 from attendance.models import AttendanceRecord
 
-from .models import SyncOutbox
+from .models import SyncOutbox, payload_digest
 
 logger = logging.getLogger(__name__)
 
@@ -41,28 +41,67 @@ def queue_sync_event(entity_type, entity_id, action, data):
     The ``SyncOutbox`` row is created in the caller's transaction (atomic with the
     business change). ``transaction.on_commit`` guarantees we only try to deliver
     once the change is durably committed — never on a rollback.
+
+    Most saves of a synced model change nothing ERP receives (an attendance record
+    has seven synced fields and many more that are not), and bulk jobs save the same
+    record repeatedly. So an event identical to the last one recorded for the entity
+    is dropped, and one that replaces an event not yet attempted is folded into it.
+    Delivery is batched: commits only schedule a short-debounced flush.
     """
     try:
-        row = SyncOutbox.objects.create(
-            entity_type=entity_type,
-            entity_id=str(entity_id),
-            action=action,
-            payload=data,
-        )
+        row = _record_event(entity_type, str(entity_id), action, data)
     except Exception:  # never let sync bookkeeping break a business save
         logger.exception("Failed to enqueue sync event %s:%s", entity_type, entity_id)
         return
 
-    def _dispatch():
+    if row is not None:
         # Imported lazily so signals stay importable without Celery configured.
-        from .tasks import deliver_sync_event
-        try:
-            deliver_sync_event.delay(str(row.id))
-        except Exception:
-            # Broker unreachable — the drain sweeper will pick the row up later.
-            logger.warning("Could not enqueue delivery for %s; left for drain", row.id)
+        from .tasks import schedule_flush
+        transaction.on_commit(schedule_flush)
 
-    transaction.on_commit(_dispatch)
+
+def _record_event(entity_type, entity_id, action, data):
+    digest = payload_digest(data)
+    latest = (
+        SyncOutbox.objects
+        .filter(entity_type=entity_type, entity_id=entity_id)
+        .order_by('-created_at')
+        .only('id', 'action', 'payload_hash', 'status', 'attempts')
+        .first()
+    )
+
+    if (latest is not None
+            and latest.status in (SyncOutbox.STATUS_PENDING, SyncOutbox.STATUS_DELIVERED)
+            and latest.action == action
+            and latest.payload_hash == digest):
+        return None  # ERP already has, or is about to receive, exactly this
+
+    if (latest is not None
+            and latest.status == SyncOutbox.STATUS_PENDING
+            and latest.attempts == 0):
+        # Not sent yet: send the newest state instead of both. Each event carries the
+        # full record, so the earlier one adds nothing.
+        latest.action = _coalesced_action(latest.action, action)
+        latest.payload = data
+        latest.payload_hash = digest
+        latest.save(update_fields=['action', 'payload', 'payload_hash', 'updated_at'])
+        return latest
+
+    return SyncOutbox.objects.create(
+        entity_type=entity_type,
+        entity_id=entity_id,
+        action=action,
+        payload=data,
+        payload_hash=digest,
+    )
+
+
+def _coalesced_action(previous, new):
+    if new == 'deleted':
+        return 'deleted'
+    if previous == 'created':
+        return 'created'  # ERP has not seen the create yet; it upserts either way
+    return new
 
 
 # ---------------------------------------------------------------------------
