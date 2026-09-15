@@ -3794,6 +3794,56 @@ class PayrollPaymentCollection(models.Model):
             payroll_run=self.payroll_run, employee=self.employee
         ).first()
 
+    def _get_line_managers(self, employee):
+        from employee.models import EmployeeReportingHierarchy
+
+        line_manager_relations = EmployeeReportingHierarchy.objects.filter(
+            employee=employee,
+            is_active=True,
+            manager__isnull=False
+        ).select_related('manager').order_by('hierarchy_level')
+
+        if not line_manager_relations.exists():
+            return None
+
+        line_managers = [relation.manager for relation in line_manager_relations]
+        line_managers = [manager for manager in line_managers if (manager != employee and manager.employee_status == 'Active')]
+
+        return line_managers if line_managers else None
+
+    def _get_department_heads(self, employee):
+        from django.db.models import Max
+
+        if not employee.employee_department:
+            return None
+
+        department_employees = EmployeeBasicInformation.objects.filter(
+            employee_status='Active',
+            employee_department=employee.employee_department,
+            employee_designation__isnull=False
+        ).select_related('employee_designation')
+
+        if not department_employees.exists():
+            return None
+
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
+
+        if highest_weight is None:
+            return None
+
+        department_heads = list(department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
+        ).exclude(pk=employee.pk))
+
+        return department_heads if department_heads else None
+
+    def _get_project_managers(self, employee):
+        # TODO: implement lookup by employee.employee_working_location + Project Manager designation
+        return None
+
 
 class PayrollPaymentCollectionSettings(models.Model):
     """Per-company payroll payment collection document settings. See

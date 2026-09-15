@@ -250,11 +250,17 @@ class MyPayrollPaymentCollectionRequestUtils(AuditLogMixin):
             if client.check_existing_layers(SIGNATORY_TASK_TYPE, instance.pk):
                 client.reset_approvals(SIGNATORY_TASK_TYPE, instance.pk)
             else:
+                line_managers = instance._get_line_managers(employee) or []
+                department_heads = instance._get_department_heads(employee) or []
+                project_managers = instance._get_project_managers(employee) or []
                 client.create_approvals(
                     task_type=SIGNATORY_TASK_TYPE,
                     hrm_object_id=instance.pk,
                     company_id=company.id,
                     submitter_employee_id=employee.employee_id,
+                    line_manager_employee_ids=[m.employee_id for m in line_managers if m.pk != employee.pk],
+                    department_head_employee_ids=[h.employee_id for h in department_heads if h.pk != employee.pk],
+                    project_manager_employee_ids=[p.employee_id for p in project_managers if p.pk != employee.pk],
                     status='pending',
                     payload=payload,
                 )
