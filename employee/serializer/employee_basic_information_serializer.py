@@ -1,4 +1,5 @@
 import os
+from decimal import Decimal
 
 from rest_framework import serializers
 from django.utils.translation import gettext_lazy as _
@@ -78,6 +79,7 @@ class EmployeeBasicInformationDetailSerializer(FileURLMixin, serializers.ModelSe
     employee_salary_location_name = serializers.CharField(
         source='employee_salary_location.name', read_only=True
     )
+    employee_salary_amount = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeBasicInformation
@@ -100,6 +102,7 @@ class EmployeeBasicInformationDetailSerializer(FileURLMixin, serializers.ModelSe
             'employee_working_location_name',
             'employee_salary_location',
             'employee_salary_location_name',
+            'employee_salary_amount',
             'employee_status',
             'employee_photo',
             'employee_photo_url',
@@ -139,6 +142,19 @@ class EmployeeBasicInformationDetailSerializer(FileURLMixin, serializers.ModelSe
     def get_employee_email(self, obj):
         contact = self._contact_information(obj)
         return contact.employee_office_email if contact else None
+
+    def get_employee_salary_amount(self, obj):
+        # One salary assignment per employee (EmployeeSalaryStructure.clean).
+        assignment = obj.salary_assignments.select_related('salary_structure').first()
+        if not assignment:
+            return None
+        # Hourly-rate structures depend on company attendance settings, which
+        # may be missing; a partial profile must not break the read.
+        try:
+            amount = assignment.salary_amount
+        except Exception:
+            return None
+        return Decimal(amount) if amount is not None else None
 
     def get_employee_emergency_contacts(self, obj):
         contacts = EmployeeEmergencyContactInformation.objects.filter(employee_id=obj)

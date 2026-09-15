@@ -53,9 +53,26 @@ ACCOUNTING_REPORTS = 'accounting-reports'
 CASH_MANAGEMENT = 'cash-management'
 BANK_RECONCILIATION = 'bank-reconciliation'
 PROCUREMENT_REPORTS = 'procurement-reports'
+# The procurement module's own page features, read by the procurement tab's
+# work queue: it offers a count only to somebody who can act on it, and these are
+# the grants the create and submit endpoints behind each count already check.
+PURCHASE_ORDER = 'purchase-order'
+COMPARATIVE_STATEMENT = 'comparative-statement'
+GOODS_RECEIPT = 'manage-meterials-received'  # sic -- the real slug is misspelt
+VENDOR_BILL = 'vendor-bill'
+PAYMENT_MANAGEMENT = 'payment-management'
 INVENTORY_REPORTS = 'inventory-reports'
 STOCK_ANALYTICS = 'stock-analytics'
 WAREHOUSE_MANAGEMENT = 'warehouse-management'
+# The inventory module's own page features, read by the inventory tab's work
+# queue for the same reason as the procurement ones above: a count is offered
+# only to somebody who holds the grant its create/submit endpoint checks.
+MATERIAL_ISSUE = 'material-issue'
+STOCK_TRANSFER = 'stock-transfer'
+STOCK_ADJUSTMENT = 'stock-adjustment'
+PHYSICAL_COUNT = 'physical-count'
+QC_INSPECTION = 'qc-inspection'
+OPENING_STOCK = 'opening-stock'
 # `requisition-list`, the menu key, not `requisition`. ERP's requisition endpoints -- the
 # analytics bundle this tab reads included -- used to name a second feature, `requisition`,
 # that the menu never declared, so HRM created it under the ERP service root and the page
@@ -71,6 +88,8 @@ PROJECT_REPORTS = 'project-reports'
 # Actions. `manage_permissions.constants.ACTION_LABELS` is the full vocabulary;
 # these are the ones the workspace uses.
 VIEW = 'view'
+CREATE = 'create'
+SUBMIT = 'submit'
 EXPORT = 'export'
 ANALYSIS = 'analysis'
 REFRESH = 'refresh'
