@@ -22,7 +22,10 @@ class NameSearch:
         'employee_middle_name',
         'employee_last_name',
     )
-    DEFAULT_ALIAS = 'search_full_name'
+    # Must not collide with a real model field: EmployeeBasicInformation has a
+    # trigger-maintained `search_full_name` column, and Django refuses an
+    # annotation that shadows a field.
+    DEFAULT_ALIAS = '_name_search_full_name'
 
     @classmethod
     def annotate(cls, queryset, name_fields=None, alias=DEFAULT_ALIAS):
