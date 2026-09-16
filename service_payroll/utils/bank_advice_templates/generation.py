@@ -22,7 +22,6 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
 from django.utils.timezone import localtime, now
 
 from employee.models import EmployeeBankInformation
@@ -37,6 +36,7 @@ from ...models import (
 from .._utils_erp_accounting.utils_bank_account_lookup import (
     fill_bank_block, resolve_bank_account,
 )
+from ..utils_payroll.payroll_location import payroll_location, payroll_location_q
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ def render_reference(pattern, *, serial, company, bank_short, payroll_run, advic
 
 def _effective_location(employee):
     """Salary location falling back to working location — payroll's own rule."""
-    return employee.employee_salary_location or employee.employee_working_location
+    return payroll_location(employee)
 
 
 def _primary_payment_methods(employee_ids):
@@ -406,10 +406,7 @@ def select_records(payroll_run, *, location_ids=None, employee_ids=None):
         # the working location is only consulted for people with no salary
         # location at all. Matching on both unconditionally would drag in people
         # whose pay belongs to another site's advice.
-        records = records.filter(
-            Q(employee__employee_salary_location_id__in=ids)
-            | Q(employee__employee_salary_location__isnull=True,
-                employee__employee_working_location_id__in=ids))
+        records = records.filter(payroll_location_q(ids))
     else:
         raise ValidationError(
             'Select the locations or the employees this advice covers. An advice '

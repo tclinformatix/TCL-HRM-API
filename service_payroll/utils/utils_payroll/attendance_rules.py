@@ -37,6 +37,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from attendance.models import AttendanceStatus
+from service_payroll.utils.utils_payroll.payroll_location import payroll_location
 
 ZERO = Decimal('0.00')
 
@@ -328,8 +329,7 @@ def scope_for_employee(employee):
     to. Resolving it differently here would let an employee's holidays and their
     attendance penalties come from two different sites.
     """
-    location = employee.employee_salary_location or employee.employee_working_location
-    return location, employee.employee_department
+    return payroll_location(employee), employee.employee_department
 
 
 # ---------------------------------------------------------------------------

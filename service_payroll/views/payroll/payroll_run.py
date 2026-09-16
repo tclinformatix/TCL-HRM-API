@@ -23,6 +23,9 @@ from business_company.models import CompanyDepartment,Designation
 from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils
+from service_payroll.utils.utils_payroll.payroll_location import (
+    payroll_location, payroll_location_name,
+)
 from service_payroll.utils.utils_payroll.calculation.outstanding import carried_to_next_period
 from django.db.models.functions import Coalesce
 from system_manager.utils.numbered_canvas import NumberedCanvas
@@ -1285,7 +1288,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
 
                 # Location breakdowns follow the salary location, falling back to the
                 # working location - the same rule the location filter above applies.
-                effective_location = record.employee.employee_salary_location or record.employee.employee_working_location
+                effective_location = payroll_location(record.employee)
 
                 if effective_location and effective_location.short_name:
                     export_location_short_names[effective_location.name] = effective_location.short_name
@@ -1454,7 +1457,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             location_wise_deduction_categories = {}
 
             for record in payroll_records:
-                record_location = record.employee.employee_salary_location or record.employee.employee_working_location
+                record_location = payroll_location(record.employee)
                 location_name = record_location.name if record_location else 'Unknown'
 
                 if location_name not in location_wise_deductions:
@@ -1703,7 +1706,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     # same rule `export_payroll_run` uses. Falling back to the working
                     # location only when no salary location is set keeps both exports on
                     # the same figures for every column.
-                    record_location = record.employee.employee_salary_location or record.employee.employee_working_location
+                    record_location = payroll_location(record.employee)
                     loc = record_location.name if record_location else 'Unknown'
                     run_locations.add(loc)
                     key = (payroll_run.id, loc)
@@ -2033,6 +2036,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',
@@ -2048,6 +2052,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',
@@ -2217,9 +2222,11 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         'id': record.employee.employee_company.id if record.employee.employee_company else None,
                         'name': record.employee.employee_company.name if record.employee.employee_company else ''
                     },
+                    # The payroll location — the same one the location filter above
+                    # selected this record by.
                     'location': {
-                        'id': record.employee.employee_working_location.id if record.employee.employee_working_location else None,
-                        'name': record.employee.employee_working_location.name if record.employee.employee_working_location else ''
+                        'id': getattr(payroll_location(record.employee), 'id', None),
+                        'name': payroll_location_name(record.employee),
                     },
                     'department': {
                         'id': record.employee.employee_department.id if record.employee.employee_department else None,
@@ -2741,7 +2748,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
 
             for record in payroll_records:
                 # Determine effective location
-                effective_location = record.employee.employee_salary_location or record.employee.employee_working_location
+                effective_location = payroll_location(record.employee)
                 
                 if not effective_location:
                     continue
@@ -3283,6 +3290,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',
@@ -3300,6 +3308,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',
@@ -3709,6 +3718,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',
@@ -3721,6 +3731,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
+                    'employee__employee_salary_location',
                     'employee__employee_department',
                     'employee__employee_designation',
                     'payroll_run',

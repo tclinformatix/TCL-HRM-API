@@ -89,14 +89,20 @@ class DisbursementInstruction:
     """
 
     __slots__ = ('method', 'erp_bank_account_id', 'erp_cash_account_id', 'cheque',
-                 'overrides', 'bank_advice_ref', 'allow_override', 'recorded_methods')
+                 'exception_cheque', 'overrides', 'bank_advice_ref', 'allow_override',
+                 'recorded_methods')
 
     def __init__(self, *, method, erp_bank_account_id, erp_cash_account_id, cheque,
-                 overrides, bank_advice_ref, allow_override, recorded_methods=None):
+                 overrides, bank_advice_ref, allow_override, recorded_methods=None,
+                 exception_cheque=None):
         self.method = method
         self.erp_bank_account_id = erp_bank_account_id
         self.erp_cash_account_id = erp_cash_account_id
         self.cheque = cheque
+        #: The cheque book the *exceptions* are written from — the employees an override
+        #: moves onto CHEQUE while the rest of the batch goes another way. Always one
+        #: cheque per employee, because an exception is a named person.
+        self.exception_cheque = exception_cheque or {}
         self.overrides = overrides
         self.bank_advice_ref = bank_advice_ref
         self.allow_override = allow_override
@@ -104,12 +110,26 @@ class DisbursementInstruction:
         #: query when the batch has no method of its own. Empty when it has.
         self.recorded_methods = recorded_methods or {}
 
+    def is_exception(self, employee):
+        """Whether an override changes *how* this employee is paid, not just from where."""
+        override = self.overrides.get(str(employee.employee_id)) or {}
+        return bool(override.get('method'))
+
+    def cheque_for(self, employee):
+        """The cheque block that applies to this employee, if they are paid by cheque."""
+        if self.is_exception(employee):
+            return self.exception_cheque or self.cheque
+        return self.cheque
+
     def for_employee(self, employee):
         """
         ``(method, erp_bank_account_id, erp_cash_account_id)`` for one employee.
 
         Account ids are returned as ``None`` rather than ``''`` when unset: ERP reads them as
         "fall through to the company default", and an empty string is a value, not an absence.
+
+        A cheque exception with no account of its own is drawn on the account its cheque
+        book belongs to, not on the batch's transfer account — the two are unrelated.
         """
         employee_id = str(employee.employee_id)
         override = self.overrides.get(employee_id) or {}
@@ -117,9 +137,12 @@ class DisbursementInstruction:
                   or self.method
                   or self.recorded_methods.get(employee_id)
                   or METHOD_BANK)
+        bank_id = override.get('erp_bank_account_id')
+        if not bank_id and method == METHOD_CHEQUE and override.get('method'):
+            bank_id = self.exception_cheque.get('erp_bank_account_id')
         return (
             method,
-            override.get('erp_bank_account_id') or self.erp_bank_account_id or None,
+            bank_id or self.erp_bank_account_id or None,
             override.get('erp_cash_account_id') or self.erp_cash_account_id or None,
         )
 
@@ -131,6 +154,8 @@ class DisbursementInstruction:
         }
         if self.cheque:
             payload['cheque'] = dict(self.cheque)
+        if self.exception_cheque:
+            payload['exception_cheque'] = dict(self.exception_cheque)
         if self.bank_advice_ref:
             payload['bank_advice_ref'] = self.bank_advice_ref
         return payload
@@ -242,6 +267,7 @@ def build_instruction(payroll_run, raw, *, employees=None):
         erp_cash_account_id=(_clean_id(raw.get('erp_cash_account_id'))
                              or settings.default_cash_account_id or ''),
         cheque=_build_cheque(raw.get('cheque')),
+        exception_cheque=_build_exception_cheque(raw.get('exception_cheque')),
         overrides=overrides,
         bank_advice_ref=str(raw.get('bank_advice_ref') or '').strip(),
         allow_override=settings.allow_method_override,
@@ -327,6 +353,22 @@ def _build_cheque(raw_cheque):
     return cheque
 
 
+def _build_exception_cheque(raw_cheque):
+    """
+    The cheque block for the batch's exceptions.
+
+    Always one cheque per employee, made out to that employee: an exception is a named
+    person paid differently from everyone else, so there is nobody to consolidate with.
+    Carries the account its book belongs to, because a cheque exception draws on that
+    account rather than on the batch's transfer account.
+    """
+    if not raw_cheque:
+        return {}
+    cheque = _build_cheque({**raw_cheque, 'mode': CHEQUE_PER_EMPLOYEE, 'payee_name': ''})
+    cheque['erp_bank_account_id'] = _clean_id(raw_cheque.get('erp_bank_account_id'))
+    return cheque
+
+
 def _require_cheque_config(instruction, employees):
     """
     Refuse a batch that will pay somebody by cheque without the means to write one.
@@ -335,24 +377,39 @@ def _require_cheque_config(instruction, employees):
     arrives: ERP refuses after the round trip, by which point the modal has closed and the
     disburser is looking at a toast. Here it is a validation error against the field they
     just left blank.
+
+    Batch cheques and exception cheques come off different books, so each is checked on
+    its own and the refusal says which book is missing.
     """
     if employees is None:
         # Nothing to check against. The caller chose not to pass the batch; ERP will still
         # refuse a cheque with no book, one round trip later.
         return
 
-    cheque_payees = [
-        e for e in employees if instruction.for_employee(e)[0] == METHOD_CHEQUE
-    ]
-    if not cheque_payees:
-        return
+    batch_payees, exception_payees = [], []
+    for employee in employees:
+        if instruction.for_employee(employee)[0] != METHOD_CHEQUE:
+            continue
+        if instruction.is_exception(employee):
+            exception_payees.append(employee)
+        else:
+            batch_payees.append(employee)
 
-    if not instruction.cheque or not instruction.cheque.get('cheque_book_id'):
-        who = _name_a_few(cheque_payees)
+    if batch_payees and not (instruction.cheque or {}).get('cheque_book_id'):
+        who = _name_a_few(batch_payees)
         raise ValidationError(
-            f"{len(cheque_payees)} employee(s) in this batch are being paid by cheque "
+            f"{len(batch_payees)} employee(s) in this batch are being paid by cheque "
             f"({who}), but no cheque book was chosen. A cheque number comes off a book's "
             f"next free leaf, so one has to be named before any cheque can be written."
+        )
+
+    if exception_payees and not (
+            instruction.cheque_for(exception_payees[0]) or {}).get('cheque_book_id'):
+        who = _name_a_few(exception_payees)
+        raise ValidationError(
+            f"{len(exception_payees)} employee(s) are paid by cheque as exceptions ({who}), "
+            f"but no cheque book was chosen for the exception cheques. Pick one on the "
+            f"Exceptions step."
         )
 
 
