@@ -365,7 +365,7 @@ class LeaveManagement(AuditLogMixin):
 
             leave_policy_id = self.request.data.get('leave_policy')
             leave_policy = CompanyLeavePolicy.objects.get(pk=leave_policy_id)
-
+            
             if leave_policy != leave_request.leave_policy:
                 if not leave_policy.is_active:
                     raise ValidationError('Leave Policy no longer active.')
@@ -381,7 +381,7 @@ class LeaveManagement(AuditLogMixin):
             serializer.is_valid(raise_exception=True)
             leave_request = serializer.save()
             documents = self.request.FILES.getlist('documents')
-            removed_docs = self.request.data.getlist('removed_docs',[])
+            removed_docs = self.request.data.getlist('removed_docs', []) if hasattr(self.request.data, 'getlist') else self.request.data.get('removed_docs', [])
             for doc in removed_docs:
                 file = LeaveRequestDocuments.objects.get(pk=doc)
                 path = file.document.path
