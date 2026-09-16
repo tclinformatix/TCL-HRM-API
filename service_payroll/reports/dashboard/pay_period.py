@@ -27,6 +27,7 @@ from report_engine.formatting import ZERO, to_decimal
 from ...models import PayrollRecord, PayrollRun
 from ...utils.utils_payroll import summary
 from ...utils.utils_payroll.deductions.ordering import DEDUCTION_FAMILY_ORDER
+from ...utils.utils_payroll.payroll_location import payroll_location_short_name
 from ..base import recovery
 
 #: Rows in each "biggest first" breakdown. Anyone who needs the full list has the report.
@@ -237,15 +238,8 @@ class PayPeriodDashboard:
         return sorted(rows, key=lambda row: -Decimal(row['value']))[:TOP_N]
 
     def _by_location(self, records):
-        def location_of(record):
-            employee = record.employee
-            location = (employee.employee_salary_location
-                        or employee.employee_working_location)
-            if not location:
-                return 'Unassigned'
-            return location.short_name or location.name
-
-        return self._grouped(records, location_of)
+        return self._grouped(
+            records, lambda r: payroll_location_short_name(r.employee, 'Unassigned'))
 
     def _by_department(self, records):
         return self._grouped(
@@ -258,10 +252,7 @@ class PayPeriodDashboard:
         buckets = defaultdict(lambda: {'paid': 0, 'unpaid': 0,
                                        'paid_amount': ZERO, 'unpaid_amount': ZERO})
         for record in records:
-            employee = record.employee
-            location = (employee.employee_salary_location
-                        or employee.employee_working_location)
-            label = (location.short_name or location.name) if location else 'Unassigned'
+            label = payroll_location_short_name(record.employee, 'Unassigned')
             bucket = buckets[label]
             if record.is_paid:
                 bucket['paid'] += 1

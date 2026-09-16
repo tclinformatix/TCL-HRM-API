@@ -489,6 +489,9 @@ def build_disbursement_payload(payroll_run, records, instruction, payment_date,
             'payroll_record_id': str(record.pk),
             'net_salary': str(money(record.net_salary)),
             'payment_method': method,
+            # An exception is paid differently from the rest of the batch. ERP writes an
+            # exception's cheque from the exception cheque book, never the batch's.
+            'is_exception': instruction.is_exception(record.employee),
             # Only sent when this employee is funded from somewhere other than the batch
             # default; ERP reads absent as "use the batch's, then the company's".
             'erp_bank_account_id': bank_id if bank_id != instruction.erp_bank_account_id else None,

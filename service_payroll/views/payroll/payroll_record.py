@@ -11,6 +11,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd
 from collections import OrderedDict
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils, PayrollUtils
+from service_payroll.utils.utils_payroll.payroll_location import payroll_location_q
 from service_payroll.utils.utils_payroll.calculation.outstanding import (
     ARREARS_OWED_PREFIX, carried_to_next_period,
 )
@@ -1111,7 +1112,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 {"error": f"You don't have access to location: {location.name}"},
                                 status=status.HTTP_403_FORBIDDEN
                             )
-                    query &= Q(employee__employee_working_location__in=locations)
+                    # The payroll location (salary, else working) — the rule the run,
+                    # the records sheet and the bank advice all group by.
+                    query &= payroll_location_q(locations)
                 except (ValueError, CompanyLocation.DoesNotExist):
                     return Response(
                         {"error": "Invalid location IDs"},

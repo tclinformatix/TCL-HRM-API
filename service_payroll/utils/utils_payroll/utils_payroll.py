@@ -49,6 +49,9 @@ from service_payroll.utils.utils_workhours import get_employee_salary_for_the_mo
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll.utils.utils_payroll import attendance_rules
+from service_payroll.utils.utils_payroll.payroll_location import (
+    annotate_payroll_location, payroll_location, payroll_location_name,
+)
 from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
 from service_payroll.utils.utils_payroll.calculation import persistence, waterfall
 from reportlab.lib.units import inch
@@ -261,13 +264,7 @@ class PayrollUtils(AuditLogMixin):
         # `base_queryset` narrows this down and the difference is what the excluded list
         # reports on, so each rule below can be named as the reason one person is out.
         population = (
-            annotate_exit_date(EmployeeBasicInformation.objects)
-            .annotate(
-                effective_location=Coalesce(
-                    'employee_salary_location',
-                    'employee_working_location'
-                )
-            )
+            annotate_payroll_location(annotate_exit_date(EmployeeBasicInformation.objects))
             .filter(
                 employee_company=company,
                 effective_location__in=locations,
@@ -337,7 +334,10 @@ class PayrollUtils(AuditLogMixin):
             "working_location": (
                 emp.employee_working_location.name
                 if emp.employee_working_location else "No working location"
-            )
+            ),
+            # What the run actually selected this employee by, which is what the
+            # verification table shows under "Location".
+            "payroll_location": payroll_location_name(emp, "No payroll location"),
         }
 
     def verify_payroll(self):
@@ -554,8 +554,7 @@ class PayrollUtils(AuditLogMixin):
 
         payroll_employee_data = {}
         for employee in employees:
-            location = (employee.employee_salary_location
-                        or employee.employee_working_location)
+            location = payroll_location(employee)
             record = records.get(employee.pk)
             payroll_employee_data[employee.employee_id] = {
                 'net_salary': str(to_decimal(getattr(record, 'net_salary', 0))
@@ -3457,7 +3456,7 @@ class PayrollUtils(AuditLogMixin):
         # Payroll resolves an employee's location as salary-then-working - the rule every
         # eligibility filter uses to decide which run someone belongs to - so the holiday
         # calendar has to be built against the same one.
-        location = employee.employee_salary_location or employee.employee_working_location
+        location = payroll_location(employee)
 
         calendar = HolidayCalendar(
             employee.employee_company,
