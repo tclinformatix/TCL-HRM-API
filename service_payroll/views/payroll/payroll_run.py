@@ -24,8 +24,9 @@ from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils
 from service_payroll.utils.utils_payroll.payroll_location import (
-    payroll_location, payroll_location_name,
+    payroll_location, payroll_location_name, payroll_location_q,
 )
+from signatory_bridge.client import ERPSignatoryError
 from service_payroll.utils.utils_payroll.calculation.outstanding import carried_to_next_period
 from django.db.models.functions import Coalesce
 from system_manager.utils.numbered_canvas import NumberedCanvas
@@ -445,11 +446,23 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
 
         except (DjangoValidationError, DRFValidationError) as e:
             # "must be calculated before finalization", and the duplicate-employee check —
-            # both name exactly what to fix. An ERP signatory failure is not caught here:
-            # it stays a 500, because it is a server-side fault.
+            # both name exactly what to fix.
             return Response(
                 {"error": f"Failed to finalize payroll: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
+            )
+        except ERPSignatoryError as e:
+            # ERP answered, and the answer was that this approval route cannot be built —
+            # a signatory who has left the company, say. That is a configuration the user
+            # can fix, so it must not arrive as "Internal Server Error": the 500 made an
+            # actionable message look like a crash, and nothing on screen said what to
+            # change. Only a transport failure or a 5xx from ERP is a real server fault,
+            # and those keep the 500.
+            answered_with_a_refusal = 400 <= (getattr(e, 'status_code', None) or 500) < 500
+            return Response(
+                {"error": f"Failed to finalize payroll: {e}"},
+                status=(status.HTTP_400_BAD_REQUEST if answered_with_a_refusal
+                        else status.HTTP_500_INTERNAL_SERVER_ERROR)
             )
         except Exception as e:
             return Response(
@@ -4167,7 +4180,13 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             {"error": "You don't have access to this location"},
                             status=status.HTTP_403_FORBIDDEN
                         )
-                    query &= Q(employee__employee_working_location=location)
+                    # The payroll location (salary, else working) — the rule the run, the
+                    # records sheet, the bank advice and every other payroll export group
+                    # by. Filtering these documents on the working location instead put a
+                    # transferred employee's payslip under the site they stand at rather
+                    # than the one paying them, so the same person appeared under two
+                    # locations depending on which document you printed.
+                    query &= payroll_location_q([location])
                 except CompanyLocation.DoesNotExist:
                     return Response(
                         {"error": "Location not found"},
@@ -5103,7 +5122,13 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             {"error": "You don't have access to this location"},
                             status=status.HTTP_403_FORBIDDEN
                         )
-                    query &= Q(employee__employee_working_location=location)
+                    # The payroll location (salary, else working) — the rule the run, the
+                    # records sheet, the bank advice and every other payroll export group
+                    # by. Filtering these documents on the working location instead put a
+                    # transferred employee's payslip under the site they stand at rather
+                    # than the one paying them, so the same person appeared under two
+                    # locations depending on which document you printed.
+                    query &= payroll_location_q([location])
                 except CompanyLocation.DoesNotExist:
                     return Response(
                         {"error": "Location not found"},
@@ -5982,7 +6007,13 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             {"error": "You don't have access to this location"},
                             status=status.HTTP_403_FORBIDDEN
                         )
-                    query &= Q(employee__employee_working_location=location)
+                    # The payroll location (salary, else working) — the rule the run, the
+                    # records sheet, the bank advice and every other payroll export group
+                    # by. Filtering these documents on the working location instead put a
+                    # transferred employee's payslip under the site they stand at rather
+                    # than the one paying them, so the same person appeared under two
+                    # locations depending on which document you printed.
+                    query &= payroll_location_q([location])
                 except CompanyLocation.DoesNotExist:
                     return Response(
                         {"error": "Location not found"},
