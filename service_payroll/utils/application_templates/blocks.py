@@ -169,7 +169,7 @@ def default_blocks(module):
     body_text = (
         'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
         '{{department}} department, respectfully request a {{module_name_lower}} of '
-        '{{amount}}.\n\n'
+        '{{amount}} for the month of **{{recovery_month}} {{recovery_year}}**.\n\n'
         'Reason: {{reason}}\n\n'
         'I agree to the recovery of {{installment_amount}} per pay period over '
         '{{installments}} installments, deducted from my salary.'

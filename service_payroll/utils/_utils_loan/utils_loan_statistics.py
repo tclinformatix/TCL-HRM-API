@@ -13,6 +13,8 @@ from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import 
 # See EmployeeLoan.RECOVERABLE_STATUSES and reports/base/recovery.py, which share the fix.
 ACTIVE_STATUSES = list(EmployeeLoan.RECOVERABLE_STATUSES)
 DISBURSED_STATUSES = ACTIVE_STATUSES + ['COMPLETED']
+# Not disbursed yet, but still headed there — shown a projected repayment schedule.
+PLANNED_STATUSES = ('DRAFT', 'PENDING', 'APPROVED')
 
 
 class EmployeeLoanStatistics:
@@ -153,9 +155,18 @@ class EmployeeLoanStatistics:
                 )
             is_current_period_skipped = loan.employee_id in EmployeeLoanStatistics._skipped_employee_ids(payroll_run)
 
+        # Mirrors payroll's eligibility filter (repayment_start_date <= pay_period.end_date,
+        # see PayrollUtils._calculate_loan_deductions), so a period is not shown as due
+        # before payroll will actually deduct in it. A loan with no start date falls back
+        # to its loan date, as the amortization schedule does.
+        repayment_start = loan.repayment_start_date or loan.loan_date
+        is_repayment_eligible = (
+            current_pay_period is None or repayment_start <= current_pay_period.end_date
+        )
+
         if (loan.status in ACTIVE_STATUSES and loan.remaining_balance > 0
                 and paid_in_current_period <= 0 and installments_remaining > 0
-                and not is_current_period_skipped):
+                and not is_current_period_skipped and is_repayment_eligible):
             due_in_current_period = min(loan.installment_amount, loan.remaining_balance)
             installments_remaining -= 1
         else:
@@ -165,16 +176,40 @@ class EmployeeLoanStatistics:
         if remaining_after_current < 0:
             remaining_after_current = Decimal('0.00')
 
+        # A loan not yet disbursed still has a planned schedule: nothing is due now, so
+        # the whole balance falls from the current period (or the repayment start,
+        # whichever is later) onwards — that month included. Rejected, cancelled and
+        # completed loans get no projection.
+        is_active = loan.status in ACTIVE_STATUSES
+        is_planned = loan.status in PLANNED_STATUSES
+
         future_periods_breakdown = []
         remaining = remaining_after_current
-        if remaining > 0 and installments_remaining > 0 and current_pay_period:
-            real_future_periods = list(PayPeriod.objects.filter(
-                company=loan.employee.employee_company, start_date__gt=current_pay_period.start_date
-            ).order_by('start_date')[:installments_remaining])
+        if (remaining > 0 and installments_remaining > 0 and current_pay_period
+                and (is_active or is_planned)):
+            future_period_qs = PayPeriod.objects.filter(
+                company=loan.employee.employee_company,
+                # The period the repayment start date falls in counts: a loan starting
+                # on 13 Sep is first deducted in September's payroll.
+                end_date__gte=repayment_start,
+            )
+            if is_active:
+                future_period_qs = future_period_qs.filter(start_date__gt=current_pay_period.start_date)
+            else:
+                future_period_qs = future_period_qs.filter(start_date__gte=current_pay_period.start_date)
+            real_future_periods = list(future_period_qs.order_by('start_date')[:installments_remaining])
 
             # Resolved once for the whole projection rather than inside the loop.
             frequency = EmployeeLoanStatistics._payroll_frequency(loan.employee.employee_company)
             last_end_date = current_pay_period.end_date
+            if is_planned:
+                # The planned schedule includes the current period itself.
+                last_end_date = current_pay_period.start_date - datetime.timedelta(days=1)
+            # Projected periods must not land before repayment is allowed to start.
+            start_anchor = repayment_start
+            if frequency not in ('WEEKLY', 'BI_WEEKLY'):
+                start_anchor = start_anchor.replace(day=1)
+            last_end_date = max(last_end_date, start_anchor - datetime.timedelta(days=1))
             for index in range(1, installments_remaining + 1):
                 if index <= len(real_future_periods):
                     period = real_future_periods[index - 1]
@@ -212,6 +247,12 @@ class EmployeeLoanStatistics:
                 'already_paid': paid_in_current_period,
                 'due_amount': due_in_current_period,
                 'skipped': is_current_period_skipped,
+                # Part of the schedule only once repayment has started, or when something
+                # was actually collected in it — July must not show on a September loan.
+                'in_schedule': current_pay_period is not None and (
+                    paid_in_current_period > 0
+                    or (loan.status in ACTIVE_STATUSES and is_repayment_eligible)
+                ),
             },
             'remaining_in_future_periods': {
                 'total': remaining_after_current,
@@ -345,7 +386,7 @@ class EmployeeLoanStatistics:
             })
 
         current = breakdown['current_period']
-        if current['id'] is not None:
+        if current['id'] is not None and current['in_schedule']:
             combined.append({
                 'pay_period_id': current['id'],
                 'pay_period_name': current['name'],

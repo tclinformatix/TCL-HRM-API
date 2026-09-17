@@ -15,6 +15,8 @@ from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import 
 # reports/base/recovery.py, which share the fix.
 ACTIVE_STATUSES = list(SalaryAdvance.PAID_STATUSES)
 DISBURSED_STATUSES = ACTIVE_STATUSES + ['RECOVERED']
+# Not disbursed yet, but still headed there — shown a projected recovery schedule.
+PLANNED_STATUSES = ('DRAFT', 'PENDING', 'APPROVED')
 
 
 class SalaryAdvanceStatistics:
@@ -141,13 +143,21 @@ class SalaryAdvanceStatistics:
         if remaining_after_current < 0:
             remaining_after_current = Decimal('0.00')
 
+        # An advance not yet disbursed still has a planned schedule: nothing is due now,
+        # so the whole balance falls from the current period (or the recovery start,
+        # whichever is later) onwards — that month included.
+        is_active = advance.status in ACTIVE_STATUSES
+        is_planned = advance.status in PLANNED_STATUSES
+
         future_periods_breakdown = []
         remaining = remaining_after_current
         if (remaining > 0 and installments_remaining > 0 and current_pay_period
-                and advance.status in ACTIVE_STATUSES):
-            future_period_qs = PayPeriod.objects.filter(
-                company=advance.employee.employee_company, start_date__gt=current_pay_period.start_date
-            )
+                and (is_active or is_planned)):
+            future_period_qs = PayPeriod.objects.filter(company=advance.employee.employee_company)
+            if is_active:
+                future_period_qs = future_period_qs.filter(start_date__gt=current_pay_period.start_date)
+            else:
+                future_period_qs = future_period_qs.filter(start_date__gte=current_pay_period.start_date)
             if recovery_start_period:
                 future_period_qs = future_period_qs.filter(
                     start_date__gte=recovery_start_period.start_date
@@ -157,6 +167,15 @@ class SalaryAdvanceStatistics:
             # Resolved once for the whole projection rather than inside the loop.
             frequency = SalaryAdvanceStatistics._payroll_frequency(advance.employee.employee_company)
             last_end_date = current_pay_period.end_date
+            if is_planned:
+                # The planned schedule includes the current period itself.
+                last_end_date = current_pay_period.start_date - datetime.timedelta(days=1)
+            if recovery_start_period:
+                # Projected periods must not land before recovery is allowed to start.
+                last_end_date = max(
+                    last_end_date,
+                    recovery_start_period.start_date - datetime.timedelta(days=1),
+                )
             for index in range(1, installments_remaining + 1):
                 if index <= len(real_future_periods):
                     period = real_future_periods[index - 1]
@@ -193,6 +212,12 @@ class SalaryAdvanceStatistics:
                 'name': current_pay_period.period_name if current_pay_period else None,
                 'already_paid': paid_in_current_period,
                 'due_amount': due_in_current_period,
+                # Part of the schedule only once recovery has started, or when something
+                # was actually collected in it — July must not show on an August advance.
+                'in_schedule': current_pay_period is not None and (
+                    paid_in_current_period > 0
+                    or (advance.status in ACTIVE_STATUSES and is_recovery_eligible)
+                ),
             },
             'remaining_in_future_periods': {
                 'total': remaining_after_current,
@@ -239,7 +264,7 @@ class SalaryAdvanceStatistics:
             })
 
         current = breakdown['current_period']
-        if current['id'] is not None:
+        if current['id'] is not None and current['in_schedule']:
             combined.append({
                 'pay_period_id': current['id'],
                 'pay_period_name': current['name'],
