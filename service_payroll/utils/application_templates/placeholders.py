@@ -51,8 +51,8 @@ PLACEHOLDERS = {
     'installment_amount': ('Installment Amount', 'Request'),
     'request_date': ('Request Date', 'Request'),
     'recovery_start': ('Recovery Starts', 'Request'),
-    'advance_month': ('Advance Month (salary advance templates only)', 'Request'),
-    'advance_year': ('Advance Year (salary advance templates only)', 'Request'),
+    'advance_month': ('Advance Recovery Month (salary advance templates only)', 'Request'),
+    'advance_year': ('Advance Recovery Year (salary advance templates only)', 'Request'),
     'status': ('Status', 'Request'),
     'loan_type': ('Loan Type (loan templates only)', 'Request'),
     'interest_rate': ('Interest Rate (loan templates only)', 'Request'),
@@ -194,6 +194,13 @@ def build_context(record, module, *, employee, company, salary):
         period = getattr(record, 'recovery_start_period', None)
         recovery_start = period.period_name if period else ''
 
+    # The month the advance is recovered in, not the month it was requested:
+    # an advance raised on 17 Sep that recovers from August must read "August".
+    # Falls back to the request date only when no recovery period is set.
+    advance_month_date = None
+    if not is_loan:
+        advance_month_date = period.start_date if period else record.advance_date
+
     from django.utils.timezone import localtime, now
     today = localtime(now()).date()
 
@@ -226,8 +233,8 @@ def build_context(record, module, *, employee, company, salary):
         'status': record.get_status_display(),
         'loan_type': record.loan_type.loan_name if is_loan else '',
         'interest_rate': f'{record.interest_rate}%' if is_loan else '',
-        'advance_month': '' if is_loan else record.advance_date.strftime('%B'),
-        'advance_year': '' if is_loan else record.advance_date.year,
+        'advance_month': '' if is_loan else advance_month_date.strftime('%B'),
+        'advance_year': '' if is_loan else advance_month_date.year,
 
         'monthly_gross': fmt_number(salary.get('monthly_gross')),
         'existing_deduction': fmt_number(salary.get('existing_deduction')),
