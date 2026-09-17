@@ -53,6 +53,8 @@ PLACEHOLDERS = {
     'recovery_start': ('Recovery Starts', 'Request'),
     'advance_month': ('Advance Recovery Month (salary advance templates only)', 'Request'),
     'advance_year': ('Advance Recovery Year (salary advance templates only)', 'Request'),
+    'recovery_month': ('Recovery Month (loan and salary advance templates)', 'Request'),
+    'recovery_year': ('Recovery Year (loan and salary advance templates)', 'Request'),
     'status': ('Status', 'Request'),
     'loan_type': ('Loan Type (loan templates only)', 'Request'),
     'interest_rate': ('Interest Rate (loan templates only)', 'Request'),
@@ -74,8 +76,8 @@ PLACEHOLDERS = {
 #: Keys that only make sense for one module. Used by the editor to grey the
 #: others out, and by `unavailable_for` to warn rather than silently blank.
 MODULE_ONLY = {
-    'LOAN': {'loan_type', 'interest_rate'},
-    'SALARY_ADVANCE': {'advance_month', 'advance_year'},
+    'LOAN': {'loan_type', 'interest_rate', 'recovery_month', 'recovery_year'},
+    'SALARY_ADVANCE': {'advance_month', 'advance_year', 'recovery_month', 'recovery_year'},
     'PAYROLL_PAYMENT_COLLECTION': {'payroll_run', 'pay_period', 'net_amount',
                                   'gross_salary', 'total_deductions'},
 }
@@ -194,12 +196,13 @@ def build_context(record, module, *, employee, company, salary):
         period = getattr(record, 'recovery_start_period', None)
         recovery_start = period.period_name if period else ''
 
-    # The month the advance is recovered in, not the month it was requested:
-    # an advance raised on 17 Sep that recovers from August must read "August".
-    # Falls back to the request date only when no recovery period is set.
-    advance_month_date = None
-    if not is_loan:
-        advance_month_date = period.start_date if period else record.advance_date
+    # The month recovery starts in, not the month the request was raised: an
+    # advance raised on 17 Sep that recovers from August must read "August".
+    # Falls back to the request date only when no recovery start is set.
+    if is_loan:
+        recovery_month_date = record.repayment_start_date or record.loan_date
+    else:
+        recovery_month_date = period.start_date if period else record.advance_date
 
     from django.utils.timezone import localtime, now
     today = localtime(now()).date()
@@ -233,8 +236,10 @@ def build_context(record, module, *, employee, company, salary):
         'status': record.get_status_display(),
         'loan_type': record.loan_type.loan_name if is_loan else '',
         'interest_rate': f'{record.interest_rate}%' if is_loan else '',
-        'advance_month': '' if is_loan else advance_month_date.strftime('%B'),
-        'advance_year': '' if is_loan else advance_month_date.year,
+        'advance_month': '' if is_loan else recovery_month_date.strftime('%B'),
+        'advance_year': '' if is_loan else recovery_month_date.year,
+        'recovery_month': recovery_month_date.strftime('%B'),
+        'recovery_year': recovery_month_date.year,
 
         'monthly_gross': fmt_number(salary.get('monthly_gross')),
         'existing_deduction': fmt_number(salary.get('existing_deduction')),
