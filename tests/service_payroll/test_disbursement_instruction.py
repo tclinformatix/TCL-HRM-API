@@ -125,6 +125,57 @@ class DisbursementInstructionTests(TestCase):
             instruction.for_employee(self.cash_employee),
             ('CASH', 'BATCH-ACCOUNT', 'SITE-FLOAT'))
 
+    # ── exceptions ──────────────────────────────────────────────────────────
+
+    def test_cheque_exception_without_an_exception_cheque_book_is_refused(self):
+        """A bank batch carries no cheque book, so an employee moved onto cheque needs one."""
+        with self.assertRaises(ValidationError) as caught:
+            build_instruction(
+                self.run,
+                {'method': 'BANK', 'erp_bank_account_id': 'BATCH-ACCOUNT',
+                 'overrides': [{'employee_id': 'INS002', 'method': 'CHEQUE'}]},
+                employees=self.employees,
+            )
+
+        message = caught.exception.messages[0]
+        self.assertIn('cheque book', message)
+        self.assertIn('INS002', message)
+
+    def test_cheque_exception_is_drawn_on_its_own_books_account(self):
+        instruction = build_instruction(
+            self.run,
+            {'method': 'BANK', 'erp_bank_account_id': 'BATCH-ACCOUNT',
+             'overrides': [{'employee_id': 'INS002', 'method': 'CHEQUE'}],
+             'exception_cheque': {'cheque_book_id': 'EXC-BOOK',
+                                  'erp_bank_account_id': 'CHEQUE-ACCOUNT',
+                                  'payee_name': 'Ignored for a per-employee cheque'}},
+            employees=self.employees,
+        )
+
+        self.assertEqual(
+            instruction.for_employee(self.cash_employee), ('CHEQUE', 'CHEQUE-ACCOUNT', None))
+        self.assertEqual(
+            instruction.for_employee(self.bank_employee), ('BANK', 'BATCH-ACCOUNT', None))
+        self.assertTrue(instruction.is_exception(self.cash_employee))
+        self.assertFalse(instruction.is_exception(self.bank_employee))
+
+        exception_cheque = instruction.as_payload()['exception_cheque']
+        self.assertEqual(exception_cheque['mode'], 'PER_EMPLOYEE')
+        self.assertEqual(exception_cheque['payee_name'], '')
+        self.assertEqual(exception_cheque['cheque_book_id'], 'EXC-BOOK')
+
+    def test_an_account_only_override_is_not_an_exception(self):
+        """Changing where the money leaves from, not how, keeps the batch's cheque rules."""
+        instruction = build_instruction(
+            self.run,
+            {'method': 'BANK', 'overrides': [
+                {'employee_id': 'INS001', 'erp_bank_account_id': 'OTHER-ACCOUNT'}]},
+            employees=self.employees,
+        )
+        self.assertFalse(instruction.is_exception(self.bank_employee))
+        self.assertEqual(
+            instruction.for_employee(self.bank_employee), ('BANK', 'OTHER-ACCOUNT', None))
+
     # ── refusals ────────────────────────────────────────────────────────────
 
     def test_cheque_batch_without_a_cheque_book_is_refused(self):

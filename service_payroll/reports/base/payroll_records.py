@@ -20,6 +20,9 @@ from report_engine.formatting import ZERO, to_decimal
 from ...models import PayrollRecord
 from ...utils.utils_payroll import summary
 from ...utils.utils_payroll.deductions import ordering
+from ...utils.utils_payroll.payroll_location import (
+    payroll_location_name, payroll_location_short_name,
+)
 from .filters import apply_workforce_filters
 
 #: Runs whose records are not money that moved. Including them inflates every total on
@@ -65,17 +68,11 @@ def effective_location(record):
     filters use to decide which run an employee belongs to. Reporting the working location
     instead would place someone under a location that contradicts their run.
     """
-    employee = record.employee
-    location = employee.employee_salary_location or employee.employee_working_location
-    if not location:
-        return 'Unassigned'
-    return location.short_name or location.name
+    return payroll_location_short_name(record.employee, 'Unassigned')
 
 
 def location_full_name(record):
-    employee = record.employee
-    location = employee.employee_salary_location or employee.employee_working_location
-    return location.name if location else 'Unassigned'
+    return payroll_location_name(record.employee, 'Unassigned')
 
 
 def department_of(record):

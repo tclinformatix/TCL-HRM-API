@@ -15,6 +15,7 @@ from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 
 from service_payroll.models import ApplicationTemplate, PayrollPaymentCollection
+from service_payroll.utils.utils_payroll.payroll_location import payroll_location_q
 from service_payroll.utils.application_templates.download import (
     application_template_options,
     build_application_pdf_response,
@@ -94,8 +95,10 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
         PrivateUserData.can_action(self.request,company_id)
         queryset = PayrollPaymentCollection.objects.select_related(
             'employee', 'payroll_run', 'payroll_run__pay_period'
-        ).filter(employee__employee_company__id=company_id,
-                 employee__employee_working_location__in=self.locations)
+        ).filter(
+            payroll_location_q(self.locations),
+            employee__employee_company__id=company_id,
+        )
 
         payroll_run_id = self.request.query_params.get('payroll_run_id')
         employee_id = self.request.query_params.get('employee_id')
