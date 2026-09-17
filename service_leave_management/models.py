@@ -508,21 +508,23 @@ class LeaveRequest(models.Model):
                 print(f"Warning: No leave balance record found for {self.employee.employee_id} - {self.leave_policy.leave_type}")
 
     def _update_leave_balance_with_action(self, action='Approved'):
-
+        environment = os.environ.get('PROJECT_ENVIRONMENT')
         if action == 'Approved':
             update_or_create_attendance = ServiceLeaveManagementUtils.update_attendance_record_on_approval(action,self.leave_policy,self.employee,self.leave_start_date,
                                                                                                                self.leave_end_date)
             if 'error' in update_or_create_attendance:
                 raise ValidationError(f"{update_or_create_attendance['error']}")
             self._update_leave_balance()
-            ServiceLeaveManagementUtils.employee_leave_email(self)
+            if environment == 'production':
+                ServiceLeaveManagementUtils.employee_leave_email(self)
         elif action in ['Cancelled','Rejected']:
             update_or_create_attendance = ServiceLeaveManagementUtils.update_attendance_record_on_approval(action,self.leave_policy,self.employee,self.leave_start_date,
                                                                                                                self.leave_end_date)
             if 'error' in update_or_create_attendance:
                 raise ValidationError(f"{update_or_create_attendance['error']}")
             self._restore_leave_balance()
-            ServiceLeaveManagementUtils.employee_leave_email(self)
+            if environment == 'production':
+                ServiceLeaveManagementUtils.employee_leave_email(self)
 
     def get_line_managers(self):
         if not self.employee:
