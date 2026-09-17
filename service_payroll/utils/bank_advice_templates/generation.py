@@ -187,7 +187,10 @@ def _bank_account_numbers(employee_ids):
 #: Soft flags are shown, unticked, and tickable — a company that pays a cash employee by
 #: bank this once is doing something legitimate, and hiding the row would leave them no
 #: way to tell an omission from an absence.
-HARD_FLAGS = ('ALREADY_PAID', 'ZERO_NET')
+#:
+#: ``NO_ACCOUNT`` is hard: a line with no account number is an instruction the bank
+#: cannot credit, so the generator refuses it rather than printing a blank row.
+HARD_FLAGS = ('ALREADY_PAID', 'ZERO_NET', 'NO_ACCOUNT')
 
 FLAG_LABELS = {
     'ALREADY_PAID': 'Already paid in this run',
@@ -463,6 +466,12 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
     Zero-net employees are dropped rather than listed at 0.00 — a bank rejects a
     nil credit instruction, and a schedule the bank sends back is worse than one
     that is a row shorter.
+
+    Employees with no bank account number never go on the schedule. Named
+    explicitly, they are refused by name — the picker will not tick them, so a
+    selection carrying one is stale or hand-built, and dropping it silently would
+    leave somebody believing they had been advised. Swept in by a location, they
+    are left off, the same as a zero-net row.
     """
     advice_date = advice_date or _default_advice_date(payroll_run)
     bank_short = bank_short or bank_short_code(bank_name)
@@ -474,6 +483,21 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
         raise ValidationError(
             'None of the selected employees has a net salary to pay, so there is '
             'nothing to instruct the bank to credit.')
+
+    accounts = _bank_account_numbers([record.employee_id for record in payable])
+    unbanked = [record for record in payable if not accounts.get(record.employee_id)]
+    if unbanked and employee_ids:
+        names = ', '.join(f'{record.employee.employee_full_name()} '
+                          f'({record.employee_id})' for record in unbanked)
+        raise ValidationError(
+            f'These employees have no bank account number on record and cannot be '
+            f'added to a bank advice: {names}. Add their bank details first, or '
+            f'leave them off the selection.')
+    payable = [record for record in payable if accounts.get(record.employee_id)]
+    if not payable:
+        raise ValidationError(
+            'None of the selected employees has a bank account number on record, so '
+            'there is nothing the bank could credit.')
 
     if not reference_no:
         settings = PayrollDisbursementSettings.for_company(company)
@@ -504,7 +528,6 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
         amount_in_words=amount_in_words(total, number_format=number_format),
         notes=notes, created_by=actor)
 
-    accounts = _bank_account_numbers([record.employee_id for record in payable])
     locations = set()
     lines = []
     for serial, record in enumerate(payable, start=1):
@@ -517,7 +540,7 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
             employee_name=employee.employee_full_name(),
             employee_code=employee.employee_id or '',
             designation=getattr(employee.employee_designation, 'title', '') or '',
-            account_number=accounts.get(employee.pk, ''),
+            account_number=accounts[employee.pk],
             project_code=(getattr(location, 'short_name', '') or
                           getattr(location, 'name', '') or ''),
             amount=to_decimal(record.net_salary).quantize(Decimal('0.01')),
@@ -559,8 +582,8 @@ def duplicate_advice_warnings(advice):
 def missing_account_numbers(advice):
     """Lines the bank cannot act on, for the warning above the Issue button.
 
-    An advice is worth raising with a few of these — the company chases the
-    numbers and fills them in — but it must never be *sent* with them, and
-    finding out at the branch counter is the expensive way to find out.
+    Generation no longer writes such lines, so this only finds advices raised
+    before that rule — which must still never be *sent* with them, and finding
+    out at the branch counter is the expensive way to find out.
     """
     return [line for line in advice.lines.all() if not line.account_number]
