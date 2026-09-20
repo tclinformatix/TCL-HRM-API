@@ -734,6 +734,70 @@ class ManifestEndpointTest(WorkspaceTestBase):
 
         self.assertEqual(again.status_code, 304)
 
+    def test_two_callers_never_share_an_etag(self):
+        """
+        The manifest carries WHO YOU ARE, so its ETag must carry it too.
+
+        Every dashboard but the Employee Workspace greets the reader from
+        `manifest.user.employee` -- the Workspace reads `me.summary`, which is
+        uncached and resolved from `request.user`, which is exactly why it was
+        the only page showing the right person.
+
+        The ETag was built from the global permission version, the catalogue
+        version, the selected company and the caller's preference timestamp.
+        Not one of those varies by user: two colleagues in one company with no
+        saved preference produced BYTE-IDENTICAL ETags. The manifest URL is the
+        same for everyone, so a browser holding the first user's copy
+        revalidated with `If-None-Match`, was told 304 Not Modified, and served
+        the first user's name, photo, designation and employee id to the second.
+        """
+        bob_employee = self.employee(self.alpha, self.alpha_hq)
+        bob = self.user('bob', bob_employee)
+        for user in (self.alice, bob):
+            self.grant(user, (F.ANALYTICS, F.VIEW))
+
+        alice_response = self.api(self.alice).get(MANIFEST)
+        bob_response = self.api(bob).get(MANIFEST)
+
+        self.assertNotEqual(
+            alice_response['ETag'], bob_response['ETag'],
+            'two callers share a cache entry that carries their identity',
+        )
+
+    def test_one_callers_etag_does_not_validate_anothers_request(self):
+        """The consequence, exercised the way a browser would reach it."""
+        bob_employee = self.employee(self.alpha, self.alpha_hq)
+        bob = self.user('bob', bob_employee)
+        for user in (self.alice, bob):
+            self.grant(user, (F.ANALYTICS, F.VIEW))
+
+        alice_etag = self.api(self.alice).get(MANIFEST)['ETag']
+        bob_response = self.api(bob).get(MANIFEST, HTTP_IF_NONE_MATCH=alice_etag)
+
+        self.assertEqual(
+            bob_response.status_code, 200,
+            'the server revalidated one user against another user\'s cached copy',
+        )
+        self.assertEqual(
+            bob_response.data['user']['employee_id'], bob_employee.employee_id,
+        )
+
+    def test_the_manifest_is_not_a_shareable_cache_entry(self):
+        """
+        Belt and braces for anything between the server and the reader.
+
+        A 200 with an `ETag` and no `Cache-Control` is heuristically cacheable,
+        and a browser keys its cache by URL -- not by the `Authorization` header
+        that is the only thing distinguishing these two requests. The response
+        says so explicitly rather than relying on the ETag alone.
+        """
+        self.grant(self.alice, (F.ANALYTICS, F.VIEW))
+
+        response = self.api(self.alice).get(MANIFEST)
+
+        self.assertIn('private', response['Cache-Control'])
+        self.assertIn('Authorization', response.get('Vary', ''))
+
     def test_ungranted_company_selection_is_forbidden(self):
         self.grant(self.alice, (F.ANALYTICS, F.VIEW))
 
