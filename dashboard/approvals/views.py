@@ -6,12 +6,22 @@ where the model's `save()` re-runs the layer rules inside a transaction. A
 dashboard that could mutate approvals would have to reimplement six different
 sets of guards and keep them in step forever.
 
-Gated on `approval-center`, a feature of its own rather than the union of the
-six modules' permissions. The union would be grantable to almost nobody; any-of
-would let someone holding only `investment:view` learn that resignations are
-pending. What actually protects the data is the row filter -- a caller only sees
-rows they are personally named on, or (for termination, which has no signatory
-layer at all) rows their module permission already covers.
+Reachable by anyone who can open a dashboard: `approval-center:view` OR
+`analytics:view`.
+
+`approval-center:view` alone is what made this panel missing for most of the
+people it exists for. Work arrives in this queue by SIGNATORY MEMBERSHIP, which
+is configured in each module's signatory screen and grants no permission as a
+side effect -- so an approver with eight layers to their name opened the
+workspace to no Approval Center at all, while the requests sat waiting on them.
+The screen was gated on something unrelated to the thing that fills it.
+
+Widening it changes nothing about what the data is protected by, which was
+always the row filter and not the feature: a caller only sees rows they are
+personally named on, or (for termination, which has no signatory layer at all)
+rows their module permission already covers -- and that permission is still
+checked, per row, by `permission_gate`. Someone with neither signatory rows nor
+an approval grant now gets an empty panel instead of a 403.
 """
 import logging
 
@@ -40,7 +50,7 @@ class ApprovalCenterViewSet(viewsets.ViewSet):
     def _service(self, request):
         return ApprovalCenterService(AnalyticsContext.build(request))
 
-    @require_permission([F.APPROVAL_CENTER], [F.VIEW])
+    @require_permission([F.APPROVAL_CENTER, F.ANALYTICS], [F.VIEW])
     @action(detail=False, methods=['GET'], url_path='summary')
     def summary(self, request):
         try:
@@ -55,7 +65,7 @@ class ApprovalCenterViewSet(viewsets.ViewSet):
                 status=500,
             )
 
-    @require_permission([F.APPROVAL_CENTER], [F.VIEW])
+    @require_permission([F.APPROVAL_CENTER, F.ANALYTICS], [F.VIEW])
     @action(detail=False, methods=['GET'], url_path='queue')
     def queue(self, request):
         try:

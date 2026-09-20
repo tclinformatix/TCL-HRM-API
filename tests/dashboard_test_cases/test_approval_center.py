@@ -218,14 +218,59 @@ class ActionableRowsTest(ApprovalTestBase):
 
         self.assertEqual(found, [])
 
-    def test_a_workflow_the_caller_cannot_see_is_not_offered(self):
+    def test_being_named_on_the_layer_is_enough_to_see_the_queue(self):
+        """
+        The panel's whole purpose, and the bug it used to have.
+
+        Signatory layers are configured in each module's signatory screen and
+        grant no permission as a side effect, so an approver typically holds
+        none of `leave-approval`, `investment-approval` or
+        `employee-working-location-transfer-approval`. `visible_workflows` used
+        to require one of them and this queue was therefore empty for exactly
+        the people whose approvals were in it: the rows were computed correctly
+        and then filtered away for want of a grant nobody had thought to give.
+
+        Nothing is disclosed by dropping it. `_named_approver` prefilters to
+        rows naming this caller and `is_current_approver` decides each one, so
+        the queue can only ever contain their own work.
+        """
         self.leave_awaiting(self.approver, self.alpha, self.alpha_hq)
         user = self.user('ungranted', self.approver)
 
         service = ApprovalCenterService(self.context_for(user))
 
-        self.assertEqual(service.visible_workflows(), [])
+        self.assertIn(
+            WORKFLOWS['leave_request'], service.visible_workflows(),
+            'an approver named on the layer was not offered their own queue',
+        )
+        self.assertEqual(service.summary()['total'], 1)
+
+    def test_a_stranger_named_on_nothing_still_sees_an_empty_queue(self):
+        """The other half of the rule above: visible is not the same as full."""
+        self.leave_awaiting(self.approver, self.alpha, self.alpha_hq)
+        outsider = self.employee(self.alpha, self.alpha_hq)
+        user = self.user('outsider', outsider)
+
+        service = ApprovalCenterService(self.context_for(user))
+
         self.assertEqual(service.summary()['total'], 0)
+        self.assertEqual(service.actionable(WORKFLOWS['leave_request']), [])
+
+    def test_a_workflow_with_no_approver_column_still_needs_the_grant(self):
+        """
+        Termination is the exception, and it has to stay one.
+
+        `TerminationApproval` has no signatory layer and no employee-valued
+        approver column, so `_named_approver` cannot narrow it at all -- the
+        module permission is the only thing standing between a caller and every
+        pending resignation in scope. It is checked here AND per row by
+        `permission_gate`.
+        """
+        user = self.user('ungranted-termination', self.approver)
+
+        service = ApprovalCenterService(self.context_for(user))
+
+        self.assertNotIn(WORKFLOWS['termination_approval'], service.visible_workflows())
 
 
 class ParityWithTheModelTest(ApprovalTestBase):
@@ -270,7 +315,14 @@ class EndpointTest(ApprovalTestBase):
         self.grant(user, *pairs)
         return user
 
-    def test_summary_requires_the_approval_center_permission(self):
+    def test_summary_requires_one_of_the_two_grants(self):
+        """
+        `hr-dashboard:view` is not one of them.
+
+        The screen opens on `approval-center:view` or `analytics:view` -- the
+        workspace baseline, held by everyone who can open a dashboard at all.
+        Somebody holding neither has no dashboard to put this on.
+        """
         user = self.approver_user((F_HR_DASHBOARD, 'view'))
 
         response = self.api(user).get(SUMMARY)
@@ -331,9 +383,31 @@ class EndpointTest(ApprovalTestBase):
         self.assertIsNotNone(block)
         self.assertIn('hrm', {source['service'] for source in block['sources']})
 
-    def test_the_manifest_hides_the_panel_without_the_permission(self):
+    def test_the_manifest_offers_the_panel_on_the_workspace_grant_alone(self):
+        """
+        `analytics:view` is enough, and it has to be.
+
+        Work reaches this panel by signatory membership, which no permission
+        records. Gating the manifest block on `approval-center:view` meant
+        `ApprovalCenterPanel` received `null` and rendered nothing at all -- an
+        approver with a fortnight-old leave request waiting on them opened the
+        workspace to no sign that an Approval Center existed. The two endpoints
+        behind it accept the same pair of grants, so the widening is in all
+        three places or in none.
+        """
         user = self.approver_user(('analytics', 'view'))
 
         block = self.api(user).get('/api/dashboard/manifest/').data['approvals']
 
-        self.assertIsNone(block)
+        self.assertIsNotNone(block)
+        self.assertIn('hrm', {source['service'] for source in block['sources']})
+
+    def test_the_queue_is_reachable_on_the_workspace_grant_alone(self):
+        """The endpoint must agree with the manifest that advertises it."""
+        self.leave_awaiting(self.approver, self.alpha, self.alpha_hq)
+        user = self.approver_user(('analytics', 'view'))
+
+        response = self.api(user).get(SUMMARY)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['total'], 1)

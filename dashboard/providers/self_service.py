@@ -55,11 +55,46 @@ def _minutes_of(clock):
     return int(hours) * 60 + int(minutes)
 
 
-def _clock_of(minutes):
-    """The mean of a list of minute counts, back as `HH:MM`. `None` if empty."""
+#: Half a day, in minutes. The wrap point for a clock-time average: an arrival
+#: more than twelve hours after the shift starts is far better read as one that
+#: came twelve hours *before* it -- which is what a night shift's punches look
+#: like once the date rolls over.
+_HALF_DAY_MINUTES = 12 * 60
+
+
+def _clock_of(minutes, anchor=None):
+    """
+    The mean of a list of minute counts, back as `HH:MM`. `None` if empty.
+
+    `anchor` is minutes-since-midnight of the shift start, and it is what makes
+    this correct for a shift that crosses midnight. Without it the average is a
+    plain arithmetic mean of minutes-since-midnight, so a night worker punching
+    in at 23:50 one day and 00:10 the next averaged 12:00 -- an employee who has
+    never once arrived at noon reading as if they always do, on the tile beside
+    their punctuality dial.
+
+    With it, each time is expressed as an offset from the shift start folded
+    into (-12h, +12h] -- "twenty minutes early", "ten minutes late" -- and it is
+    the OFFSETS that are averaged before being put back on the clock. Those two
+    punches are then -10 and +10 minutes about a 00:00 start, averaging to 00:00.
+
+    For an ordinary day shift the fold never triggers and the answer is
+    identical to the plain mean, which is why this is not gated on a "is it a
+    night shift" test that would have to be right to be worth having.
+    """
     if not minutes:
         return None
-    total = round(sum(minutes) / len(minutes))
+
+    if anchor is None:
+        total = round(sum(minutes) / len(minutes))
+    else:
+        offsets = [
+            (value - anchor + _HALF_DAY_MINUTES) % (24 * 60) - _HALF_DAY_MINUTES
+            for value in minutes
+        ]
+        total = round(anchor + sum(offsets) / len(offsets))
+
+    total %= 24 * 60
     return f'{total // 60:02d}:{total % 60:02d}'
 
 
@@ -733,7 +768,7 @@ class MyAttendanceProvider(SelfServiceProvider):
             'shift': shift,
             'expected_hours_per_day': expected,
             'series': series,
-            'punctuality': self._punctuality(series),
+            'punctuality': self._punctuality(series, shift),
             # Derived here rather than in the browser so every chart in the
             # section is reading the same arithmetic, and so a second consumer of
             # this endpoint cannot reach a different answer from the same rows.
@@ -905,27 +940,54 @@ class MyAttendanceProvider(SelfServiceProvider):
         return payload
 
     @staticmethod
-    def _punctuality(series):
+    def _punctuality(series, shift=None):
         """
         Average arrival, departure and hours, over days that actually have them.
 
-        Averaged over recorded days only. Including a day with no punch as a zero
-        would drag the average arrival time towards midnight and make a data gap
-        look like an early start.
+        Every average here is over ATTENDED days -- present, late, half day --
+        and that is the fix to "average in time looks wrong".
 
-        `avg_work_hours` goes further and averages only days that were WORKED --
-        `metrics.average_work_hours` owns that definition, so the dashboard and
-        the PDF cannot disagree about it. A holiday and an approved leave both
-        arrive from the sync as a row carrying 0 hours, and counting those made
-        a full-time employee's average working day read as five hours.
+        The arrival average used to take any row carrying a check-in, whatever
+        the day was. Punches exist on days nobody was scheduled: somebody who
+        comes in on a Sunday to clear a backlog at 14:00, or taps the reader on
+        a public holiday, produces a real `check_in` on a row whose status is
+        `HOLIDAY` or that sits on a weekly off. One such afternoon in a month of
+        08:45 starts moved the tile by a quarter of an hour, and a couple of them
+        made a punctual employee read as arriving mid-morning. It also disagreed
+        with the number printed beside it: `on_time_rate`, in this same method,
+        has always counted only attended days, so the dial said "96% on time"
+        over one population while the caption under it said "avg in 10:12" over
+        another.
+
+        A weekend or holiday shift is real work and is not being hidden -- it is
+        in the hours, in the totals, in the day table and in the chart. It is
+        only kept out of "what time do you normally start", which is a question
+        about scheduled days.
+
+        `avg_work_hours` goes further still and averages only days that were
+        WORKED -- `metrics.average_work_hours` owns that definition, so the
+        dashboard and the PDF cannot disagree about it. A holiday and an approved
+        leave both arrive from the sync as a row carrying 0 hours, and counting
+        those made a full-time employee's average working day read as five hours.
+
+        `shift` anchors the two clock averages so a night shift does not average
+        to noon; see `_clock_of`.
         """
         check_ins, check_outs, worked, overtime = [], [], [], []
         late_days = punctual_days = 0
 
         for row in series:
-            if row['check_in']:
+            # A day that has not happened cannot contribute anything. Records do
+            # not exist for future dates, so this only ever mattered for a range
+            # ending in the future -- but every other derived block in this
+            # provider guards it, and an average is the one place a stray row
+            # would be silently absorbed rather than visibly wrong.
+            if row['is_future']:
+                continue
+            attended = row['status'] in _ATTENDED_STATUSES
+            if attended and row['check_in']:
                 check_ins.append(_minutes_of(row['check_in']))
-            if row['check_out']:
+            if attended and row['check_out']:
                 check_outs.append(_minutes_of(row['check_out']))
             worked.append((row['status'], row['work_hours']))
             if row['overtime_hours']:
@@ -934,7 +996,7 @@ class MyAttendanceProvider(SelfServiceProvider):
                 continue
             if row['late_minutes']:
                 late_days += 1
-            elif row['status'] in _ATTENDED_STATUSES:
+            elif attended:
                 punctual_days += 1
 
         judged = late_days + punctual_days
@@ -944,9 +1006,11 @@ class MyAttendanceProvider(SelfServiceProvider):
         # "how long is a working day". Filtering the total would quietly lose
         # hours somebody really did put in.
         total = sum(value for _, value in worked if value is not None)
+        start = (shift or {}).get('start_time')
+        end = (shift or {}).get('end_time')
         return {
-            'avg_check_in': _clock_of(check_ins),
-            'avg_check_out': _clock_of(check_outs),
+            'avg_check_in': _clock_of(check_ins, _minutes_of(start) if start else None),
+            'avg_check_out': _clock_of(check_outs, _minutes_of(end) if end else None),
             'avg_work_hours': round(average, 2) if average is not None else None,
             'avg_work_hours_label': attendance_metrics.AVERAGE_WORK_HOURS_LABEL,
             'total_work_hours': round(total, 2),

@@ -520,7 +520,16 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 if attendance_record and attendance_record.status not in ['holiday']:
                     daily_hours = float(attendance_record.workhours) if attendance_record.workhours else 0
                     overtime_hours = float(attendance_record.overtime_hours) if attendance_record.overtime_hours else 0
-                    regular_hours = daily_hours
+                    # `workhours` is the WHOLE span less the break, overtime
+                    # included -- `attendance_calculator.compute_hours` derives
+                    # overtime as the part of that span past the shift end. So
+                    # regular hours are what is left when overtime comes off,
+                    # exactly as the monthly export below already computes them
+                    # and as `report_context` computes `total_regular_hours`.
+                    # Assigning the full day here printed a week whose Regular
+                    # and Overtime columns each contained the overtime, and
+                    # whose two totals summed to more hours than were worked.
+                    regular_hours = max(0, daily_hours - overtime_hours)
                 else:
                     remarks = "-"
 
