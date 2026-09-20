@@ -116,12 +116,12 @@ class EmployeePersonalInformationWriteSerializer(WriteValidationMixin,
         spouse_name = self.resolve(data, 'employee_spouse_name')
         spouse_name = spouse_name.strip() if isinstance(spouse_name, str) else spouse_name
 
-        if marital_status in SPOUSE_REQUIRED_STATUSES and not spouse_name:
-            raise serializers.ValidationError({
-                'employee_spouse_name': [
-                    _(f"Spouse name is required when the marital status is '{marital_status}'.")
-                ]
-            })
+        # if marital_status in SPOUSE_REQUIRED_STATUSES and not spouse_name:
+        #     raise serializers.ValidationError({
+        #         'employee_spouse_name': [
+        #             _(f"Spouse name is required when the marital status is '{marital_status}'.")
+        #         ]
+        #     })
 
         if marital_status not in SPOUSE_ALLOWED_STATUSES:
             data['employee_spouse_name'] = None
