@@ -1057,7 +1057,16 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
                     'super_user': request.user.is_superuser
                 })
             
-            employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            # select_related because the serializer reads the company, the
+            # department and the designation by name: without it this is four
+            # queries for one profile, on an endpoint every page load hits.
+            employee = (
+                EmployeeBasicInformation.objects
+                .select_related(
+                    'employee_company', 'employee_department', 'employee_designation'
+                )
+                .get(employee_id=request.user.username)
+            )
             serializer = UserDetailsSerializer(employee,context={'request': request})
             return Response(serializer.data)
 
