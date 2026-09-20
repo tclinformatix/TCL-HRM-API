@@ -16,6 +16,7 @@ widgets costs the same as deciding one.
 """
 import logging
 
+from django.utils.cache import patch_cache_control, patch_vary_headers
 from django.utils.http import quote_etag
 from rest_framework import status, viewsets
 from rest_framework.permissions import IsAuthenticated
@@ -35,6 +36,27 @@ from dashboard.models import UserDashboardPreference
 from dashboard.providers.self_service import identity
 
 logger = logging.getLogger(__name__)
+
+
+def _private(response):
+    """
+    Mark a response as one reader's, for every cache between here and them.
+
+    The ETag now varies per user, so a correct cache cannot confuse two callers.
+    This is for the ones that never get as far as comparing it: a 200 carrying
+    an `ETag` and no `Cache-Control` is heuristically cacheable, and a browser
+    keys its store by URL -- not by the `Authorization` header that is the only
+    thing telling these requests apart. `private` keeps it out of any shared
+    cache, `no-cache` allows it to be stored but forces revalidation (which is
+    what preserves the 304 this endpoint exists to serve), and `Vary` states the
+    headers the answer actually depends on.
+
+    `patch_vary_headers` merges rather than assigns, so the `Accept` that DRF's
+    content negotiation adds later survives.
+    """
+    patch_cache_control(response, private=True, no_cache=True)
+    patch_vary_headers(response, ('Authorization', 'Cookie'))
+    return response
 
 
 def _preferences_for(user):
@@ -67,13 +89,35 @@ class DashboardManifestViewSet(viewsets.ViewSet):
 
         preference = _preferences_for(request.user)
 
-        # The ETag covers everything that can change the answer: the permission
-        # version (bumped by any role edit, which retires every client's copy at
-        # once), the catalogue version, the selected company, and the caller's
-        # own preference row. A 304 here is the difference between the workspace
-        # costing one Redis GET per navigation and costing a full rebuild.
+        # The ETag covers everything that can change the answer, and the first
+        # of those is WHO IS ASKING.
+        #
+        # It did not, and that was a cross-user identity leak. The key was built
+        # from the global permission version, the catalogue version, the
+        # selected company and the preference timestamp -- not one of which
+        # varies by user, so two colleagues in one company with no saved
+        # preference produced byte-identical ETags. This response carries
+        # `user.employee_id`, `user.username` and the whole `identity()` block,
+        # and the URL is the same for everyone; a browser holding the first
+        # user's copy revalidated, was told 304 Not Modified, and served the
+        # first user's name, photo and employee id to the second. Every
+        # dashboard that greets the reader from `manifest.user` showed the wrong
+        # person. The Employee Workspace did not, because it reads `me.summary`
+        # -- a `SelfServiceProvider`, uncached and resolved from `request.user`
+        # -- which is why the fault looked like it was in the other pages.
+        #
+        # `user.pk` is the identity the payload is built from. The employee id
+        # rides along so that relinking a profile to a different employee also
+        # retires the copy, since that changes the body without touching
+        # anything else in this key.
+        #
+        # A 304 is still the difference between the workspace costing one Redis
+        # GET per navigation and costing a full rebuild -- it just has to be the
+        # same reader's 304 now.
         etag = quote_etag(
-            'perm{}-cat{}-c{}-pref{}'.format(
+            'u{}-e{}-perm{}-cat{}-c{}-pref{}'.format(
+                getattr(request.user, 'pk', 'anon'),
+                context.employee_id or 'none',
                 get_permission_version(),
                 catalog.CATALOG_VERSION,
                 context.company_id or 'all',
@@ -81,7 +125,9 @@ class DashboardManifestViewSet(viewsets.ViewSet):
             )
         )
         if request.headers.get('If-None-Match') == etag:
-            return Response(status=status.HTTP_304_NOT_MODIFIED, headers={'ETag': etag})
+            return _private(
+                Response(status=status.HTTP_304_NOT_MODIFIED, headers={'ETag': etag})
+            )
 
         payload = catalog.serialize(
             context,
@@ -126,7 +172,7 @@ class DashboardManifestViewSet(viewsets.ViewSet):
                 for tab in catalog.TABS if tab.key not in visible
             ]
 
-        return Response(payload, headers={'ETag': etag})
+        return _private(Response(payload, headers={'ETag': etag}))
 
     @staticmethod
     def _scope_payload(context):
