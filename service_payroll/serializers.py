@@ -3459,6 +3459,10 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    # The location the employee is paid against (salary, else working). Every location
+    # filter and grouping on the record sheet reads these, never the working location.
+    employee_payroll_location = serializers.SerializerMethodField()
+    employee_payroll_location_id = serializers.SerializerMethodField()
     employee_location_short = serializers.SerializerMethodField()
     employee_designation = serializers.SerializerMethodField()
     employee_department = serializers.SerializerMethodField()
@@ -3477,7 +3481,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         model = PayrollRecord
         fields = [
             'id', 'payroll_run', 'employee', 'employee_name', 'employee_id_display',
-            'employee_working_location','employee_location_short','employee_department','employee_designation','employee_joining_date','total_days_in_the_month',
+            'employee_working_location','employee_payroll_location','employee_payroll_location_id','employee_location_short','employee_department','employee_designation','employee_joining_date','total_days_in_the_month',
             'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
             'days_late','days_half_day','days_on_leave','days_unrecorded','weekly_holidays','special_holidays','total_holidays','unpaid_days',
             'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
@@ -3495,6 +3499,14 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'id', 'created_at', 'updated_at', 'deduction_order',
             'arrears_owed_at_period_start',
         ]
+    def get_employee_payroll_location(self, obj):
+        from service_payroll.utils.utils_payroll.payroll_location import payroll_location_name
+        return payroll_location_name(obj.employee)
+
+    def get_employee_payroll_location_id(self, obj):
+        from service_payroll.utils.utils_payroll.payroll_location import payroll_location
+        return getattr(payroll_location(obj.employee), 'id', None)
+
     def get_employee_location_short(self, obj):
         """The short name of the location this employee is being *paid* against.
 
@@ -3503,11 +3515,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         uses to decide which run an employee belongs to. Reporting the working location
         here instead would put someone in a column that contradicts the run they are in.
         """
-        employee = obj.employee
-        location = employee.employee_salary_location or employee.employee_working_location
-        if not location:
-            return ''
-        return location.short_name or location.name
+        from service_payroll.utils.utils_payroll.payroll_location import payroll_location_short_name
+        return payroll_location_short_name(obj.employee)
 
     def get_employee_department(self,obj):
         if obj:

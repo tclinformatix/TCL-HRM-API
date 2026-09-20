@@ -153,6 +153,33 @@ class Common:
         except Exception:
             raise
 
+    def update_my_profile_picture(self, picture):
+        """
+        Replace the logged-in employee's profile picture. The previous file
+        is removed from storage only after the new one is saved, so a failed
+        upload never leaves the employee without a photo.
+        """
+        try:
+            employee = self._get_employee()
+            if not employee:
+                return None
+
+            old_photo_name = employee.employee_photo.name if employee.employee_photo else None
+            storage = employee.employee_photo.storage
+
+            employee.employee_photo = picture
+            employee.save(update_fields=['employee_photo'])
+
+            if old_photo_name and old_photo_name != employee.employee_photo.name and storage.exists(old_photo_name):
+                storage.delete(old_photo_name)
+
+            return {
+                "employee_id": employee.employee_id,
+                "picture": self._absolute_media_url(employee.employee_photo),
+            }
+        except Exception:
+            raise
+
     def employee_permission_feature_and_view_list(self):
         """
         Dictionary of the features the currently logged-in employee has the

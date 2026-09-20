@@ -117,7 +117,7 @@ class _AdviceFixture(APITestCase):
                                           account='0021021000123456')
         self.site_employee = self._employee('ADV002', self.site, '92500.00',
                                             account='0021021000998877')
-        # No account number on file — must still appear, flagged.
+        # No account number on file — shown in the picker, never put on a letter.
         self.no_account = self._employee('ADV003', self.site, '38900.00')
         # Nothing to pay — must be dropped, because a bank rejects a nil credit.
         self.zero_net = self._employee('ADV004', self.head_office, '0.00')
@@ -167,19 +167,19 @@ class AdviceGenerationTests(_AdviceFixture):
         advice = self._generate()
         codes = list(advice.lines.values_list('employee_code', flat=True))
         self.assertNotIn('ADV004', codes, 'a bank rejects a nil credit instruction')
-        self.assertEqual(len(codes), 3)
+        self.assertEqual(len(codes), 2)   # ADV003 is also left off — no account
 
     def test_total_and_words_match_the_schedule(self):
         advice = self._generate()
-        self.assertEqual(advice.total_amount, Decimal('179900.00'))
+        self.assertEqual(advice.total_amount, Decimal('141000.00'))
         self.assertEqual(
             advice.amount_in_words,
-            'Taka One Lakh Seventy Nine Thousand Nine Hundred Only')
+            'Taka One Lakh Forty One Thousand Only')
 
     def test_location_filter_uses_salary_location(self):
         advice = self._generate(location_ids=[self.site.pk])
         codes = set(advice.lines.values_list('employee_code', flat=True))
-        self.assertEqual(codes, {'ADV002', 'ADV003'})
+        self.assertEqual(codes, {'ADV002'})   # ADV003 is at the site but unbanked
         self.assertEqual(advice.location_names(), ['Mirpur Site Project'])
 
     def test_locations_recorded_from_the_schedule_not_the_request(self):
@@ -191,13 +191,31 @@ class AdviceGenerationTests(_AdviceFixture):
         advice = self._generate(location_ids=[self.head_office.pk, empty.pk])
         self.assertEqual(advice.location_names(), ['Head Office'])
 
-    def test_account_numbers_are_snapshotted_and_gaps_reported(self):
+    def test_account_numbers_are_snapshotted(self):
         advice = self._generate()
         by_code = {line.employee_code: line for line in advice.lines.all()}
         self.assertEqual(by_code['ADV001'].account_number, '0021021000123456')
-        self.assertEqual(by_code['ADV003'].account_number, '')
-        missing = generation.missing_account_numbers(advice)
-        self.assertEqual([line.employee_code for line in missing], ['ADV003'])
+        self.assertEqual(generation.missing_account_numbers(advice), [])
+
+    def test_a_location_selection_leaves_unbanked_employees_off(self):
+        advice = self._generate(location_ids=[self.site.pk])
+        self.assertNotIn('ADV003',
+                         advice.lines.values_list('employee_code', flat=True))
+        self.assertEqual(advice.total_amount, Decimal('92500.00'))
+
+    def test_naming_an_unbanked_employee_is_refused_by_name(self):
+        """The picker will not tick them, so a selection carrying one is stale."""
+        with self.assertRaises(ValidationError) as caught:
+            self._generate(location_ids=None, employee_ids=['ADV002', 'ADV003'])
+        self.assertIn('ADV003', str(caught.exception))
+        self.assertIn('no bank account number', str(caught.exception))
+        self.assertFalse(BankAdvice.objects.exists(), 'nothing half-written')
+
+    def test_a_selection_with_nobody_bankable_is_refused(self):
+        self.site_employee.payment_methods.all().delete()
+        with self.assertRaises(ValidationError) as caught:
+            self._generate(location_ids=[self.site.pk])
+        self.assertIn('bank account number', str(caught.exception))
 
     def test_project_column_carries_the_short_name(self):
         """Cover page gets 'Head Office'; the schedule's Project column gets 'HO'."""
@@ -277,14 +295,14 @@ class AdviceRenderingTests(_AdviceFixture):
         self.assertEqual(types, [block['type']
                                  for block in block_schema.default_blocks()])
         self.assertEqual(preview['unknown_placeholders'], [])
-        self.assertEqual(preview['employee_count'], 3)
+        self.assertEqual(preview['employee_count'], 2)
 
     def test_body_resolves_the_figures_it_quotes(self):
         renderer, advice = self._renderer()
         body = next(block for block in renderer.resolve()
                     if block['type'] == 'body')
-        self.assertIn('1,79,900.00', body['rendered'])
-        self.assertIn('Seventy Nine Thousand', body['rendered'])
+        self.assertIn('1,41,000.00', body['rendered'])
+        self.assertIn('Forty One Thousand', body['rendered'])
         self.assertIn('0021-0210-0012-3400', body['rendered'])
 
     def test_cover_page_names_locations_in_full(self):
@@ -347,7 +365,7 @@ class AdviceRenderingTests(_AdviceFixture):
             blocks=block_schema.default_blocks())
         renderer, _ = self._renderer(template)
         body = next(block for block in renderer.resolve() if block['type'] == 'body')
-        self.assertIn('179,900.00', body['rendered'])
+        self.assertIn('141,000.00', body['rendered'])
 
 
 class AdviceTemplateValidationTests(TestCase):
@@ -496,13 +514,13 @@ class SelectionOptionsTests(_AdviceFixture):
         self.assertTrue(rows['ADV001']['selectable'])
         self.assertEqual(rows['ADV001']['flags'], [])
 
-    def test_a_missing_account_is_shown_flagged_and_unticked(self):
-        """Hiding the row would leave no way to tell an omission from an absence."""
+    def test_a_missing_account_is_shown_but_hard_flagged(self):
+        """Shown, so an omission reads as one — but never tickable onto a letter."""
         rows, _, _ = self._rows()
         row = rows['ADV003']
         self.assertIn('NO_ACCOUNT', row['flags'])
-        self.assertTrue(row['eligible'], 'still tickable on purpose')
-        self.assertFalse(row['selectable'], 'but not ticked for you')
+        self.assertFalse(row['eligible'], 'the generator refuses an unbanked line')
+        self.assertFalse(row['selectable'])
 
     def test_zero_net_is_a_hard_flag_because_the_generator_drops_it(self):
         rows, _, _ = self._rows()
@@ -558,11 +576,12 @@ class SelectionOptionsTests(_AdviceFixture):
 
         site = by_id[self.site.pk]
         self.assertEqual(site['selectable_count'], 1)        # ADV003 has no account
-        self.assertEqual(site['flagged_count'], 1)
+        self.assertEqual(site['eligible_count'], 1)          # ...which is a hard flag
+        self.assertEqual(site['flagged_count'], 0)
         self.assertEqual(site['selectable_total'], '92500.00')
 
         self.assertEqual(totals['record_count'], 4)
-        self.assertEqual(totals['eligible_count'], 3)
+        self.assertEqual(totals['eligible_count'], 2)
         self.assertEqual(totals['selectable_count'], 2)
         self.assertEqual(totals['selectable_total'], '141000.00')
 

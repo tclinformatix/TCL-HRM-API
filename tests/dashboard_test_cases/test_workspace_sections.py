@@ -121,6 +121,100 @@ class MyAttendanceSectionTest(WorkspaceBase):
         self.assertEqual(punctuality['avg_check_in'], '09:30')
         self.assertEqual(punctuality['avg_check_out'], '18:00')
 
+    def test_a_punch_on_an_unscheduled_day_does_not_move_the_arrival_average(self):
+        """
+        "Average in time" is a question about scheduled days.
+
+        Punches exist on days nobody was rostered: somebody clears a backlog on
+        a Sunday, or taps the reader on a public holiday. Those rows carry a
+        real `check_in` at an hour that has nothing to do with when the employee
+        normally starts, and averaging them in moved the tile by a quarter of an
+        hour on one such afternoon. It also disagreed with the dial beside it --
+        `on_time_rate` has always counted attended days only, so the gauge read
+        one population and its own caption read another.
+
+        The hours are not lost: they stay in the totals, the chart and the day
+        table. Only "what time do you normally start" excludes them.
+        """
+        for day, hour in ((dt.date(2026, 7, 6), 9), (dt.date(2026, 7, 7), 9)):
+            record = self.attendance(
+                self.alice_employee, day, AttendanceStatus.PRESENT,
+            )
+            record.check_in_time = timezone.make_aware(dt.datetime(2026, 7, day.day, hour, 0))
+            record.check_out_time = timezone.make_aware(dt.datetime(2026, 7, day.day, 17, 0))
+            record.save()
+
+        holiday = self.attendance(
+            self.alice_employee, dt.date(2026, 7, 8), AttendanceStatus.HOLIDAY,
+        )
+        holiday.check_in_time = timezone.make_aware(dt.datetime(2026, 7, 8, 15, 0))
+        holiday.check_out_time = timezone.make_aware(dt.datetime(2026, 7, 8, 19, 0))
+        holiday.save()
+
+        punctuality = self.call(self.granted()).data['data']['punctuality']
+
+        self.assertEqual(
+            punctuality['avg_check_in'], '09:00',
+            'a holiday punch was averaged into the normal arrival time',
+        )
+        self.assertEqual(punctuality['avg_check_out'], '17:00')
+
+    def test_the_arrival_average_survives_a_shift_that_crosses_midnight(self):
+        """
+        Minutes-since-midnight cannot be averaged straight across midnight.
+
+        A night worker punching in at 23:50 and at 00:10 averaged to 12:00 --
+        an employee who has never arrived at noon reading as though they always
+        do. `_clock_of` folds each time into an offset from the shift start
+        before averaging, so those two are -10 and +10 minutes about a midnight
+        start and land back on 00:00.
+        """
+        from dashboard.providers.self_service import _clock_of, _minutes_of
+
+        self.assertEqual(
+            _clock_of([_minutes_of('23:50'), _minutes_of('00:10')],
+                      _minutes_of('00:00')),
+            '00:00',
+        )
+        # The ordinary day-shift case is untouched: the fold never triggers and
+        # the answer is the plain mean it always was.
+        self.assertEqual(
+            _clock_of([_minutes_of('08:50'), _minutes_of('09:10')],
+                      _minutes_of('09:00')),
+            '09:00',
+        )
+
+    def test_overtime_is_part_of_the_hours_worked_not_an_addition_to_them(self):
+        """
+        The contract the workspace chart draws, pinned on the wire.
+
+        `compute_hours` sets `workhours` to the whole span less the break and
+        `overtime_hours` to the part of that span past the shift end, so
+        overtime is a SUBSET. A reader adding the two -- which is what two
+        columns side by side invited -- double-counts every overtime hour, and
+        on a holiday, where the engine makes every worked hour overtime, counts
+        the day twice over.
+        """
+        record = self.attendance(
+            self.alice_employee, dt.date(2026, 7, 6), AttendanceStatus.PRESENT,
+        )
+        record.workhours = Decimal('9.50')
+        record.overtime_hours = Decimal('2.50')
+        record.save()
+
+        data = self.call(self.granted()).data['data']
+        day = next(row for row in data['series'] if row['date'] == '2026-07-06')
+
+        self.assertEqual(day['work_hours'], 9.5)
+        self.assertEqual(day['overtime_hours'], 2.5)
+        self.assertLessEqual(
+            day['overtime_hours'], day['work_hours'],
+            'overtime is drawn as a share of the day; it cannot exceed it',
+        )
+        # And the cumulative line is the worked hours alone, so it reconciles
+        # with a column whose height is `work_hours`.
+        self.assertEqual(data['cumulative'][0]['worked'], 9.5)
+
     def test_absences_are_not_counted_as_punctual(self):
         """
         An absence has no arrival time, so it belongs in no lateness bucket.

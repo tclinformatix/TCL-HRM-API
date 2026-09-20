@@ -77,9 +77,19 @@ def _breaker_reset():
 
 
 class ERPSignatoryError(Exception):
-    def __init__(self, message, response=None):
+    """A signatory call to ERP failed.
+
+    ``status_code`` is ERP's HTTP status when ERP actually answered, and ``None`` when the
+    call never got that far (transport error, or the breaker was open). Callers need the
+    difference: a 4xx is ERP rejecting a configuration — the user's to fix — while an
+    outage is not. Without it every failure reached the user as "Internal Server Error",
+    which hid an actionable message behind one that reads like a crash.
+    """
+
+    def __init__(self, message, response=None, status_code=None):
         self.message = message
         self.response = response
+        self.status_code = status_code
         super().__init__(message)
 
 
@@ -199,9 +209,13 @@ class ERPSignatoryClient:
 
         if not response.ok:
             error = payload.get('error') if isinstance(payload, dict) else None
-            raise ERPSignatoryError(error or f"ERP responded {response.status_code}: {response.text[:500]}", response=payload)
+            raise ERPSignatoryError(
+                error or f"ERP responded {response.status_code}: {response.text[:500]}",
+                response=payload, status_code=response.status_code)
         if isinstance(payload, dict) and payload.get('success') is False:
-            raise ERPSignatoryError(payload.get('error', 'ERP signatory request failed'), response=payload)
+            raise ERPSignatoryError(
+                payload.get('error', 'ERP signatory request failed'),
+                response=payload, status_code=response.status_code)
         return payload
 
     def create_approvals(self, task_type, hrm_object_id, company_id, submitter_employee_id=None,

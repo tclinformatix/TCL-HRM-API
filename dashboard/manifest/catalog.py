@@ -31,7 +31,7 @@ from dashboard.core import features as F
 # Bumped whenever this file changes shape. Combined with the permission version
 # into the manifest ETag, so a catalogue edit invalidates every client's copy
 # without touching the permission counter.
-CATALOG_VERSION = 19
+CATALOG_VERSION = 20
 
 HRM = 'hrm'
 ERP = 'erp'
@@ -970,13 +970,20 @@ PROJECTS = Tab(
 # Audited against the endpoints rather than guessed, which is what taking this
 # tab off `PARAM_AUDIT_PENDING` required.
 #
-#   inventory-dashboard/company-summary/    company_id
-#   inventory-dashboard/warehouse-summary/  company_id, warehouse_id (required)
-#   stock/analytics/valuation/              company_id, warehouse, stock_status,
-#                                           has_stock, search, page, page_size
+#   analytics/inventory/summary/            company_id, warehouse
+#   analytics/inventory/flow/               company_id, warehouse, date_from, date_to
+#   analytics/inventory/series/             company_id, warehouse, date_from, date_to
+#                                           (the page sends its own trend window)
+#   analytics/inventory/inbound/            company_id, date_from, date_to
+#   analytics/inventory/work/               company_id, warehouse
+#   analytics/inventory/attention/          company_id, warehouse
 #   stock/analytics/aging/                  company_id, warehouse
 #   stock/analytics/abc/                    company_id, warehouse, date_from, date_to
-#   analytics/inventory/attention/          company_id, warehouse
+#
+# Every one of them narrows to the warehouses the caller's LOCATIONS allow
+# (ERP `warehouse_scope`), not just to the company. The old company-summary,
+# warehouse-summary and valuation widgets were replaced by `summary`; their ERP
+# endpoints remain for the warehouse-management page.
 #
 # Note what is NOT there: none of them takes a category. The tab declares
 # `category` because its EXPORTS accept one, and the widgets report it dropped --
@@ -999,30 +1006,69 @@ INVENTORY_POSITION_PARAMS = {
 
 STOCK_VIEWERS = ((F.STOCK_ANALYTICS, F.VIEW),)
 
+# Pending purchase-order values are procurement data. ERP's inbound endpoint
+# requires `stock-analytics` AND one of these (its decorators stack); a
+# `requires` here is any-of, so the frontend mounts the inbound band only beside
+# `inventory.summary`, and the endpoint enforces both regardless.
+INBOUND_VIEWERS = ((F.PURCHASE_ORDER, F.VIEW), (F.PROCUREMENT_REPORTS, F.VIEW))
+
+# Anyone who can move a stock document forward. ERP's `@require_any_permission`
+# on `analytics/inventory/work/` reads the same pairs (`analytics.inventory.work
+# .GRANTS`), and each group is computed only for the grant that acts on it.
+INVENTORY_ACTORS = (
+    (F.GOODS_RECEIPT, F.CREATE),
+    (F.GOODS_RECEIPT, F.SUBMIT),
+    (F.MATERIAL_ISSUE, F.CREATE),
+    (F.MATERIAL_ISSUE, F.SUBMIT),
+    (F.STOCK_TRANSFER, F.CREATE),
+    (F.STOCK_TRANSFER, F.SUBMIT),
+    (F.STOCK_ADJUSTMENT, F.SUBMIT),
+    (F.PHYSICAL_COUNT, F.CREATE),
+    (F.QC_INSPECTION, F.SUBMIT),
+    (F.OPENING_STOCK, F.SUBMIT),
+)
+
+# The period widgets. `analytics/inventory/flow/` reads the tab's period and a
+# warehouse; `inbound/` reads the period but no warehouse -- a purchase order
+# names no receiving store, so the filter is declared dropped there.
+INVENTORY_FLOW_PARAMS = {
+    COMPANY: 'company_id', WAREHOUSE: 'warehouse', DATE_RANGE: ('date_from', 'date_to'),
+}
+INVENTORY_INBOUND_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
+
+# Movement reports that read `ctx.date_range(params, ...)` -- each checked
+# against its `build()` -- and resolve a warehouse and category.
+INVENTORY_PERIOD_EXPORT_PARAMS = {
+    COMPANY: 'company_id', WAREHOUSE: 'warehouse', CATEGORY: 'category',
+    DATE_RANGE: ('date_from', 'date_to'),
+}
+INVENTORY_REGISTER_EXPORT_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
+
 INVENTORY = Tab(
     key='inventory',
     label='Inventory',
     icon='solar:box-broken',
     service=ERP,
     order=70,
-    description='Stock position, valuation, movement and restocking.',
+    description='Stock position, valuation, inbound goods, consumption and restocking.',
     filters=(COMPANY, WAREHOUSE, CATEGORY, DATE_RANGE),
     widgets=(
         Widget(
-            key='inventory.company_summary',
-            label='Stock overview',
+            key='inventory.summary',
+            label='Stock position',
             kind='cards',
             service=ERP,
-            endpoint='/api/inventory-management/inventory-dashboard/company-summary/',
-            requires=((F.WAREHOUSE_MANAGEMENT, F.VIEW),),
+            endpoint='/api/analytics/inventory/summary/',
+            requires=STOCK_VIEWERS,
             description=(
-                'Value, quantity and distinct items on hand, with quarantined '
-                'and rejected stock called out separately.'
+                'Value, items and held stock as at now, by status, category and '
+                'warehouse, with items short of their minimum -- within the '
+                'warehouses your locations allow.'
             ),
             refresh_seconds=300,
-            filters=(COMPANY,),
-            param_map={COMPANY: 'company_id'},
-            drilldown='/inventory-management/warehouse-management',
+            filters=(COMPANY, WAREHOUSE),
+            param_map=INVENTORY_PARAMS,
+            drilldown='/inventory-management/stock-management',
             order=10,
             exports=(
                 Export(
@@ -1032,7 +1078,130 @@ INVENTORY = Tab(
                     feature=F.INVENTORY_REPORTS,
                     param_map=INVENTORY_POSITION_PARAMS,
                 ),
+                Export(
+                    label='Inventory valuation',
+                    service=ERP,
+                    path='/api/inventory-management/reports/valuation/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Warehouse distribution',
+                    service=ERP,
+                    path='/api/inventory-management/reports/warehouse-distribution/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_POSITION_PARAMS,
+                ),
             ),
+        ),
+        Widget(
+            key='inventory.flow',
+            label='Movement & turnover',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/inventory/flow/',
+            requires=STOCK_VIEWERS,
+            description=(
+                'Received and consumed over the period, turnover and days on hand '
+                '(the Turnover report\'s arithmetic), most-issued items, days of '
+                'cover and where consumption went.'
+            ),
+            refresh_seconds=600,
+            filters=(COMPANY, WAREHOUSE, DATE_RANGE),
+            param_map=INVENTORY_FLOW_PARAMS,
+            drilldown='/inventory-management/material-issue',
+            order=20,
+            exports=(
+                Export(
+                    label='Turnover & days on hand',
+                    service=ERP,
+                    path='/api/inventory-management/reports/turnover/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_PERIOD_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Material consumption',
+                    service=ERP,
+                    path='/api/inventory-management/reports/consumption/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_PERIOD_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Stock movement summary',
+                    service=ERP,
+                    path='/api/inventory-management/reports/stock-summary/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_PERIOD_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='inventory.series',
+            label='Received and consumed',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/inventory/series/',
+            requires=STOCK_VIEWERS,
+            description=(
+                'Month by month over the trend window the page chooses, which is '
+                'why the tab\'s own period is not mapped here.'
+            ),
+            refresh_seconds=600,
+            filters=(COMPANY, WAREHOUSE),
+            param_map=INVENTORY_PARAMS,
+            order=30,
+            exports=(),
+        ),
+        Widget(
+            key='inventory.inbound',
+            label='Inbound goods',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/analytics/inventory/inbound/',
+            requires=INBOUND_VIEWERS,
+            description=(
+                'Committed purchase-order lines not yet received -- overdue and due '
+                'this week -- with receipts and inspections still in progress.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=INVENTORY_INBOUND_PARAMS,
+            drilldown='/inventory-management/manage-meterials-received',
+            order=40,
+            exports=(
+                Export(
+                    label='Goods receipt register',
+                    service=ERP,
+                    path='/api/inventory-management/reports/grn-register/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_REGISTER_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='QC register',
+                    service=ERP,
+                    path='/api/inventory-management/reports/qc-register/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_REGISTER_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='inventory.work',
+            label='Your inventory work',
+            kind='attention',
+            service=ERP,
+            endpoint='/api/analytics/inventory/work/',
+            requires=INVENTORY_ACTORS,
+            description=(
+                'Orders to receive, requisitions to issue or transfer, drafts to '
+                'submit and counts to adjust -- counted only for the steps you can '
+                'perform.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY, WAREHOUSE),
+            param_map=INVENTORY_PARAMS,
+            order=80,
+            exports=(),
         ),
         Widget(
             key='inventory.attention',
@@ -1049,7 +1218,7 @@ INVENTORY = Tab(
             filters=(COMPANY, WAREHOUSE),
             param_map=INVENTORY_PARAMS,
             drilldown='/inventory-management/inventory-reports',
-            order=20,
+            order=50,
             exports=(
                 Export(
                     label='Slow-moving and dead stock',
@@ -1075,58 +1244,6 @@ INVENTORY = Tab(
             ),
         ),
         Widget(
-            key='inventory.warehouse_summary',
-            label='By warehouse',
-            kind='table',
-            service=ERP,
-            endpoint='/api/inventory-management/inventory-dashboard/warehouse-summary/',
-            requires=((F.WAREHOUSE_MANAGEMENT, F.VIEW),),
-            description='One warehouse at a time -- the endpoint requires a warehouse.',
-            refresh_seconds=300,
-            filters=(COMPANY, WAREHOUSE),
-            # `warehouse_id`, not `warehouse`: this is the one endpoint of the
-            # six that spells it differently, and it is required rather than
-            # optional.
-            param_map=INVENTORY_PANEL_PARAMS,
-            drilldown='/inventory-management/warehouse-management',
-            order=30,
-            exports=(
-                Export(
-                    label='Warehouse distribution',
-                    service=ERP,
-                    path='/api/inventory-management/reports/warehouse-distribution/',
-                    feature=F.INVENTORY_REPORTS,
-                    param_map=INVENTORY_POSITION_PARAMS,
-                ),
-            ),
-        ),
-        Widget(
-            key='inventory.valuation',
-            label='Valuation',
-            kind='chart',
-            service=ERP,
-            endpoint='/api/inventory-management/stock/analytics/valuation/',
-            requires=STOCK_VIEWERS,
-            description=(
-                'Weighted average, or FIFO where the item category opts in. '
-                'The dashboard reuses the implemented valuation method rather '
-                'than computing a second one.'
-            ),
-            refresh_seconds=600,
-            filters=(COMPANY, WAREHOUSE),
-            param_map=INVENTORY_PARAMS,
-            order=40,
-            exports=(
-                Export(
-                    label='Inventory valuation',
-                    service=ERP,
-                    path='/api/inventory-management/reports/valuation/',
-                    feature=F.INVENTORY_REPORTS,
-                    param_map=INVENTORY_POSITION_PARAMS,
-                ),
-            ),
-        ),
-        Widget(
             key='inventory.aging',
             label='Stock ageing',
             kind='chart',
@@ -1137,7 +1254,7 @@ INVENTORY = Tab(
             refresh_seconds=600,
             filters=(COMPANY, WAREHOUSE),
             param_map=INVENTORY_PARAMS,
-            order=50,
+            order=60,
             exports=(
                 Export(
                     label='Ageing',
@@ -1162,7 +1279,16 @@ INVENTORY = Tab(
             refresh_seconds=900,
             filters=(COMPANY, WAREHOUSE, DATE_RANGE),
             param_map=INVENTORY_ABC_PARAMS,
-            order=60,
+            order=70,
+            exports=(
+                Export(
+                    label='ABC analysis',
+                    service=ERP,
+                    path='/api/inventory-management/reports/abc-analysis/',
+                    feature=F.INVENTORY_REPORTS,
+                    param_map=INVENTORY_PERIOD_EXPORT_PARAMS,
+                ),
+            ),
         ),
     ),
 )
@@ -1783,6 +1909,22 @@ PROCUREMENT_POSITION_PARAMS = {COMPANY: 'company_id'}
 
 PROCUREMENT_VIEWERS = ((F.PROCUREMENT_REPORTS, F.VIEW),)
 
+# Anyone who can move a procurement document forward. The ERP endpoint's
+# `@require_any_permission` reads the same pairs (`analytics.procurement.work
+# .GRANTS`), and each group on the widget is computed only for the grant that
+# acts on it -- so this decides whether the panel exists, not what is in it.
+PROCUREMENT_ACTORS = (
+    (F.PURCHASE_ORDER, F.SUBMIT),
+    (F.PURCHASE_ORDER, F.CREATE),
+    (F.COMPARATIVE_STATEMENT, F.CREATE),
+    (F.COMPARATIVE_STATEMENT, F.SUBMIT),
+    (F.GOODS_RECEIPT, F.CREATE),
+    (F.GOODS_RECEIPT, F.SUBMIT),
+    (F.VENDOR_BILL, F.CREATE),
+    (F.VENDOR_BILL, F.SUBMIT),
+    (F.PAYMENT_MANAGEMENT, F.CREATE),
+)
+
 PROCUREMENT = Tab(
     key='procurement',
     label='Procurement',
@@ -1806,7 +1948,7 @@ PROCUREMENT = Tab(
             refresh_seconds=600,
             filters=(COMPANY,),
             param_map=PROCUREMENT_PARAMS,
-            drilldown='/procurement/purchase-order',
+            drilldown='/procurement-management/purchase-order',
             order=10,
             exports=(
                 Export(
@@ -1884,7 +2026,7 @@ PROCUREMENT = Tab(
             refresh_seconds=300,
             filters=(COMPANY,),
             param_map=PROCUREMENT_PARAMS,
-            drilldown='/procurement/purchase-order',
+            drilldown='/procurement-management/purchase-order',
             order=30,
             exports=(
                 Export(
@@ -1909,6 +2051,86 @@ PROCUREMENT = Tab(
                     param_map=PROCUREMENT_POSITION_PARAMS,
                 ),
             ),
+        ),
+        Widget(
+            key='procurement.prices',
+            label='Price movement',
+            kind='table',
+            service=ERP,
+            endpoint='/api/analytics/procurement/prices/',
+            requires=PROCUREMENT_VIEWERS,
+            description=(
+                'Items whose weighted purchase price rose or fell most against the '
+                'stretch before the period, ranked by what the move costs.'
+            ),
+            refresh_seconds=900,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=PROCUREMENT_EXPORT_PARAMS,
+            drilldown='/procurement-management/procurement-reports',
+            order=40,
+            # Price-trend itself is not offered: it needs an item, and the
+            # widget opens the per-item history instead (see `procurement.series`).
+            exports=(
+                Export(
+                    label='Price variance',
+                    service=ERP,
+                    path='/api/procurement/reports/price-variance/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='procurement.payables',
+            label='Supplier payables',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/procurement/payables/',
+            # The vendor-outstanding report's own grant, not `accounting-reports`:
+            # a buyer who can print what each supplier is owed can see it here.
+            requires=PROCUREMENT_VIEWERS,
+            description=(
+                'Invoiced payables aged by invoice date and GR-IR, per supplier, '
+                'with the bills still awaiting approval.'
+            ),
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=PROCUREMENT_PARAMS,
+            drilldown='/procurement-management/vendor-bill',
+            order=50,
+            exports=(
+                Export(
+                    label='Vendor outstanding',
+                    service=ERP,
+                    path='/api/procurement/reports/vendor-outstanding/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_POSITION_PARAMS,
+                ),
+                Export(
+                    label='GR-IR reconciliation',
+                    service=ERP,
+                    path='/api/procurement/reports/gr-ir-reconciliation/',
+                    feature=F.PROCUREMENT_REPORTS,
+                    param_map=PROCUREMENT_POSITION_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='procurement.work',
+            label='Your procurement work',
+            kind='attention',
+            service=ERP,
+            endpoint='/api/analytics/procurement/work/',
+            requires=PROCUREMENT_ACTORS,
+            description=(
+                'Drafts to submit, raises to order, receipts to bill and bills to '
+                'pay -- counted only for the steps you can perform.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY,),
+            param_map=PROCUREMENT_PARAMS,
+            order=60,
+            exports=(),
         ),
     ),
 )
@@ -2002,11 +2224,21 @@ def _approvals_block(context, base_urls):
     what is waiting on them. The frontend calls both endpoints and concatenates
     their `groups` -- both halves return the same envelope precisely so it can.
 
+    And "a user with only `analytics:view`" is now literally true, where before
+    this returned `None` for them and `ApprovalCenterPanel` rendered nothing at
+    all. Work reaches this panel by SIGNATORY MEMBERSHIP -- configured in each
+    module's signatory screen, granting no permission as a side effect -- so
+    gating the block on `approval-center:view` hid the panel from approvers who
+    had approvals waiting, with no indication anywhere that a panel existed. The
+    two endpoints behind it accept the same pair of grants, and neither shows a
+    caller a row they are not named on, so the widening is in the manifest and
+    in both services or it is in none of them.
+
     `erp` is omitted when ERP's public origin is unknown, rather than emitted
     with a URL that resolves only inside the server's network and fails in every
     browser.
     """
-    if not context.has(F.APPROVAL_CENTER, F.VIEW):
+    if not (context.has(F.APPROVAL_CENTER, F.VIEW) or context.has(F.ANALYTICS, F.VIEW)):
         return None
 
     sources = [{
