@@ -101,5 +101,20 @@ CHANNEL_LAYERS = {
 # ERP Webhook URL
 ERP_WEBHOOK_URL=os.environ.get('DEV_ERP_WEBHOOK_URL')
 
+# Nexora AI declares a feature of its own (`nexora-ai`), so reconciliation has
+# to be able to ask it. Only added when the URL is configured: an entry with no
+# URL would be dropped anyway, and naming a service that is not deployed yet
+# would report it as an unreachable source on every run.
+# `true_test` is the environment the dev server actually runs under, which is
+# why this is here; `test.py` is left without it so the unit suite never
+# depends on a sibling service being up.
+_nexora_ai_base = os.environ.get('DEV_NEXORA_AI_BASE_URL')
+if _nexora_ai_base:
+    PERMISSION_REGISTRY_SERVICES = {
+        **PERMISSION_REGISTRY_SERVICES,
+        'nexora_ai': _nexora_ai_base,
+    }
+
+
 # Frontend URL
 HRM_SITE_URL=os.environ.get(key='HRM_SITE_URL_TRUE_TEST')
