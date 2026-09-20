@@ -2224,11 +2224,21 @@ def _approvals_block(context, base_urls):
     what is waiting on them. The frontend calls both endpoints and concatenates
     their `groups` -- both halves return the same envelope precisely so it can.
 
+    And "a user with only `analytics:view`" is now literally true, where before
+    this returned `None` for them and `ApprovalCenterPanel` rendered nothing at
+    all. Work reaches this panel by SIGNATORY MEMBERSHIP -- configured in each
+    module's signatory screen, granting no permission as a side effect -- so
+    gating the block on `approval-center:view` hid the panel from approvers who
+    had approvals waiting, with no indication anywhere that a panel existed. The
+    two endpoints behind it accept the same pair of grants, and neither shows a
+    caller a row they are not named on, so the widening is in the manifest and
+    in both services or it is in none of them.
+
     `erp` is omitted when ERP's public origin is unknown, rather than emitted
     with a URL that resolves only inside the server's network and fails in every
     browser.
     """
-    if not context.has(F.APPROVAL_CENTER, F.VIEW):
+    if not (context.has(F.APPROVAL_CENTER, F.VIEW) or context.has(F.ANALYTICS, F.VIEW)):
         return None
 
     sources = [{

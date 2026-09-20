@@ -55,9 +55,33 @@ class ApprovalCenterService:
     # ------------------------------------------------------------------
 
     def visible_workflows(self):
+        """
+        The workflows whose queue this caller is allowed to be shown.
+
+        Two ways in, and the first one is the fix for a panel that was empty for
+        the people it is for:
+
+        **Being named as an approver.** A workflow with `approver_paths` is
+        prefiltered by `_named_approver` to rows that name the caller in one of
+        those columns, and then decided per row by the model's own rule. So
+        membership of the signatory layer IS the authorisation, and requiring a
+        *feature grant on top of it* only ever subtracted. It subtracted a lot:
+        signatory layers are configured in each module's signatory screen, with
+        no permission granted as a side effect, so somebody added to the
+        investment and transfer layers holds neither `investment-approval` nor
+        `employee-working-location-transfer-approval` and saw neither queue --
+        while the requests genuinely sat waiting on them. That is the reported
+        "I am in the signatory layer for several modules and they do not appear".
+
+        **Holding the module's grant.** Still the only way in for a workflow
+        with NO approver column -- termination, whose `approved_by` is an
+        `HRMUser` and whose gate is `permission_gate`. There the row filter
+        cannot narrow anything, so the permission has to, and it does: both here
+        and again per row.
+        """
         return [
             workflow for workflow in all_workflows()
-            if self.context.has_any(workflow.requires)
+            if workflow.approver_paths or self.context.has_any(workflow.requires)
         ]
 
     def actionable(self, workflow):
