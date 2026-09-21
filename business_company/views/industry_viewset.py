@@ -19,7 +19,7 @@ class IndustryViewset_(viewsets.ViewSet):
     def industry_utils(self):
         return IndustryUtils(self.request)
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=["GET"], url_path="utils")
     def utils(self, request):
         try:
@@ -29,7 +29,7 @@ class IndustryViewset_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    # @require_permission([permission_name],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=["GET"], url_path="fetch-all")
     def fetch_industries(self, request):
         try:
@@ -39,7 +39,7 @@ class IndustryViewset_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    # @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=["POST"], url_path="create")
     def create_industry(self, request):
         try:
@@ -49,7 +49,7 @@ class IndustryViewset_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    # @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=["PATCH"], url_path="update")
     def update_industry(self, request,pk=None):
         try:
@@ -59,7 +59,7 @@ class IndustryViewset_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    # @require_permission([permission_name],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=["DELETE"], url_path="delete")
     def delete_industry(self, request,pk=None):
         try:
@@ -69,7 +69,7 @@ class IndustryViewset_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    # @require_permission([permission_name],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
@@ -85,7 +85,7 @@ class IndustryViewset_(viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
-    # @require_permission([permission_name],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=["get"], url_path="model-history")
     def get_model_history(self, request):
         try:
