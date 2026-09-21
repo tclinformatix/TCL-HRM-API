@@ -33,7 +33,7 @@ class IndustryUtils(AuditLogMixin):
             industry_type = self.request.query_params.get("industry_type")
             search = self.request.query_params.get("search")
             if industry_type:
-                queryset = queryset.filter(industry_type=industry_type).order_by('-created_at','-pk')
+                queryset = queryset.filter(industry_type=industry_type).order_by('-created_at')
             if search:
                 queryset = queryset.filter(
                     Q(name__icontains=search)|
