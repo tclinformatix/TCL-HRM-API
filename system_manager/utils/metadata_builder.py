@@ -515,3 +515,25 @@ class MetadataBuilder:
             ],
             limit=20
         )
+
+    def add_company_group(self,key="company_group"):
+        from business_company.models import CompanyGroup
+        self.add_queryset(
+            key=key,
+            queryset=CompanyGroup.objects.all().order_by('-created_at'),
+            values=["id","name"],
+            search=self.request.query_params.get("company_group_search"),
+            search_fields=["name"],
+            limit=20
+        )
+
+    def add_industry(self,key="industry"):
+        from business_company.models import Industry
+        self.add_queryset(
+            key=key,
+            queryset=Industry.objects.all().order_by('-created_at'),
+            values=["id","name"],
+            search=self.request.query_params.get("industry_search"),
+            search_fields=["name"],
+            limit=20
+        )

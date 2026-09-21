@@ -14,7 +14,6 @@ class CompanyGroupUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
-        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def fetch_all_company_groups(self):
         try:
@@ -60,7 +59,7 @@ class CompanyGroupUtils(AuditLogMixin):
                 record_id=instance.pk,
                 changes=serializer.data
             )
-            return serializer.data
+            return CompanyGroupDetailSerializer(instance,context={'request':self.request})
         except Exception:
             raise
 
@@ -71,7 +70,7 @@ class CompanyGroupUtils(AuditLogMixin):
             old_data = CompanyGroupDetailSerializer(company_group).data
             serializer = CompanyGroupUpdateSerializer(company_group, data=self.request.data,partial=True)
             serializer.is_valid(raise_exception=True)
-            serializer.save()
+            instance = serializer.save()
             changes = changes = self._get_changes(old_data, serializer.data)
             self.log_action(
                 request=self.request,
@@ -80,7 +79,7 @@ class CompanyGroupUtils(AuditLogMixin):
                 record_id=company_group.pk,
                 changes=changes
             )
-            return serializer.data
+            return CompanyGroupDetailSerializer(instance,context={'request':self.request})
         except Exception:
             raise
 

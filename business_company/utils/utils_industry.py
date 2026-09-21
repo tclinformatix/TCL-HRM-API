@@ -15,7 +15,6 @@ class IndustryUtils(AuditLogMixin):
 
     def __init__(self,request):
         self.request = request
-        self.companies,self.locations = PrivateUserData._get_user_company_and_location(self.request)
 
     def industry_utils(self):
         builder = MetadataBuilder(self.request)
