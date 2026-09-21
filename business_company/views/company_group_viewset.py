@@ -13,7 +13,7 @@ from system_manager.utils.audit_history_utils import (
 class CompanyGroupViewset_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "company_group"
+    permission_name = "company-group"
 
     @property
     def company_group_utils(self):

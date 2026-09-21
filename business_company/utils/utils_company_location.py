@@ -115,8 +115,6 @@ class CompanyLocationUtils(AuditLogMixin):
     def delete_company_location(self,pk):
         try:
             company_location = get_object_or_404(CompanyLocation,pk=pk)
-            if company_location.company.exists():
-                raise ValidationError("This Location is associated with a Company. Cannot delete.")
             self.log_action(
                 request=self.request,
                 action='DELETE',
