@@ -69,15 +69,15 @@ class CompanyViewset_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['delete'])
-    @action(detail=True, methods=["DELETE"], url_path="delete")
-    def delete_company(self, request,pk=None):
-        try:
-            return Response(self.company_utils.delete_company(pk),status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response(
-                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
-            )
+    # @require_permission([permission_name],['delete'])
+    # @action(detail=True, methods=["DELETE"], url_path="delete")
+    # def delete_company(self, request,pk=None):
+    #     try:
+    #         return Response(self.company_utils.delete_company(pk),status=status.HTTP_200_OK)
+    #     except Exception as e:
+    #         return Response(
+    #             {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+    #         )
 
     @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=["get"], url_path="history")
