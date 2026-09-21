@@ -59,7 +59,7 @@ class CompanyGroupUtils(AuditLogMixin):
                 record_id=instance.pk,
                 changes=serializer.data
             )
-            return CompanyGroupDetailSerializer(instance,context={'request':self.request})
+            return CompanyGroupDetailSerializer(instance,context={'request':self.request}).data
         except Exception:
             raise
 
@@ -79,7 +79,7 @@ class CompanyGroupUtils(AuditLogMixin):
                 record_id=company_group.pk,
                 changes=changes
             )
-            return CompanyGroupDetailSerializer(instance,context={'request':self.request})
+            return CompanyGroupDetailSerializer(instance,context={'request':self.request}).data
         except Exception:
             raise
 
