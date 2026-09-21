@@ -9,6 +9,7 @@ class MetadataBuilder:
         self.request = request
         self.user_companies,self.user_locations = PrivateUserData._get_user_company_and_location(self.request)
         self.location_ids = [loc.id for loc in self.user_locations]
+        self.company_ids = [com.id for com in self.user_companies]
         self.company_id = None
         self.employee_id = None
         self.data = {}
@@ -513,5 +514,38 @@ class MetadataBuilder:
                 "employee__employee_middle_name",
                 "employee__employee_last_name",
             ],
+            limit=20
+        )
+
+    def add_company_group(self,key="company_group"):
+        from business_company.models import CompanyGroup
+        self.add_queryset(
+            key=key,
+            queryset=CompanyGroup.objects.all().order_by('-created_at'),
+            values=["id","name"],
+            search=self.request.query_params.get("company_group_search"),
+            search_fields=["name"],
+            limit=20
+        )
+
+    def add_industry(self,key="industry"):
+        from business_company.models import Industry
+        self.add_queryset(
+            key=key,
+            queryset=Industry.objects.all().order_by('-created_at'),
+            values=["id","name"],
+            search=self.request.query_params.get("industry_search"),
+            search_fields=["name"],
+            limit=20
+        )
+
+    def add_company(self,key="company"):
+        from business_company.models import Company
+        self.add_queryset(
+            key=key,
+            queryset=Company.objects.filter(pk__in=self.company_ids).order_by('-created_at'),
+            values=["id","name","short_name"],
+            search=self.request.query_params.get("company_search"),
+            search_fields=["name","short_name"],
             limit=20
         )

@@ -156,7 +156,7 @@ class Company(models.Model):
     company_type = models.CharField(max_length=30, choices=COMPANY_TYPES, default='LLC')
     registration_number = models.CharField(max_length=100, blank=True)
     tax_id = models.CharField(max_length=100, blank=True)
-    company_group = models.ForeignKey(CompanyGroup, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='mother company group')
+    company_group = models.ForeignKey(CompanyGroup, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='mother company group',related_name="company")
     is_parent_company = models.BooleanField(default=False)
     
     # Contact and Location
@@ -349,7 +349,7 @@ class CompanyLocation(models.Model):
         ('OTHER', 'Other')
     ]
     
-    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    company = models.ForeignKey(Company, on_delete=models.CASCADE,related_name='company')
     name = models.CharField(max_length=255)
     location_type = models.CharField(max_length=10, choices=LOCATION_TYPES, default='HQ')
     location_id_prefix=models.CharField(default='0', help_text="Enter the location ID prefix which will be used to generate the Employee ID",null=False, blank=False)
