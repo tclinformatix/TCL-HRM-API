@@ -143,8 +143,7 @@ class Company(models.Model):
         ('ACTIVE', 'Active'),
         ('INACTIVE', 'Inactive'),
         ('SUSPENDED', 'Suspended'),
-        ('DISSOLVED', 'Dissolved'),
-        ('PENDING', 'Pending Approval')
+        ('DISSOLVED', 'Dissolved')
     ]
     
     # Basic Information
