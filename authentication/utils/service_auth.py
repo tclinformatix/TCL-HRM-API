@@ -32,7 +32,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.utils.decorators import method_decorator
-from rest_framework import authentication, exceptions
+from rest_framework import authentication, exceptions, permissions
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
 
@@ -352,6 +352,28 @@ class TokenValidationView(APIView, ServiceAuthMixin):
                 'error': 'Token validation service error'
             }, status=500)
 
+class IsSignedService(permissions.BasePermission):
+    """
+    The caller proved it is a whitelisted sibling service.
+
+    Required on every endpoint that pairs `ServiceAuthentication` with
+    `AllowAny`. That pair reads as "service auth is enough", and it is not:
+    `ServiceAuthentication.authenticate` returns None for a request carrying no
+    `X-Service-Name` -- deliberately, so session and JWT auth can run on the
+    same view -- and `AllowAny` then admits it. A request with no headers at
+    all therefore passed, and these endpoints answer questions like "what may
+    this employee do" and "which locations may they see" about any named user.
+
+    A bad signature was always refused. Sending none at all was not, which is
+    the inversion that makes this worth a class of its own rather than a note.
+    """
+
+    message = 'This endpoint is only callable by a signed Nexora service.'
+
+    def has_permission(self, request, view):
+        return bool(getattr(request, '_authenticated_service', None))
+
+
 class ServiceAuthentication(authentication.BaseAuthentication):
     """
     Authentication backend for service-to-service communication
@@ -435,7 +457,16 @@ class ServiceAuthentication(authentication.BaseAuthentication):
         
         # Authentication successful
         logger.info(f"Service authenticated: {service_name}")
-        
+
+        # Mark the request as having been signed, so `IsSignedService` below can
+        # tell a verified sibling service from a caller who simply sent no
+        # headers at all. Without this mark the two are indistinguishable: this
+        # method returns None (not a failure) for a request with no
+        # X-Service-Name, which is correct -- it lets session and JWT auth run
+        # on the same view -- but on a view whose only other permission class is
+        # AllowAny it means an unauthenticated stranger passes.
+        request._authenticated_service = service_name
+
         # Return None for user (service requests don't need a user object)
         # DRF will set request.user to AnonymousUser
         return (None, None)

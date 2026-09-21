@@ -35,7 +35,7 @@ from .bulk_actions import (
     DefaultPermissionViewSet, PermissionBulkOperationViewSet, RoleBulkAccessMixin,
     UserBulkAccessMixin,
 )
-from authentication.utils.service_auth import ServiceAuthentication
+from authentication.utils.service_auth import IsSignedService, ServiceAuthentication
 
 
 
@@ -98,7 +98,7 @@ class FeatureViewSet(FeatureRegistrySyncMixin, HistoryActionsMixin, AuditLogMixi
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     @action(detail=False, methods=['POST'], url_name='bulk-create', url_path='bulk-create',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
     def bulk_create(self, request):
         """
         Ingest the frontend menu tree.
@@ -1495,7 +1495,7 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
     permission_classes = [IsAuthenticated]
     
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
     def check_user_permission(self, request):
         """
         Checks if a user has a specific permission with hierarchical support.
@@ -1584,7 +1584,7 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
         
     # @require_permission(['employee-permissions'],['view'])
     @action(detail=False, methods=['POST'], url_path='get-user-companies-locations', url_name='get-user-companies-locations',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
     def get_user_allowed_companies_and_locations(self, request, user_id=None):
         try:
             user_id = request.data.get('user_id')
@@ -1602,7 +1602,7 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
     @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
     def bulk_permission_check(self, request):
         """
         Checks multiple permissions for a user at once with hierarchical support.

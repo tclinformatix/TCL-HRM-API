@@ -16,7 +16,7 @@ from rest_framework.response import Response
 
 from audit.utils import get_model_class_history, get_object_audit_history
 from authentication.models import HRMUser
-from authentication.utils.service_auth import ServiceAuthentication
+from authentication.utils.service_auth import IsSignedService, ServiceAuthentication
 from rest_framework.permissions import AllowAny
 
 from .cache import get_version
@@ -408,7 +408,7 @@ class EffectiveAccessMixin:
     @action(detail=False, methods=['GET', 'POST'],
             url_path='(?:get-)?users-with-permission',
             url_name='users-with-permission',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
     def users_with_permission(self, request):
         """
         Who holds a given permission — used for approver notification lists.
@@ -449,7 +449,7 @@ class EffectiveAccessMixin:
     @action(detail=False, methods=['GET', 'POST'],
             url_path='(?:get-)?user-permissions',
             url_name='service-user-permissions',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
     def service_user_permissions(self, request):
         """
         Everything a user holds, as `{feature: [action, ...]}`.
@@ -503,8 +503,96 @@ class EffectiveAccessMixin:
             'permissions': permissions,
         }, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=['GET', 'POST'],
+            url_path='access-snapshot', url_name='access-snapshot',
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
+    def access_snapshot(self, request):
+        """
+        One answer to "what may this person do, and which data may they see".
+
+        Built for Nexora AI, which has to decide *before* a model is prompted
+        which of its abilities to offer someone and which locations an answer
+        may cover. That decision needs three things at once, and until now they
+        were three round trips: the permission map (`user-permissions`), the
+        companies and locations the person may read (`get-user-companies-
+        locations`, ids only) and the permission version (`version`). An agent
+        turn cannot afford three sequential calls to HRM while somebody watches
+        a cursor blink, and two of the three would have been cached against
+        different keys and could disagree.
+
+        The locations come back **with names**, which the id-only endpoint does
+        not give. That is not cosmetic: the assistant has to be able to say
+        "across Gazipur and Savar, the two sites you have access to" rather than
+        "across locations 3 and 7", and resolving those names through
+        `business_company` needs a permission most employees do not hold.
+
+        `version` is HRM's global permission version. The caller embeds it in
+        its cache key, so any grant or revocation anywhere retires every cached
+        snapshot in the mesh within seconds rather than at the end of a TTL.
+
+        Service-signed, and about one named user — the same trust boundary as
+        `user-permissions` beside it. It grants nothing; it only reports.
+        """
+        from system_manager.utils.private_user_data import PrivateUserData
+        from .utils.util_manage_permission import PermissionCheckUtils
+
+        source = request.data if request.method == 'POST' else request.query_params
+        user_id = source.get('user_id')
+
+        user = _resolve_user(user_id)
+        if user is None:
+            return Response({'error': f'User not found: {user_id}'},
+                            status=status.HTTP_404_NOT_FOUND)
+
+        raw_company = source.get('company_id')
+        company_id = _int_or_none(raw_company)
+        if raw_company not in (None, '') and company_id is None:
+            # Same refusal as `service_user_permissions`: an unreadable
+            # company_id must not silently widen the answer to every company.
+            return Response(
+                {'error': f'company_id must be an HRM company id; got {raw_company!r}.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if user.is_superuser:
+            permissions = _all_permissions_map()
+        else:
+            permissions = PermissionCheckUtils().get_effective_permission_map(user, company_id)
+
+        # Resolved by username rather than by the user object, because that is
+        # the one path in `PrivateUserData` that does not need a request — and
+        # it is the same path the attendance sync and the payroll filters use,
+        # so the assistant's idea of "locations you may see" is by construction
+        # the same one the rest of HRM enforces.
+        companies, locations = PrivateUserData._get_user_company_and_location_by_username(
+            user.username
+        )
+
+        return Response({
+            'user': user.username,
+            'user_id': str(user.pk),
+            'employee_id': getattr(getattr(user, 'employee_profile', None), 'employee_id', None),
+            'is_superuser': user.is_superuser,
+            'company_id': company_id,
+            'permissions': permissions,
+            'total_permissions': sum(len(actions) for actions in permissions.values()),
+            'companies': [
+                {'id': company.pk, 'name': company.name}
+                for company in companies
+            ],
+            'locations': [
+                {
+                    'id': location.pk,
+                    'name': location.name,
+                    'company_id': location.company_id,
+                }
+                for location in locations
+            ],
+            'version': get_version(),
+        }, status=status.HTTP_200_OK)
+
     @action(detail=False, methods=['GET', 'POST'], url_path='version', url_name='version',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
     def permission_version(self, request):
         """
         Global permission version, for cross-service cache invalidation.
@@ -574,7 +662,7 @@ class FeatureRegistrySyncMixin:
     """
 
     @action(detail=False, methods=['POST'], url_path='sync-registry', url_name='sync-registry',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
     def sync_registry(self, request):
         from .constants import humanise_action
         from .models import Action, Permission
