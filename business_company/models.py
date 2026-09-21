@@ -156,7 +156,7 @@ class Company(models.Model):
     company_type = models.CharField(max_length=30, choices=COMPANY_TYPES, default='LLC')
     registration_number = models.CharField(max_length=100, blank=True)
     tax_id = models.CharField(max_length=100, blank=True)
-    company_group = models.ForeignKey(CompanyGroup, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='mother company group')
+    company_group = models.ForeignKey(CompanyGroup, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='mother company group',related_name="company")
     is_parent_company = models.BooleanField(default=False)
     
     # Contact and Location

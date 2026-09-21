@@ -4,12 +4,13 @@ from .views_company import *
 from .views_company_group import *
 from .holiday_viewsets import HolidayViewset
 from .views.industry_viewset import IndustryViewset_
+from .views.company_group_viewset import CompanyGroupViewset_
 
 app_name = 'business_company'
 
 router=DefaultRouter()
 router.register(r'industry', IndustryViewset_, basename='industry')
-router.register(r'company-group', CompanyGroupViewSet, basename='company-group')
+router.register(r'company-group', CompanyGroupViewset_, basename='company-group')
 router.register(r'company-relationship',CompanyRelationshipViewSet,basename='company-relationship')
 router.register(r'company', CompanyViewSet, basename='company')
 router.register(r'company-location', CompanyLocationViewSet, basename='company-location')
