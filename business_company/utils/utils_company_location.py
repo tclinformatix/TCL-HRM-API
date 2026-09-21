@@ -21,13 +21,10 @@ class CompanyLocationUtils(AuditLogMixin):
     def company_location_utils(self):
         builder = MetadataBuilder(self.request)
         static = self.request.query_params.get("static","false")
-        company = self.request.query_params.get("company","false")
 
         if static == "true":
             builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("location_type",CompanyLocation.LOCATION_TYPES)
-        if company == "true":
-            builder.add_company()
 
         return builder.build()
 
