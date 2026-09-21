@@ -28,12 +28,12 @@ class IndustryUtils(AuditLogMixin):
 
     def fetch_all_industries(self):
         try:
-            queryset = Industry.objects.all()
+            queryset = Industry.objects.all().order_by('-created_at')
 
             industry_type = self.request.query_params.get("industry_type")
             search = self.request.query_params.get("search")
             if industry_type:
-                queryset = queryset.filter(industry_type=industry_type).order_by('-created_at')
+                queryset = queryset.filter(industry_type=industry_type)
             if search:
                 queryset = queryset.filter(
                     Q(name__icontains=search)|
