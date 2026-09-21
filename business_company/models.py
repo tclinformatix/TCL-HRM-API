@@ -40,6 +40,9 @@ class Industry(models.Model):
     name = models.CharField(max_length=100, unique=True,help_text="Enter the name of the industry")
     industry_type=models.CharField(max_length=50, choices=INDUSTRY_TYPES, default='Other', help_text="Select the type of industry")
     description = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
     
     class Meta:
         verbose_name_plural = "Industries"
