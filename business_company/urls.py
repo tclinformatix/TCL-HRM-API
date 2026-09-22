@@ -8,6 +8,7 @@ from .views.company_group_viewset import CompanyGroupViewset_
 from .views.company_viewset import CompanyViewset_
 from .views.company_location_viewset import CompanyLocationViewset_
 from .views.department_type_viewset import DepartmentTypeViewset_
+from .views.company_department_viewset import CompanyDepartmentViewset_
 
 app_name = 'business_company'
 
@@ -17,9 +18,9 @@ router.register(r'company-group', CompanyGroupViewset_, basename='company-group'
 router.register(r'company', CompanyViewset_, basename='company')
 router.register(r'company-location', CompanyLocationViewset_, basename='company-location')
 router.register(r'company-department-type',DepartmentTypeViewset_,basename='company-department-type')
+router.register(r'company-department', CompanyDepartmentViewset_, basename='company-department')
 
 router.register(r'company-relationship',CompanyRelationshipViewSet,basename='company-relationship')
-router.register(r'company-department', CompanyDepartmentViewSet, basename='company-department')
 router.register(r'company-designation', DesignationViewSet, basename='company-designation')
 router.register(r'company-employeeID-settings', EmployeeIDSettings, basename='company-employeeid-settings')
 router.register(r'holidays',HolidayViewset,basename='holidays')
