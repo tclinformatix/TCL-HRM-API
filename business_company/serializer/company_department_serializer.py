@@ -84,6 +84,8 @@ class CompanyDepartmentDetailSerializer(serializers.ModelSerializer):
         read_only=True,
         slug_field='department_type'
     )
+    employee_count = serializers.SerializerMethodField()
+    employees = serializers.SerializerMethodField()
 
     class Meta:
         model = CompanyDepartment
@@ -101,10 +103,47 @@ class CompanyDepartmentDetailSerializer(serializers.ModelSerializer):
             'department_type',
             'department_type_names',
             'description',
+            'employee_count',
+            'employees',
             'created_at',
             'updated_at',
         ]
         read_only_fields = fields
+
+    def get_employee_count(self, obj):
+        from employee.models import EmployeeBasicInformation
+        return EmployeeBasicInformation.objects.filter(employee_department=obj).count()
+
+    def get_employees(self, obj):
+        from employee.models import EmployeeBasicInformation
+        employees = EmployeeBasicInformation.objects.filter(
+            employee_department=obj
+        ).select_related(
+            'employee_designation',
+            'employee_appointment_location',
+            'employee_working_location'
+        ).order_by('employee_designation__designation_weight', 'employee_id')
+
+        return [
+            {
+                'employee_id': emp.employee_id,
+                'name': emp.employee_full_name(),
+                'first_name': emp.employee_first_name,
+                'last_name': emp.employee_last_name,
+                'status': emp.employee_status,
+                'designation': {
+                    'id': emp.employee_designation.id,
+                    'title': emp.employee_designation.title,
+                } if emp.employee_designation else None,
+                'working_location': {
+                    'id': emp.employee_working_location.id,
+                    'name': emp.employee_working_location.name,
+                } if emp.employee_working_location else None,
+                'joining_date': emp.employee_joining_date,
+            }
+            for emp in employees
+        ]
+
 
 
 class CompanyDepartmentCreateSerializer(DepartmentValidationMixin, serializers.ModelSerializer):
