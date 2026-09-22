@@ -80,6 +80,36 @@ class CompanyDepartmentViewset_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission([permission_name], ['create'])
+    @action(detail=False, methods=["POST"], url_path="bulk-create")
+    def bulk_create_departments(self, request):
+        try:
+            return Response(self.company_department_utils.bulk_create_departments(), status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name], ['assign'])
+    @action(detail=False, methods=["POST"], url_path="assign-employee")
+    def assign_employee(self, request):
+        try:
+            return Response(self.company_department_utils.assign_employee_to_department(), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name], ['assign'])
+    @action(detail=False, methods=["POST"], url_path="bulk-assign")
+    def bulk_assign_employees(self, request):
+        try:
+            return Response(self.company_department_utils.bulk_assign_employees(), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
     @require_permission([permission_name], ['audit-view'])
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):

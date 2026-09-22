@@ -34,6 +34,9 @@ class CompanyDepartmentUtils(AuditLogMixin):
         department = self.request.query_params.get("department", "false")
         department_type = self.request.query_params.get("department_type", "false")
 
+        employee = self.request.query_params.get("employee", "false")
+        designation = self.request.query_params.get("designation", "false")
+
         if static == "true":
             builder.add_serializer("companies", self.companies, CompanyListSerializer)
 
@@ -53,6 +56,12 @@ class CompanyDepartmentUtils(AuditLogMixin):
                 search_fields=["department_type", "description"],
                 limit=20
             )
+
+        if employee == "true":
+            builder.add_employee(status=['Active'])
+
+        if designation == "true":
+            builder.add_designation()
 
         return builder.build()
 
@@ -164,3 +173,202 @@ class CompanyDepartmentUtils(AuditLogMixin):
             company_department.delete()
         except Exception:
             raise
+
+    @transaction.atomic
+    def bulk_create_departments(self):
+        try:
+            departments_data = self.request.data.get("departments", self.request.data)
+            if not isinstance(departments_data, list):
+                raise ValidationError("Expected a list of department objects under 'departments' or at root.")
+
+            serializer = CompanyDepartmentCreateSerializer(data=departments_data, many=True, context={'request': self.request})
+            serializer.is_valid(raise_exception=True)
+            instances = serializer.save()
+
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='CompanyDepartment',
+                record_id='bulk_create',
+                changes={'operation': 'bulk_create_departments', 'count': len(instances)}
+            )
+            return CompanyDepartmentDetailSerializer(instances, many=True, context={'request': self.request}).data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def assign_employee_to_department(self):
+        try:
+            from employee.models import EmployeeBasicInformation
+            from ..models import Company, Designation
+
+            employee_id = self.request.data.get('employee_id')
+            department_id = self.request.data.get('department_id')
+            designation_id = self.request.data.get('designation_id')
+            company_id = self.request.data.get('company_id')
+
+            if not employee_id or not department_id:
+                raise ValidationError("employee_id and department_id are required.")
+
+            employee = get_object_or_404(EmployeeBasicInformation, pk=employee_id)
+            department = get_object_or_404(CompanyDepartment, pk=department_id)
+
+            if company_id:
+                company = get_object_or_404(Company, pk=company_id)
+                if employee.employee_company != company:
+                    raise ValidationError(f"Employee does not belong to company '{company.name}'.")
+                if department.company != company:
+                    raise ValidationError(f"Department does not belong to company '{company.name}'.")
+
+            if department.company != employee.employee_company:
+                raise ValidationError("Department does not belong to employee's company.")
+
+            old_dept = employee.employee_department
+            old_desig = employee.employee_designation
+
+            employee.employee_department = department
+
+            designation = None
+            if designation_id:
+                designation = get_object_or_404(Designation, pk=designation_id)
+                if designation.company != department.company:
+                    raise ValidationError("Designation does not belong to department's company.")
+                employee.employee_designation = designation
+
+            employee.save()
+
+            log_changes = {
+                'operation': 'assign_employee_to_department',
+                'old_department': old_dept.name if old_dept else None,
+                'new_department': department.name,
+                'old_designation': old_desig.title if old_desig else None,
+                'new_designation': employee.employee_designation.title if employee.employee_designation else None,
+                'company': employee.employee_company.name if employee.employee_company else None,
+            }
+
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='CompanyDepartment, EmployeeBasicInformation',
+                record_id=f"Dept:{department.pk}, Emp:{employee.employee_id}",
+                changes=log_changes
+            )
+
+            return {
+                'message': 'Employee assigned to department successfully',
+                'employee': {
+                    'id': employee.employee_id,
+                    'name': employee.employee_full_name(),
+                    'company': employee.employee_company.name if employee.employee_company else None,
+                    'old_department': old_dept.name if old_dept else None,
+                    'new_department': department.name,
+                    'old_designation': old_desig.title if old_desig else None,
+                    'new_designation': employee.employee_designation.title if employee.employee_designation else None,
+                }
+            }
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def bulk_assign_employees(self):
+        try:
+            from employee.models import EmployeeBasicInformation
+            from ..models import Company, Designation
+
+            employee_ids = self.request.data.get('employee_ids', [])
+            department_id = self.request.data.get('department_id')
+            designation_id = self.request.data.get('designation_id')
+            company_id = self.request.data.get('company_id')
+
+            if not employee_ids or not department_id:
+                raise ValidationError("employee_ids and department_id are required.")
+
+            if not isinstance(employee_ids, list):
+                raise ValidationError("employee_ids must be a list.")
+
+            department = get_object_or_404(CompanyDepartment, pk=department_id)
+
+            if company_id:
+                company = get_object_or_404(Company, pk=company_id)
+                if department.company != company:
+                    raise ValidationError(f"Department does not belong to company '{company.name}'.")
+
+            designation = None
+            if designation_id:
+                designation = get_object_or_404(Designation, pk=designation_id)
+                if designation.company != department.company:
+                    raise ValidationError(f"Designation does not belong to department company '{department.company.name}'.")
+
+            employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
+            found_ids = set(employees.values_list('employee_id', flat=True))
+            missing_ids = [emp_id for emp_id in employee_ids if emp_id not in found_ids]
+
+            if missing_ids:
+                raise ValidationError(f"Employees not found: {missing_ids}")
+
+            updated_employees = []
+            skipped_employees = []
+
+            for employee in employees:
+                if company_id and employee.employee_company_id != int(company_id):
+                    skipped_employees.append({
+                        'employee_id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'reason': f"Employee company mismatch (belongs to {employee.employee_company.name})"
+                    })
+                    continue
+
+                if department.company != employee.employee_company:
+                    skipped_employees.append({
+                        'employee_id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'reason': "Employee and department belong to different companies"
+                    })
+                    continue
+
+                old_dept = employee.employee_department
+                old_desig = employee.employee_designation
+
+                employee.employee_department = department
+                if designation:
+                    employee.employee_designation = designation
+
+                employee.save()
+
+                updated_employees.append({
+                    'employee_id': employee.employee_id,
+                    'name': employee.employee_full_name(),
+                    'company': employee.employee_company.name if employee.employee_company else None,
+                    'old_department': old_dept.name if old_dept else None,
+                    'new_department': department.name,
+                    'old_designation': old_desig.title if old_desig else None,
+                    'new_designation': employee.employee_designation.title if employee.employee_designation else None,
+                })
+
+            log_changes = {
+                'operation': 'bulk_assign_employees',
+                'total_requested': len(employee_ids),
+                'successfully_updated': len(updated_employees),
+                'skipped': len(skipped_employees),
+                'department': department.name,
+                'designation': designation.title if designation else None,
+            }
+
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='CompanyDepartment, EmployeeBasicInformation',
+                record_id='bulk_assign',
+                changes=log_changes
+            )
+
+            return {
+                'message': f"Successfully assigned {len(updated_employees)} employee(s).",
+                'total_requested': len(employee_ids),
+                'successfully_updated': len(updated_employees),
+                'updated_employees': updated_employees,
+                'skipped_employees': skipped_employees,
+            }
+        except Exception:
+            raise
+

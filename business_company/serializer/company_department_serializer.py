@@ -134,3 +134,8 @@ class CompanyDepartmentUpdateSerializer(DepartmentValidationMixin, serializers.M
 
     def to_representation(self, instance):
         return CompanyDepartmentDetailSerializer(instance, context=self.context).data
+
+
+class CompanyDepartmentBulkCreateSerializer(serializers.Serializer):
+    departments = CompanyDepartmentCreateSerializer(many=True)
+
