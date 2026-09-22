@@ -35,7 +35,10 @@ from .bulk_actions import (
     DefaultPermissionViewSet, PermissionBulkOperationViewSet, RoleBulkAccessMixin,
     UserBulkAccessMixin,
 )
-from authentication.utils.service_auth import IsSignedService, ServiceAuthentication
+from rest_framework_simplejwt.authentication import JWTAuthentication
+from authentication.utils.service_auth import (IsSignedService,
+                                                IsSignedServiceOrSelf,
+                                                ServiceAuthentication)
 
 
 
@@ -1602,7 +1605,8 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
     
     @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check',
-            authentication_classes=[ServiceAuthentication], permission_classes=[IsSignedService])
+            authentication_classes=[ServiceAuthentication, JWTAuthentication],
+            permission_classes=[IsSignedServiceOrSelf])
     def bulk_permission_check(self, request):
         """
         Checks multiple permissions for a user at once with hierarchical support.
@@ -1613,9 +1617,26 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
                 {"feature_name": "feature2", "action_name": "create"}
             ]
         }
+
+        Two kinds of caller, and they are trusted with different subjects. A
+        signed sibling service may ask about any named user -- ERP and Nexora
+        AI both authorise on behalf of somebody they are serving. A signed-in
+        person may ask only about themselves, and `user_name` is *overwritten*
+        with their own username rather than checked against it: there is then
+        no spelling of the request that asks about a colleague.
+
+        The browser is the second kind, and is by far the busier of the two --
+        every gated page in Nexora asks this before it renders.
         """
-        user_name = request.data.get('user_name')
         checks = request.data.get('checks', [])
+
+        if getattr(request, '_authenticated_service', None):
+            user_name = request.data.get('user_name')
+        else:
+            # Not a comparison. Taking the subject from the token rather than
+            # from the body means impersonation is not refused, it is
+            # unsayable.
+            user_name = request.user.get_username()
         
         if not user_name or not checks:
             return Response({

@@ -374,6 +374,44 @@ class IsSignedService(permissions.BasePermission):
         return bool(getattr(request, '_authenticated_service', None))
 
 
+class IsSignedServiceOrSelf(permissions.BasePermission):
+    """A signed sibling service, or a signed-in person asking about themselves.
+
+    :class:`IsSignedService` is right for the endpoints only a service calls.
+    ``permission-check/bulk-check/`` is not one of them, and assuming it was
+    took every page in the product down: the browser asks it, with the user's
+    own JWT, before rendering anything gated -- which is most of Nexora. With
+    a service-only gate the call 401s, the frontend reads any non-OK response
+    as "no", and a user with every permission they need is shown Access Denied
+    on page after page.
+
+    Widening it back to "anyone authenticated" would restore the hole that gate
+    was closing, because the question this endpoint answers is *about a named
+    user*: `{"user_name": "TCL10104", "checks": [...]}`. Any logged-in employee
+    could enumerate a colleague's permissions, which is a map of what is worth
+    attacking and whose account is worth having.
+
+    So the subject is the dividing line, not the door. A service that proves
+    itself may ask about anybody, because that is its whole job -- ERP and
+    Nexora AI both authorise on behalf of a user they are serving. A person may
+    ask about themselves and no one else, and the view enforces that by
+    *overwriting* the subject with the authenticated username rather than
+    comparing the two: there is then no spelling of the request that asks about
+    somebody else, so nothing to get wrong.
+    """
+
+    message = (
+        'This endpoint is callable by a signed Nexora service, or by a '
+        'signed-in user about their own permissions.'
+    )
+
+    def has_permission(self, request, view):
+        if getattr(request, '_authenticated_service', None):
+            return True
+        user = getattr(request, 'user', None)
+        return bool(user and user.is_authenticated)
+
+
 class ServiceAuthentication(authentication.BaseAuthentication):
     """
     Authentication backend for service-to-service communication
