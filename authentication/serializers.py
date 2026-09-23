@@ -42,6 +42,11 @@ class SignupSerializer(serializers.Serializer):
                     raise serializers.ValidationError({
                         'employee_id_or_email': _("No employee found with this email address.")
                     })
+                except EmployeeContactInformation.MultipleObjectsReturned:
+                    # Personal email is not unique across employees
+                    raise serializers.ValidationError({
+                        'employee_id_or_email': _("This email is shared by multiple employees. Please sign up with your Employee ID or office email.")
+                    })
         else:
             # Look for employee with this ID
             try:
