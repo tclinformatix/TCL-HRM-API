@@ -135,7 +135,7 @@ class EmployeeEducationalInformationWriteSerializer(WriteValidationMixin,
         return value
 
     def validate(self, data):
-        self._validate_highest_degree_certificate(data)
+        #self._validate_highest_degree_certificate(data)
         return data
 
     def _validate_highest_degree_certificate(self, data):

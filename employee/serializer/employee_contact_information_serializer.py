@@ -105,7 +105,7 @@ class EmployeeContactInformationWriteSerializer(WriteValidationMixin,
             self._copy_present_address(data)
         self._validate_addresses(data)
         self._validate_distinct_contact_numbers(data)
-        self._validate_email_uniqueness(data)
+        self._validate_office_email_uniqueness(data)
         return data
 
     def _copy_present_address(self, data):
@@ -142,23 +142,20 @@ class EmployeeContactInformationWriteSerializer(WriteValidationMixin,
                 ]
             })
 
-    def _validate_email_uniqueness(self, data):
-        checks = (
-            ('employee_personal_email', "personal email"),
-            ('employee_office_email', "office email"),
-        )
-        for field_name, label in checks:
-            value = self.resolve(data, field_name)
-            if not value:
-                continue
+    def _validate_office_email_uniqueness(self, data):
+        """Office email is optional, but when given it must belong to one employee only.
+        Personal email may be shared between employees."""
+        value = self.resolve(data, 'employee_office_email')
+        if not value:
+            return
 
-            queryset = EmployeeContactInformation.objects.filter(**{f'{field_name}__iexact': value})
-            if self.instance is not None:
-                queryset = queryset.exclude(pk=self.instance.pk)
-            if queryset.exists():
-                raise serializers.ValidationError({
-                    field_name: [_(f"This {label} is already used by another employee.")]
-                })
+        queryset = EmployeeContactInformation.objects.filter(employee_office_email__iexact=value)
+        if self.instance is not None:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError({
+                'employee_office_email': [_("This office email is already used by another employee.")]
+            })
 
 
 class EmployeeContactInformationCreateSerializer(EmployeeContactInformationWriteSerializer):
