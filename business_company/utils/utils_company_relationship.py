@@ -41,8 +41,7 @@ class CompanyRelationshipUtils(AuditLogMixin):
         company_id = self.request.query_params.get("company_id")
 
         if static == "true":
-            all_companies = Company.objects.all().order_by('name')
-            builder.add_serializer("companies", all_companies, CompanyListSerializer)
+            builder.add_serializer("companies", self.companies, CompanyListSerializer)
             builder.add_serializer("user_companies", self.companies, CompanyListSerializer)
             builder.add_choices("relationship_types", CompanyRelationship.RELATIONSHIP_TYPES)
 
@@ -137,6 +136,10 @@ class CompanyRelationshipUtils(AuditLogMixin):
                 CompanyRelationship.objects.select_related('from_company', 'to_company'),
                 pk=pk
             )
+            if not self.request.user.is_superuser and self.companies:
+                if instance.from_company not in self.companies and instance.to_company not in self.companies:
+                    raise ValidationError("You do not have access to this company relationship.")
+
             data = CompanyRelationshipDetailSerializer(instance, context={'request': self.request}).data
             self.log_action(
                 request=self.request,
@@ -154,6 +157,13 @@ class CompanyRelationshipUtils(AuditLogMixin):
         try:
             serializer = CompanyRelationshipCreateSerializer(data=self.request.data, context={'request': self.request})
             serializer.is_valid(raise_exception=True)
+
+            if not self.request.user.is_superuser and self.companies:
+                from_comp = serializer.validated_data.get('from_company')
+                to_comp = serializer.validated_data.get('to_company')
+                if from_comp not in self.companies and to_comp not in self.companies:
+                    raise ValidationError({"from_company": "You can only create relationships for companies you are authorized to manage."})
+
             instance = serializer.save()
 
             self.log_action(
@@ -172,6 +182,10 @@ class CompanyRelationshipUtils(AuditLogMixin):
         """Update an existing company relationship."""
         try:
             instance = get_object_or_404(CompanyRelationship, pk=pk)
+            if not self.request.user.is_superuser and self.companies:
+                if instance.from_company not in self.companies and instance.to_company not in self.companies:
+                    raise ValidationError("You do not have permission to update relationships for this company.")
+
             old_data = CompanyRelationshipDetailSerializer(instance, context={'request': self.request}).data
             serializer = CompanyRelationshipUpdateSerializer(
                 instance,
@@ -199,6 +213,10 @@ class CompanyRelationshipUtils(AuditLogMixin):
         """Delete a company relationship."""
         try:
             instance = get_object_or_404(CompanyRelationship, pk=pk)
+            if not self.request.user.is_superuser and self.companies:
+                if instance.from_company not in self.companies and instance.to_company not in self.companies:
+                    raise ValidationError("You do not have permission to delete relationships for this company.")
+
             self.log_action(
                 request=self.request,
                 action='DELETE',
