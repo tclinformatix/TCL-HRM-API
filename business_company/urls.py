@@ -10,6 +10,7 @@ from .views.company_location_viewset import CompanyLocationViewset_
 from .views.department_type_viewset import DepartmentTypeViewset_
 from .views.company_department_viewset import CompanyDepartmentViewset_
 from .views.company_designation_viewset import CompanyDesignationViewset_
+from .views.employee_id_settings_viewset import CompanyEmployeeIdSettingsViewset_
 
 app_name = 'business_company'
 
@@ -21,9 +22,10 @@ router.register(r'company-location', CompanyLocationViewset_, basename='company-
 router.register(r'company-department-type',DepartmentTypeViewset_,basename='company-department-type')
 router.register(r'company-department', CompanyDepartmentViewset_, basename='company-department')
 router.register(r'company-designation', CompanyDesignationViewset_, basename='company-designation')
+router.register(r'company-employee-id-settings', CompanyEmployeeIdSettingsViewset_, basename='company-employee-id-settings')
+router.register(r'company-employeeID-settings', CompanyEmployeeIdSettingsViewset_, basename='company-employeeid-settings')
 
 router.register(r'company-relationship',CompanyRelationshipViewSet,basename='company-relationship')
-router.register(r'company-employeeID-settings', EmployeeIDSettings, basename='company-employeeid-settings')
 router.register(r'holidays',HolidayViewset,basename='holidays')
 
 urlpatterns = [
