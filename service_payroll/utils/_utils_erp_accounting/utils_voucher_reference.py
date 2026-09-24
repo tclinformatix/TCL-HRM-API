@@ -252,8 +252,14 @@ def as_link(reference):
     if not reference:
         return None
     _, _, batch_seq = (reference.source_id or '').partition(':')
+    method_suffix = batch_seq.rpartition('-')[2].upper()
+    payment_method = (
+        method_suffix if reference.source_type == ERPVoucherReference.SOURCE_PAYROLL_DISB
+        and method_suffix in ('BANK', 'CASH', 'CHEQUE') else None
+    )
     return {
         'voucher_no': reference.voucher_no or None,
+        'payment_method': payment_method,
         'journal_entry_id': reference.journal_entry_id or None,
         'status': reference.status,
         'amount': str(reference.amount),
