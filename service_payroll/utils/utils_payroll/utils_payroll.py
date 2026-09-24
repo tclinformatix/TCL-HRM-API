@@ -1409,15 +1409,15 @@ class PayrollUtils(AuditLogMixin):
     def _post_disbursement_to_erp(self, payroll_run, records_to_pay, payment_date,
                                   disbursement=None):
         """
-        Post the disbursement voucher for this batch, and record what came back.
+        Post one voucher per payment method in this batch, and record each result.
 
         Called before any is_paid write, inside mark_as_paid's transaction, so a refusal
         here leaves the payroll untouched.
 
-        The reference row is written in the same transaction as the payment. If a later
-        failure rolls both back while ERP has already committed the voucher, the retry sends
-        an identical payload — same employees, same date, therefore the same batch_seq — and
-        ERP returns the voucher it already has rather than posting a second one.
+        Reference rows are written in the same transaction as the payment. If a later
+        failure rolls HRM back after ERP committed one or more vouchers, the retry uses
+        the same batch key for each method and ERP returns those vouchers instead of
+        posting them again.
 
         No FAILED reference row is written on the way out, unlike the accrual task. Nothing
         would survive to read it — the write would be inside the transaction that is about to
@@ -1447,20 +1447,43 @@ class PayrollUtils(AuditLogMixin):
             payroll_run, records_to_pay, instruction, payment_date,
             submitted_by_employee_id=self._acting_employee_id(),
         )
-        response = ERPAccountingClient().post_disbursement(payload)
-
-        record_posted(
-            source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
-            source_id=disbursement_source_id(payroll_run.pk, payload['batch_seq']),
-            response=response, company=payroll_run.company,
-        )
-
-        # Stamp each record with how it was actually paid, keyed to the voucher that paid it.
-        # Done here, after ERP has accepted, so a record never claims a method belonging to a
-        # voucher that was refused — and inside the caller's transaction, so a later failure
-        # takes the stamp with it.
-        self._stamp_payment_method(records_to_pay, payload)
-        return response
+        # One journal entry has one voucher type. Split mixed batches by payment method,
+        # retaining the original batch key for a single-method payment. The method suffix
+        # gives each voucher in a mixed batch its own stable ERP idempotency key.
+        rows_by_method = {}
+        records_by_id = {str(record.employee.employee_id): record for record in records_to_pay}
+        for row in payload['employees']:
+            if Decimal(str(row['net_salary'])) == 0:
+                # ERP writes no line for zero pay. It must not produce an otherwise
+                # empty method voucher just because another method has a real payment.
+                records_by_id[str(row['employee_id'])].payment_method = row['payment_method']
+                continue
+            rows_by_method.setdefault(row['payment_method'], []).append(row)
+        if not rows_by_method:
+            raise DjangoValidationError(
+                'Every employee in this batch has a net salary of zero, '
+                'so there is nothing to disburse.'
+            )
+        responses = []
+        for method in ('BANK', 'CASH', 'CHEQUE'):
+            rows = rows_by_method.get(method)
+            if not rows:
+                continue
+            method_payload = dict(payload)
+            method_payload['employees'] = rows
+            if len(rows_by_method) > 1:
+                method_payload['batch_seq'] = f"{payload['batch_seq']}-{method.lower()}"
+            method_records = [records_by_id[str(row['employee_id'])] for row in rows]
+            response = ERPAccountingClient().post_disbursement(method_payload)
+            record_posted(
+                source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
+                source_id=disbursement_source_id(payroll_run.pk, method_payload['batch_seq']),
+                response=response, company=payroll_run.company,
+            )
+            # Each record points at the voucher that actually paid it.
+            self._stamp_payment_method(method_records, method_payload)
+            responses.append(response)
+        return responses[0] if len(responses) == 1 else responses
 
     @staticmethod
     def _resolve_bank_advice(payroll_run, records_to_pay, disbursement):
