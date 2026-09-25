@@ -58,6 +58,7 @@ from dashboard.core.cache import TTL_HISTORICAL, TTL_SERIES, TTL_TODAY
 from dashboard.core.errors import BadParameter
 from dashboard.core.provider import AnalyticsProvider, register
 from salary_appraisal.models import SalaryIncrementRequest
+from service_payroll.utils.utils_payroll.utils_payroll_disbursement import paid_to_date_expr
 from service_payroll.models import (
     EmployeeLoan,
     ERPVoucherReference,
@@ -330,7 +331,9 @@ class PayrollSummaryProvider(PayrollProvider):
         )
 
         paid = [record for record in records if record.is_paid]
-        paid_amount = sum((Decimal(str(r.net_salary)) for r in paid), ZERO)
+        # Part payments count for the part paid; for a run paid only in full this is the
+        # same sum of net salaries it always was.
+        paid_amount = sum((Decimal(str(r.paid_to_date)) for r in records), ZERO)
         net_total = sum((Decimal(str(r.net_salary)) for r in records), ZERO)
 
         return {
@@ -505,7 +508,7 @@ class PayrollPeriodsProvider(PayrollProvider):
                 deductions=Sum('total_deductions'),
                 net=Sum('net_salary'),
                 paid_count=Count('pk', filter=Q(is_paid=True)),
-                paid_net=Sum('net_salary', filter=Q(is_paid=True)),
+                paid_net=Sum(paid_to_date_expr()),
             )
         )
         return {row['payroll_run__pay_period']: row for row in rows}
@@ -1608,7 +1611,7 @@ class PayrollDisbursementProvider(PayrollProvider):
         paid = [record for record in records if record.is_paid]
         unpaid = [record for record in records if not record.is_paid]
         net_total = sum((Decimal(str(r.net_salary)) for r in records), ZERO)
-        paid_total = sum((Decimal(str(r.net_salary)) for r in paid), ZERO)
+        paid_total = sum((Decimal(str(r.paid_to_date)) for r in records), ZERO)
 
         return {
             'company': {'id': company.pk, 'name': company.name},
@@ -1639,7 +1642,7 @@ class PayrollDisbursementProvider(PayrollProvider):
     def _run_row(self, run, records, voucher_state):
         paid = [record for record in records if record.is_paid]
         net = sum((Decimal(str(r.net_salary)) for r in records), ZERO)
-        paid_amount = sum((Decimal(str(r.net_salary)) for r in paid), ZERO)
+        paid_amount = sum((Decimal(str(r.paid_to_date)) for r in records), ZERO)
         unpaid_count = len(records) - len(paid)
 
         return {

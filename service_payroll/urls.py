@@ -423,6 +423,9 @@ salary_advance_routes = [
     path('<int:pk>/disburse/', SalaryAdvanceViewSet.as_view({'post': 'disburse'}), name='salary-advance-disburse'),
     path('<int:pk>/void-disbursement/', SalaryAdvanceViewSet.as_view({'post': 'void_disbursement'}), name='salary-advance-void-disbursement'),
     path('<int:pk>/disbursements/', SalaryAdvanceViewSet.as_view({'get': 'disbursements'}), name='salary-advance-disbursements'),
+    # The batch counterpart the list page's "Select to Disburse" calls. The action existed
+    # and the frontend called it, but it was never routed, so every bulk payout 404'd.
+    path('disburse-batch/', SalaryAdvanceViewSet.as_view({'post': 'disburse_batch'}), name='salary-advance-disburse-batch'),
     path('erp-bank-accounts/', SalaryAdvanceViewSet.as_view({'get': 'erp_bank_accounts'}), name='salary-advance-erp-bank-accounts'),
     # The other payment-source pickers, from ERPDisbursementLookupMixin. Cash, cheque and
     # bank each need a different one — the method is a mechanism, not a label.
@@ -456,6 +459,7 @@ payroll_run_routes = [
 
     path('utils/', PayrollRunViewSet.as_view({'get': 'utility'}), name='utils'),
     path('fetch/', PayrollRunViewSet.as_view({'get': '_fetch_all'}), name='_fetch-all'),
+    path('status-summary/', PayrollRunViewSet.as_view({'get': 'status_summary'}), name='payroll-run-status-summary'),
     path('<int:pk>/detail/', PayrollRunViewSet.as_view({'get': '_details'}), name='_fetch-all'),
     path('verify/', PayrollRunViewSet.as_view({'get': 'verify_payroll_run'}), name='verify-payroll-run'),
     path('verify/excluded/', PayrollRunViewSet.as_view({'get': 'verify_payroll_run_excluded'}), name='verify-payroll-run-excluded'),
@@ -597,6 +601,8 @@ loan = [
     path('<int:pk>/disburse/',LoanViewSet.as_view({'post':'disburse'}),name='loan-disburse'),
     path('<int:pk>/void-disbursement/',LoanViewSet.as_view({'post':'void_disbursement'}),name='loan-void-disbursement'),
     path('<int:pk>/disbursements/',LoanViewSet.as_view({'get':'disbursements'}),name='loan-disbursements'),
+    # Batch payout from the loan list page. Unrouted until now, like the advance one.
+    path('disburse-batch/',LoanViewSet.as_view({'post':'disburse_batch'}),name='loan-disburse-batch'),
     path('erp-bank-accounts/',LoanViewSet.as_view({'get':'erp_bank_accounts'}),name='loan-erp-bank-accounts'),
     path('erp-cash-accounts/',LoanViewSet.as_view({'get':'erp_cash_accounts'}),name='loan-erp-cash-accounts'),
     path('erp-cheque-books/',LoanViewSet.as_view({'get':'erp_cheque_books'}),name='loan-erp-cheque-books'),
@@ -668,6 +674,24 @@ bank_advice_routes = [
     path('<int:pk>/pdf/', BankAdviceViewSet.as_view({'get': 'download'}), name='bank-advice-pdf'),
     path('<int:pk>/issue/', BankAdviceViewSet.as_view({'post': 'issue'}), name='bank-advice-issue'),
     path('<int:pk>/cancel/', BankAdviceViewSet.as_view({'post': 'cancel'}), name='bank-advice-cancel'),
+]
+
+# The Payroll Disbursement page — paying, part-paying and holding salaries. Distinct from
+# `payroll/disbursement-settings/`, which is the company's defaults.
+from service_payroll.views.payroll.payroll_disbursement import PayrollDisbursementViewSet
+payroll_disbursement_routes = [
+    path('utils/', PayrollDisbursementViewSet.as_view({'get': 'utils'}), name='payroll-disbursement-utils'),
+    path('runs/', PayrollDisbursementViewSet.as_view({'get': 'runs'}), name='payroll-disbursement-runs'),
+    path('summary/', PayrollDisbursementViewSet.as_view({'get': 'summary'}), name='payroll-disbursement-summary'),
+    path('settings/', PayrollDisbursementViewSet.as_view({'get': 'read_settings'}), name='payroll-disbursement-read-settings'),
+    path('hold-categories/', PayrollDisbursementViewSet.as_view({'get': 'hold_categories'}), name='payroll-disbursement-hold-categories'),
+    path('holds/', PayrollDisbursementViewSet.as_view({'get': 'holds'}), name='payroll-disbursement-holds'),
+    path('holds/release/', PayrollDisbursementViewSet.as_view({'post': 'release_holds'}), name='payroll-disbursement-release-holds'),
+    path('<int:pk>/', PayrollDisbursementViewSet.as_view({'get': 'run_detail'}), name='payroll-disbursement-run'),
+    path('<int:pk>/records/', PayrollDisbursementViewSet.as_view({'get': 'records'}), name='payroll-disbursement-records'),
+    path('<int:pk>/payments/', PayrollDisbursementViewSet.as_view({'get': 'payments'}), name='payroll-disbursement-payments'),
+    path('<int:pk>/disburse/', PayrollDisbursementViewSet.as_view({'post': 'disburse'}), name='payroll-disbursement-disburse'),
+    path('<int:pk>/hold/', PayrollDisbursementViewSet.as_view({'post': 'hold'}), name='payroll-disbursement-hold'),
 ]
 
 # The Download Application button on each details page.
@@ -814,6 +838,7 @@ urlpatterns = [
     # Salary advice letters and the layouts they are rendered from.
     path('payroll/bank-advice-templates/', include(bank_advice_template_routes)),
     path('payroll/bank-advice/', include(bank_advice_routes)),
+    path('payroll/disbursement/', include(payroll_disbursement_routes)),
 
     # Company-authored application templates, shared by both modules.
     path('application-templates/', include(application_template_routes)),

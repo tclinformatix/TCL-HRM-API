@@ -231,9 +231,14 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
             raise ValidationError("No payroll record found for this payroll run.")
         if record.is_paid:
             raise ValidationError("This payroll has already been paid; nothing to collect.")
+        from service_payroll.utils.utils_payroll.utils_payroll_hold import PayrollHoldUtils
+        if record.employee_id in PayrollHoldUtils.active_hold_employee_ids(record.payroll_run):
+            raise ValidationError(
+                "This salary is on hold, so it cannot be collected until HR releases it.")
 
-        # Re-snapshot the amount from the payroll record at submit time.
-        instance.amount = record.net_salary
+        # Re-snapshot the amount from the payroll record at submit time: what is still
+        # owed, which is the whole net salary unless part of it has already been paid.
+        instance.amount = record.outstanding
         instance.status = 'PENDING'
         instance.save(update_fields=['amount', 'status'])
 

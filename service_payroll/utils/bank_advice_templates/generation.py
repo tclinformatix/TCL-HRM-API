@@ -190,10 +190,15 @@ def _bank_account_numbers(employee_ids):
 #:
 #: ``NO_ACCOUNT`` is hard: a line with no account number is an instruction the bank
 #: cannot credit, so the generator refuses it rather than printing a blank row.
-HARD_FLAGS = ('ALREADY_PAID', 'ZERO_NET', 'NO_ACCOUNT')
+HARD_FLAGS = ('ALREADY_PAID', 'ZERO_NET', 'NO_ACCOUNT', 'ON_HOLD')
+
+#: Worth showing, but no reason to leave someone off the default selection.
+INFO_FLAGS = ('PARTIALLY_PAID',)
 
 FLAG_LABELS = {
     'ALREADY_PAID': 'Already paid in this run',
+    'ON_HOLD': 'Salary on hold',
+    'PARTIALLY_PAID': 'Part already paid — advised for the rest',
     'ZERO_NET': 'No net salary to pay',
     'NO_ACCOUNT': 'No bank account number on record',
     'NON_BANK_METHOD': 'Paid by a method other than bank transfer',
@@ -253,6 +258,7 @@ def selection_options(payroll_run):
 
     methods = _primary_payment_methods([record.employee_id for record in records])
     advised = advised_employee_pks(payroll_run)
+    held = _held_employee_ids(payroll_run)
 
     employees = []
     for record in records:
@@ -262,6 +268,7 @@ def selection_options(payroll_run):
         account_number = method.get('account_number', '')
         method_type = method.get('method_type', '')
         net_salary = to_decimal(record.net_salary).quantize(Decimal('0.01'))
+        outstanding = _outstanding(record)
         advised_on = advised.get(employee.pk)
 
         flags = []
@@ -269,6 +276,10 @@ def selection_options(payroll_run):
             flags.append('ALREADY_PAID')
         if net_salary <= ZERO:
             flags.append('ZERO_NET')
+        if employee.pk in held:
+            flags.append('ON_HOLD')
+        if not record.is_paid and to_decimal(record.amount_paid) > ZERO:
+            flags.append('PARTIALLY_PAID')
         if not account_number:
             flags.append('NO_ACCOUNT')
         if method_type and method_type != PaymentMethod.MethodType.BANK:
@@ -288,11 +299,16 @@ def selection_options(payroll_run):
             'location_name': getattr(location, 'name', '') or 'Unassigned',
             'location_short_name': getattr(location, 'short_name', '') or '',
             'net_salary': str(net_salary),
+            # What an advice for this person would carry: the net salary, less anything
+            # already paid of it.
+            'outstanding': str(outstanding),
+            'amount_paid': str(to_decimal(record.amount_paid).quantize(Decimal('0.01'))),
             'is_paid': record.is_paid,
+            'on_hold': employee.pk in held,
             'account_number': account_number,
             'payment_method': method_type,
             'eligible': eligible,
-            'selectable': eligible and not flags,
+            'selectable': eligible and not [f for f in flags if f not in INFO_FLAGS],
             'flags': flags,
             'flag_labels': [FLAG_LABELS[flag] for flag in flags],
             'advised_on': advised_on,
@@ -311,8 +327,18 @@ def selection_options(payroll_run):
 
 
 def _sum_of(employees, predicate):
-    return sum((to_decimal(row['net_salary']) for row in employees if predicate(row)),
+    return sum((to_decimal(row['outstanding']) for row in employees if predicate(row)),
                ZERO).quantize(Decimal('0.01'))
+
+
+def _outstanding(record):
+    """What is still owed on a record — the amount an advice line for it carries."""
+    return to_decimal(record.outstanding).quantize(Decimal('0.01'))
+
+
+def _held_employee_ids(payroll_run):
+    from service_payroll.utils.utils_payroll.utils_payroll_hold import PayrollHoldUtils
+    return PayrollHoldUtils.active_hold_employee_ids(payroll_run)
 
 
 def _location_rollup(employees):
@@ -332,7 +358,7 @@ def _location_rollup(employees):
         bucket['eligible_count'] += 1 if row['eligible'] else 0
         if row['selectable']:
             bucket['selectable_count'] += 1
-            bucket['selectable_total'] += to_decimal(row['net_salary'])
+            bucket['selectable_total'] += to_decimal(row['outstanding'])
         elif row['eligible']:
             # Eligible but held back by a soft flag — the number the "show flagged"
             # toggle is counting.
@@ -472,13 +498,30 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
     selection carrying one is stale or hand-built, and dropping it silently would
     leave somebody believing they had been advised. Swept in by a location, they
     are left off, the same as a zero-net row.
+
+    The same goes for anyone whose salary is on hold or already paid in full: the
+    bank must never be told to pay them. A part-paid employee is advised for what is
+    still owed, not the whole net salary — each line carries the outstanding amount,
+    so paying the advice settles exactly what is left.
     """
     advice_date = advice_date or _default_advice_date(payroll_run)
     bank_short = bank_short or bank_short_code(bank_name)
 
     records = select_records(payroll_run, location_ids=location_ids,
                              employee_ids=employee_ids)
-    payable = [record for record in records if to_decimal(record.net_salary) > ZERO]
+    held = _held_employee_ids(payroll_run)
+    blocked = [record for record in records
+               if record.employee_id in held or record.is_paid]
+    if blocked and employee_ids:
+        names = ', '.join(
+            f'{record.employee.employee_full_name()} ({record.employee_id}) — '
+            f'{"salary on hold" if record.employee_id in held else "already paid"}'
+            for record in blocked)
+        raise ValidationError(
+            f'These employees cannot be put on a bank advice: {names}. Take them off '
+            f'the selection.')
+    records = [record for record in records if record not in blocked]
+    payable = [record for record in records if _outstanding(record) > ZERO]
     if not payable:
         raise ValidationError(
             'None of the selected employees has a net salary to pay, so there is '
@@ -511,7 +554,7 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
             f"Reference number '{reference_no}' is already used by another advice "
             f"for this company.")
 
-    total = sum((to_decimal(record.net_salary) for record in payable), ZERO)
+    total = sum((_outstanding(record) for record in payable), ZERO)
     number_format = getattr(template, 'number_format', FORMAT_SOUTH_ASIAN) \
         or FORMAT_SOUTH_ASIAN
 
@@ -543,7 +586,7 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
             account_number=accounts[employee.pk],
             project_code=(getattr(location, 'short_name', '') or
                           getattr(location, 'name', '') or ''),
-            amount=to_decimal(record.net_salary).quantize(Decimal('0.01')),
+            amount=_outstanding(record),
             purpose=purpose or 'Salary'))
     BankAdviceLine.objects.bulk_create(lines)
 
