@@ -161,3 +161,10 @@ logs/
 
 # Timestamped .env backups (taken before editing broker/Redis settings)
 .env.backup-*
+
+# Database dumps and exports never belong in git
+*.sql
+*.sql.gz
+*.dump
+*.dump.gz
+*.bak

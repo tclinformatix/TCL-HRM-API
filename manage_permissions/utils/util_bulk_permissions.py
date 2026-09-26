@@ -356,6 +356,8 @@ def _ensure_user_buckets(user_ids, permission_type, assigned_by=None, reason=Non
         is_active=True, effective_to=None, updated_at=now,
     )
     scoped.filter(effective_from__gt=now).update(effective_from=now, updated_at=now)
+    # .update() sends no signal; re-opened buckets change effective sets.
+    schedule_cache_refresh()
     return buckets
 
 
@@ -674,6 +676,7 @@ def restore_users(state):
                 effective_to=parse_datetime(effective_to) if effective_to else None,
                 updated_at=now,
             )
+            schedule_cache_refresh()
 
         _raw_delete(UserPermissionThrough.objects.filter(userpermission_id__in=list(existing.values())))
         rows = [
