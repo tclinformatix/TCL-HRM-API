@@ -20,6 +20,7 @@ from datetime import date
 from decimal import Decimal
 
 from rest_framework import serializers
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from ...models import EmployeeResignation
@@ -354,3 +355,24 @@ class EmployeeResignationUpdateSerializer(EmployeeResignationWriteSerializer):
                   f"Only draft requests can be updated.")
             )
         return super().validate(data)
+
+    def update(self, instance, validated_data):
+        old_letter = instance.resignation_letter
+        old_letter_name = old_letter.name if old_letter else None
+        storage = old_letter.storage
+
+        instance = super().update(instance, validated_data)
+
+        # Django never deletes a replaced/cleared file, so drop the old one ourselves,
+        # but only once the row pointing away from it has actually committed.
+        new_letter_name = instance.resignation_letter.name if instance.resignation_letter else None
+        if old_letter_name and old_letter_name != new_letter_name:
+            transaction.on_commit(lambda: self._delete_file(storage, old_letter_name))
+        return instance
+
+    @staticmethod
+    def _delete_file(storage, name):
+        try:
+            storage.delete(name)
+        except Exception:
+            logger.exception("Failed to delete replaced resignation letter %s", name)

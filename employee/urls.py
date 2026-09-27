@@ -16,7 +16,7 @@ from .views import employee_export_data_viewset
 from employee.views.employee_hierarchy_viewset import EmployeeHierarchyViewSet
 from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
-from .employee_resignation_viewset import EmployeeResignationViewset,CompanyTerminationViewset,TerminationSignatoryLayerViewSet,TerminationApprovalViewSet
+from .employee_resignation_viewset import CompanyTerminationViewset,TerminationSignatoryLayerViewSet,TerminationApprovalViewSet
 from core_hr.reports.employee_information_download_viewsets import EmployeeAllInformationDownloadViewSet
 from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
 from .views.employee_attendance_records import EmployeeAttendanceRecordViewset
@@ -132,16 +132,6 @@ employee_work_schedule_routes = [
     path('<str:employee_code>/delete/', EmployeeWorkScheduleViewSet.as_view({'delete': 'delete_employee_schedule'}), name='employee-schedule-delete-by-employee'),
     path('<str:employee_code>/current/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_current_schedule'}), name='employee-current-schedule'),
     path('all-employees-schedules/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_all_employees_schedules'}), name='company-all-schedules'),
-]
-
-employee_resignation_routes = [
-    
-    path('create/', EmployeeResignationViewset.as_view({'post': 'create_resignation_request'}), name='employee-resignation-create'),
-    path('<int:pk>/update/', EmployeeResignationViewset.as_view({'patch': 'update_resignation_request'}), name='employee-resignation-update'),
-    path('<int:pk>/delete/', EmployeeResignationViewset.as_view({'delete': 'delete_resignation_request'}), name='employee-resignation-delete'),
-    path('<int:pk>/detail/', EmployeeResignationViewset.as_view({'get': 'fetch_individual_resignation_request'}), name='employee-resignation-detail'),
-    path('all-resignation-requests/', EmployeeResignationViewset.as_view({'get': 'fetch_all_resignation_requests'}), name='employee-resignation-list'),
-  
 ]
 
 comapny_resignation_routes=[
@@ -368,7 +358,6 @@ urlpatterns = [
     path('employee-police-case-info/', include(employee_police_case_info_routes)),
     path('employee-bank-info/', include(employee_bank_info_routes)),
     path('employee-work-schedule/', include(employee_work_schedule_routes)),
-    path('employee-resignations/',include(employee_resignation_routes)),
     path('company-resignation/',include(comapny_resignation_routes)),
     path('termination-signatory/',include(termination_signatory_routes)),
     path('termination-approval/',include(termination_approval_routes)),

@@ -500,7 +500,7 @@ def getTerminationDocumentPath(instance, filename):
 
 # Common status choices for all termination models
 STATUS_CHOICES = (
-    ('draft', 'DRAFT'),
+    ('draft', 'Draft'),
     ('pending', 'Pending'),
     ('approved', 'Approved'),
     ('rejected', 'Rejected'),
