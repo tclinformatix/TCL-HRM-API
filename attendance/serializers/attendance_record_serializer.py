@@ -234,7 +234,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
     def get_leave_details(self,obj):
         employee_leave = LeaveRequest.objects.filter(employee=obj.employee,leave_start_date__lte=obj.date,leave_end_date__gte=obj.date,status='Pending').first()
         if employee_leave:
-            link = notification_service.generate_link(f'leave-management/hr-leave-requests?id={employee_leave.pk}')
+            link = notification_service.generate_link(f'leave-management/employee-leave-management/{employee_leave.pk}?company={employee_leave.employee.employee_company.pk}')
             return {
                 'applied_for_leave':True,
                 'link': link
