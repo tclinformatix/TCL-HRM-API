@@ -45,7 +45,7 @@ class CompanyDesignationUtils(AuditLogMixin):
 
     def fetch_all_designations(self):
         try:
-            queryset = Designation.objects.select_related('company').filter(company__in=self.companies)
+            queryset = Designation.objects.select_related('company').filter(company__in=self.companies).order_by('-created_at')
 
             company_id = self.request.query_params.get("company_id")
 
