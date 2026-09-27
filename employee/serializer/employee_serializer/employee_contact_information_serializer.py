@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from django.utils.translation import gettext_lazy as _
 
-from ..models import EmployeeContactInformation
+from ...models import EmployeeContactInformation
 from .base_serializer import (
     EmployeeRelatedFieldsMixin,
     WriteValidationMixin,

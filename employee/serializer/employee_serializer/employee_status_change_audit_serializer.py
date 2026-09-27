@@ -2,7 +2,7 @@
 
 from rest_framework import serializers
 
-from ..models import EmployeeStatusChangeAudit
+from ...models import EmployeeStatusChangeAudit
 
 
 class EmployeeStatusChangeAuditListSerializer(serializers.ModelSerializer):

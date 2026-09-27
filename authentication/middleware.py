@@ -5,6 +5,8 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from employee.models import EmployeeBasicInformation
 
+from .employee_access import EXIT_DATE_FIELDS, status_grants_access
+
 # The status check runs on every authenticated request. Saves to the employee
 # retire the entry at once (authentication.signals); the TTL only bounds changes
 # made through queryset.update(), which sends no signal.
@@ -15,18 +17,26 @@ def employee_status_cache_key(employee_id):
     return f"active_employee_status:{employee_id}"
 
 
-def _employee_status(employee_id):
+def _employee_has_access(employee_id):
     key = employee_status_cache_key(employee_id)
-    status = cache.get(key)
-    if status is None:
-        status = (
+    cached = cache.get(key)
+    if cached is None:
+        row = (
             EmployeeBasicInformation.objects
             .filter(employee_id=employee_id)
-            .values_list('employee_status', flat=True)
+            .values('employee_status', *EXIT_DATE_FIELDS.values())
             .first()
-        ) or ''  # '' = no employee row, which is refused exactly like an inactive one
-        cache.set(key, status, EMPLOYEE_STATUS_CACHE_TTL)
-    return status
+        )
+        if row is None:
+            cached = ('', None)  # no employee row, which is refused exactly like an inactive one
+        else:
+            status = row['employee_status']
+            cached = (status, row.get(EXIT_DATE_FIELDS.get(status)))
+        cache.set(key, cached, EMPLOYEE_STATUS_CACHE_TTL)
+    # The status and exit date are cached, not the verdict, so an exit date
+    # takes effect at midnight rather than when the entry expires.
+    status, exit_date = cached
+    return status_grants_access(status, exit_date)
 
 
 class ActiveEmployeeMiddleware:
@@ -50,7 +60,7 @@ class ActiveEmployeeMiddleware:
                 return self.get_response(request)
 
             if user and not user.is_anonymous and not user.is_superuser:
-                if _employee_status(user.username) != 'Active':
+                if not _employee_has_access(user.username):
                     return JsonResponse(
                         {'error': 'Your Account is no longer Active. Please contact IT'},
                         status=401

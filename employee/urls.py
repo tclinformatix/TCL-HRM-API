@@ -330,6 +330,8 @@ from .views.employee_viewset import (EmployeeBasicInformationViewSet_,
                                      EmployeeEmergencyContactInformationViewSet_,
                                      EmployeeSalaryStructureViewSet_)
 from .views.employee_bulk_views import EmployeeBulkUploadViewSet
+from .views.employee_resignation_request_viewset import EmployeeResignationRequestViewSet_
+from .views.employee_resignation_mangement_viewset import EmployeeResignationManagementViewSet_
 
 router = DefaultRouter()
 router.register('employee/bulk', EmployeeBulkUploadViewSet, basename='employee-bulk')
@@ -345,7 +347,8 @@ router.register('employee/bank-information', EmployeeBankInformationViewSet_,bas
 router.register('employee/work-schedule', EmployeeWorkScheduleViewSet_,basename='employee-work-schedule-information')
 router.register('employee/emergency-contact-information', EmployeeEmergencyContactInformationViewSet_,basename='employee-emergency-contact-information')
 router.register('employee/salary-structure', EmployeeSalaryStructureViewSet_,basename='employee-salary-structure-information')
-
+router.register('employee/employee-resignation-requests',EmployeeResignationRequestViewSet_,basename='employee-resignation-request')
+router.register('employee/employee-resignation-management',EmployeeResignationManagementViewSet_,basename='employee-resignation-management')
 
 # Combine all routes under their respective paths
 from .reports.urls import employee_report_routes

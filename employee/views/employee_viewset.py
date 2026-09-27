@@ -3,7 +3,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from ..utils.employee_utils import EmployeeUtils
+from ..utils.utils_employee.employee_utils import EmployeeUtils
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_history_utils import (

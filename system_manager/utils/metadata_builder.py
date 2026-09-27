@@ -170,6 +170,18 @@ class MetadataBuilder:
             limit=20
         )
 
+    def add_department_type(self, key="department_types"):
+        from business_company.models import DepartmentType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=DepartmentType.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id", "department_type", "description"],
+            search=self.request.query_params.get("department_type_search"),
+            search_fields=["department_type", "description"],
+            limit=20
+        )
+
     def add_designation(self,key="designations"):
         from business_company.models import Designation
         self.require_company()

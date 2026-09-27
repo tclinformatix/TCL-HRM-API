@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from ..models import EmployeeWorkSchedule
+from ...models import EmployeeWorkSchedule
 from .base_serializer import EmployeeSummaryMixin, WriteValidationMixin
 
 

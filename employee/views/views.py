@@ -42,7 +42,7 @@ from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBala
 from django.utils import timezone
 User=get_user_model()
 from manage_permissions.manage_permission_decorators import require_permission
-from employee.utils.employee_utils import EmployeeUtils
+from employee.utils.utils_employee.employee_utils import EmployeeUtils
 from system_manager.utils.pagination import Pagination
 from django.db.models import Q
 from authentication.session_security import set_default_password
