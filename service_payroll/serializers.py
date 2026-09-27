@@ -4,7 +4,8 @@ from business_company.serializers import CompanySerializer
 from .models import *
 from business_company.models import Company
 from datetime import date
-from django.db.models import Sum
+from decimal import Decimal
+from django.db.models import Count, Sum
 from django.core.exceptions import ObjectDoesNotExist
 
 logger = logging.getLogger(__name__)
@@ -3196,6 +3197,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     total_employees = serializers.SerializerMethodField()
     total_paid = serializers.SerializerMethodField()
     total_unpaid = serializers.SerializerMethodField()
+    insights = serializers.SerializerMethodField()
     
 
     class Meta:
@@ -3214,7 +3216,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'signatory_details','signatory_history',
             'created_at', 'updated_at','created_by_info',
             'updated_by_info',
-            'total_paid','total_unpaid'
+            'total_paid','total_unpaid','insights'
 
         ]
         read_only_fields = [
@@ -3222,27 +3224,49 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         ]
 
     def get_total_paid(self,obj):
-        paid_records = PayrollRecord.objects.filter(
-            payroll_run=obj,
-            is_paid=True
+        # Counts stay "paid in full"; the amount is everything actually paid out, part
+        # payments included. For a run paid only in full the two readings are identical.
+        from service_payroll.utils.utils_payroll.utils_payroll_disbursement import (
+            paid_to_date_expr,
         )
+
+        records = PayrollRecord.objects.filter(payroll_run=obj)
         return {
-            'total_paid_count': paid_records.count(),
-            'total_paid_amount': paid_records.aggregate(
-                total=Sum('net_salary')
-            )['total'] or 0
+            'total_paid_count': records.filter(is_paid=True).count(),
+            'total_paid_amount': records.aggregate(
+                total=Sum(paid_to_date_expr())
+            )['total'] or 0,
+            'partially_paid_count': records.filter(
+                is_paid=False, amount_paid__gt=0).count(),
         }
 
+    def get_insights(self, obj):
+        # Charts on the run page. A draft has no records to chart.
+        if obj.status == 'DRAFT':
+            return None
+        from service_payroll.utils.utils_payroll.run_insights import run_insights
+        return run_insights(obj)
+
     def get_total_unpaid(self,obj):
+        from service_payroll.models import PayrollRecordHold
+
         unpaid_records = PayrollRecord.objects.filter(
             payroll_run=obj,
             is_paid=False
         )
+        totals = unpaid_records.aggregate(
+            net=Sum('net_salary'), paid=Sum('amount_paid'))
+        held_ids = PayrollRecordHold.objects.filter(
+            payroll_run=obj, status=PayrollRecordHold.STATUS_ACTIVE,
+        ).values_list('employee_id', flat=True)
+        held = unpaid_records.filter(employee_id__in=held_ids).aggregate(
+            count=Count('pk'), net=Sum('net_salary'), paid=Sum('amount_paid'))
         return {
             'total_unpaid_count': unpaid_records.count(),
-            'total_unpaid_amount': unpaid_records.aggregate(
-                total=Sum('net_salary')
-            )['total'] or 0
+            # What is still owed: net salary less any part already paid.
+            'total_unpaid_amount': (totals['net'] or 0) - (totals['paid'] or 0),
+            'held_count': held['count'] or 0,
+            'held_amount': (held['net'] or 0) - (held['paid'] or 0),
         }
 
     def get_total_employees(self,obj):
@@ -3476,6 +3500,10 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     total = serializers.SerializerMethodField()
     total_holidays = serializers.SerializerMethodField()
     deduction_order = serializers.SerializerMethodField()
+    # Partial disbursement: what is still owed, and how far payment has got.
+    outstanding_amount = serializers.DecimalField(
+        source='outstanding', max_digits=15, decimal_places=2, read_only=True)
+    payment_status = serializers.CharField(read_only=True)
 
     class Meta:
         model = PayrollRecord
@@ -3489,7 +3517,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'total','net_salary','outstanding_deductions_for_current_month','arrears_owed_at_period_start','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
             'original_tax_deductions','original_outstanding_deductions_for_current_month',
-            'is_paid','payment_date', 'line_items', 'deduction_order', 'created_at', 'updated_at'
+            'is_paid','payment_date', 'amount_paid', 'outstanding_amount', 'payment_status',
+            'line_items', 'deduction_order', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             # `arrears_owed_at_period_start` is derived, and `update` below blind-setattrs
@@ -3498,6 +3527,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             # whatever it last rendered.
             'id', 'created_at', 'updated_at', 'deduction_order',
             'arrears_owed_at_period_start',
+            # Written only by disbursement, for the same reason.
+            'amount_paid',
         ]
     def get_employee_payroll_location(self, obj):
         from service_payroll.utils.utils_payroll.payroll_location import payroll_location_name
@@ -4057,6 +4088,9 @@ def payroll_collection_breakdown(collection):
         'payment': {
             'is_paid': record.is_paid,
             'payment_date': record.payment_date,
+            'amount_paid': _decimal(record.amount_paid),
+            'outstanding': _decimal(record.outstanding),
+            'payment_status': record.payment_status,
         },
     }
 
@@ -4103,6 +4137,11 @@ class PayrollPaymentCollectionCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "This payroll has already been paid; nothing to collect."
             )
+        from service_payroll.utils.utils_payroll.utils_payroll_hold import PayrollHoldUtils
+        if record.employee_id in PayrollHoldUtils.active_hold_employee_ids(payroll_run):
+            raise serializers.ValidationError(
+                "This salary is on hold, so it cannot be collected until HR releases it."
+            )
         if PayrollPaymentCollection.objects.filter(
             payroll_run=payroll_run, employee=employee,
         ).exclude(status='REJECTED').exists():
@@ -4111,7 +4150,8 @@ class PayrollPaymentCollectionCreateSerializer(serializers.ModelSerializer):
             )
 
         data['employee'] = employee
-        data['amount'] = record.net_salary
+        # What is still owed — the whole net salary unless part of it was already paid.
+        data['amount'] = record.outstanding
         data['status'] = 'DRAFT'
         return data
 
@@ -4197,16 +4237,27 @@ class PayrollRunListSerializer(serializers.ModelSerializer):
     location_count = serializers.SerializerMethodField(read_only=True)
     can_delete = serializers.SerializerMethodField()
     total_employees = serializers.SerializerMethodField()
+    disbursement = serializers.SerializerMethodField()
 
     class Meta:
         model = PayrollRun
         fields = [
-            'id','company_name', 'location_names', 
-            'location_count','fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 
-            'status', 'status_display', 'total_employees', 'total_net_pay', 
+            'id','company_name', 'location_names',
+            'location_count','fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name',
+            'status', 'status_display', 'total_employees', 'total_net_pay',
             'can_delete',
-            'created_at'
+            'created_at',
+            'disbursement',
         ]
+
+    def get_disbursement(self, obj):
+        """How far an approved or paid run's money has gone out, when the caller computed
+        it (``context['progress']``, see ``PayrollUtils.fetch_all``); otherwise ``None``."""
+        progress = (self.context or {}).get('progress', {}).get(obj.pk)
+        if not progress:
+            return None
+        return {key: (str(value) if isinstance(value, Decimal) else value)
+                for key, value in progress.items()}
 
     def get_total_employees(self,obj):
         return obj.employees.count()

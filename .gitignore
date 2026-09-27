@@ -163,3 +163,9 @@ logs/
 .env.backup-*
 
 .postman/
+# Database dumps and exports never belong in git
+*.sql
+*.sql.gz
+*.dump
+*.dump.gz
+*.bak

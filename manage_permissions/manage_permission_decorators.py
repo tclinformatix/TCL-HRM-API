@@ -56,7 +56,7 @@ def require_permission(feature_name, action_name=None):
                     },
                     status=status.HTTP_403_FORBIDDEN
                 )
-            
+
             return func(self, *args, **kwargs)
 
         return wrapper
@@ -103,6 +103,10 @@ def _check_user_permission_uncached(user, feature_name, action_name, company_id=
     if company_id:
         company_filter = Q(companies__isnull=True) | Q(companies__id=company_id)
 
+    from .cache import pair_is_active
+    if not pair_is_active(feature_name, action_name):
+        return False
+
     deny_exists = UserPermission.objects.filter(
         user=user,
         is_active=True,
@@ -141,6 +145,7 @@ def _check_user_permission_uncached(user, feature_name, action_name, company_id=
         Exists(
             RolePermission.objects.filter(
                 role__in=OuterRef('role'),
+                role__is_active=True,
                 permission__feature__name=feature_name,
                 permission__action__name=action_name
             ).filter(company_filter)

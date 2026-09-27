@@ -42,6 +42,11 @@ class SignupSerializer(serializers.Serializer):
                     raise serializers.ValidationError({
                         'employee_id_or_email': _("No employee found with this email address.")
                     })
+                except EmployeeContactInformation.MultipleObjectsReturned:
+                    # Personal email is not unique across employees
+                    raise serializers.ValidationError({
+                        'employee_id_or_email': _("This email is shared by multiple employees. Please sign up with your Employee ID or office email.")
+                    })
         else:
             # Look for employee with this ID
             try:
@@ -178,7 +183,11 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     """
     Serializer for confirming a password reset
     """
-    user_id = serializers.UUIDField(required=True)
+    # The reset request no longer returns user_id (it told anyone whether an
+    # account existed), so the confirm step takes the same identifier the user
+    # typed. user_id is still accepted from clients built before that change.
+    identifier = serializers.CharField(required=False)
+    user_id = serializers.UUIDField(required=False)
     code = serializers.CharField(required=True)
     new_password = serializers.CharField(required=True, write_only=True)
     confirm_password = serializers.CharField(required=True, write_only=True)
@@ -187,6 +196,9 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         """
         Validate the password reset confirmation data
         """
+        if not data.get('identifier') and not data.get('user_id'):
+            raise serializers.ValidationError({"identifier": "This field is required."})
+
         # Check if passwords match
         if data['new_password'] != data['confirm_password']:
             raise serializers.ValidationError({"confirm_password": "Passwords do not match"})

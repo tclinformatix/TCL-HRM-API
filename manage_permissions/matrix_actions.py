@@ -16,7 +16,11 @@ from rest_framework.response import Response
 
 from audit.utils import get_model_class_history, get_object_audit_history
 from authentication.models import HRMUser
-from authentication.utils.service_auth import ServiceAuthentication
+from rest_framework.settings import api_settings
+
+from authentication.utils.service_auth import (
+    IsServiceOrAuthenticated, IsVerifiedService, ServiceAuthentication, is_service_request,
+)
 from rest_framework.permissions import AllowAny
 
 from .cache import get_version
@@ -29,7 +33,9 @@ from .utils.util_permission_matrix import (
     apply_user_matrix_diff,
     build_matrix,
     effective_access,
+    resolve_permissions,
 )
+from .escalation import escalation_response
 
 logger = logging.getLogger(__name__)
 
@@ -221,6 +227,12 @@ class RoleMatrixMixin:
             return Response({'error': 'Nothing to apply: provide grants and/or revokes.'},
                             status=status.HTTP_400_BAD_REQUEST)
 
+        refused = escalation_response(
+            request.user, resolve_permissions(grants)[0], target_role_ids=[role.pk],
+        )
+        if refused:
+            return refused
+
         company_ids = request.data.get('company_ids') or []
         result = apply_role_matrix_diff(
             role, grants, revokes,
@@ -260,6 +272,12 @@ class UserMatrixMixin:
         user = _resolve_user(request.data.get('user_id'))
         if user is None:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        refused = escalation_response(
+            request.user, resolve_permissions(request.data.get('grants') or [])[0], target_user=user,
+        )
+        if refused:
+            return refused
 
         result = apply_user_matrix_diff(
             user,
@@ -307,6 +325,15 @@ class UserMatrixMixin:
             user = _resolve_user(identifier)
             if user is None:
                 failures.append({'user_id': identifier, 'error': 'User not found'})
+                continue
+
+            if permission_type == 'GRANT' and escalation_response(
+                request.user, resolve_permissions(grants)[0], target_user=user,
+            ):
+                failures.append({
+                    'user_id': identifier,
+                    'error': 'You cannot grant yourself permissions you do not already hold.',
+                })
                 continue
 
             outcome = apply_user_matrix_diff(
@@ -408,7 +435,7 @@ class EffectiveAccessMixin:
     @action(detail=False, methods=['GET', 'POST'],
             url_path='(?:get-)?users-with-permission',
             url_name='users-with-permission',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsVerifiedService])
     def users_with_permission(self, request):
         """
         Who holds a given permission — used for approver notification lists.
@@ -449,7 +476,7 @@ class EffectiveAccessMixin:
     @action(detail=False, methods=['GET', 'POST'],
             url_path='(?:get-)?user-permissions',
             url_name='service-user-permissions',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsVerifiedService])
     def service_user_permissions(self, request):
         """
         Everything a user holds, as `{feature: [action, ...]}`.
@@ -504,10 +531,14 @@ class EffectiveAccessMixin:
         }, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['GET', 'POST'], url_path='version', url_name='version',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication, *api_settings.DEFAULT_AUTHENTICATION_CLASSES],
+            permission_classes=[IsServiceOrAuthenticated])
     def permission_version(self, request):
         """
         Global permission version, for cross-service cache invalidation.
+
+        The frontend polls it too (with the user's JWT), and refetches its
+        permission caches when the number moves.
 
         ERP embeds this in its own cache keys, so any change here retires its
         cache within seconds instead of the previous 5-60 minutes.
@@ -574,7 +605,7 @@ class FeatureRegistrySyncMixin:
     """
 
     @action(detail=False, methods=['POST'], url_path='sync-registry', url_name='sync-registry',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsVerifiedService])
     def sync_registry(self, request):
         from .constants import humanise_action
         from .models import Action, Permission

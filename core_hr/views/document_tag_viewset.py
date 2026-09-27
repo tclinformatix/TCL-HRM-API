@@ -7,12 +7,16 @@ from django.db import transaction
 from core_hr.models import *
 from core_hr.serializers import DocumentTagSerializer
 from employee.models import *
+from manage_permissions.crud_permissions import permission_gated_crud
+from manage_permissions.manage_permission_decorators import require_permission
 
+@permission_gated_crud('restricted')
 class DocumentTagViewSet(viewsets.ModelViewSet):
     queryset = DocumentTag.objects.all()
     serializer_class = DocumentTagSerializer 
     permission_classes = [IsAuthenticated]
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'], url_path='tag-to-additional-documents')
     def tag_to_additional_documents(self, request):
         """Create EmployeeAdditionalDocuments record(s) and tag document(s) to it"""
@@ -68,6 +72,7 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
             'total_processed': len(document_file_ids)
         }, status=status.HTTP_201_CREATED)
 
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'], url_path='tag-to-work-experience')
     def tag_to_work_experience(self, request):
         """Create EmployeeWorkExperience record and tag document(s) to it"""
@@ -132,6 +137,7 @@ class DocumentTagViewSet(viewsets.ModelViewSet):
             'note': 'Only first document is stored in certificate field. All documents are accessible via tags.'
         }, status=status.HTTP_201_CREATED)
     
+    @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'], url_path='tag-to-educational-info')
     def tag_to_educational_info(self, request):
         """Tag document(s) to employee educational information certificate fields"""

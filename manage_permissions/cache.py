@@ -89,6 +89,63 @@ def invalidate_user(user_id):
     cache.delete_many(keys)
 
 
+INACTIVE_FILTER = Q(is_active=False) | Q(feature__is_active=False) | Q(action__is_active=False)
+
+
+def inactive_pairs():
+    """
+    "feature:action" pairs that are switched off: the Permission, its Feature or
+    its Action is inactive. Grants of these confer nothing.
+
+    Deactivating used to be cosmetic — no permission path looked at is_active,
+    so a switched-off role or permission kept working, even after logging in
+    again. Permission is unique on (feature, action), so removing pairs is exact.
+    """
+    from .models import Permission
+    return {
+        f"{feature}:{action}"
+        for feature, action in Permission.objects.filter(INACTIVE_FILTER)
+        .values_list('feature__name', 'action__name')
+        if feature and action
+    }
+
+
+def pair_is_active(feature_name, action_name):
+    from .models import Permission
+    return not Permission.objects.filter(
+        INACTIVE_FILTER, feature__name=feature_name, action__name=action_name,
+    ).exists()
+
+
+def active_role_ids(role_ids):
+    """The subset of `role_ids` whose Role is active."""
+    from .models import Role
+    return list(Role.objects.filter(id__in=list(role_ids), is_active=True).values_list('id', flat=True))
+
+
+def seconds_until_next_change(user):
+    """
+    Seconds until one of the user's dated grants starts or ends, or None.
+
+    A grant with a future effective_from (or an effective_to about to pass)
+    changes the answer without any write, so no signal fires; the cache entry
+    must not outlive that moment.
+    """
+    from django.db.models import Min
+    from .models import UserPermission, UserRole
+
+    now = timezone.now()
+    upcoming = []
+    for model in (UserPermission, UserRole):
+        rows = model.objects.filter(user=user, is_active=True)
+        upcoming.append(rows.filter(effective_from__gt=now).aggregate(m=Min('effective_from'))['m'])
+        upcoming.append(rows.filter(effective_to__gte=now).aggregate(m=Min('effective_to'))['m'])
+    upcoming = [moment for moment in upcoming if moment]
+    if not upcoming:
+        return None
+    return max(1, int((min(upcoming) - now).total_seconds()) + 1)
+
+
 def build_effective_set(user, company_id=None):
     """
     Compute a user's effective permissions as {"feature:action"}.
@@ -123,15 +180,15 @@ def build_effective_set(user, company_id=None):
     denied = pairs(direct.filter(permission_type='DENY'))
     granted = pairs(direct.filter(permission_type='GRANT'))
 
-    role_ids = UserRole.objects.filter(
+    role_ids = active_role_ids(UserRole.objects.filter(
         user=user, is_active=True, effective_from__lte=now,
-    ).filter(window).values_list('role__id', flat=True)
+    ).filter(window).values_list('role__id', flat=True))
 
     role_granted = pairs(
-        RolePermission.objects.filter(role__id__in=list(role_ids)).filter(company_filter)
+        RolePermission.objects.filter(role__id__in=role_ids).filter(company_filter)
     )
 
-    return (granted | role_granted) - denied
+    return (granted | role_granted) - denied - inactive_pairs()
 
 
 def get_effective_set(user, company_id=None):
@@ -147,7 +204,11 @@ def get_effective_set(user, company_id=None):
     effective = build_effective_set(user, company_id)
     # Sets round-trip fine through django-redis (pickled), but store a list for
     # backends with stricter serializers, and rebuild the set on read.
-    cache.set(key, effective, CACHE_TTL)
+    ttl = CACHE_TTL
+    next_change = seconds_until_next_change(user)
+    if next_change is not None:
+        ttl = min(ttl, next_change)
+    cache.set(key, effective, ttl)
     return effective
 
 

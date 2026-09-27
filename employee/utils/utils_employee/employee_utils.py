@@ -77,6 +77,7 @@ from authentication.models import HRMUser
 from django.db.models import Q
 from system_manager.utils.fuzzy_search import FuzzySearch
 from system_manager.utils.pagination import Pagination
+from authentication.session_security import set_default_password
 
 class EmployeeUtils(AuditLogMixin):
 
@@ -379,8 +380,7 @@ class EmployeeUtils(AuditLogMixin):
                 is_active=True,
                 is_verified=True
             )
-            pre_fix = employee.employee_company.employee_id_prefix
-            user.set_password(f"{pre_fix}@{employee.employee_id}")
+            set_default_password(user, employee)
             user.save()
 
         # Day-one self-service access (workspace, leave, loans, payslips...).
@@ -1654,52 +1654,18 @@ class EmployeeUtils(AuditLogMixin):
             company = Company.objects.get(pk=company_id)
             employee = EmployeeBasicInformation.objects.filter(employee_company=company,employee_id=employee_id).first()
             username = employee.employee_id.strip()
-            password = f"{employee.employee_company.employee_id_prefix}@{employee.employee_id}"
 
             user = User.objects.filter(employee_profile_id=employee.employee_id).first()
             if user:
                 message = f"Already Exists"
             else:
                 user = User(username=username,employee_profile=employee,is_verified=True,is_active=True,is_blocked=False)
-                user.set_password(password)
+                set_default_password(user, employee)
                 user.save()
                 message = f"Created new user for employee: {username}"
 
             return {'success':message},status.HTTP_201_CREATED
             
-        except Exception as e:
-            return {'error':f'Error creating user account for employee id: {employee_id}'}
-
-    @staticmethod    
-    def create_user_account_static(employee_id,company_id):
-        try:
-
-            if not employee_id or not company_id:
-                return {'error':'Company Id or Employee Id must be provided'},status.HTTP_400_BAD_REQUEST
-            
-            User = get_user_model()
-            company = Company.objects.get(pk=company_id)
-            employee = EmployeeBasicInformation.objects.filter(employee_company=company,employee_id=employee_id).first()
-            username = employee.employee_id.strip()
-            password = f"{employee.employee_company.employee_id_prefix}@{employee.employee_id}"
-
-            user = User.objects.filter(employee_profile_id=employee.employee_id).first()
-            if user:
-                user.username = username
-                user.is_verified = True
-                user.is_active = True
-                user.is_blocked = False
-                user.set_password(password)
-                user.save()
-                message = f"Updated user for employee: {username}"
-            else:
-                user = User(username=username,employee_profile=employee,is_verified=True,is_active=True,is_blocked=False)
-                user.set_password(password)
-                user.save()
-                message = f"Created new user for employee: {username}"
-
-            return {'success':message},status.HTTP_201_CREATED
-
         except Exception as e:
             return {'error':f'Error creating user account for employee id: {employee_id}'}
 
