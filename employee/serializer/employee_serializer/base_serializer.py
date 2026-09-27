@@ -16,7 +16,7 @@ from datetime import date
 from rest_framework import serializers
 from django.utils.translation import gettext_lazy as _
 
-from ..models import EmployeeBasicInformation
+from ...models import EmployeeBasicInformation
 
 
 PHONE_NUMBER_REGEX = re.compile(r'^\+?[0-9]{6,20}$')

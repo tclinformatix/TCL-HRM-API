@@ -4,7 +4,7 @@ from decimal import Decimal
 from rest_framework import serializers
 from django.utils.translation import gettext_lazy as _
 
-from ..models import EmployeeBasicInformation, EmployeeContactInformation, EmployeeEmergencyContactInformation
+from ...models import EmployeeBasicInformation, EmployeeContactInformation, EmployeeEmergencyContactInformation
 from .base_serializer import FileURLMixin, WriteValidationMixin
 from .employee_emergency_contact_information_serializer import EmployeeEmergencyContactInformationListSerializer
 

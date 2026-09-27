@@ -106,5 +106,37 @@ def update_employee_termination_status(employee_id, termination_type, terminatio
         
     except Exception as e:
         logger.error(f"Error updating employee termination status: {str(e)}")
-        # Keep the task for potential retry - don't delete on unexpected errors
         return False
+    
+@shared_task
+def apply_employee_resignation(resignation_id):
+    from django.db import transaction
+    from employee.utils.utils_employee_resignation.utils_signatory_handler import EmployeeResignationSignatoryHandler
+
+    with transaction.atomic():
+        resignation = (
+            EmployeeResignation.objects
+            .select_for_update(of=('self',))
+            .select_related('employee')
+            .filter(pk=resignation_id)
+            .first()
+        )
+        if not resignation:
+            logger.error(f'No Employee Resignation found with this id:{resignation_id}')
+            return False
+
+        PeriodicTask.objects.filter(
+            name=EmployeeResignationSignatoryHandler._resignation_task_name(resignation)
+        ).delete()
+
+        if resignation.status != 'approved':
+            logger.info(f'Employee Resignation {resignation_id} is {resignation.status}, skipping status update')
+            return False
+
+        employee = resignation.employee
+        employee.employee_status = 'Resigned'
+        employee.employee_resigned_date = resignation.last_working_day
+        employee.save(update_fields=['employee_status', 'employee_resigned_date'])
+
+    logger.info(f'Employee {employee.employee_id} marked as Resigned from resignation {resignation_id}')
+    return True

@@ -58,14 +58,14 @@ from employee.serializer import (
 from service_payroll.models import EmployeeSalaryStructure
 from employee.utils.employee_report_export import EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES, EmployeeReportExport
 from employee.utils.employee_report_renderer import EmployeeReportPDFRenderer, EmployeeReportExcelRenderer
-from employee.serializer.employee_basic_information_serializer import (
+from employee.serializer.employee_serializer.employee_basic_information_serializer import (
     EXIT_STATUS_DATE_FIELDS,
 )
-from employee.serializer.employee_educational_information_serializer import CERTIFICATE_FIELDS
-from employee.serializer.employee_work_experience_serializer import (
+from employee.serializer.employee_serializer.employee_educational_information_serializer import CERTIFICATE_FIELDS
+from employee.serializer.employee_serializer.employee_work_experience_serializer import (
     FILE_FIELDS as WORK_EXPERIENCE_FILE_FIELDS,
 )
-from employee.serializer.employee_nationality_information_serializer import (
+from employee.serializer.employee_serializer.employee_nationality_information_serializer import (
     FILE_FIELDS as NATIONALITY_FILE_FIELDS,
 )
 from django.contrib.auth import get_user_model
