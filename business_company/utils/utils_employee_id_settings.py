@@ -70,7 +70,11 @@ class CompanyEmployeeIdSettingsUtils(AuditLogMixin):
             )
 
             company_id = self.request.query_params.get("company_id")
-            if company_id and company_id != "global":
+
+            if not company_id:
+                raise ValidationError({"company_id": "Company ID is required."})
+
+            if company_id:
                 queryset = queryset.filter(company__id=company_id)
 
             is_active = self.request.query_params.get("is_active")

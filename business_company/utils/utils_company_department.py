@@ -47,15 +47,7 @@ class CompanyDepartmentUtils(AuditLogMixin):
             builder.add_department(key="parent_departments")
 
         if department_type == "true":
-            builder.require_company()
-            builder.add_queryset(
-                key="department_types",
-                queryset=DepartmentType.objects.filter(company__id=builder.company_id).order_by('-created_at'),
-                values=["id", "department_type", "description"],
-                search=self.request.query_params.get("department_type_search"),
-                search_fields=["department_type", "description"],
-                limit=20
-            )
+            builder.add_department_type()
 
         if employee == "true":
             builder.add_employee(status=['Active'])
@@ -74,7 +66,7 @@ class CompanyDepartmentUtils(AuditLogMixin):
             queryset = (
                 CompanyDepartment.objects.select_related('company', 'location', 'parent_department')
                 .prefetch_related('department_type')
-                .filter(company__id=company_id)
+                .filter(company__id=company_id, location__in=self.locations)
                 .order_by('-created_at')
             )
 

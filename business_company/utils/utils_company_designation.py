@@ -48,8 +48,11 @@ class CompanyDesignationUtils(AuditLogMixin):
             queryset = Designation.objects.select_related('company').filter(company__in=self.companies)
 
             company_id = self.request.query_params.get("company_id")
-            if company_id:
-                queryset = queryset.filter(company__id=company_id)
+
+            if not company_id:
+                raise ValidationError({"company_id": "Company ID is required."})
+
+            queryset = queryset.filter(company__id=company_id)
 
             department_id = self.request.query_params.get("department_id")
             if department_id:
