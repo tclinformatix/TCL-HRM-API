@@ -19,8 +19,10 @@ from core_hr.serializers import (
 from django.db import models
 from business_company.models import Company,Designation,CompanyDepartment
 from manage_permissions.manage_permission_decorators import require_permission
+from manage_permissions.crud_permissions import permission_gated_crud
 
 
+@permission_gated_crud('generate-documents')
 class EmployeeDocumentTypeViewSet(viewsets.ModelViewSet):
     """ViewSet for Employee Document Types"""
     
@@ -34,6 +36,7 @@ class EmployeeDocumentTypeViewSet(viewsets.ModelViewSet):
     ordering = ['category', 'name']
 
 
+@permission_gated_crud('generate-documents')
 class DocumentTemplateViewSet(viewsets.ModelViewSet):
     """ViewSet for Document Templates"""
     
@@ -71,6 +74,7 @@ class DocumentTemplateViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
 
+@permission_gated_crud('generate-documents')
 class DocumentGenerationViewSet(viewsets.ModelViewSet):
     """ViewSet for Document Generation"""
     

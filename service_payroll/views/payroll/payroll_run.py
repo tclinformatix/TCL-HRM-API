@@ -50,6 +50,8 @@ from service_payroll.utils._utils_erp_accounting.utils_payroll_reversal import (
 from service_payroll.utils._utils_erp_accounting.utils_lookup_proxy import (
     PayrollERPLookupMixin,
 )
+from ...utils.utils_payroll.utils_payroll_disbursement import DISBURSEMENT_FEATURES
+from ...utils.utils_payroll.utils_payroll_search import PayrollSearch
 from ...utils.utils_payroll.utils_payroll_reversal_workflow import PayrollReversalUtils
 from ...utils.utils_payroll.utils_payroll_status_guard import unwind_if_regressing
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
@@ -149,6 +151,20 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response(
                 {"error": f"Failed to fetch all payroll runs: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @require_permission(['payroll-run-management'], ['view'])
+    @action(detail=False, methods=['get'], url_path='status-summary')
+    def status_summary(self, request):
+        """Run counts and net pay per status, for the list page's pipeline strip."""
+        try:
+            return Response(self.utils.status_summary(), status=status.HTTP_200_OK)
+        except (DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to summarise payroll runs: {flatten_error(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -322,7 +338,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['payroll-run-management'], ['mark-as-pay'])
+    @require_permission(DISBURSEMENT_FEATURES, ['mark-as-pay'])
     @action(detail=True, methods=['get'])
     def fetch_employees_in_payroll_run(self,request):
         try:
@@ -473,7 +489,10 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     # Every sibling action on this viewset is permission-gated and this one was not, so
     # anyone who could reach the endpoint could mark a payroll paid. 'mark-as-pay' already
     # existed in manage_permissions/constants.py and is used by fetch_payroll_employees.
-    @require_permission(['payroll-run-management'], ['mark-as-pay'])
+    #
+    # Also open to `payroll-disbursement`, the Payroll Disbursement page's feature, which
+    # now drives this; an existing `payroll-run-management` grant still works unchanged.
+    @require_permission(DISBURSEMENT_FEATURES, ['mark-as-pay'])
     @action(detail=True, methods=['post'])
     def mark_as_paid(self, request, pk=None):
         try:
@@ -503,14 +522,17 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 }
 
             payroll_utils = PayrollUtils(request)
-            payroll_utils.mark_as_paid(
+            summary = payroll_utils.mark_as_paid(
                 request, payroll_run, employee_ids, payment_date, send_emails,
                 disbursement=disbursement,
+                # Optional {employee_id: amount} — pay part of what someone is owed.
+                amounts=request.data.get('amounts') or None,
             )
 
             return Response({
                 'message': 'Payroll run marked as paid successfully',
                 'payment_date': payment_date,
+                **(summary or {}),
             }, status=status.HTTP_200_OK)
 
         except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
@@ -529,7 +551,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     # pickers the payment screen uses it with. The shared version also checks the caller
     # may act on the company, which the copy that lived here did not.
 
-    @require_permission(['payroll-run-management'], ['view'])
+    @require_permission(DISBURSEMENT_FEATURES, ['view'])
     @action(detail=True, methods=['get'], url_path='erp-vouchers')
     def erp_vouchers(self, request, pk=None):
         """
@@ -698,6 +720,18 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     reversal_date=request.data.get('reversal_date'),
                     release_key=bool(request.data.get('release_key', False)),
                 )
+                # A reversed payment voucher means the money is no longer recorded as
+                # paid, so the records must stop saying it was — otherwise they claim a
+                # payment the ledger has taken back, and a paid record can never be paid
+                # again once the accounting is corrected. PAID → APPROVED carries vouchers
+                # both sides, so the status guard allows it; the run returns to the
+                # disbursement queue.
+                if any(o.get('source_type') == ERPVoucherReference.SOURCE_PAYROLL_DISB
+                       for o in outcomes):
+                    PayrollReversalUtils(request)._reverse_payments(payroll_run)
+                    if payroll_run.status == 'PAID':
+                        payroll_run.status = 'APPROVED'
+                        payroll_run.save(update_fields=['status', 'updated_at'])
 
             if not outcomes:
                 return Response(
@@ -725,7 +759,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             return Response({"error": flatten_error(e)},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['payroll-run-management'], ['view'])
+    @require_permission(DISBURSEMENT_FEATURES, ['view'])
     @action(detail=False, methods=['get'], url_path='erp-accounting-status')
     def erp_accounting_status(self, request):
         """
@@ -753,7 +787,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     ######################################################################################################################
 
-    @require_permission(['payroll-run-management'],['view','mark-as-pay'])
+    @require_permission(DISBURSEMENT_FEATURES,['view','mark-as-pay'])
     @action(detail=False, methods=['get'])
     def fetch_payroll_employees(self,request):
         """
@@ -811,6 +845,15 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             if month and year:
                 if is_approved:
                     queryset = queryset.filter(status__in=['APPROVED','PAID','FINALIZED'],pay_period__start_date__month=int(month),pay_period__start_date__year=int(year))
+
+            # A caller that asks for a page gets one, searched fuzzily by run name; every
+            # other caller still gets the whole list, unsearched, exactly as before.
+            if PayrollSearch.wants_page(request):
+                page, paginator = PayrollSearch.paginate(
+                    request, queryset.order_by('-created_at'), PayrollSearch.run(),
+                    request.query_params.get('search', ''), tiebreak=('-created_at', 'pk'))
+                return Response(paginator.get_paginated_response(
+                    PayrollRunListSerializer(page, many=True).data), status=status.HTTP_200_OK)
 
             serializer = PayrollRunListSerializer(queryset, many=True)
 

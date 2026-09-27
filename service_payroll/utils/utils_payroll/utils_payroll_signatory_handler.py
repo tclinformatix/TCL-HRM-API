@@ -1,5 +1,6 @@
 import logging
 from django.db import transaction
+from django.utils import timezone
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
 from signatory_bridge.status_sync import ERP_CANCELLED, ERP_PAID, register_status_sync
@@ -116,8 +117,12 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
                     )
                 return
 
+            # Stamped like a loan or an advance approval: the run page's timeline and the
+            # lifecycle stepper read the date, and it used to stay empty for every run.
             payroll.status = 'APPROVED'
-            payroll.save(update_fields=['status'])
+            payroll.approved_at = timezone.now()
+            payroll.approved_by = self.actor_employee(payload)
+            payroll.save(update_fields=['status', 'approved_at', 'approved_by'])
 
             payroll_util = PayrollApprovalUtil()
             payroll_util._process_financial_updates(payroll)

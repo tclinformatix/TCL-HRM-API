@@ -11,8 +11,11 @@ import os
 import mimetypes
 from core_hr.models import DocumentFile,DocumentRecieved
 from core_hr.serializers import DocumentFileSerializer
+from manage_permissions.crud_permissions import permission_gated_crud
+from manage_permissions.manage_permission_decorators import require_permission
 
 
+@permission_gated_crud('restricted')
 class DocumentFileViewSet(viewsets.ModelViewSet):
     """ViewSet for DocumentFile model"""
     
@@ -28,6 +31,7 @@ class DocumentFileViewSet(viewsets.ModelViewSet):
         queryset = super().get_queryset()
         return queryset
     
+    @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['get'], url_path='download')
     def download_file(self, request, pk=None):
         """Download document file"""

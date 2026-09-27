@@ -3,7 +3,7 @@ from authentication.models import HRMUser
 from django.db.models import Q,Exists,OuterRef
 from django.utils import timezone
 from ..models import (
-    Feature,Permission,RolePermission, 
+    Feature,Permission,RolePermission,
     UserRole, UserPermission
 )
 
@@ -64,16 +64,16 @@ class ManagePermission:
             user_permissions_direct__is_active=True,
             user_permissions_direct__effective_from__lte=current_time,
         ).filter(
-            Q(user_permissions_direct__effective_to__isnull=True) | 
+            Q(user_permissions_direct__effective_to__isnull=True) |
             Q(user_permissions_direct__effective_to__gte=current_time)
         ).distinct()
-        
+
         # Combine role_users and grant_users, then exclude deny_users
         all_users = set(role_users) | set(grant_users)
         final_users = all_users - set(deny_users)
-        
+
         return final_users
-    
+
 class FeatureUtils:
 
     @staticmethod
@@ -121,7 +121,7 @@ class PermissionCheckUtils:
     def _check_user_permission_with_hierarchy(self, user, feature_name, action_name, company_id=None):
 
         current_time = timezone.now()
-        
+
         # Company scope lives on the grant, not the Permission definition — see
         # `manage_permission_decorators._check_user_permission_uncached` for why
         # the old `permission__company` form silently matched an unrelated row.
@@ -129,7 +129,14 @@ class PermissionCheckUtils:
         company_filter = Q()
         if company_id:
             company_filter = Q(companies__isnull=True) | Q(companies__id=company_id)
-        
+
+        from ..cache import pair_is_active
+        if not pair_is_active(feature_name, action_name):
+            return False, {
+                'source': 'inactive',
+                'reason': 'This permission, its feature or its action is switched off'
+            }
+
         # Single optimized query for direct permissions with proper ordering
         direct_permissions = UserPermission.objects.filter(
             user=user,
@@ -140,7 +147,7 @@ class PermissionCheckUtils:
         ).filter(
             Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
         ).filter(company_filter).select_related('assigned_by').order_by('permission_type')
-        
+
         # Process direct permissions (DENY first due to ordering, then GRANT)
         for up in direct_permissions:
             if up.permission_type == 'DENY':
@@ -155,7 +162,7 @@ class PermissionCheckUtils:
                     'reason': up.reason,
                     'assigned_by': up.assigned_by.username if up.assigned_by else None
                 }
-        
+
         # Optimized role permissions check using EXISTS subquery
         role_permission_exists = UserRole.objects.filter(
             user=user,
@@ -167,12 +174,13 @@ class PermissionCheckUtils:
             Exists(
                 RolePermission.objects.filter(
                     role__in=OuterRef('role'),
+                    role__is_active=True,
                     permission__feature__name=feature_name,
                     permission__action__name=action_name
                 ).filter(company_filter)
             )
         ).exists()
-        
+
         if role_permission_exists:
             # Get role details efficiently only when needed
             role_info = UserRole.objects.filter(
@@ -185,6 +193,7 @@ class PermissionCheckUtils:
                 Exists(
                     RolePermission.objects.filter(
                         role__in=OuterRef('role'),
+                        role__is_active=True,
                         permission__feature__name=feature_name,
                         permission__action__name=action_name
                     ).filter(company_filter)
@@ -193,13 +202,13 @@ class PermissionCheckUtils:
                 'role__name',
                 'role__role_permissions__permission__permission_name'
             ).first()
-            
+
             return True, {
                 'source': 'role',
                 'role_name': role_info['role__name'] if role_info else 'Unknown',
                 'permission_name': role_info['role__role_permissions__permission__permission_name'] if role_info else None
             }
-        
+
         return False, {
             'source': 'none',
             'reason': 'No matching permissions found'
@@ -208,12 +217,12 @@ class PermissionCheckUtils:
     def _get_user_feature_permissions(self, user, feature_name, company_id=None):
 
         current_time = timezone.now()
-        
+
         # Build company filter
         company_filter = Q()
         if company_id:
             company_filter = Q(company__id=company_id)
-        
+
         # Get direct permission IDs efficiently
         direct_perm_ids = UserPermission.objects.filter(
             user=user,
@@ -224,7 +233,7 @@ class PermissionCheckUtils:
         ).filter(
             Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
         ).values_list('permission__id', flat=True)
-        
+
         # Get role permission IDs efficiently
         role_perm_ids = UserRole.objects.filter(
             user=user,
@@ -238,13 +247,13 @@ class PermissionCheckUtils:
         ).filter(
             role__role_permissions__permission__feature__name=feature_name
         )
-        
+
         # Combine permission IDs and remove duplicates/None values
         all_perm_ids = set(list(direct_perm_ids) + list(role_perm_ids)) - {None}
-        
+
         if not all_perm_ids:
             return []
-        
+
         # Get Permission objects with company filtering and prefetching
         permissions = Permission.objects.filter(
             id__in=all_perm_ids,
@@ -252,14 +261,14 @@ class PermissionCheckUtils:
         ).filter(company_filter).select_related('feature').prefetch_related(
             'actions', 'company'
         ).distinct()
-        
+
         return list(permissions)
 
     def _get_all_user_permissions_with_hierarchy(self, user):
 
         current_time = timezone.now()
         permissions = []
-        
+
         # Get direct permissions
         direct_permission_data = UserPermission.objects.filter(
             user=user,
@@ -276,16 +285,16 @@ class PermissionCheckUtils:
             'permission__company__name',
             'permission__company__id'
         ).distinct()
-        
+
         # Process direct permissions
         for data in direct_permission_data:
             if not data['permission__action__name']:
                 continue
-                
+
             source_detail = f"Direct assignment - {data['reason']}" if data['reason'] else "Direct assignment"
-            is_auto_generated = (data['permission__permission_name'] and 
+            is_auto_generated = (data['permission__permission_name'] and
                             data['permission__permission_name'].startswith('[Auto]'))
-            
+
             permissions.append({
                 'feature': data['permission__feature__name'],
                 'action': data['permission__action__name'],
@@ -296,7 +305,7 @@ class PermissionCheckUtils:
                 'source_detail': source_detail,
                 'is_auto_generated': is_auto_generated
             })
-        
+
         # Role-derived permissions. This was commented out, so the effective
         # view reported only direct grants and hid everything a role conferred.
         role_permission_data = UserRole.objects.filter(
@@ -386,7 +395,10 @@ class PermissionCheckUtils:
         # as `UserRole.role__role_permissions__...`: `UserRole.role` is a M2M, so
         # a company filter and a permission lookup written as separate steps of
         # that traversal can land on two different roles' grants.
-        role_ids = UserRole.objects.filter(active, user=user).values_list('role', flat=True)
+        from ..cache import active_role_ids, inactive_pairs
+        role_ids = active_role_ids(
+            UserRole.objects.filter(active, user=user).values_list('role', flat=True)
+        )
         role_rows = RolePermission.objects.filter(
             grant_company, role__in=role_ids,
         ).values_list(
@@ -399,8 +411,9 @@ class PermissionCheckUtils:
                 continue
             granted.add((feature, action_name))
 
+        switched_off = {tuple(pair.split(':', 1)) for pair in inactive_pairs()}
         permission_map = {}
-        for feature, action_name in sorted(granted - denied):
+        for feature, action_name in sorted(granted - denied - switched_off):
             permission_map.setdefault(feature, []).append(action_name)
 
         return permission_map

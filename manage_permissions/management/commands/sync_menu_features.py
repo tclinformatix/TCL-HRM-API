@@ -88,4 +88,7 @@ class Command(ReportingCommand):
         self.stdout.write(self.style.WARNING(
             f"Deactivating {len(stale)} feature(s) absent from the menu."))
         Feature.objects.filter(name__in=stale).update(is_active=False)
+        # .update() sends no signal; switched-off features change effective sets.
+        from manage_permissions.cache import bump_version
+        bump_version()
         return stale

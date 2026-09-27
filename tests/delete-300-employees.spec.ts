@@ -1,16 +1,22 @@
 import { test, expect } from '@playwright/test';
+
+// Credentials come from the environment, never from this file:
+//   E2E_ADMIN_USERNAME=... E2E_ADMIN_PASSWORD=... npx playwright test delete-300-employees
+const ADMIN_USERNAME = process.env.E2E_ADMIN_USERNAME;
+const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD;
 test.setTimeout(15 * 60 * 1000); // 15 minutes
 test('Delete 440 employees', async ({ page }) => {
+  test.skip(!ADMIN_USERNAME || !ADMIN_PASSWORD, 'Set E2E_ADMIN_USERNAME and E2E_ADMIN_PASSWORD.');
   // Login
   await page.goto('http://localhost:3000/auth/sign-in');
 
   await page
     .getByRole('textbox', { name: 'Employee ID or Email' })
-    .fill('admin');
+    .fill(ADMIN_USERNAME);
 
   await page
     .getByRole('textbox', { name: 'Enter your password' })
-    .fill('nexorahrmuser');
+    .fill(ADMIN_PASSWORD);
 
   await page.getByRole('button', { name: 'Sign In' }).click();
 
