@@ -45,6 +45,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 from employee.utils.employee_utils import EmployeeUtils
 from system_manager.utils.pagination import Pagination
 from django.db.models import Q
+from authentication.session_security import set_default_password
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -242,8 +243,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                         is_active=True,
                         is_verified=True
                     )
-                    pre_fix = employee.employee_company.employee_id_prefix
-                    user.set_password(f"{pre_fix}@{employee.employee_id}")
+                    set_default_password(user, employee)
                     user.save()
 
                 # Same default-role step as EmployeeUtils._provision_new_employee.

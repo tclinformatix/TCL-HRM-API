@@ -12,8 +12,6 @@ sync already relies on. Reusing the working scheme means no new secret or
 DB row is needed — only SERVICE_AUTH_SECRET, already shared for sync.
 """
 
-import hashlib
-import hmac
 import json
 import logging
 import threading
@@ -24,6 +22,8 @@ from urllib.parse import urlsplit
 import requests
 from django.conf import settings
 from django.core.cache import cache
+
+from authentication.utils.service_signing import sign_headers
 
 logger = logging.getLogger(__name__)
 
@@ -93,21 +93,13 @@ class ERPSignatoryError(Exception):
         super().__init__(message)
 
 
-def _sign(body):
+def _sign(body, method='POST', params=None):
     """Same HMAC scheme as sync_provider/delivery.py._sign — must stay identical."""
-    service_name = settings.SERVICE_NAME
-    service_secret = settings.SERVICE_AUTH_SECRET
-    timestamp = str(int(time.time()))
-    message = f"{service_name}:{timestamp}:{body}"
-    signature = hmac.new(
-        service_secret.encode(), message.encode(), hashlib.sha256
-    ).hexdigest()
-    return {
-        'Content-Type': 'application/json',
-        'X-Service-Name': service_name,
-        'X-Service-Signature': signature,
-        'X-Timestamp': timestamp,
-    }
+    headers = sign_headers(
+        settings.SERVICE_NAME, settings.SERVICE_AUTH_SECRET, body, method=method, params=params,
+    )
+    headers['Content-Type'] = 'application/json'
+    return headers
 
 
 def _erp_api_base():
@@ -145,12 +137,11 @@ def get_erp_company_uuid(reference_id, timeout=5):
         return cached or None
 
     url = _erp_api_base() + 'sync_consumer/company/lookup/'
-    headers = _sign('')
+    params = {'reference_id': reference_id}
+    headers = _sign('', 'GET', params)
 
     try:
-        response = requests.get(
-            url, headers=headers, params={'reference_id': reference_id}, timeout=timeout
-        )
+        response = requests.get(url, headers=headers, params=params, timeout=timeout)
         payload = response.json()
     except (requests.exceptions.RequestException, ValueError) as e:
         logger.warning("ERP company lookup failed for reference_id=%s: %s", reference_id, e)
@@ -180,7 +171,10 @@ class ERPSignatoryClient:
 
         url = _erp_api_base() + endpoint.lstrip('/')
         body = json.dumps(data) if data else ''
-        headers = _sign(body)
+        if method == 'get':
+            headers = _sign(body, 'GET', params)
+        else:
+            headers = _sign(body)
         timeout = timeout or DEFAULT_TIMEOUT
 
         try:

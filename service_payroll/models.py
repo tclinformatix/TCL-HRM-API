@@ -2185,6 +2185,17 @@ class PayrollRecord(models.Model):
     # Ties the record to its ERPVoucherReference, and so to the disbursement voucher.
     disbursement_batch_seq = models.CharField(max_length=32, blank=True, default='')
 
+    # ── Partial disbursement ─────────────────────────────────────────────────
+    # How much of ``net_salary`` has actually been paid out, across every batch. A cache of
+    # the POSTED ``PayrollRecordPayment`` rows, kept in step by the disbursement engine so
+    # that lists and totals do not have to aggregate the ledger for every row.
+    #
+    # ``is_paid`` keeps its old meaning — paid *in full* — and only flips once this reaches
+    # ``net_salary``. So everything written before partial payment existed, which asks
+    # "is this person paid?", still gets the answer it meant. The four payment fields above
+    # describe the *latest* payment; the ledger holds every one.
+    amount_paid = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
     remarks = models.TextField(blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -2268,10 +2279,187 @@ class PayrollRecord(models.Model):
         if not kwargs.pop('skip_recalculate', False):
             self.recalculate_totals()
         super().save(*args, **kwargs)
-    
+
+    PAYMENT_UNPAID = 'UNPAID'
+    PAYMENT_PARTIAL = 'PARTIAL'
+    PAYMENT_PAID = 'PAID'
+
+    @property
+    def paid_to_date(self):
+        """
+        How much of the net salary has been paid. The whole of it once ``is_paid``.
+
+        Read from ``is_paid`` first rather than ``amount_paid`` alone, so a record marked
+        paid by any route that predates the payment ledger still reads as paid in full.
+        """
+        if self.is_paid:
+            return Decimal(self.net_salary or 0)
+        return Decimal(self.amount_paid or 0)
+
+    @property
+    def outstanding(self):
+        """What is still to be paid of this record's net salary. Never negative."""
+        remaining = Decimal(self.net_salary or 0) - self.paid_to_date
+        return remaining if remaining > 0 else Decimal('0.00')
+
+    @property
+    def payment_status(self):
+        """UNPAID, PARTIAL or PAID — how far disbursement has got, ignoring any hold."""
+        if self.is_paid:
+            return self.PAYMENT_PAID
+        if Decimal(self.amount_paid or 0) > 0:
+            return self.PAYMENT_PARTIAL
+        return self.PAYMENT_UNPAID
+
     def __str__(self):
         return f"{self.employee.employee_id} - {self.payroll_run.run_name}"
-    
+
+
+class PayrollRecordPayment(models.Model):
+    """
+    One payment against one payroll record: this employee's share of one disbursement batch.
+
+    Before partial disbursement a record was paid once, in full, so the payment could live
+    on the record itself (``payment_date``, ``payment_method``, ``disbursement_batch_seq``).
+    Paying a salary in parts needs somewhere to say *each* part — how much, when, how, and
+    on which voucher — so this is that ledger. A record paid in one go has exactly one row.
+
+    Keyed on the run and the employee as well as the record, with the record link nullable.
+    A rejected run is reversed and recalculated, and recalculation deletes and rebuilds the
+    records; the history of what was paid and then reversed must survive that, and a plain
+    cascade from the record would take it with it.
+
+    ``batch_seq`` is the batch key ERP keyed the voucher on, so ``(payroll_run, batch_seq)``
+    reaches the ``ERPVoucherReference`` exactly as the record's own field does.
+    """
+
+    STATUS_POSTED = 'POSTED'
+    STATUS_REVERSED = 'REVERSED'
+    STATUS_CHOICES = [
+        (STATUS_POSTED, 'Posted'),
+        (STATUS_REVERSED, 'Reversed'),
+    ]
+
+    payroll_run = models.ForeignKey(
+        PayrollRun, on_delete=models.CASCADE, related_name='record_payments')
+    employee = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.CASCADE,
+        related_name='payroll_record_payments')
+    payroll_record = models.ForeignKey(
+        PayrollRecord, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='payments')
+
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    payment_date = models.DateField()
+    payment_method = models.CharField(max_length=20, blank=True, default='')
+    paid_from_account_id = models.CharField(max_length=64, blank=True, default='')
+    batch_seq = models.CharField(max_length=32, blank=True, default='')
+    # The letter this part was paid under, when it was. SET_NULL: cancelling or deleting an
+    # advice must not erase the record that money moved.
+    bank_advice = models.ForeignKey(
+        'BankAdvice', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='record_payments')
+    # True on the payment that completed the record. Partial payments before it are False.
+    is_final = models.BooleanField(default=False)
+
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_POSTED)
+    paid_by = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+')
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    #: True for rows written by the backfill for payments made before this ledger existed.
+    is_backfilled = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Payroll Record Payment'
+        verbose_name_plural = 'Payroll Record Payments'
+        ordering = ['payroll_run', 'employee', 'created_at']
+        indexes = [
+            models.Index(fields=['payroll_run', 'batch_seq']),
+            models.Index(fields=['payroll_run', 'employee']),
+        ]
+
+    def __str__(self):
+        return f"{self.employee_id} {self.amount} on {self.payment_date} ({self.status})"
+
+
+class PayrollRecordHold(models.Model):
+    """
+    HR has stopped one employee's salary in one payroll run from being paid.
+
+    The salary is still calculated, accrued and shown; only disbursement is refused, until
+    somebody allowed to release it does so with a note. Every hold and release is kept, so
+    "why was this person paid three weeks late?" has an answer with names and dates on it.
+
+    Keyed on ``(payroll_run, employee)`` rather than the record for the same reason as
+    :class:`PayrollRecordPayment`: recalculating a run deletes and rebuilds its records, and
+    a hold placed while the run was being calculated must not quietly vanish with the old
+    record. At most one ACTIVE hold per employee per run; the constraint makes that a
+    database fact rather than a hope.
+    """
+
+    STATUS_ACTIVE = 'ACTIVE'
+    STATUS_RELEASED = 'RELEASED'
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, 'Active'),
+        (STATUS_RELEASED, 'Released'),
+    ]
+
+    CATEGORY_CHOICES = [
+        ('DISCIPLINARY', 'Disciplinary action'),
+        ('CLEARANCE_PENDING', 'Clearance pending'),
+        ('DOCUMENTATION', 'Documentation pending'),
+        ('ABSCONDING', 'Absconding / unreachable'),
+        ('INVESTIGATION', 'Under investigation'),
+        ('OTHER', 'Other'),
+    ]
+
+    payroll_run = models.ForeignKey(
+        PayrollRun, on_delete=models.CASCADE, related_name='salary_holds')
+    employee = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.CASCADE, related_name='salary_holds')
+    payroll_record = models.ForeignKey(
+        PayrollRecord, on_delete=models.SET_NULL, null=True, blank=True, related_name='holds')
+
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    category = models.CharField(max_length=30, choices=CATEGORY_CHOICES, default='OTHER')
+    reason = models.TextField()
+
+    held_by = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+')
+    held_at = models.DateTimeField(default=timezone.now)
+    released_by = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+')
+    released_at = models.DateTimeField(null=True, blank=True)
+    release_note = models.TextField(blank=True, default='')
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Payroll Salary Hold'
+        verbose_name_plural = 'Payroll Salary Holds'
+        ordering = ['-held_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['payroll_run', 'employee'],
+                condition=Q(status='ACTIVE'),
+                name='one_active_salary_hold_per_run_employee',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['payroll_run', 'status']),
+        ]
+
+    def __str__(self):
+        return f"Hold {self.employee_id} in run {self.payroll_run_id} ({self.status})"
+
+
 class LoanRepayment(models.Model):
     """Loan repayment records"""
     loan = models.ForeignKey(EmployeeLoan, on_delete=models.CASCADE, related_name='repayments')

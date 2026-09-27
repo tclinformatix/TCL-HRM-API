@@ -119,50 +119,99 @@ class PayrollUtils(AuditLogMixin):
 
         return builder.build()
 
+    def _filtered_runs(self, *, with_status=True):
+        """The company's runs under the list page's filters. ``with_status=False`` ignores
+        the status filter, for the status strip that counts every status at once."""
+        company_id = self.request.query_params.get("company_id")
+        location_id = self.request.query_params.get('location_id')
+        status_filter = self.request.query_params.get('status')
+        pay_period = self.request.query_params.get('pay_period_id')
+        start_date = self.request.query_params.get('start_date')
+        end_date = self.request.query_params.get('end_date')
+
+        if not company_id:
+            raise ValidationError("Company ID is required")
+
+        if location_id:
+            PrivateUserData.can_action(self.request,company_id,location_id)
+        else:
+            PrivateUserData.can_action(self.request,company_id)
+
+        queryset = PayrollRun.objects.filter(company__id=company_id,location__in=self.locations).distinct()
+        if location_id:
+            queryset = queryset.filter(location__id=location_id)
+        if status_filter and with_status:
+            queryset = queryset.filter(status=status_filter)
+        if pay_period:
+            queryset = queryset.filter(pay_period__id=pay_period)
+        if start_date:
+            queryset = queryset.filter(pay_period__start_date__gte=start_date)
+        if end_date:
+            queryset = queryset.filter(pay_period__end_date__lte=end_date)
+        return queryset
+
+    def _run_search(self):
+        return (self.request.query_params.get('search') or '').strip()
+
     def fetch_all(self):
         try:
-            company_id = self.request.query_params.get("company_id")
-            location_id = self.request.query_params.get('location_id')
-            status_filter = self.request.query_params.get('status')
-            pay_period = self.request.query_params.get('pay_period_id')
-            start_date = self.request.query_params.get('start_date')
-            end_date = self.request.query_params.get('end_date')
-            search = self.request.query_params.get('search')
+            from service_payroll.utils.utils_payroll.utils_payroll_disbursement import (
+                PayrollDisbursementUtils,
+            )
 
-            if not company_id:
-                raise ValidationError("Company ID is required")
+            from service_payroll.utils.utils_payroll.utils_payroll_search import PayrollSearch
 
-            if location_id:
-                PrivateUserData.can_action(self.request,company_id,location_id)
-            else:
-                PrivateUserData.can_action(self.request,company_id)
-
-            queryset = PayrollRun.objects.filter(company__id=company_id,location__in=self.locations).distinct()
-            if location_id:
-                queryset = queryset.filter(location__id=location_id)
-            if status_filter:
-                queryset = queryset.filter(status=status_filter)
-            if pay_period:
-                queryset = queryset.filter(pay_period__id=pay_period)
-            if start_date:
-                queryset = queryset.filter(pay_period__start_date__gte=start_date)
-            if end_date:
-                queryset = queryset.filter(pay_period__end_date__lte=end_date)
-            if search:
-                queryset = queryset.filter(
-                    Q(run_name__icontains=search) |
-                    Q(pay_period__period_name__icontains=search)
-                )
-
-            queryset = queryset.order_by('-created_at')
-            paginator = Pagination()
-            page = paginator.paginate_queryset(queryset, self.request)
-            serializer = PayrollRunListSerializer(page, many=True)
+            # Fuzzy, as the employee list searches: a misspelt run name still finds it.
+            queryset = self._filtered_runs().order_by('-created_at')
+            page, paginator = PayrollSearch.paginate(
+                self.request, queryset, PayrollSearch.run(), self._run_search(),
+                tiebreak=('-created_at', 'pk'))
+            # How far each approved or paid run's money has gone out, for the list's
+            # progress column. Two grouped queries for the page, not one per row.
+            progress = PayrollDisbursementUtils.run_progress(
+                [run.pk for run in page if run.status in ('APPROVED', 'PAID')])
+            serializer = PayrollRunListSerializer(page, many=True, context={'progress': progress})
             data = paginator.get_paginated_response(serializer.data)
-    
+
             return data
         except Exception:
             raise
+
+    def status_summary(self):
+        """
+        ``{status: {count, net}}`` across the list page's filters, status aside, plus totals.
+
+        What the run list's pipeline strip shows: how many runs sit at each stage and what
+        they are worth, so a click on a stage filters the table to it.
+        """
+        # Aggregated over the distinct run ids, not the filtered queryset itself: the
+        # location filter joins a run once per location it covers, and summing across that
+        # join counted a four-location run's net pay four times.
+        from service_payroll.utils.utils_payroll.utils_payroll_search import PayrollSearch
+
+        run_ids = PayrollSearch.filter(
+            self._filtered_runs(with_status=False), PayrollSearch.run(), self._run_search(),
+        ).order_by().values('pk')
+        rows = (PayrollRun.objects.filter(pk__in=run_ids).order_by()
+                .values('status').annotate(count=Count('pk'), net=Sum('total_net_pay')))
+        by_status = {
+            code: {'count': 0, 'net': '0.00', 'label': label}
+            for code, label in PayrollRun.STATUS_CHOICES
+        }
+        total_count, total_net = 0, Decimal('0.00')
+        for row in rows:
+            net = Decimal(str(row['net'] or 0)).quantize(Decimal('0.01'))
+            entry = by_status.setdefault(
+                row['status'], {'count': 0, 'net': '0.00', 'label': row['status']})
+            entry['count'] = row['count']
+            entry['net'] = str(net)
+            total_count += row['count']
+            total_net += net
+        return {
+            'statuses': by_status,
+            'total_count': total_count,
+            'total_net': str(total_net),
+        }
 
     def details(self,pk):
         try:
@@ -549,17 +598,31 @@ class PayrollUtils(AuditLogMixin):
         records = {
             record.employee_id: record
             for record in PayrollRecord.objects.filter(payroll_run=payroll_run)
-            .only('employee_id', 'net_salary', 'is_paid', 'payment_method')
+            .only('employee_id', 'net_salary', 'is_paid', 'payment_method', 'amount_paid')
         }
+        # Held salaries, so the modal can show them and refuse to tick them.
+        from service_payroll.utils.utils_payroll.utils_payroll_hold import PayrollHoldUtils
+        holds = PayrollHoldUtils.active_holds(payroll_run)
 
         payroll_employee_data = {}
         for employee in employees:
             location = payroll_location(employee)
             record = records.get(employee.pk)
+            hold = holds.get(employee.pk)
             payroll_employee_data[employee.employee_id] = {
                 'net_salary': str(to_decimal(getattr(record, 'net_salary', 0))
                                   .quantize(Decimal('0.01'))),
                 'is_paid': bool(getattr(record, 'is_paid', False)),
+                # Partial disbursement: what has been paid, and what is still owed.
+                'amount_paid': str(to_decimal(getattr(record, 'amount_paid', 0))
+                                   .quantize(Decimal('0.01'))),
+                'outstanding': str(to_decimal(record.outstanding if record else 0)
+                                   .quantize(Decimal('0.01'))),
+                'payment_status': record.payment_status if record else 'UNPAID',
+                'on_hold': hold is not None,
+                'hold_id': hold.pk if hold else None,
+                'hold_category': hold.get_category_display() if hold else '',
+                'hold_reason': hold.reason if hold else '',
                 'payment_method': getattr(record, 'payment_method', '') or '',
                 'payroll_run': payroll_run.run_name,
                 'pay_period': payroll_run.pay_period.period_name,
@@ -1203,7 +1266,7 @@ class PayrollUtils(AuditLogMixin):
     
     @transaction.atomic
     def mark_as_paid(self, request, payroll_run, employee_ids, payment_date, send_emails,
-                     disbursement=None):
+                     disbursement=None, amounts=None):
         """
         Pay some or all of an approved payroll run, and record the money movement in ERP.
 
@@ -1224,7 +1287,25 @@ class PayrollUtils(AuditLogMixin):
         choice there was back when an employee with bank details was paid by bank and that
         was the whole of the decision. Omitting it falls back to the company's disbursement
         settings, so an old caller still works and pays the way that company configured.
+
+        ``amounts`` (``{employee_id: amount}``) pays part of what someone is owed; anyone
+        not named is paid their whole outstanding balance, which is all an older caller
+        ever asks for. A part-payment is recorded in ``PayrollRecordPayment`` and added to
+        ``amount_paid``; the record only becomes ``is_paid`` — and only then are its
+        overtime and bonus marked paid, its payslip emailed — once the whole net salary is
+        covered. See ``utils_payroll_disbursement``.
+
+        Held salaries are never paid. Naming a held employee refuses the batch; "pay
+        everyone" simply leaves them out, and says so in the returned summary.
+
+        Returns ``{'paid': [...], 'part_paid': [...], 'skipped_on_hold': [...]}`` of
+        employee ids, or ``None`` when nobody in the request was left to pay.
         """
+        from service_payroll.utils.utils_payroll.utils_payroll_disbursement import (
+            PayrollDisbursementUtils,
+        )
+        from service_payroll.utils.utils_payroll.utils_payroll_hold import PayrollHoldUtils
+
         try:
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
             payroll_employees = EmployeeBasicInformation.objects.filter(
@@ -1239,14 +1320,29 @@ class PayrollUtils(AuditLogMixin):
             # Settle who is actually being paid before doing anything, so the voucher covers
             # exactly the records this call will mark paid — and so an all-already-paid call
             # returns instead of falling through the loop.
-            records_to_pay = list(
+            #
+            # Locked for the transaction, in primary-key order so two batches over the same
+            # people queue rather than deadlock. Amounts are checked against what each
+            # record still owes, and two disbursers part-paying the same salary at once
+            # would otherwise both read the same balance and pay it twice between them.
+            records_to_pay = sorted(
                 PayrollRecord.objects
+                .select_for_update(of=('self',))
                 .filter(payroll_run=payroll_run, employee__in=requested_employees, is_paid=False)
                 .select_related('employee')
-                .order_by('employee__employee_id')
+                .order_by('pk'),
+                key=lambda record: record.employee.employee_id,
             )
+
+            # A held salary is never paid. Asking for someone by name who is held is a
+            # mistake worth stopping on; "pay everyone" means everyone who may be paid.
+            held = PayrollHoldUtils.active_hold_employee_ids(payroll_run)
+            skipped_on_hold = sorted(r.employee_id for r in records_to_pay if r.employee_id in held)
+            if skipped_on_hold and employee_ids:
+                PayrollHoldUtils.assert_not_held(payroll_run, skipped_on_hold)
+            records_to_pay = [r for r in records_to_pay if r.employee_id not in held]
             if not records_to_pay:
-                return
+                return None
 
             # Resolved and checked *before* the voucher is posted, never after. A refusal
             # raised below this point rolls back every HRM write, but ERP's voucher is an
@@ -1259,18 +1355,58 @@ class PayrollUtils(AuditLogMixin):
             # after the batch has been posted.
             advice = self._resolve_bank_advice(
                 payroll_run, records_to_pay, disbursement)
+            # Checked here for the same reason: a refused amount changes the batch.
+            pay_amounts = PayrollDisbursementUtils.clean_amounts(
+                records_to_pay, amounts, advice)
 
             self._post_disbursement_to_erp(
                 payroll_run, records_to_pay, payment_date, disbursement,
+                amounts=pay_amounts,
             )
+            paid_by = EmployeeBasicInformation.objects.filter(
+                employee_id=self._acting_employee_id()).first()
 
             # Read once, outside the loop. It used to be bound inside it, so a call where
             # every record was already paid raised NameError at the send-emails check below.
             environment = os.environ.get('PROJECT_ENVIRONMENT')
 
             email_payloads = []
+            fully_paid, part_paid = [], []
             for email_index, payroll_record in enumerate(records_to_pay):
                 employee = payroll_record.employee
+                amount = pay_amounts[str(employee.employee_id)]
+                is_final = PayrollDisbursementUtils.apply_payment(payroll_record, amount)
+                payroll_record.payment_date = payment_date
+                # skip_recalculate: the payment must not re-derive the net salary it is
+                # paying. The record was approved; its figures are settled.
+                payroll_record.save(
+                    update_fields=['is_paid', 'payment_date', 'amount_paid', 'updated_at'],
+                    skip_recalculate=True,
+                )
+                PayrollDisbursementUtils.record_payment(
+                    payroll_record, amount, payment_date,
+                    advice=advice, paid_by=paid_by, is_final=is_final,
+                )
+                if not is_final:
+                    # Part of the salary. Overtime and bonus stay unpaid, the mirror record
+                    # stays unpaid and no payslip goes out until the last part is paid.
+                    part_paid.append(employee.employee_id)
+                    AuditLogMixin().log_action(
+                        request=request,
+                        action='UPDATE',
+                        model_name='PayrollRun',
+                        record_id=str(payroll_record.pk),
+                        changes={
+                            'action': 'PARTIAL_PAYMENT',
+                            'payment_date': str(payment_date),
+                            'employee_id': employee.employee_id,
+                            'amount': str(amount),
+                            'amount_paid': str(payroll_record.amount_paid),
+                            'outstanding': str(payroll_record.outstanding),
+                        },
+                    )
+                    continue
+                fully_paid.append(employee.employee_id)
                 payroll_record_system_generated = PayrollRecordSystemGenerated.objects.filter(payroll_run=payroll_run,employee=employee).first()
                 overtime_line_items = PayrollLineItem.objects.filter(
                     payroll_record=payroll_record,
@@ -1299,9 +1435,6 @@ class PayrollUtils(AuditLogMixin):
                 
                 if bonus_records:
                     BonusRecord.objects.bulk_update(bonus_records, ['status'])
-                payroll_record.is_paid = True
-                payroll_record.payment_date = payment_date
-                payroll_record.save()
                 # Guarded: this record is a parallel copy that may not exist for every
                 # employee, and an AttributeError here would now roll back a voucher ERP has
                 # already posted.
@@ -1382,9 +1515,17 @@ class PayrollUtils(AuditLogMixin):
             payroll_employee_counts = payroll_employees.count()
             payroll_records_paid_counts = payroll_records_paid.count()
 
+            # PAID only once every record is paid in full — so never while a salary is on
+            # hold, or only part of one has been paid.
             if payroll_employee_counts == payroll_records_paid_counts:
                 payroll_run.status = 'PAID'
                 payroll_run.save()
+
+            return {
+                'paid': fully_paid,
+                'part_paid': part_paid,
+                'skipped_on_hold': skipped_on_hold,
+            }
 
         except (ERPAccountingError, DjangoValidationError, DRFValidationError):
             # Let these through with their message intact. ERP's text names the account to
@@ -1407,17 +1548,17 @@ class PayrollUtils(AuditLogMixin):
         return str(username) if username else ''
 
     def _post_disbursement_to_erp(self, payroll_run, records_to_pay, payment_date,
-                                  disbursement=None):
+                                  disbursement=None, amounts=None):
         """
-        Post the disbursement voucher for this batch, and record what came back.
+        Post one voucher per payment method in this batch, and record each result.
 
         Called before any is_paid write, inside mark_as_paid's transaction, so a refusal
         here leaves the payroll untouched.
 
-        The reference row is written in the same transaction as the payment. If a later
-        failure rolls both back while ERP has already committed the voucher, the retry sends
-        an identical payload — same employees, same date, therefore the same batch_seq — and
-        ERP returns the voucher it already has rather than posting a second one.
+        Reference rows are written in the same transaction as the payment. If a later
+        failure rolls HRM back after ERP committed one or more vouchers, the retry uses
+        the same batch key for each method and ERP returns those vouchers instead of
+        posting them again.
 
         No FAILED reference row is written on the way out, unlike the accrual task. Nothing
         would survive to read it — the write would be inside the transaction that is about to
@@ -1443,24 +1584,57 @@ class PayrollUtils(AuditLogMixin):
             payroll_run, disbursement,
             employees=[record.employee for record in records_to_pay],
         )
+        # A part-payment carries its own amounts and batch key; a full payment passes
+        # neither and is built exactly as it always was.
+        batch_seq = None
+        if amounts is not None:
+            from service_payroll.utils.utils_payroll.utils_payroll_disbursement import (
+                PayrollDisbursementUtils,
+            )
+            batch_seq = PayrollDisbursementUtils.batch_seq_for(
+                payment_date, records_to_pay, amounts)
         payload = build_disbursement_payload(
             payroll_run, records_to_pay, instruction, payment_date,
             submitted_by_employee_id=self._acting_employee_id(),
+            amounts=amounts, batch_seq=batch_seq,
         )
-        response = ERPAccountingClient().post_disbursement(payload)
-
-        record_posted(
-            source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
-            source_id=disbursement_source_id(payroll_run.pk, payload['batch_seq']),
-            response=response, company=payroll_run.company,
-        )
-
-        # Stamp each record with how it was actually paid, keyed to the voucher that paid it.
-        # Done here, after ERP has accepted, so a record never claims a method belonging to a
-        # voucher that was refused — and inside the caller's transaction, so a later failure
-        # takes the stamp with it.
-        self._stamp_payment_method(records_to_pay, payload)
-        return response
+        # One journal entry has one voucher type. Split mixed batches by payment method,
+        # retaining the original batch key for a single-method payment. The method suffix
+        # gives each voucher in a mixed batch its own stable ERP idempotency key.
+        rows_by_method = {}
+        records_by_id = {str(record.employee.employee_id): record for record in records_to_pay}
+        for row in payload['employees']:
+            if Decimal(str(row['net_salary'])) == 0:
+                # ERP writes no line for zero pay. It must not produce an otherwise
+                # empty method voucher just because another method has a real payment.
+                records_by_id[str(row['employee_id'])].payment_method = row['payment_method']
+                continue
+            rows_by_method.setdefault(row['payment_method'], []).append(row)
+        if not rows_by_method:
+            raise DjangoValidationError(
+                'Every employee in this batch has a net salary of zero, '
+                'so there is nothing to disburse.'
+            )
+        responses = []
+        for method in ('BANK', 'CASH', 'CHEQUE'):
+            rows = rows_by_method.get(method)
+            if not rows:
+                continue
+            method_payload = dict(payload)
+            method_payload['employees'] = rows
+            if len(rows_by_method) > 1:
+                method_payload['batch_seq'] = f"{payload['batch_seq']}-{method.lower()}"
+            method_records = [records_by_id[str(row['employee_id'])] for row in rows]
+            response = ERPAccountingClient().post_disbursement(method_payload)
+            record_posted(
+                source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
+                source_id=disbursement_source_id(payroll_run.pk, method_payload['batch_seq']),
+                response=response, company=payroll_run.company,
+            )
+            # Each record points at the voucher that actually paid it.
+            self._stamp_payment_method(method_records, method_payload)
+            responses.append(response)
+        return responses[0] if len(responses) == 1 else responses
 
     @staticmethod
     def _resolve_bank_advice(payroll_run, records_to_pay, disbursement):

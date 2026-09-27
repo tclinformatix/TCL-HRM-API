@@ -22,6 +22,8 @@ ACTION_LABELS = {
     'finalize': 'Finalize',
     'mark-as-pay': 'Mark As Pay',
     'disburse': 'Disburse',
+    'hold': 'Hold Salary',
+    'release-hold': 'Release Salary Hold',
     'reject': 'Reject',
     'analysis': 'Analysis',
     'generate': 'Generate',
@@ -109,6 +111,9 @@ def action_sort_key(name):
 HIGH_CONSEQUENCE_ACTIONS = frozenset({
     'delete', 'approve', 'reject', 'post', 'release', 'reverse',
     'finalize', 'mark-as-pay', 'freeze', 'baseline', 'override',
+    # Stopping or restarting someone's salary is financial, and must never be
+    # satisfied from a stale cache entry.
+    'hold', 'release-hold',
 })
 
 

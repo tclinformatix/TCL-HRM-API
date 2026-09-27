@@ -8,6 +8,8 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 
 from sync_provider.authentication import ServiceAuthentication
+from authentication.utils.service_auth import IsVerifiedService
+from manage_permissions.manage_permission_decorators import require_permission
 from .registry import get_task_handler
 from .client import ERPSignatoryClient, ERPSignatoryError
 
@@ -28,7 +30,7 @@ class SignatoryCallbackView(APIView):
     handler, not here.
     """
     authentication_classes = [ServiceAuthentication]
-    permission_classes = [AllowAny]
+    permission_classes = [IsVerifiedService]
 
     def post(self, request):
         data = request.data
@@ -180,8 +182,13 @@ class SignatoryResetView(_SignatoryActionBaseView):
     Same (task_type, hrm_object_id) identifiers as create-approvals — not
     task_content_type_id/task_object_id, since those are ERP-internal ids
     the caller only has *after* a first create-approvals call.
+
+    HRM's own resubmission code calls ERPSignatoryClient.reset_approvals
+    directly; over HTTP this was open to every logged-in user for any task, so
+    it is now limited to superusers.
     """
 
+    @require_permission(['restricted'], ['view'])
     def post(self, request):
         data = request.data
         task_type = data.get('task_type')

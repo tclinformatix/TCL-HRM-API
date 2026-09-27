@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 from datetime import timedelta
@@ -29,6 +30,15 @@ def _as_list(env_value: str | None):
 
 # Secret key for Django backend
 SECRET_KEY = os.environ.get('SECRET_KEY')
+if not SECRET_KEY:
+    # Never fall back to a built-in key: anyone who knows it can forge sessions
+    # (and, in HRM, login tokens).
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured('SECRET_KEY is not set. Put a long random value in the .env file.')
+
+# Key that signs login tokens. Separate from SECRET_KEY so either can be rotated
+# on its own (rotating this one signs everybody out); falls back to SECRET_KEY.
+JWT_SIGNING_KEY = os.environ.get('JWT_SIGNING_KEY') or SECRET_KEY
     
 # Application definition
 INSTALLED_APPS = [
@@ -79,6 +89,50 @@ SERVICE_AUTH_SECRET = os.environ.get('SERVICE_AUTH_SECRET')
 _raw_services=_as_list(os.getenv('ALLOWED_SERVICES'))
 ALLOWED_SERVICES = [h for h in _raw_services if h]
 
+
+def _env_bool(name, default):
+    value = os.environ.get(name)
+    if value is None or value.strip() == '':
+        return default
+    return value.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+# Accept service calls that carry only the old v1 signature (no nonce). Turn off
+# once HRM and ERP both run the v2 signer (authentication/utils/service_signing.py).
+SERVICE_AUTH_ACCEPT_LEGACY = _env_bool('SERVICE_AUTH_ACCEPT_LEGACY', True)
+
+# --- Login session security (authentication/session_security.py) -------------
+# The refresh token lives in an HttpOnly cookie scoped to /api/auth/, out of
+# reach of page scripts. It needs HTTPS (Secure) and the frontend on the same
+# site as this API (SameSite=Lax); set AUTH_REFRESH_COOKIE_SAMESITE=None for a
+# cross-site deployment (that also requires Secure).
+AUTH_REFRESH_COOKIE_NAME = 'hrm_refresh'
+AUTH_REFRESH_COOKIE_PATH = '/api/auth/'
+AUTH_REFRESH_COOKIE_DOMAIN = os.environ.get('AUTH_REFRESH_COOKIE_DOMAIN') or None
+AUTH_REFRESH_COOKIE_SAMESITE = os.environ.get('AUTH_REFRESH_COOKIE_SAMESITE', 'Lax')
+# Environment files override the default below (True in prod).
+AUTH_REFRESH_COOKIE_SECURE = _env_bool('AUTH_REFRESH_COOKIE_SECURE', True)
+# Transition flags for the frontend that still keeps the refresh token in
+# storage. Turn both off once the cookie-based frontend is deployed.
+AUTH_RETURN_REFRESH_IN_BODY = _env_bool('AUTH_RETURN_REFRESH_IN_BODY', True)
+AUTH_ACCEPT_REFRESH_IN_BODY = _env_bool('AUTH_ACCEPT_REFRESH_IN_BODY', True)
+# Origins allowed to use the refresh cookie; empty means CORS_ALLOWED_ORIGINS.
+AUTH_TRUSTED_ORIGINS = _as_list(os.getenv('AUTH_TRUSTED_ORIGINS'))
+# Paths a password-change-only token may call.
+PASSWORD_CHANGE_ALLOWED_PATHS = (
+    '/api/auth/change-password/',
+    '/api/auth/logout/',
+)
+# Reverse proxies in front of this app that append to X-Forwarded-For (nginx = 1;
+# 0 when clients connect directly). Used to find the real client IP.
+TRUSTED_PROXY_COUNT = int(os.environ.get('TRUSTED_PROXY_COUNT') or 1)
+# Off under `manage.py test`: the test cache is a shared Redis database, so
+# counters would carry across tests. The security tests switch it back on.
+AUTH_RATE_LIMITS_ENABLED = _env_bool('AUTH_RATE_LIMITS_ENABLED', sys.argv[1:2] != ['test'])
+# Overrides for authentication.session_security.auth_limit, e.g.
+# {'login_ip': (60, 60)}.
+AUTH_RATE_LIMITS = {}
+
 # Sources `manage.py reconcile_permissions` reads to decide what should be
 # grantable. Both are optional: a missing one is reported and falls back to the
 # last stored snapshot rather than failing the run.
@@ -110,8 +164,6 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # CRUD Logging Middleware for employee app
     'employee.audit_utils.AuditLogMiddleware',
-    # Permissions Middleware
-    # 'manage_permissions.check_permissions_middleware.CreateAndCheckPermissionsMiddleware',
     
 ]
 
@@ -191,7 +243,8 @@ AUTH_PASSWORD_VALIDATORS = [
 # Django REST Framework Configuration
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        # simplejwt plus blocked-user, logged-out-session and revoked-token checks.
+        'authentication.session_security.HRMJWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -203,6 +256,14 @@ LANGUAGE_CODE = 'en-us'
 TIME_ZONE = 'Asia/Dhaka'
 USE_I18N = True
 USE_TZ = True
+
+# Uploads of browser-executable or program files are refused before they are
+# stored (utils/upload_guard.py); the defaults then handle everything else.
+FILE_UPLOAD_HANDLERS = [
+    'utils.upload_guard.BlockedFileTypeUploadHandler',
+    'django.core.files.uploadhandler.MemoryFileUploadHandler',
+    'django.core.files.uploadhandler.TemporaryFileUploadHandler',
+]
 
 # Admin forms for payroll runs post one field per selected employee across
 # several M2M pickers plus the payroll record inlines, which overruns the

@@ -9,13 +9,25 @@ from django.utils import timezone
 
 class PrivateUserData:
     def _get_client_ip(request):
-        """Get client IP address from request"""
+        """
+        The client's IP address.
+
+        X-Forwarded-For is a list the client can start with anything it likes;
+        each proxy appends the address it saw. Only the entries our own proxies
+        added are trustworthy, so the address is read that many places from the
+        end (TRUSTED_PROXY_COUNT, 1 for nginx in front). Taking the first entry,
+        as before, let anyone pick their own IP and step around the per-IP
+        login limits.
+        """
+        from django.conf import settings
+
+        proxies = getattr(settings, 'TRUSTED_PROXY_COUNT', 1)
         x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            ip = x_forwarded_for.split(',')[0]
-        else:
-            ip = request.META.get('REMOTE_ADDR')
-        return ip
+        if x_forwarded_for and proxies > 0:
+            hops = [part.strip() for part in x_forwarded_for.split(',') if part.strip()]
+            if hops:
+                return hops[-min(proxies, len(hops))]
+        return request.META.get('REMOTE_ADDR')
     
     @staticmethod
     def _get_user_company_and_location(request,jsonify=False,only_id=False):

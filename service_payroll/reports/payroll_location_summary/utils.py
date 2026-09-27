@@ -110,8 +110,8 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
             bucket['gross'] += record.gross_salary
             bucket['deductions'] += record.total_deductions
             bucket['net'] += record.net_salary
-            if record.is_paid:
-                bucket['paid'] += record.net_salary
+            # Part payments count as paid for the part that was paid.
+            bucket['paid'] += record.paid_to_date
         return buckets
 
     def _location_rows(self, records):

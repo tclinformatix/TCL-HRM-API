@@ -5,6 +5,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.db.models import Q
 from authentication.utils.service_auth import ServiceAuthMixin
+from authentication.utils.service_auth import IsVerifiedService
 from .authentication import ServiceAuthentication
 from .serializers import (
     CompanySerializer, CompanyLocationSerializer, EmployeeSerializer, CompanyImageSerializer,
@@ -30,7 +31,7 @@ class BaseSyncView(APIView,ServiceAuthMixin):
     Base view for sync operations with service authentication
     """
     authentication_classes = [ServiceAuthentication]
-    permission_classes = [AllowAny]
+    permission_classes = [IsVerifiedService]
 
 class CompanySyncView(BaseSyncView):
     """

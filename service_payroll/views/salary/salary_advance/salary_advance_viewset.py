@@ -262,13 +262,15 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 request.data.get('items') or [], request.data,
             )
             return Response({
-                'message': f'{len(disbursements)} salary advance(s) disbursed on one voucher.',
+                'message': _batch_message(len(disbursements), 'salary advance(s)', response),
                 'count': len(disbursements),
                 'disbursement_ids': [str(d.pk) for d in disbursements],
                 'voucher_no': response.get('voucher_no'),
                 'voucher_status': response.get('status'),
                 'journal_entry_id': response.get('journal_entry_id'),
                 'items': response.get('items') or [],
+                # One voucher per payment method when the batch mixes them.
+                'vouchers': response.get('vouchers') or [],
             }, status=status.HTTP_201_CREATED)
         except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -299,6 +301,7 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 'cheques_unwound': response.get('cheques_unwound') or [],
                 'bank_transactions_unwound': response.get('bank_transactions_unwound') or [],
                 'needs_attention': response.get('needs_attention') or [],
+                'voided_with_it': response.get('voided_with_it') or [],
             }, status=status.HTTP_200_OK)
         except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -568,3 +571,10 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 {'error': f"Error fetching salary advance model history: {flatten_error(e)}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+
+def _batch_message(count, noun, response):
+    """"3 loan(s) disbursed on 2 vouchers." — a mixed batch posts one voucher per method."""
+    vouchers = len(response.get('vouchers') or []) or 1
+    return (f"{count} {noun} disbursed on one voucher." if vouchers == 1
+            else f"{count} {noun} disbursed on {vouchers} vouchers, one per payment method.")

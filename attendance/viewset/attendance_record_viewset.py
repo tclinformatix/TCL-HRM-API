@@ -51,6 +51,7 @@ from system_manager.utils.error_handler import flatten_error
 from ..serializers.attendance_record_serializer import AttendanceRecordSerializer
 from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
 from manage_permissions.manage_permission_decorators import require_permission
+from manage_permissions.crud_permissions import permission_gated_crud
 
 WEEKLY_HOLIDAYS = 'Weekly Holidays'
 
@@ -103,6 +104,7 @@ def _resolve_attendance_settings(company):
     )
 
 
+@permission_gated_crud('record-attendance')
 class AttendanceRecordViewSet(viewsets.ModelViewSet):
     """
     ViewSet for managing attendance records with both manual and automated.

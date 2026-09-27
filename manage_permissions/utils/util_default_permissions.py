@@ -208,6 +208,9 @@ def seed_default_role(actor=None, backfill=True):
     elif not role.is_system_role or not role.is_active:
         Role.objects.filter(pk=role.pk).update(is_system_role=True, is_active=True)
         role.refresh_from_db()
+        # .update() sends no signal; re-activating the role changes effective sets.
+        from ..cache import bump_version
+        transaction.on_commit(bump_version)
 
     plan = plan_default_role_sync(role)
     sync_operation = None

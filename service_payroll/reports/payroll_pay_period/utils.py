@@ -133,7 +133,7 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
             'net': ZERO if cancelled else pr.money(
                 sum((record.net_salary for record in own), ZERO)),
             'paid': ZERO if cancelled else pr.money(
-                sum((record.net_salary for record in own if record.is_paid), ZERO)),
+                sum((record.paid_to_date for record in own), ZERO)),
         }
 
     @staticmethod

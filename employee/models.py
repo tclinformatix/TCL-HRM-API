@@ -5,7 +5,6 @@ from business_company.models import *
 from attendance.models import WorkShift
 import datetime
 from multiselectfield import MultiSelectField
-from microservice_auth.webhooks import WebhookSender
 
 # Create your models here.
 def getEmployeePicturePath(instance, filename):
@@ -202,50 +201,8 @@ class EmployeeBasicInformation(models.Model):
         return " ".join(part for part in name_parts if part)
 
     def __str__(self):
-        return self.employee_id    
-    
-    def save(self, *args, **kwargs):
-        if not self._state.adding:
-            old = EmployeeBasicInformation.objects.only(
-                'employee_designation',
-                'employee_department'
-            ).get(pk=self.pk)
+        return self.employee_id
 
-            old_designation_id = old.employee_designation.id if old.employee_designation else None
-            new_designation_id = self.employee_designation.id if self.employee_designation else None
-            old_department_id = old.employee_department.id if old.employee_department else None
-            new_department_id = self.employee_department.id if self.employee_department else None
-
-            if old_designation_id != new_designation_id or old_department_id != new_department_id:
-                self._on_department_or_designation_change(
-                    self.employee_id,
-                    new_designation_id,
-                    self.employee_designation.title if self.employee_designation else None,
-                    new_department_id,
-                    self.employee_department.name if self.employee_department else None,
-                )
-
-        super().save(*args, **kwargs)
-
-    def _on_department_or_designation_change(self,employee_id,new_designation_id,new_designation_title,
-                                             new_department_id,new_department_name):
-        
-        try:
-            payload = {
-                'employee_id': employee_id,
-                'new_designation_id': new_designation_id,
-                'new_designation_title': new_designation_title,
-                'new_department_id': new_department_id,
-                'new_department_name': new_department_name
-            }
-            WebhookSender.send(
-                target_service='erp',
-                event_type='employee.created',
-                data=payload
-            )
-
-        except Exception as e:
-            raise
 
 class EmployeePersonalInformation(models.Model):
     

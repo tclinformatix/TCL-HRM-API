@@ -19,7 +19,6 @@ Security Model:
 - Only whitelisted services are allowed to make requests
 """
 
-import jwt
 import hashlib
 import hmac
 import time
@@ -34,13 +33,35 @@ from django.views.decorators.http import require_http_methods
 from django.utils.decorators import method_decorator
 from rest_framework import authentication, exceptions
 from rest_framework.views import APIView
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, BasePermission
+
+from authentication.utils.service_signing import ServiceSignatureError, verify_request
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.tokens import AccessToken
+
+from authentication.session_security import (
+    PASSWORD_CHANGE_SCOPE, SCOPE_CLAIM, SID_CLAIM, is_session_revoked, token_rejection_reason,
+)
 
 # Initialize Django User model
 User = get_user_model()
 
 # Configure logging for authentication events
 logger = logging.getLogger(__name__)
+
+# request.auth for a request authenticated by ServiceAuthentication.
+SERVICE_AUTH = 'service'
+
+TOKEN_VALIDATION_CACHE_TTL = 60
+
+
+def _employee_is_active(user):
+    from employee.models import EmployeeBasicInformation
+    return (
+        EmployeeBasicInformation.objects
+        .filter(employee_id=user.username, employee_status='Active')
+        .exists()
+    )
 
 
 class ServiceAuthMixin:
@@ -83,70 +104,11 @@ class ServiceAuthMixin:
             Exception: Logs but doesn't re-raise exceptions for security
         """
         try:
-            # Extract required headers from request
-            service_name = request.headers.get('X-Service-Name')
-            service_signature = request.headers.get('X-Service-Signature')
-            timestamp = request.headers.get('X-Timestamp')
-            
-            # Validate presence of required authentication headers
-            if not all([service_name, service_signature, timestamp]):
-                logger.warning(f"Service auth failed: Missing headers. Service: {service_name}")
-                return False, "Missing authentication headers"
-            
-            # Validate timestamp to prevent replay attacks
-            # Requests must be made within 5 minutes (300 seconds) of timestamp
-            try:
-                request_time = float(timestamp)
-                current_time = time.time()
-                time_diff = abs(current_time - request_time)
-                
-                if time_diff > 300:  # 5 minutes in seconds
-                    logger.warning(f"Service auth failed: Expired request. Service: {service_name}, "
-                                 f"Time diff: {time_diff}s")
-                    return False, "Request expired"
-            except (ValueError, TypeError) as e:
-                logger.warning(f"Service auth failed: Invalid timestamp format. Service: {service_name}, "
-                             f"Timestamp: {timestamp}")
-                return False, "Invalid timestamp"
-            
-            # Verify service is in whitelist
-            # Only pre-approved services can make authentication requests
-            allowed_services = getattr(settings, 'ALLOWED_SERVICES', [])
-            if service_name not in allowed_services:
-                logger.warning(f"Service auth failed: Unauthorized service. Service: {service_name}")
-                return False, "Unauthorized service"
-            
-            # Validate HMAC signature for request integrity
-            # Signature is computed over: service_name:timestamp:request_body
-            service_secret = getattr(settings, 'SERVICE_AUTH_SECRET', '')
-            
-            if not service_secret:
-                logger.error("SERVICE_AUTH_SECRET not configured")
-                return False, "Service configuration error"
-            
-            try:
-                request_body = request.body.decode('utf-8')
-            except UnicodeDecodeError:
-                logger.warning(f"Service auth failed: Invalid request body encoding. Service: {service_name}")
-                return False, "Invalid request body"
-            
-            # Generate expected signature for comparison
-            message = f"{service_name}:{timestamp}:{request_body}"
-            expected_signature = hmac.new(
-                service_secret.encode(),
-                message.encode(),
-                hashlib.sha256
-            ).hexdigest()
-            
-            # Use constant-time comparison to prevent timing attacks
-            if not hmac.compare_digest(service_signature, expected_signature):
-                logger.warning(f"Service auth failed: Invalid signature. Service: {service_name}")
-                return False, "Invalid signature"
-            
-            # All validations passed
-            logger.info(f"Service auth successful. Service: {service_name}")
+            verify_request(request)
             return True, None
-            
+        except ServiceSignatureError as e:
+            logger.warning(f"Service auth failed: {e}")
+            return False, str(e)
         except Exception as e:
             # Log unexpected errors but don't expose internal details
             logger.error(f"Service auth error: {str(e)}", exc_info=True)
@@ -198,7 +160,7 @@ class TokenValidationView(APIView, ServiceAuthMixin):
         }
     
     Caching:
-        - Successful validations are cached for 5 minutes using SHA256(token) as key
+        - Successful validations are cached for 60 seconds using SHA256(token) as key
         - Cache prevents redundant database queries and JWT validations
         - Cache key format: "token_validation:{sha256_hash}"
     """
@@ -252,55 +214,55 @@ class TokenValidationView(APIView, ServiceAuthMixin):
                 }, status=400)
             
             # Step 3: Check cache for previous validation result
-            # Cache key is SHA256 hash of token for security and uniqueness
+            # Cache key is SHA256 hash of token for security and uniqueness.
+            # A cached answer is still re-checked against the logout denylist,
+            # so logging out takes effect at once rather than after the TTL.
             cache_key = f"token_validation:{hashlib.sha256(token.encode()).hexdigest()}"
             cached_result = cache.get(cache_key)
-            
-            if cached_result:
+
+            if cached_result and not is_session_revoked(cached_result.get('sid')):
                 logger.debug(f"Token validation cache hit for user: {cached_result.get('username', 'unknown')}")
                 return JsonResponse(cached_result)
-            
-            # Step 4: Validate JWT token structure and claims
+
+            # Step 4: Validate JWT token structure and claims.
+            # AccessToken also refuses a refresh token (token_type), which the
+            # bare jwt.decode used here before accepted as a valid login.
             try:
-                # Decode JWT token using application secret key
-                payload = jwt.decode(
-                    token,
-                    settings.SECRET_KEY,
-                    algorithms=['HS256']
-                )
-                
-                user_id = payload.get('user_id')
-                if not user_id:
-                    logger.warning("Token validation failed: Missing user_id in token payload")
-                    return JsonResponse({
-                        'valid': False,
-                        'error': 'Invalid token payload'
-                    }, status=401)
-                    
-            except jwt.ExpiredSignatureError:
-                logger.info(f"Token validation failed: Token expired")
+                payload = AccessToken(token)
+            except TokenError as e:
+                message = 'Token expired' if 'expired' in str(e).lower() else 'Invalid token'
+                logger.info(f"Token validation failed: {message}")
                 return JsonResponse({
                     'valid': False,
-                    'error': 'Token expired'
+                    'error': message
                 }, status=401)
-                
-            except jwt.InvalidTokenError as e:
-                logger.warning(f"Token validation failed: Invalid token structure - {str(e)}")
+
+            user_id = payload.get('user_id')
+            if not user_id or payload.get(SCOPE_CLAIM) == PASSWORD_CHANGE_SCOPE:
+                logger.warning("Token validation failed: token is not a login token")
                 return JsonResponse({
                     'valid': False,
-                    'error': 'Invalid token'
+                    'error': 'Invalid token payload'
                 }, status=401)
-            
+
             # Step 5: Retrieve user from database and verify status
-            try:
-                user = User.objects.get(id=user_id, is_active=True)
-            except User.DoesNotExist:
-                logger.warning(f"Token validation failed: User not found or inactive. User ID: {user_id}")
+            user = (
+                User.objects
+                .select_related('employee_profile__employee_company', 'employee_profile__employee_working_location')
+                .filter(id=user_id)
+                .first()
+            )
+            reason = 'user_missing' if user is None else token_rejection_reason(user, payload)
+            if reason is None and not user.is_superuser and not _employee_is_active(user):
+                reason = 'employee_inactive'
+            if reason:
+                logger.warning(f"Token validation refused ({reason}). User ID: {user_id}")
                 return JsonResponse({
                     'valid': False,
-                    'error': 'User not found or inactive'
+                    'error': 'User not found or inactive',
+                    'code': reason,
                 }, status=401)
-            
+
             # Step 6: Build comprehensive user data response
             # This response contains all necessary user information for ERP system
             user_data = {
@@ -331,15 +293,19 @@ class TokenValidationView(APIView, ServiceAuthMixin):
                 'is_staff': user.is_staff,
                 'is_superuser': user.is_superuser,
                 'is_active': user.is_active,
+                # The login this token belongs to. ERP keys its caches on it so a
+                # new login starts clean and a logout drops them.
+                'sid': payload.get(SID_CLAIM),
+                'auth_version': user.auth_version,
                 # Get user permissions as list of permission codenames
                 'permissions': list(user.user_permissions.values_list('codename', flat=True)),
                 # Get user groups as list of group names
                 'groups': list(user.groups.values_list('name', flat=True))
             }
             
-            # Step 7: Cache successful validation result
-            # Cache for 5 minutes to improve performance for repeated requests
-            cache.set(cache_key, user_data, 300)
+            # Step 7: Cache successful validation result, briefly: a block,
+            # deactivation or password change must reach ERP quickly.
+            cache.set(cache_key, user_data, TOKEN_VALIDATION_CACHE_TTL)
             
             logger.info(f"Token validation successful for user: {user.username} (ID: {user.id})")
             return JsonResponse(user_data)
@@ -362,7 +328,7 @@ class ServiceAuthentication(authentication.BaseAuthentication):
     Usage in HRM views:
         class PermissionCheckViewSet(viewsets.ViewSet):
             authentication_classes = [ServiceAuthentication]
-            permission_classes = [AllowAny]  # Service auth is enough
+            permission_classes = [IsVerifiedService]
     """
     
     def authenticate(self, request):
@@ -373,7 +339,7 @@ class ServiceAuthentication(authentication.BaseAuthentication):
             request: DRF Request object
             
         Returns:
-            (None, None): Service authenticated (no user object needed)
+            (None, SERVICE_AUTH): Service authenticated (no user object needed)
             None: Not a service request (let other auth try)
             
         Raises:
@@ -383,88 +349,49 @@ class ServiceAuthentication(authentication.BaseAuthentication):
         # Check if this is a service request
         service_name = request.META.get('HTTP_X_SERVICE_NAME')
         if not service_name:
-            # Not a service request, let other auth methods try
+            # Not a service request, let other auth methods try. Views that only
+            # serve services must pair this class with IsVerifiedService: on its
+            # own, returning None here leaves the request anonymous, and an
+            # AllowAny view then runs for anyone who simply omits the header.
             return None
-        
-        # Get signature and timestamp
-        provided_signature = request.META.get('HTTP_X_SERVICE_SIGNATURE')
-        timestamp = request.META.get('HTTP_X_TIMESTAMP')
-        
-        if not provided_signature or not timestamp:
-            logger.warning(f"Service request missing signature or timestamp from {service_name}")
-            raise exceptions.AuthenticationFailed("Missing service authentication headers")
-        
-        # Verify service is allowed
-        allowed_services = getattr(settings, 'ALLOWED_SERVICES', [])
-        
-        if service_name not in allowed_services:
-            logger.warning(f"Unauthorized service attempted access: {service_name}")
-            raise exceptions.AuthenticationFailed(f"Service '{service_name}' is not authorized")
-        
-        # Verify timestamp is recent (prevent replay attacks)
+
         try:
-            request_time = float(timestamp)
-            current_time = time.time()
-            time_diff = abs(current_time - request_time)
-            
-            # Allow 5 minute window
-            max_time_diff = getattr(settings, 'SERVICE_AUTH_TIMESTAMP_WINDOW', 300)
-            if time_diff > max_time_diff:
-                logger.warning(f"Service request timestamp too old: {time_diff}s from {service_name}")
-                raise exceptions.AuthenticationFailed("Request timestamp expired")
-        except (ValueError, TypeError):
-            logger.warning(f"Invalid timestamp format from {service_name}: {timestamp}")
-            raise exceptions.AuthenticationFailed("Invalid timestamp format")
-        
-        # Get request body
-        try:
-            if hasattr(request, 'body'):
-                body = request.body.decode('utf-8')
-            else:
-                body = ''
-        except Exception as e:
-            logger.error(f"Failed to read request body: {e}")
-            raise exceptions.AuthenticationFailed("Failed to read request body")
-        
-        # Generate expected signature
-        expected_signature = self._generate_signature(service_name, timestamp, body)
-        # Compare signatures (constant time comparison to prevent timing attacks)
-        if not hmac.compare_digest(provided_signature, expected_signature):
-            logger.warning(f"Invalid signature from service: {service_name}")
-            raise exceptions.AuthenticationFailed("Invalid service signature")
-        
-        # Authentication successful
-        logger.info(f"Service authenticated: {service_name}")
-        
-        # Return None for user (service requests don't need a user object)
-        # DRF will set request.user to AnonymousUser
-        return (None, None)
-    
-    def _generate_signature(self, service_name: str, timestamp: str, body: str) -> str:
-        """
-        Generate expected HMAC signature
-        
-        Args:
-            service_name: Name of the service
-            timestamp: Request timestamp
-            body: Request body
-            
-        Returns:
-            Hexadecimal HMAC-SHA256 signature
-        """
-        service_secret = settings.SERVICE_AUTH_SECRET
-        message = f"{service_name}:{timestamp}:{body}"
-        
-        signature = hmac.new(
-            service_secret.encode('utf-8'),
-            message.encode('utf-8'),
-            hashlib.sha256
-        ).hexdigest()
-        
-        return signature
-    
+            verify_request(request)
+        except ServiceSignatureError as e:
+            raise exceptions.AuthenticationFailed(str(e))
+
+        request.service_name = service_name
+        logger.debug(f"Service authenticated: {service_name}")
+        # No user object for a service; request.auth marks the request as one.
+        return (None, SERVICE_AUTH)
+
     def authenticate_header(self, request):
         """
         Return WWW-Authenticate header for 401 responses
         """
         return 'Service realm="api"'
+
+def is_service_request(request):
+    return getattr(request, 'auth', None) == SERVICE_AUTH
+
+
+class IsVerifiedService(BasePermission):
+    """Only a request that passed ServiceAuthentication."""
+
+    def has_permission(self, request, view):
+        return is_service_request(request)
+
+
+class IsServiceOrAuthenticated(BasePermission):
+    """
+    A signed service call, or a logged-in user.
+
+    For endpoints both ERP and the frontend call. The view must still decide
+    which user a JWT caller may ask about (see `permission_subject`).
+    """
+
+    def has_permission(self, request, view):
+        if is_service_request(request):
+            return True
+        user = getattr(request, 'user', None)
+        return bool(user and user.is_authenticated)

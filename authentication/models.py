@@ -72,6 +72,14 @@ class HRMUser(AbstractBaseUser, PermissionsMixin):
     
     is_active = models.BooleanField(default=True)
 
+    # Session security. Every JWT carries the auth_version it was issued under;
+    # bumping it (password change/reset, block, deactivation) retires every
+    # token the user holds at once.
+    auth_version = models.PositiveIntegerField(default=0)
+    # Set while the account still has the default password it was created with.
+    # Login then only issues a token that can change the password.
+    must_change_password = models.BooleanField(default=False)
+
     # Timestamps
     date_joined = models.DateTimeField(default=timezone.now)
     last_login = models.DateTimeField(blank=True, null=True)
@@ -93,8 +101,22 @@ class HRMUser(AbstractBaseUser, PermissionsMixin):
         return True if self.employee_profile else None
 
 class VerificationCode(models.Model):
+    PURPOSE_VERIFY = 'verify'
+    PURPOSE_RESET = 'reset'
+    # Rows written before the purpose column existed; accepted for either use
+    # until they expire (codes live for an hour).
+    PURPOSE_LEGACY = ''
+    PURPOSE_CHOICES = (
+        (PURPOSE_VERIFY, 'Email verification'),
+        (PURPOSE_RESET, 'Password reset'),
+        (PURPOSE_LEGACY, 'Legacy'),
+    )
+
     user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, related_name='verification_codes')
     code = models.CharField(max_length=6)
+    purpose = models.CharField(max_length=10, choices=PURPOSE_CHOICES, default=PURPOSE_LEGACY, blank=True)
+    # Wrong guesses against this code; it is burnt after MAX_CODE_ATTEMPTS.
+    attempts = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     is_used = models.BooleanField(default=False)
@@ -116,6 +138,8 @@ class AuthenticationLog(models.Model):
         ('VERIFICATION', 'Email Verification'),
         ('TOKEN_REFRESH', 'Token Refresh'),
         ('LOGIN_FAILED', 'Login Failed'),
+        ('PASSWORD_CHANGE', 'Password Change'),
+        ('LOGIN_THROTTLED', 'Login Throttled'),
     )
     
     user = models.ForeignKey(HRMUser, on_delete=models.SET_NULL, null=True, blank=True)

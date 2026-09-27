@@ -46,7 +46,8 @@ from .utils.util_default_permissions import (
 )
 from .utils.util_permission_audit import PermissionAuditService
 from .utils.util_permission_directory import user_scope_q
-from .utils.util_permission_matrix import apply_role_matrix_diff, build_matrix
+from .escalation import escalation_response
+from .utils.util_permission_matrix import apply_role_matrix_diff, build_matrix, resolve_permissions
 
 logger = logging.getLogger(__name__)
 
@@ -220,8 +221,10 @@ class UserBulkAccessMixin:
             user_ids=user_ids,
             all_employees=all_employees,
             actor=request.user,
-            # Revoking must never lock the person doing it out of this screen.
-            exclude_actor=is_revoke,
+            # Revoking must never lock the person doing it out of this screen,
+            # and granting everything must never reach the person doing it
+            # (unless a superuser, who holds everything already).
+            exclude_actor=is_revoke or not request.user.is_superuser,
             scope=user_scope_q(request),
         )
 
@@ -303,6 +306,16 @@ class RoleBulkAccessMixin:
             role_ids=role_ids, all_roles=all_roles,
             include_system_roles=options['include_system_roles'],
         )
+
+        if not is_revoke and not request.user.is_superuser:
+            from .escalation import _active_role_ids
+            own = _active_role_ids(request.user)
+            own_targets = [role.name for role in roles if str(role.pk) in own]
+            if own_targets:
+                return Response({
+                    'error': 'You cannot grant every permission to a role you hold.',
+                    'roles': own_targets,
+                }, status=status.HTTP_403_FORBIDDEN)
 
         if _truthy(request.data.get('dry_run')):
             return Response({
@@ -415,6 +428,13 @@ class DefaultPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         if not grants and not revokes:
             return Response({'error': 'Nothing to apply: provide grants and/or revokes.'},
                             status=status.HTTP_400_BAD_REQUEST)
+
+        # Every employee holds the default role, the editor included.
+        refused = escalation_response(
+            request.user, resolve_permissions(grants)[0], target_role_ids=[role.pk],
+        )
+        if refused:
+            return refused
 
         result = apply_role_matrix_diff(role, grants, revokes, granted_by=request.user)
         PermissionAuditService.log_role_permission_change(

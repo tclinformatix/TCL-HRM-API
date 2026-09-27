@@ -33,7 +33,9 @@ DETAIL_COLUMNS = [
     column('location', 'Location', align='center', width=0.8),
     column('payment_method', 'Method', align='center', width=0.8),
     column('net_salary', 'Net Pay', FMT_MONEY, width=1.0),
-    column('status', 'Status', align='center', width=0.7),
+    column('paid_amount', 'Paid', FMT_MONEY, width=1.0),
+    column('outstanding', 'Outstanding', FMT_MONEY, width=1.0),
+    column('status', 'Status', align='center', width=0.8),
     column('payment_date', 'Paid On', align='center', width=0.8),
     column('voucher_no', 'Voucher', align='center', width=1.0),
     column('voucher_status', 'Posted', align='center', width=0.8),
@@ -44,6 +46,14 @@ DETAIL_COLUMNS = [
 #: own thing rather than silently blank, because "we do not know" and "not yet paid" are
 #: different answers and only one of them is a gap in the data.
 UNRECORDED = 'Not recorded'
+
+#: Payment statuses a row can carry. A salary can be paid in parts, so between Unpaid and
+#: Paid there is Partially paid; a held salary is reported as held whatever it has been
+#: paid so far, because the hold is what stops the rest.
+PAID = 'Paid'
+PARTIAL = 'Partially paid'
+UNPAID = 'Unpaid'
+ON_HOLD = 'On hold'
 
 
 class PayrollDisbursementReport(BasePayrollRunReport):
@@ -62,17 +72,23 @@ class PayrollDisbursementReport(BasePayrollRunReport):
             records = [record for record in records if record.is_paid]
         elif status_filter == 'UNPAID':
             records = [record for record in records if not record.is_paid]
+        elif status_filter == 'PARTIAL':
+            records = [record for record in records
+                       if not record.is_paid and to_decimal(record.amount_paid) > ZERO]
 
         methods = self._payment_methods(records)
         vouchers = self._vouchers(records)
         advices = self._advices(records)
-        rows = [self._row(record, methods, vouchers, advices) for record in records]
+        held = self._held(records)
+        rows = [self._row(record, methods, vouchers, advices, held) for record in records]
 
-        paid = [row for row in rows if row['status'] == 'Paid']
-        unpaid = [row for row in rows if row['status'] != 'Paid']
-        paid_amount = sum((row['net_salary'] for row in paid), ZERO)
-        unpaid_amount = sum((row['net_salary'] for row in unpaid), ZERO)
+        # Amounts, not headcounts: a part-paid salary counts its paid part as disbursed
+        # and the rest as outstanding.
+        paid_amount = sum((row['paid_amount'] for row in rows), ZERO)
+        unpaid_amount = sum((row['outstanding'] for row in rows), ZERO)
         total = paid_amount + unpaid_amount
+        partial_count = sum(1 for row in rows if row['status'] == PARTIAL)
+        held_count = sum(1 for row in rows if row['status'] == ON_HOLD)
 
         sections = [
             cards_section([
@@ -83,6 +99,10 @@ class PayrollDisbursementReport(BasePayrollRunReport):
                 card('Disbursed %',
                      f'{(paid_amount / total * 100):.1f}%' if total else '—',
                      'info', fmt=FMT_PERCENT),
+                card('Partially paid', fmt_int(partial_count),
+                     'warning' if partial_count else 'muted', fmt=FMT_INT),
+                card('On hold', fmt_int(held_count),
+                     'danger' if held_count else 'muted', fmt=FMT_INT),
             ]),
             info_section({
                 'company': self.ctx.company_label(
@@ -108,13 +128,13 @@ class PayrollDisbursementReport(BasePayrollRunReport):
                 f"posted in ERP. The money has left the business but the general ledger "
                 f"will not show it until a finance user posts the voucher, so this "
                 f"month's trial balance is short by "
-                f"{fmt_number(sum((row['net_salary'] for row in unposted), ZERO))} "
+                f"{fmt_number(sum((row['paid_amount'] for row in unposted), ZERO))} "
                 f"until then.",
                 header='Awaiting posting'))
 
         sections.append(table_section(
             'Disbursement Detail', DETAIL_COLUMNS, rows,
-            totals={'net_salary': 'sum'},
+            totals={'net_salary': 'sum', 'paid_amount': 'sum', 'outstanding': 'sum'},
             empty_text='No payroll record matches these filters.'))
 
         sections.append(note_section(
@@ -122,7 +142,9 @@ class PayrollDisbursementReport(BasePayrollRunReport):
             'raised — the voucher is written before anything is marked paid, so a record '
             'shown as Paid always has an accounting entry behind it. Raised is not the '
             'same as posted: a voucher stays Submitted, moving no ledger balance, until a '
-            'finance user posts it. '
+            'finance user posts it. A salary paid in parts is Partially paid until the '
+            'last part is; its voucher and batch are those of the latest part. A salary '
+            'on hold cannot be paid until HR releases the hold. '
             f'Method is what the batch actually paid by; \'{UNRECORDED}\' marks a record '
             'paid before payroll began recording it, where only the employee\'s standing '
             'preference is known. '
@@ -198,7 +220,31 @@ class PayrollDisbursementReport(BasePayrollRunReport):
         }
 
     @staticmethod
-    def _row(record, methods, vouchers, advices):
+    def _held(records):
+        """``{(run_id, employee_id)}`` with an active salary hold."""
+        from ...models import PayrollRecordHold
+
+        run_ids = {record.payroll_run_id for record in records}
+        if not run_ids:
+            return set()
+        return set(
+            PayrollRecordHold.objects.filter(
+                payroll_run_id__in=run_ids, status=PayrollRecordHold.STATUS_ACTIVE,
+            ).values_list('payroll_run_id', 'employee_id')
+        )
+
+    @staticmethod
+    def _status(record, held):
+        if record.is_paid:
+            return PAID
+        if (record.payroll_run_id, record.employee_id) in held:
+            return ON_HOLD
+        if to_decimal(record.amount_paid) > ZERO:
+            return PARTIAL
+        return UNPAID
+
+    @staticmethod
+    def _row(record, methods, vouchers, advices, held=frozenset()):
         key = (record.payroll_run_id, record.disbursement_batch_seq)
         voucher = vouchers.get(key)
         # The recorded method first; the standing preference only where nothing was
@@ -206,7 +252,7 @@ class PayrollDisbursementReport(BasePayrollRunReport):
         # fact on a completed payment is the bug this replaced.
         if record.payment_method:
             method = record.payment_method
-        elif record.is_paid:
+        elif record.is_paid or to_decimal(record.amount_paid) > ZERO:
             method = UNRECORDED
         else:
             method = methods.get(record.employee_id) or 'Not set'
@@ -215,7 +261,9 @@ class PayrollDisbursementReport(BasePayrollRunReport):
         row.update({
             'payment_method': method,
             'net_salary': pr.money(record.net_salary),
-            'status': 'Paid' if record.is_paid else 'Unpaid',
+            'paid_amount': pr.money(record.paid_to_date),
+            'outstanding': pr.money(record.outstanding),
+            'status': PayrollDisbursementReport._status(record, held),
             'payment_date': record.payment_date or '—',
             'batch': record.disbursement_batch_seq or '—',
             'account': record.paid_from_account_id or '—',
@@ -234,8 +282,8 @@ class PayrollDisbursementReport(BasePayrollRunReport):
                 {'location': row['location'], 'paid': ZERO, 'unpaid': ZERO,
                  'headcount': 0})
             bucket['headcount'] += 1
-            key = 'paid' if row['status'] == 'Paid' else 'unpaid'
-            bucket[key] += row['net_salary']
+            bucket['paid'] += row['paid_amount']
+            bucket['unpaid'] += row['outstanding']
 
         return breakdown_section(
             'By Location', sorted(buckets.values(), key=lambda b: -b['unpaid']),

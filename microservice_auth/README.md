@@ -1,3 +1,10 @@
+> **Status (2026-09):** only the service registry (models, `registry.py`,
+> `config.py`, the `service_registry` command) and `client.py` (used by the admin
+> health check) remain. The webhook sender/receiver and this package's own
+> `ServiceAuthentication` were removed: nothing sent or routed them, and that
+> authentication class let requests without service headers through. Service calls
+> between HRM and ERP are signed with `authentication/utils/service_signing.py`.
+
 # Service Communication Library
 
 A generic, reusable Django library for secure service-to-service communication in microservice architectures.

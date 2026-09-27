@@ -109,7 +109,13 @@ class PayrollReversalUtils:
 
         if set_status:
             payroll_run.status = set_status
-            payroll_run.save(update_fields=['status'])
+            update_fields = ['status']
+            if set_status not in ('APPROVED', 'PAID'):
+                # No longer approved, so no approval date — a re-approval stamps a new one.
+                payroll_run.approved_at = None
+                payroll_run.approved_by = None
+                update_fields += ['approved_at', 'approved_by']
+            payroll_run.save(update_fields=update_fields)
 
         summary = {
             'payroll_run_id': payroll_run.pk,
@@ -340,13 +346,25 @@ class PayrollReversalUtils:
         Also clears the recorded method and funding account. They describe a payment that has
         been reversed; keeping them would have the disbursement report show salary leaving a
         bank account it went back into.
+
+        A record paid only in part is not ``is_paid`` but has been paid all the same, so it
+        is reached through ``amount_paid``; its ledger rows are marked REVERSED rather than
+        deleted — they record money that moved and then came back.
         """
-        records = PayrollRecord.objects.filter(payroll_run=payroll_run, is_paid=True)
+        from django.db.models import Q
+
+        from service_payroll.utils.utils_payroll.utils_payroll_disbursement import (
+            PayrollDisbursementUtils,
+        )
+
+        records = PayrollRecord.objects.filter(
+            Q(is_paid=True) | Q(amount_paid__gt=0), payroll_run=payroll_run)
         count = records.count()
+        PayrollDisbursementUtils.reverse_payments(payroll_run)
         if not count:
             return 0
 
-        cleared = dict(is_paid=False, payment_date=None, payment_method='',
+        cleared = dict(is_paid=False, amount_paid=ZERO, payment_date=None, payment_method='',
                        paid_from_account_id='', disbursement_batch_seq='')
         records.update(**cleared)
         # The parallel system-generated copy carries is_paid/payment_date too, and a

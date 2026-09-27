@@ -29,6 +29,7 @@ ERP_CLIENT_MODULES = (
     'sync_provider.delivery',
     'service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client',
     'manage_permissions.service_client',
+    'sync_provider.session_events',
 )
 
 

@@ -41,6 +41,11 @@ logger = logging.getLogger(__name__)
 ZERO = Decimal('0.00')
 
 
+def _truthy(value):
+    """A request flag, however the client spelled it."""
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
 class DisbursementUtilsBase:
     """
     Shared disburse / void flow. Subclasses supply the model and its vocabulary.
@@ -372,6 +377,14 @@ class DisbursementUtilsBase:
         Refused once recovery has started, because payroll has by then credited the
         receivable this voucher debited. Reversing only the disbursement would leave the
         employee's sub-ledger showing a repayment against a loan that was never paid out.
+
+        **A batch voucher comes off whole.** A disbursement paid in a batch shares its voucher
+        with the rest of that batch, and a voucher cannot be partly reversed. So the voucher
+        is addressed by its journal entry — ERP keys a batch voucher on a digest of its
+        members, and asking for it by this disbursement's id used to find nothing — and the
+        void is refused while the voucher still pays anyone else, unless the caller sends
+        ``void_siblings``: then every disbursement on that voucher is voided with it, in this
+        one transaction, and each parent is returned to APPROVED as its own totals allow.
         """
         disbursement = (
             self.model.objects
@@ -387,37 +400,57 @@ class DisbursementUtilsBase:
         if disbursement.status == self.model.STATUS_VOIDED:
             raise ValidationError("This disbursement has already been voided.")
 
-        recovered = Decimal(getattr(parent, self.recovered_field) or 0)
-        if recovered > ZERO:
-            raise ValidationError(
-                f"{recovered} has already been recovered from this {self.label} through "
-                f"payroll, so its disbursement cannot be voided. Reverse the payroll run "
-                f"that took the recovery first."
+        self._refuse_if_recovered(parent)
+
+        reference = get_reference(self.source_type, disbursement.pk)
+        journal_entry_id = getattr(reference, 'journal_entry_id', '') or ''
+        siblings = self._voucher_siblings(disbursement, journal_entry_id)
+        if siblings and not _truthy(data.get('void_siblings')):
+            shown = ', '.join(
+                f"{getattr(sibling, self.parent_field).employee_id} "
+                f"({sibling.disbursed_amount})"
+                for sibling in siblings[:5]
             )
+            if len(siblings) > 5:
+                shown += f' and {len(siblings) - 5} more'
+            raise ValidationError(
+                f"This disbursement was paid on voucher "
+                f"{getattr(reference, 'voucher_no', '') or journal_entry_id} together with "
+                f"{len(siblings)} other disbursement(s): {shown}. A voucher is reversed "
+                f"whole, so voiding this one voids them all. Confirm with void_siblings to "
+                f"void every disbursement on the voucher."
+            )
+        for sibling in siblings:
+            self._refuse_if_recovered(getattr(sibling, self.parent_field))
 
         reason = data.get('reason') or f"Disbursement voided for {self.label} {parent.pk}"
         response = ERPAccountingClient().reverse_voucher(
             company_reference_id=self.parent_company(parent).pk,
             source_type=self.source_type,
-            hrm_object_id=disbursement.pk,
+            # By journal entry where HRM knows it: the only name a batch voucher answers
+            # to, and the same voucher as the per-object key names for a single one.
+            hrm_object_id=None if journal_entry_id else disbursement.pk,
+            journal_entry_id=journal_entry_id or None,
             reversal_date=data.get('reversal_date'),
             reason=reason,
             # Free the key so a corrected disbursement of the same loan can post again —
             # voiding exists precisely because the first one was wrong.
             release_key=True,
         )
-        record_reversed(
-            source_type=self.source_type, source_id=disbursement.pk,
-            response=response, reason=reason,
-        )
 
-        disbursement.status = self.model.STATUS_VOIDED
-        disbursement.save(update_fields=['status', 'updated_at'])
+        for voided in [disbursement, *siblings]:
+            record_reversed(
+                source_type=self.source_type, source_id=voided.pk,
+                response=response, reason=reason,
+            )
+            voided.status = self.model.STATUS_VOIDED
+            voided.save(update_fields=['status', 'updated_at'])
 
-        # Back to APPROVED only if nothing else is still paid out.
-        if self._posted_total(parent) == ZERO:
-            parent.status = 'APPROVED'
-            parent.save()
+            # Back to APPROVED only if nothing else is still paid out.
+            voided_parent = getattr(voided, self.parent_field)
+            if self._posted_total(voided_parent) == ZERO:
+                voided_parent.status = 'APPROVED'
+                voided_parent.save()
 
         self.audit_logger.log_action(
             request=self.request, action='UPDATE',
@@ -432,10 +465,46 @@ class DisbursementUtilsBase:
                 'cheques_unwound': response.get('cheques_unwound') or [],
                 'bank_transactions_unwound': response.get('bank_transactions_unwound') or [],
                 'needs_attention': response.get('needs_attention') or [],
+                'voided_with_it': [str(sibling.pk) for sibling in siblings],
                 'reason': reason,
             },
         )
-        return disbursement, response
+        return disbursement, {
+            **response, 'voided_with_it': [str(sibling.pk) for sibling in siblings],
+        }
+
+    def _refuse_if_recovered(self, parent):
+        recovered = Decimal(getattr(parent, self.recovered_field) or 0)
+        if recovered > ZERO:
+            raise ValidationError(
+                f"{recovered} has already been recovered from this {self.label} through "
+                f"payroll, so its disbursement cannot be voided. Reverse the payroll run "
+                f"that took the recovery first."
+            )
+
+    def _voucher_siblings(self, disbursement, journal_entry_id):
+        """The other live disbursements a shared (batch) voucher pays."""
+        if not journal_entry_id:
+            return []
+        from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
+            references_for_journal_entry,
+        )
+        sibling_ids = [
+            source_id for source_id in (
+                references_for_journal_entry(journal_entry_id)
+                .filter(source_type=self.source_type)
+                .values_list('source_id', flat=True)
+            )
+            if str(source_id) != str(disbursement.pk)
+        ]
+        if not sibling_ids:
+            return []
+        return list(
+            self.model.objects
+            .select_related(self.parent_field, f'{self.parent_field}__employee')
+            .filter(pk__in=sibling_ids, status=self.model.STATUS_POSTED)
+            .order_by('pk')
+        )
 
     def fetch_disbursements(self, pk):
         """

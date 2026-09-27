@@ -1,5 +1,5 @@
 from tcl_hrm_api.settings.base import *
-from tcl_hrm_api.settings.base import _as_list
+from tcl_hrm_api.settings.base import _as_list, _env_bool
 
 # Debug mode
 DEBUG = True
@@ -12,6 +12,9 @@ ALLOWED_HOSTS = [h for h in _raw_hosts if h]
 _raw_cors=_as_list(os.getenv('DEV_CORS_ALLOWED_ORIGINS'))
 CORS_ALLOWED_ORIGINS = [h for h in _raw_cors if h]
 CORS_ALLOW_ALL_ORIGINS = True
+
+# Dev/test hosts are usually plain HTTP, where a Secure cookie is never stored.
+AUTH_REFRESH_COOKIE_SECURE = _env_bool('AUTH_REFRESH_COOKIE_SECURE', False)
 
 # Database configuration for development
 DATABASES = {
@@ -27,14 +30,14 @@ DATABASES = {
 
 # JWT configuration for development
 SIMPLE_JWT = {
-        'ACCESS_TOKEN_LIFETIME': timedelta(days=60),
-        'REFRESH_TOKEN_LIFETIME': timedelta(days=90),
+        'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
+        'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
         'ROTATE_REFRESH_TOKENS': True,
         'BLACKLIST_AFTER_ROTATION': True,
         'UPDATE_LAST_LOGIN': True,
         
         'ALGORITHM': 'HS256',
-        'SIGNING_KEY': SECRET_KEY,
+        'SIGNING_KEY': JWT_SIGNING_KEY,
         'VERIFYING_KEY': None,
         'AUDIENCE': None,
         'ISSUER': None,

@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -12,6 +12,7 @@ import pandas as pd
 from collections import OrderedDict
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils, PayrollUtils
 from service_payroll.utils.utils_payroll.payroll_location import payroll_location_q
+from service_payroll.utils.utils_payroll.utils_payroll_search import PayrollSearch
 from service_payroll.utils.utils_payroll.calculation.outstanding import (
     ARREARS_OWED_PREFIX, carried_to_next_period,
 )
@@ -72,10 +73,27 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             # query per record. This is the order the deductions were actually applied in —
             # jsonb does not preserve it, so the sheet cannot derive it from the values.
             from service_payroll.utils.utils_payroll.deductions import ordering
-            serializer = PayrollRecordSerializer(
-                queryset, many=True,
-                context={'deduction_order': ordering.deduction_column_order(payroll_run)},
-            )
+            context = {'deduction_order': ordering.deduction_column_order(payroll_run)}
+
+            # The records sheet needs the whole run and asks without a page; a list that
+            # pages (the Payroll Record page) gets one page, searched as the employee list is.
+            if PayrollSearch.wants_page(request):
+                page, paginator = PayrollSearch.paginate(
+                    request, queryset, PayrollSearch.employee(),
+                    request.query_params.get('search', ''), tiebreak=('employee__employee_id',))
+                totals = paginator.matched.order_by().aggregate(
+                    base_salary=Sum('base_salary'), gross_salary=Sum('gross_salary'),
+                    total_deductions=Sum('total_deductions'), net_salary=Sum('net_salary'))
+                return Response({
+                    **paginator.get_paginated_response(
+                        PayrollRecordSerializer(page, many=True, context=context).data),
+                    # Across every matching record, so a summary never shows one page's sum.
+                    'totals': {key: str(value or 0) for key, value in totals.items()},
+                    'run_record_count': PayrollRecord.objects.filter(
+                        payroll_run__id=payroll_run_id).count(),
+                }, status=status.HTTP_200_OK)
+
+            serializer = PayrollRecordSerializer(queryset, many=True, context=context)
 
             # Log the read action
             self.log_action(

@@ -9,7 +9,7 @@ from datetime import datetime
 from authentication.models import HRMUser
 
 from .models import (
-    Feature, Action, Permission, Role, RolePermission, 
+    Feature, Action, Permission, Role, RolePermission,
     UserRole, UserPermission, RoleExtentededPermission, UserExtentededPermission
 )
 from .serializers import (
@@ -35,7 +35,13 @@ from .bulk_actions import (
     DefaultPermissionViewSet, PermissionBulkOperationViewSet, RoleBulkAccessMixin,
     UserBulkAccessMixin,
 )
-from authentication.utils.service_auth import ServiceAuthentication
+from rest_framework.settings import api_settings
+
+from .escalation import escalation_response, role_permissions
+
+from authentication.utils.service_auth import (
+    IsServiceOrAuthenticated, IsVerifiedService, ServiceAuthentication, is_service_request,
+)
 
 
 
@@ -47,10 +53,10 @@ class FeatureViewSet(FeatureRegistrySyncMixin, HistoryActionsMixin, AuditLogMixi
     ViewSet for Feature model providing CRUD operations.
     Manages system features/modules that can have permissions.
     """
-    
+
     queryset = Feature.objects.all()
     permission_classes = [IsAuthenticated]
-    
+
     @require_permission(['employee-permissions','role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_features(self, request):
@@ -69,7 +75,7 @@ class FeatureViewSet(FeatureRegistrySyncMixin, HistoryActionsMixin, AuditLogMixi
         serializer = FeatureSerializer(features_list, many=True)
         self.log_action('READ', changes={'count': len(features_list)})
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-feature', url_name='fetch-feature')
     def fetch_feature(self, request, pk=None):
@@ -81,7 +87,7 @@ class FeatureViewSet(FeatureRegistrySyncMixin, HistoryActionsMixin, AuditLogMixi
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Feature.DoesNotExist:
             return Response({'error': 'Feature not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_feature(self, request):
@@ -96,9 +102,9 @@ class FeatureViewSet(FeatureRegistrySyncMixin, HistoryActionsMixin, AuditLogMixi
             except IntegrityError:
                 return Response({'error': 'Feature name must be unique'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-    
+
     @action(detail=False, methods=['POST'], url_name='bulk-create', url_path='bulk-create',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsVerifiedService])
     def bulk_create(self, request):
         """
         Ingest the frontend menu tree.
@@ -114,7 +120,7 @@ class FeatureViewSet(FeatureRegistrySyncMixin, HistoryActionsMixin, AuditLogMixi
         else:
             return Response({'error':'Cannot register feature'},status=status.HTTP_400_BAD_REQUEST)
         return Response({'success':True,'msg':'Features registered successfully'},status=status.HTTP_201_CREATED)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_feature(self, request, pk=None):
@@ -131,7 +137,7 @@ class FeatureViewSet(FeatureRegistrySyncMixin, HistoryActionsMixin, AuditLogMixi
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Feature.DoesNotExist:
             return Response({'error': 'Feature not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_feature(self, request, pk=None):
@@ -145,21 +151,21 @@ class FeatureViewSet(FeatureRegistrySyncMixin, HistoryActionsMixin, AuditLogMixi
             return Response({'message': 'Feature deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except Feature.DoesNotExist:
             return Response({'error': 'Feature not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='hierarchy', url_name='hierarchy')
     def get_feature_hierarchy(self, request):
         """Gets features in hierarchical structure."""
         # Get root features (no parent)
         root_features = Feature.objects.filter(parent_feature=None, is_active=True)
-        
+
         def build_hierarchy(feature):
             children = Feature.objects.filter(parent_feature=feature, is_active=True)
             feature_data = FeatureSerializer(feature).data
             if children.exists():
                 feature_data['children'] = [build_hierarchy(child) for child in children]
             return feature_data
-        
+
         hierarchy = [build_hierarchy(feature) for feature in root_features]
         self.log_action('READ', changes={'operation': 'hierarchy'})
         return Response(hierarchy, status=status.HTTP_200_OK)
@@ -170,10 +176,10 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for Action model providing CRUD operations.
     Manages actions that can be performed on features.
     """
-    
+
     queryset = Action.objects.all()
     permission_classes = [IsAuthenticated]
-    
+
     @require_permission(['employee-permissions','role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_actions(self, request):
@@ -182,7 +188,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
         serializer = ActionSerializer(actions, many=True)
         self.log_action('READ', changes={'count': actions.count()})
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-action', url_name='fetch-action')
     def fetch_action(self, request, pk=None):
@@ -194,7 +200,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Action.DoesNotExist:
             return Response({'error': 'Action not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_action(self, request):
@@ -209,7 +215,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
             except IntegrityError:
                 return Response({'error': 'Action name must be unique'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_action(self, request, pk=None):
@@ -226,7 +232,7 @@ class ActionViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Action.DoesNotExist:
             return Response({'error': 'Action not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_action(self, request, pk=None):
@@ -247,10 +253,10 @@ class PermissionViewSet(PermissionMatrixMixin, PermissionDirectoryMixin, AuditLo
     ViewSet for Permission model providing CRUD operations.
     Manages specific permissions (feature + actions combination).
     """
-    
+
     queryset = Permission.objects.all()
     permission_classes = [IsAuthenticated]
-    
+
     @require_permission(['employee-permissions','role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_permissions(self, request):
@@ -270,7 +276,7 @@ class PermissionViewSet(PermissionMatrixMixin, PermissionDirectoryMixin, AuditLo
 
         serializer = PermissionSerializer(permissions, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-permission', url_name='fetch-permission')
     def fetch_permission(self, request, pk=None):
@@ -281,7 +287,7 @@ class PermissionViewSet(PermissionMatrixMixin, PermissionDirectoryMixin, AuditLo
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Permission.DoesNotExist:
             return Response({'error': 'Permission not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_permission(self, request):
@@ -298,7 +304,7 @@ class PermissionViewSet(PermissionMatrixMixin, PermissionDirectoryMixin, AuditLo
             except IntegrityError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_permission(self, request, pk=None):
@@ -317,7 +323,7 @@ class PermissionViewSet(PermissionMatrixMixin, PermissionDirectoryMixin, AuditLo
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Permission.DoesNotExist:
             return Response({'error': 'Permission not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_permission(self, request, pk=None):
@@ -331,7 +337,7 @@ class PermissionViewSet(PermissionMatrixMixin, PermissionDirectoryMixin, AuditLo
             return Response({'message': 'Permission deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except Permission.DoesNotExist:
             return Response({'error': 'Permission not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-feature/(?P<feature_id>[^/.]+)', url_name='by-feature')
     def fetch_by_feature(self, request, feature_id=None):
@@ -343,7 +349,7 @@ class PermissionViewSet(PermissionMatrixMixin, PermissionDirectoryMixin, AuditLo
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Feature.DoesNotExist:
             return Response({'error': 'Feature not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-company/(?P<company_id>[^/.]+)', url_name='by-company')
     def fetch_by_company(self, request, company_id=None):
@@ -365,10 +371,10 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
     ViewSet for Role model providing CRUD operations.
     Manages user roles with associated permissions.
     """
-    
+
     queryset = Role.objects.all()
     permission_classes = [IsAuthenticated]
-    
+
     @require_permission(['employee-role-assign','role-management',
                          'role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
@@ -377,7 +383,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
         roles = with_role_counts(Role.objects.filter(is_active=True)).order_by('-pk','name')
         serializer = RoleSerializer(roles, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-role', url_name='fetch-role')
     def fetch_role(self, request, pk=None):
@@ -388,7 +394,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['role-management'],['create'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_role(self, request):
@@ -403,7 +409,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
             except IntegrityError:
                 return Response({'error': 'Role name must be unique'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-    
+
     @require_permission(['role-management'],['update'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_role(self, request, pk=None):
@@ -412,7 +418,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
             role = Role.objects.get(pk=pk)
             if role.is_system_role:
                 return Response({'error': 'System roles cannot be modified'}, status=status.HTTP_403_FORBIDDEN)
-            
+
             serializer = RoleSerializer(role, data=request.data)
             if serializer.is_valid():
                 with transaction.atomic():
@@ -423,7 +429,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['role-management'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_role(self, request, pk=None):
@@ -432,7 +438,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
             role = Role.objects.get(pk=pk)
             if role.is_system_role:
                 return Response({'error': 'System roles cannot be deleted'}, status=status.HTTP_403_FORBIDDEN)
-            
+
             role_data = RoleSerializer(role).data
             with transaction.atomic():
                 self.log_action('DELETE', role, role_data)
@@ -440,7 +446,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
             return Response({'message': 'Role deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
         except Role.DoesNotExist:
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['role-permissions'],['view'])
     @action(detail=True, methods=['GET'], url_path='permissions', url_name='permissions')
     def get_role_permissions(self, request, pk=None):
@@ -450,10 +456,10 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
                 'id', 'name', 'description', 'is_active', 'is_system_role',
                 'created_at', 'updated_at'
             ).first()
-            
+
             if not role_data:
                 return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Single optimized query to get all permission data for the role
             # This replaces the double loop and eliminates N+1 queries
             permissions_query = Permission.objects.filter(
@@ -461,7 +467,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
                 is_active=True
             ).select_related('feature').values(
                 'id',
-                'permission_name', 
+                'permission_name',
                 'description',
                 'is_active',
                 'created_at',
@@ -473,23 +479,23 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
                 'feature__parent_feature__name',
                 'feature__is_active'
             ).distinct()
-            
+
             permissions_list = list(permissions_query)
-            
+
             if not permissions_list:
                 self.log_action('read', changes={
                     'role_id': pk,
                     'permissions_count': 0,
                     'operation': 'get_permissions_optimized'
                 })
-                
+
                 return Response({
                     'role': role_data,
                     'permissions': []
                 }, status=status.HTTP_200_OK)
-            
+
             permission_ids = [p['id'] for p in permissions_list]
-            
+
             # A permission now carries exactly one action, so this is a plain
             # column read rather than a separate M2M query.
             actions_query = Permission.objects.filter(
@@ -521,12 +527,12 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
                     'id': company['company__id'],
                     'name': company['company__name']
                 })
-            
+
             # Assemble final response data efficiently
             permissions_response = []
             for perm in permissions_list:
                 perm_id = perm['id']
-                
+
                 # Build parent feature data if exists
                 parent_feature = None
                 if perm['feature__parent_feature__id']:
@@ -534,7 +540,7 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
                         'id': perm['feature__parent_feature__id'],
                         'name': perm['feature__parent_feature__name']
                     }
-                
+
                 permissions_response.append({
                     'id': perm_id,
                     'permission_name': perm['permission_name'],
@@ -552,19 +558,19 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
                     'actions': actions_lookup[perm_id],
                     'company': companies_lookup[perm_id]
                 })
-            
+
             return Response({
                 'role': role_data,
                 'permissions': permissions_response,
                 'total_permissions': len(permissions_response)
             }, status=status.HTTP_200_OK)
-            
+
         except Exception as e:
             # Log error for debugging
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"Failed to get role permissions for role {pk}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Role not found or internal error occurred'
             }, status=status.HTTP_404_NOT_FOUND)
@@ -575,10 +581,10 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
     ViewSet for RolePermission model providing CRUD operations.
     Links roles with their permissions.
     """
-    
+
     queryset = RolePermission.objects.all()
     permission_classes = [IsAuthenticated]
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_role_permissions(self, request):
@@ -586,7 +592,7 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
         role_permissions = RolePermission.objects.all().order_by('role__name')
         serializer = RolePermissionSerializer(role_permissions, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['role-permissions'],['create'])
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_permissions_to_role(self, request):
@@ -594,18 +600,18 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
         # Input validation
         role_id = request.data.get('role_id')
         permission_ids = request.data.get('permission_ids', [])
-        
+
         # Validate required fields
         if not role_id:
             return Response({
                 'error': 'role_id is required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if not permission_ids or not isinstance(permission_ids, list):
             return Response({
                 'error': 'permission_ids must be a non-empty list'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             # Get role with validation
             try:
@@ -615,20 +621,20 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                     'error': 'Role not found',
                     'details': f'No active role found with ID: {role_id}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Check if role is system role (cannot be modified)
             if getattr(role, 'is_system_role', False):
                 return Response({
                     'error': 'Cannot modify system role',
                     'details': f'Role "{role.name}" is a system role and cannot be modified'
                 }, status=status.HTTP_403_FORBIDDEN)
-            
+
             # Get permissions with validation and optimization
             permissions = Permission.objects.filter(
                 pk__in=permission_ids,
                 is_active=True
             ).select_related('feature', 'action').prefetch_related('company')
-            
+
             if len(permissions) != len(permission_ids):
                 found_ids = [p.id for p in permissions]
                 missing_ids = [pid for pid in permission_ids if pid not in found_ids]
@@ -636,10 +642,13 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                     'error': 'Invalid permissions',
                     'details': f'Invalid or inactive permission IDs: {missing_ids}'
                 }, status=status.HTTP_400_BAD_REQUEST)
-        
-            
+
+            refused = escalation_response(request.user, permissions, target_role_ids=[role.pk])
+            if refused:
+                return refused
+
             with transaction.atomic():
-                # Create or get role 
+                # Create or get role
                 try:
                     role_permission = RolePermission.objects.get(role=role)
                 except:
@@ -647,31 +656,31 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                         role=role,
                         granted_by=request.user
                     )
-                
+
                 # Add main permissions using bulk operation
                 role_permission.permission.add(*permissions)
-                
+
                 # Handle hierarchical permissions efficiently
                 auto_assigned_permissions = []
-                
+
                 # Group permissions by feature to minimize database queries
                 feature_companies = {}
                 for permission in permissions:
                     feature = permission.feature
                     companies = list(permission.company.all())
-                    
+
                     if feature.id not in feature_companies:
                         feature_companies[feature.id] = {
                             'feature': feature,
                             'companies': set()
                         }
                     feature_companies[feature.id]['companies'].update(c.id for c in companies)
-                
+
                 # Process hierarchical permissions efficiently
                 for feature_data in feature_companies.values():
                     feature = feature_data['feature']
                     company_ids = list(feature_data['companies'])
-                    
+
                     if feature.parent_feature:
                         # Check if role already has parent view permission
                         has_parent_permission = role_permission.permission.filter(
@@ -679,12 +688,12 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                             action__name='view',
                             company__id__in=company_ids
                         ).exists()
-                        
+
                         if not has_parent_permission:
                             try:
                                 # Create auto parent permissions efficiently
                                 parent_perms = self.assign_parent_permissions_to_role(
-                                    role, feature, Company.objects.filter(id__in=company_ids), 
+                                    role, feature, Company.objects.filter(id__in=company_ids),
                                     request.user
                                 )
                                 auto_assigned_permissions.extend(parent_perms)
@@ -693,7 +702,7 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                                 import logging
                                 logger = logging.getLogger(__name__)
                                 logger.warning(f"Failed to create auto parent permission for role: {str(e)}")
-                
+
                 # Log the operation
                 self.log_action('CREATE', role_permission, {
                     'role_id': role_id,
@@ -703,7 +712,7 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                     'auto_assigned_permissions': len(auto_assigned_permissions),
                     'operation': 'assign_permissions_to_role'
                 })
-            
+
             return Response({
                 'success': True,
                 'message': 'Permissions assigned to role successfully',
@@ -726,17 +735,17 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                     'auto_assigned_parent_permissions': len(auto_assigned_permissions),
                 }
             }, status=status.HTTP_200_OK)
-            
+
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"Role permission assignment failed for role {role_id}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Internal server error',
                 'message': 'Role permission assignment failed. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-    
+
     @require_permission(['role-permissions'],['delete'])
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_permissions_from_role(self, request):
@@ -744,17 +753,17 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
         # Input validation
         role_id = request.data.get('role_id')
         permission_ids = request.data.get('permission_ids', [])
-        
+
         if not role_id:
             return Response({
                 'error': 'role_id is required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if not permission_ids or not isinstance(permission_ids, list):
             return Response({
                 'error': 'permission_ids must be a non-empty list'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             # Get role with validation
             try:
@@ -764,14 +773,14 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                     'error': 'Role not found',
                     'details': f'No active role found with ID: {role_id}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Check if role is system role (cannot be modified)
             if getattr(role, 'is_system_role', False):
                 return Response({
                     'error': 'Cannot modify system role',
                     'details': f'Role "{role.name}" is a system role and cannot be modified'
                 }, status=status.HTTP_403_FORBIDDEN)
-            
+
             # Get role permission with validation
             try:
                 role_permission = RolePermission.objects.get(role=role)
@@ -780,12 +789,12 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                     'error': 'Role permission not found',
                     'details': f'No permissions assigned to role: {role.name}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Validate permissions to remove
             permissions_to_remove = Permission.objects.filter(
                 pk__in=permission_ids
             ).select_related('feature', 'action')
-            
+
             if len(permissions_to_remove) != len(permission_ids):
                 found_ids = [p.id for p in permissions_to_remove]
                 missing_ids = [pid for pid in permission_ids if pid not in found_ids]
@@ -793,31 +802,31 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                     'error': 'Invalid permissions',
                     'details': f'Permission IDs not found: {missing_ids}'
                 }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             # Check if role actually has these permissions
             existing_permission_ids = set(role_permission.permission.values_list('id', flat=True))
             requested_permission_ids = set(permission_ids)
             not_assigned = requested_permission_ids - existing_permission_ids
-            
+
             if not_assigned:
                 return Response({
                     'error': 'Permissions not assigned to role',
                     'details': f'Permission IDs not assigned to role: {list(not_assigned)}'
                 }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             with transaction.atomic():
                 # Collect all permissions to remove (original + children) efficiently
                 all_permissions_to_remove = set(permissions_to_remove)
                 child_permissions_removed = []
-                
+
                 # Get all parent feature IDs for efficient child feature lookup
                 parent_feature_ids = [p.feature.id for p in permissions_to_remove]
-                
+
                 # Build child features map efficiently using iterative approach
                 child_features_map = {}
                 features_to_process = list(Feature.objects.filter(id__in=parent_feature_ids))
                 processed_feature_ids = set()
-                
+
                 while features_to_process:
                     current_features = []
                     # Process in batches to avoid memory issues
@@ -827,35 +836,35 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                             if feature.id not in processed_feature_ids:
                                 current_features.append(feature)
                                 processed_feature_ids.add(feature.id)
-                    
+
                     if not current_features:
                         break
-                    
+
                     # Get direct children for current batch
                     children = Feature.objects.filter(
                         parent_feature__in=current_features
                     ).select_related('parent_feature')
-                    
+
                     for child in children:
                         parent_id = child.parent_feature.id
                         if parent_id not in child_features_map:
                             child_features_map[parent_id] = []
                         child_features_map[parent_id].append(child)
                         features_to_process.append(child)  # Add for next iteration
-                
+
                 # Find child permissions to remove efficiently
                 for permission in permissions_to_remove:
                     parent_feature_id = permission.feature.id
                     child_features = child_features_map.get(parent_feature_id, [])
-                    
+
                     if child_features:
                         child_feature_ids = [cf.id for cf in child_features]
-                        
+
                         # Get child permissions assigned to this role in single query
                         child_permissions = role_permission.permission.filter(
                             feature_id__in=child_feature_ids
                         ).select_related('feature', 'action')
-                        
+
                         for child_perm in child_permissions:
                             if child_perm not in all_permissions_to_remove:
                                 all_permissions_to_remove.add(child_perm)
@@ -866,20 +875,20 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                                     'parent_feature': permission.feature.name,
                                     'actions': [child_perm.action.get_name_display()] if child_perm.action_id else []
                                 })
-                
+
                 # Remove all permissions (original + children) using bulk operation
                 all_permissions_list = list(all_permissions_to_remove)
                 role_permission.permission.remove(*all_permissions_list)
-                
+
                 # Check if role permission should be deleted (no permissions left)
                 remaining_permissions_count = role_permission.permission.count()
                 role_permission_deleted = False
-                
+
                 if remaining_permissions_count == 0:
                     role_permission_id = role_permission.id
                     role_permission.delete()
                     role_permission_deleted = True
-                
+
                 # Log the operation
                 log_data = {
                     'role_id': role_id,
@@ -891,7 +900,7 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                     'remaining_permissions': remaining_permissions_count,
                     'operation': 'remove_permissions_from_role_optimized'
                 }
-                
+
                 if not role_permission_deleted:
                     self.log_action('UPDATE', role_permission, log_data)
                 else:
@@ -906,7 +915,7 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                 PermissionAuditService.log_role_permission_change(
                     request, role, revoked=all_permissions_list,
                 )
-            
+
             return Response({
                 'success': True,
                 'message': 'Permissions removed from role successfully',
@@ -923,12 +932,12 @@ class RolePermissionViewSet(RoleMatrixMixin, RoleBulkAccessMixin, AuditLogMixin,
                 },
                 'child_permissions_detail': child_permissions_removed
             }, status=status.HTTP_200_OK)
-            
+
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"Role permission removal failed for role {role_id}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Internal server error',
                 'message': 'Role permission removal failed. Please try again.'
@@ -944,10 +953,10 @@ class UserRoleViewSet(UserRoleBulkMixin, HistoryActionsMixin, AuditLogMixin, Hie
     ViewSet for UserRole model providing CRUD operations.
     Assigns roles to users.
     """
-    
+
     queryset = UserRole.objects.all()
     permission_classes = [IsAuthenticated]
-    
+
     @require_permission(['employee-role-assign'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_roles(self, request):
@@ -955,7 +964,7 @@ class UserRoleViewSet(UserRoleBulkMixin, HistoryActionsMixin, AuditLogMixin, Hie
         user_roles = UserRole.objects.filter().order_by('-pk','user__username')
         serializer = UserRoleSerializer(user_roles, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['employee-role-assign'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
     def fetch_user_roles(self, request, user_id=None):
@@ -973,97 +982,103 @@ class UserRoleViewSet(UserRoleBulkMixin, HistoryActionsMixin, AuditLogMixin, Hie
         ).filter(
             Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
         )
-        
+
         serializer = UserRoleSerializer(user_roles, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['employee-role-assign'],['update'])
     @action(detail=True, methods=['POST'], url_path='activate', url_name='activate')
     def activate_user_role(self, request, pk=None):
         """Activates a user role assignment."""
         try:
             user_role = UserRole.objects.get(pk=pk)
-            
+
             with transaction.atomic():
                 user_role.is_active = True
                 user_role.effective_from = timezone.now()
                 user_role.effective_to = None
                 user_role.save()
-                
+
                 self.log_action('UPDATE', user_role, {
                     'operation': 'activate',
                     'activated_at': timezone.now().isoformat()
                 })
-            
+
             return Response({
                 'message': 'User role activated successfully'
             }, status=status.HTTP_200_OK)
-            
+
         except UserRole.DoesNotExist:
             return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['employee-role-assign'],['update'])
     @action(detail=True, methods=['POST'], url_path='deactivate', url_name='deactivate')
     def deactivate_user_role(self, request, pk=None):
         """Deactivates a user role assignment."""
         try:
             user_role = UserRole.objects.get(pk=pk)
-            
+
             with transaction.atomic():
                 user_role.is_active = False
                 user_role.effective_to = timezone.now().isoformat()
                 user_role.save()
-                
+
                 self.log_action('UPDATE',user_role,{
                     'operation': 'deactivate',
                     'deactivated_at': timezone.now().isoformat()
                 })
-            
+
             return Response({
                 'message': 'User role deactivated successfully'
             }, status=status.HTTP_200_OK)
-            
+
         except UserRole.DoesNotExist:
             return Response({'error': 'User role not found'}, status=status.HTTP_404_NOT_FOUND)
-        
-  
+
+
     @require_permission(['employee-role-assign'],['create'])
     @action(detail=False, methods=['POST'], url_path='add-roles', url_name='add-roles')
     def add_roles_to_user(self, request):
         """Add roles to a user without removing existing ones."""
         user_id = request.data.get('user_id')
         role_ids = request.data.get('role_ids', [])
-        
+
         if not user_id or not role_ids:
             return Response({
                 'error': 'user_id and role_ids are required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             from authentication.models import HRMUser
             user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             roles = Role.objects.filter(pk__in=role_ids)
-            
+
+            refused = escalation_response(
+                request.user, role_permissions([r.pk for r in roles]), target_user=user,
+            )
+            if refused:
+                return refused
+
             with transaction.atomic():
                 user_role, created = UserRole.objects.get_or_create(
                     user=user,
                     defaults={'assigned_by': request.user, 'effective_from': timezone.now()}
                 )
-                
+
                 # Add new roles to existing ones
                 user_role.role.add(*roles)
-                
+
                 self.log_action('UPDATE', user_role, {
                     'user_id': user_id,
                     'added_role_ids': role_ids,
                     'operation': 'add_roles_to_user'
                 })
-            
+
             return Response({
                 'message': 'Roles added successfully',
                 'user_role': UserRoleSerializer(user_role).data
             }, status=status.HTTP_200_OK)
-            
+
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1073,39 +1088,39 @@ class UserRoleViewSet(UserRoleBulkMixin, HistoryActionsMixin, AuditLogMixin, Hie
         """Remove specific roles from a user."""
         user_id = request.data.get('user_id')
         role_ids = request.data.get('role_ids', [])
-        
+
         if not user_id or not role_ids:
             return Response({
                 'error': 'user_id and role_ids are required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             from authentication.models import HRMUser
             user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             roles = Role.objects.filter(pk__in=role_ids)
-            
+
             with transaction.atomic():
                 try:
                     user_role = UserRole.objects.get(user=user, is_active=True)
                     user_role.role.remove(*roles)
 
-                    
+
                     self.log_action('UPDATE', user_role, {
                         'user_id': user_id,
                         'removed_role_ids': role_ids,
                         'operation': 'remove_roles_from_user'
                     })
-                    
+
                     if user_role.role.count() == 0:
                         user_role.delete()
-                        
+
                 except UserRole.DoesNotExist:
                     return Response({'error': 'User has no role assignments'}, status=status.HTTP_404_NOT_FOUND)
-            
+
             return Response({
                 'message': 'Roles removed successfully'
             }, status=status.HTTP_200_OK)
-            
+
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1119,10 +1134,10 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
     ViewSet for UserPermission model providing CRUD operations.
     Direct permission assignments to users (overrides role permissions).
     """
-    
+
     queryset = UserPermission.objects.all()
     permission_classes = [IsAuthenticated]
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_permissions(self, request):
@@ -1130,7 +1145,7 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
         user_permissions = UserPermission.objects.filter(is_active=True).order_by('user__username')
         serializer = UserPermissionSerializer(user_permissions, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['employee-permissions'],['create'])
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_direct_permission(self, request):
@@ -1142,26 +1157,26 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
         reason = request.data.get('reason', '').strip()
         effective_from = request.data.get('effective_from')
         effective_to = request.data.get('effective_to')
-        
+
         # Validate required fields
         if not user_id or not permission_ids:
             return Response({
                 'error': 'user_id and permission_ids are required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if not isinstance(permission_ids, list) or len(permission_ids) == 0:
             return Response({
                 'error': 'permission_ids must be a non-empty list'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if permission_type not in ['GRANT', 'DENY']:
             return Response({
                 'error': 'permission_type must be either GRANT or DENY'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             from authentication.models import HRMUser
-            
+
             # Get user with optimized query
             try:
                 user = HRMUser.objects.select_related('employee_profile').get(
@@ -1172,13 +1187,13 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                     'error': 'User not found',
                     'details': f'No user found with employee ID: {user_id}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Get permissions with optimized query and validation
             permissions = Permission.objects.filter(
                 pk__in=permission_ids,
                 is_active=True
             ).select_related('feature', 'action').prefetch_related('company')
-            
+
             if len(permissions) != len(permission_ids):
                 found_ids = [p.id for p in permissions]
                 missing_ids = [pid for pid in permission_ids if pid not in found_ids]
@@ -1186,10 +1201,15 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                     'error': 'Invalid permissions',
                     'details': f'Invalid or inactive permission IDs: {missing_ids}'
                 }, status=status.HTTP_400_BAD_REQUEST)
-            
+
+            if permission_type == 'GRANT':
+                refused = escalation_response(request.user, permissions, target_user=user)
+                if refused:
+                    return refused
+
             # Handle date validation
             current_time = timezone.now()
-            
+
             if effective_from:
                 try:
                     if isinstance(effective_from, str):
@@ -1201,7 +1221,7 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
             else:
                 effective_from = current_time
 
-            
+
             with transaction.atomic():
                 try:
                     user_permission = UserPermission.objects.get(
@@ -1219,10 +1239,10 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                         effective_to=effective_to,
                         reason=reason
                     )
-                
+
                 # Add permissions using bulk operation
                 user_permission.permission.add(*permissions)
-                
+
                 # Handle hierarchical permissions efficiently (only for GRANT type)
                 auto_assigned_permissions = []
                 if permission_type == 'GRANT':
@@ -1231,19 +1251,19 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                     for permission in permissions:
                         feature = permission.feature
                         companies = list(permission.company.all())
-                        
+
                         if feature.id not in feature_companies:
                             feature_companies[feature.id] = {
                                 'feature': feature,
                                 'companies': set()
                             }
                         feature_companies[feature.id]['companies'].update(c.id for c in companies)
-                    
+
                     # Process hierarchical permissions efficiently
                     for feature_data in feature_companies.values():
                         feature = feature_data['feature']
                         company_ids = list(feature_data['companies'])
-                        
+
                         if feature.parent_feature:
                             # Check if user already has parent view permission
                             has_parent_permission = UserPermission.objects.filter(
@@ -1254,7 +1274,7 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                                 permission__action__name='view',
                                 permission__company__id__in=company_ids
                             ).exists()
-                            
+
                             if not has_parent_permission:
                                 try:
                                     # Create auto parent permissions efficiently
@@ -1268,7 +1288,7 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                                     import logging
                                     logger = logging.getLogger(__name__)
                                     logger.warning(f"Failed to create auto parent permission: {str(e)}")
-                
+
                 # Log the operation
                 self.log_action('CREATE', user_permission, {
                     'user_id': user_id,
@@ -1277,7 +1297,7 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                     'auto_assigned_permissions': len(auto_assigned_permissions),
                     'operation': 'assign_direct_permission_optimized'
                 })
-            
+
             return Response({
                 'success': True,
                 'message': 'Direct permission assigned successfully',
@@ -1287,17 +1307,17 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                     'auto_assigned_parent_permissions': len(auto_assigned_permissions),
                 }
             }, status=status.HTTP_201_CREATED)
-            
+
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"Permission assignment failed for user {user_id}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Internal server error',
                 'message': 'Permission assignment failed. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+
     @require_permission(['employee-permissions'],['delete'])
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_permissions_from_user(self, request):
@@ -1305,20 +1325,20 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
         # Input validation
         user_id = request.data.get('user_id')
         permission_ids = request.data.get('permission_ids', [])
-        
+
         if not user_id or not permission_ids:
             return Response({
                 'error': 'user_id and permission_ids are required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if not isinstance(permission_ids, list) or len(permission_ids) == 0:
             return Response({
                 'error': 'permission_ids must be a non-empty list'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             from authentication.models import HRMUser
-            
+
             # Get user with optimized query
             try:
                 user = HRMUser.objects.select_related('employee_profile').get(
@@ -1329,23 +1349,23 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                     'error': 'User not found',
                     'details': f'No user found with employee ID: {user_id}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Get active user permissions efficiently
             user_permissions = UserPermission.objects.filter(
                 user=user,
                 is_active=True
             ).prefetch_related('permission__feature')
-            
+
             if not user_permissions.exists():
                 return Response({
                     'error': 'No active permissions found for user'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Get permissions to remove with validation
             permissions_to_remove = Permission.objects.filter(
                 pk__in=permission_ids
             ).select_related('feature')
-            
+
             if len(permissions_to_remove) != len(permission_ids):
                 found_ids = [p.id for p in permissions_to_remove]
                 missing_ids = [pid for pid in permission_ids if pid not in found_ids]
@@ -1353,43 +1373,43 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                     'error': 'Invalid permissions',
                     'details': f'Permission IDs not found: {missing_ids}'
                 }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             with transaction.atomic():
                 # Collect all permissions to remove (original + children) efficiently
                 all_permissions_to_remove = set(permissions_to_remove)
                 child_permissions_removed = []
-                
+
                 # Get all child feature IDs for parent features in one query
                 parent_feature_ids = [p.feature.id for p in permissions_to_remove]
-                
+
                 # Use recursive CTE or iterative approach to get all child features efficiently
                 child_features_map = {}
                 features_to_process = list(Feature.objects.filter(id__in=parent_feature_ids))
-                
+
                 while features_to_process:
                     current_features = features_to_process[:100]  # Process in batches
                     features_to_process = features_to_process[100:]
-                    
+
                     # Get direct children for current batch
                     children = Feature.objects.filter(
                         parent_feature__in=current_features
                     ).select_related('parent_feature')
-                    
+
                     for child in children:
                         parent_id = child.parent_feature.id
                         if parent_id not in child_features_map:
                             child_features_map[parent_id] = []
                         child_features_map[parent_id].append(child)
                         features_to_process.append(child)  # Add for next iteration
-                
+
                 # Find child permissions to remove efficiently
                 for permission in permissions_to_remove:
                     parent_feature_id = permission.feature.id
                     child_features = child_features_map.get(parent_feature_id, [])
-                    
+
                     if child_features:
                         child_feature_ids = [cf.id for cf in child_features]
-                        
+
                         # Get child permissions in single query
                         child_permissions = Permission.objects.filter(
                             feature_id__in=child_feature_ids
@@ -1397,7 +1417,7 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                             # Check if any user permission contains these
                             id__in=user_permissions.values_list('permission__id', flat=True)
                         ).select_related('feature', 'action')
-                        
+
                         for child_perm in child_permissions:
                             if child_perm not in all_permissions_to_remove:
                                 all_permissions_to_remove.add(child_perm)
@@ -1408,10 +1428,10 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                                     'parent_feature': permission.feature.name,
                                     'actions': [child_perm.action.get_name_display()] if child_perm.action_id else []
                                 })
-                
+
                 # Remove permissions efficiently using bulk operations
                 all_permission_ids = [p.id for p in all_permissions_to_remove]
-                
+
                 # Update user permissions to remove the specified permissions
                 removed_count = 0
                 for user_permission in user_permissions:
@@ -1419,18 +1439,18 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                     permissions_in_record = user_permission.permission.filter(
                         id__in=all_permission_ids
                     )
-                    
+
                     if permissions_in_record.exists():
                         # Remove permissions in bulk
                         user_permission.permission.remove(*permissions_in_record)
                         removed_count += permissions_in_record.count()
-                        
+
                         # If no permissions left, deactivate the user_permission record
                         if not user_permission.permission.exists():
                             user_permission.is_active = False
                             user_permission.effective_to = timezone.now()
                             user_permission.save()
-                
+
                 # Log the operation
                 self.log_action('UPDATE', user_permissions.first(), {
                     'user_id': user_id,
@@ -1440,7 +1460,7 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                     'removed_count': removed_count,
                     'operation': 'remove_permissions_optimized'
                 })
-            
+
             return Response({
                 'success': True,
                 'message': 'Permissions removed successfully',
@@ -1452,17 +1472,17 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
                 },
                 'child_permissions_detail': child_permissions_removed
             }, status=status.HTTP_200_OK)
-            
+
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"Permission removal failed for user {user_id}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Internal server error',
                 'message': 'Permission removal failed. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
     def fetch_user_permissions(self, request, user_id=None):
@@ -1480,7 +1500,7 @@ class UserPermissionViewSet(UserMatrixMixin, UserBulkAccessMixin, HistoryActions
         ).filter(
             Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
         )
-        
+
         serializer = UserPermissionSerializer(user_permissions, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -1493,9 +1513,9 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
     # Service auth is applied per-action below; interactive endpoints on this
     # viewset still use the default session/JWT authentication.
     permission_classes = [IsAuthenticated]
-    
+
     @action(detail=False, methods=['POST'], url_path='check-permission', url_name='check-permission',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsVerifiedService])
     def check_user_permission(self, request):
         """
         Checks if a user has a specific permission with hierarchical support.
@@ -1510,20 +1530,20 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
         feature_name = request.data.get('feature_name')
         action_name = request.data.get('action_name')
         company_id = request.data.get('company_id')
-        
-        
+
+
         if not all([user_id, feature_name, action_name]):
             return Response({
                 'error': 'user_id, feature_name, and action_name are required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             from .matrix_actions import _resolve_user
             user = _resolve_user(user_id)
             if user is None:
                 return Response({'error': f'User not found: {user_id}'},
                                 status=status.HTTP_404_NOT_FOUND)
-            if user.is_superuser:           
+            if user.is_superuser:
                 return Response({
                     'user': user.username,
                     'feature': feature_name,
@@ -1557,12 +1577,12 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
                 'has_permission': has_permission,
                 'details': details
             }, status=status.HTTP_200_OK)
-            
+
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    
+
     @require_permission(['employee-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='user-permissions/(?P<user_id>[^/.]+)', url_name='user-permissions')
     def get_all_user_permissions(self, request, user_id=None):
@@ -1572,37 +1592,38 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
             user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             permission_utils = PermissionCheckUtils()
             permissions = permission_utils._get_all_user_permissions_with_hierarchy(user)
-            
+
             return Response({
                 'user': user.username,
                 'total_permissions': len(permissions),
                 'permissions': permissions
             }, status=status.HTTP_200_OK)
-            
+
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
-        
+
     # @require_permission(['employee-permissions'],['view'])
     @action(detail=False, methods=['POST'], url_path='get-user-companies-locations', url_name='get-user-companies-locations',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication], permission_classes=[IsVerifiedService])
     def get_user_allowed_companies_and_locations(self, request, user_id=None):
         try:
             user_id = request.data.get('user_id')
             if not user_id:
                 return Response({'error':'User ID is required'},status=status.HTTP_400_BAD_REQUEST)
-            
+
             company_id_list,location_id_list = PrivateUserData._get_user_company_and_location_by_username(user_id,True)
-            
+
             return Response({
                 'company_ids':company_id_list,
                 'location_ids':location_id_list
             }, status=status.HTTP_200_OK)
-            
+
         except Exception as e:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @action(detail=False, methods=['POST'], url_path='bulk-check', url_name='bulk-check',
-            authentication_classes=[ServiceAuthentication], permission_classes=[AllowAny])
+            authentication_classes=[ServiceAuthentication, *api_settings.DEFAULT_AUTHENTICATION_CLASSES],
+            permission_classes=[IsServiceOrAuthenticated])
     def bulk_permission_check(self, request):
         """
         Checks multiple permissions for a user at once with hierarchical support.
@@ -1616,14 +1637,22 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
         """
         user_name = request.data.get('user_name')
         checks = request.data.get('checks', [])
-        
+
+        if not is_service_request(request):
+            # The frontend calls this with the user's JWT. It used to be
+            # AllowAny and trusted `user_name` from the body, so anyone could
+            # read any user's permissions. A logged-in caller only ever gets
+            # its own answers.
+            user_name = request.user.username
+
         if not user_name or not checks:
             return Response({
                 'error': 'user_name and checks array are required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             from authentication.models import HRMUser
+            from manage_permissions import cache as permission_cache
             user = HRMUser.objects.get(username=user_name)
             permission_util = PermissionCheckUtils()
             results = []
@@ -1631,11 +1660,22 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
                 feature_name = check.get('feature_name')
                 action_name = check.get('action_name')
                 company_id = check.get('company_id')
-                
+
                 if feature_name and action_name:
-                    has_permission, details = permission_util._check_user_permission_with_hierarchy(
-                        user, feature_name, action_name, company_id
-                    )
+                    if user.is_superuser:
+                        has_permission, details = True, {'source': 'superuser'}
+                    elif permission_cache.CACHE_ENABLED:
+                        # A page asks several of these at once on every load;
+                        # answer from the cached effective set (as check-permission
+                        # does) instead of 3-4 queries per pair.
+                        has_permission = permission_cache.has_permission(
+                            user, feature_name, action_name, company_id
+                        )
+                        details = {'source': 'effective_permission_set'}
+                    else:
+                        has_permission, details = permission_util._check_user_permission_with_hierarchy(
+                            user, feature_name, action_name, company_id
+                        )
                     results.append({
                         'feature': feature_name,
                         'action': action_name,
@@ -1643,21 +1683,26 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
                         'has_permission': has_permission,
                         'details': details
                     })
-            
+
             return Response({
                 'user': user.username,
                 'results': results
             }, status=status.HTTP_200_OK)
-            
+
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @action(detail=False, methods=['GET'], url_path='feature-permissions', url_name='feature-permissions')
     def get_feature_permissions(self, request):
 
         try:
             # Input validation
             user_id = request.query_params.get('user_id')
+            if not request.user.is_superuser:
+                # The menu asks about the logged-in user. `user_id` came from
+                # the browser's localStorage, so without this any user could
+                # read anyone's menu map by editing it.
+                user_id = request.user.username
             if not user_id:
                 return Response({
                     'error': 'Missing required parameter: user_id'
@@ -1665,7 +1710,7 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
 
             # Optimized user lookup with single query
             from authentication.models import HRMUser
-            
+
             user = None
             try:
                 # Try employee_profile lookup first
@@ -1688,94 +1733,15 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
                     'feature_permissions': self.get_feature_hierarchy(super_user=True, features_name=[])
                 }, status=status.HTTP_200_OK)
 
-            # Get current time for effective date filtering
-            current_time = timezone.now()
-            
-            # Collect all feature names efficiently using set for deduplication
-            feature_names = set()
-
-            # Get role-based feature names with single optimized query
-            role_feature_names = UserRole.objects.filter(
-                user=user,
-                is_active=True,
-                effective_from__lte=current_time
-            ).filter(
-                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-            ).values_list(
-                'role__role_permissions__permission__feature__name',
-                flat=True
-            ).distinct()
-
-            # Add role feature names to set (filters out None values automatically)
-            feature_names.update(name for name in role_feature_names if name)
-
-            # Get direct permission feature names with single optimized query
-            direct_feature_names = UserPermission.objects.filter(
-                user=user,
-                is_active=True,
-                effective_from__lte=current_time,
-                permission_type='GRANT'  # Only include GRANT permissions for feature access
-            ).filter(
-                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-            ).values_list(
-                'permission__feature__name',
-                flat=True
-            ).distinct()
-
-            # Add direct feature names to set
-            feature_names.update(name for name in direct_feature_names if name)
-
-            # Subtract direct DENY grants. Everywhere else a DENY beats a GRANT
-            # (see `_check_user_permission_uncached`); the menu ignored them, so
-            # a denied user still saw — and could click into — the item, only to
-            # be refused by the endpoint.
-            #
-            # A feature is withheld only when EVERY permission the user holds on
-            # it is denied. Denying one action (say `delete`) must not hide a
-            # page the user can still legitimately view.
-            denied_pairs = set(UserPermission.objects.filter(
-                user=user,
-                is_active=True,
-                effective_from__lte=current_time,
-                permission_type='DENY'
-            ).filter(
-                Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-            ).values_list(
-                'permission__feature__name', 'permission__action__name'
-            ).distinct())
-
-            if denied_pairs:
-                granted_pairs = set(UserRole.objects.filter(
-                    user=user,
-                    is_active=True,
-                    effective_from__lte=current_time
-                ).filter(
-                    Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-                ).values_list(
-                    'role__role_permissions__permission__feature__name',
-                    'role__role_permissions__permission__action__name',
-                ).distinct())
-                granted_pairs.update(UserPermission.objects.filter(
-                    user=user,
-                    is_active=True,
-                    effective_from__lte=current_time,
-                    permission_type='GRANT'
-                ).filter(
-                    Q(effective_to__isnull=True) | Q(effective_to__gte=current_time)
-                ).values_list(
-                    'permission__feature__name', 'permission__action__name'
-                ).distinct())
-
-                for feature_name in list(feature_names):
-                    remaining = {
-                        pair for pair in granted_pairs
-                        if pair[0] == feature_name and pair not in denied_pairs
-                    }
-                    if not remaining:
-                        feature_names.discard(feature_name)
-
-            # Convert set back to list for the hierarchy function
-            features_list = list(feature_names)
+            # The menu shows every feature the user holds at least one live,
+            # un-denied permission on: the features of the same effective set
+            # every authorization check uses, served from its cache. The
+            # hand-written queries this replaces ran on every page load and
+            # ignored switched-off roles and permissions.
+            from manage_permissions import cache as permission_cache
+            features_list = sorted({
+                pair.split(':', 1)[0] for pair in permission_cache.get_effective_set(user)
+            })
 
             return Response({
                 'feature_permissions': self.get_feature_hierarchy(features_name=features_list),
@@ -1792,34 +1758,34 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"Failed to get feature permissions for user {user_id}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Internal server error',
                 'message': 'Failed to retrieve feature permissions. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-      
+
 
 class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for RoleExtentededPermission model providing CRUD operations.
     Manages company and location access scope for roles.
     """
-    
+
     queryset = RoleExtentededPermission.objects.all()
     permission_classes = [IsAuthenticated]
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_role_extended_permissions(self, request):
         """Retrieves all role extended permissions."""
-  
+
         role_extended_permissions = RoleExtentededPermission.objects.filter(
             is_active=True
         ).select_related('role').prefetch_related('companies', 'locations').order_by('role__name')
 
         serializer = RoleExtentededPermissionSerializer(role_extended_permissions, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-role-extended-permission', url_name='fetch-role-extended-permission')
     def fetch_role_extended_permission(self, request, pk=None):
@@ -1828,12 +1794,12 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             role_extended_permission = RoleExtentededPermission.objects.select_related(
                 'role'
             ).prefetch_related('companies', 'locations').get(pk=pk)
-            
+
             serializer = RoleExtentededPermissionSerializer(role_extended_permission)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except RoleExtentededPermission.DoesNotExist:
             return Response({'error': 'Role Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_role_extended_permission(self, request):
@@ -1848,16 +1814,16 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         instance.companies.set(request.data['companies'])
                     if 'locations' in request.data:
                         instance.locations.set(request.data['locations'])
-                    
+
                     self.log_action('CREATE', instance, serializer.data)
                 return Response(
-                    RoleExtentededPermissionSerializer(instance).data, 
+                    RoleExtentededPermissionSerializer(instance).data,
                     status=status.HTTP_201_CREATED
                 )
             except IntegrityError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_role_extended_permission(self, request, pk=None):
@@ -1874,16 +1840,16 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         instance.companies.set(request.data['companies'])
                     if 'locations' in request.data:
                         instance.locations.set(request.data['locations'])
-                    
+
                     self.log_action('UPDATE', instance, changes)
                 return Response(
-                    RoleExtentededPermissionSerializer(instance).data, 
+                    RoleExtentededPermissionSerializer(instance).data,
                     status=status.HTTP_200_OK
                 )
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except RoleExtentededPermission.DoesNotExist:
             return Response({'error': 'Role Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_role_extended_permission(self, request, pk=None):
@@ -1895,12 +1861,12 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                 self.log_action('DELETE', role_extended_permission, role_extended_permission_data)
                 role_extended_permission.delete()
             return Response(
-                {'message': 'Role Extended Permission deleted successfully'}, 
+                {'message': 'Role Extended Permission deleted successfully'},
                 status=status.HTTP_204_NO_CONTENT
             )
         except RoleExtentededPermission.DoesNotExist:
             return Response({'error': 'Role Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-role/(?P<role_id>[^/.]+)', url_name='by-role')
     def fetch_by_role(self, request, role_id=None):
@@ -1910,7 +1876,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             role_extended_permissions = RoleExtentededPermission.objects.filter(
                 role=role, is_active=True
             ).select_related('role').prefetch_related('companies', 'locations')
-            
+
             serializer = RoleExtentededPermissionSerializer(role_extended_permissions, many=True)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except Role.DoesNotExist:
@@ -1924,28 +1890,28 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         role_id = request.data.get('role_id')
         company_ids = request.data.get('company_ids', [])
         location_ids = request.data.get('location_ids', [])
-        
+
         # Validate required fields
         if not role_id:
             return Response({
                 'error': 'role_id is required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if not company_ids and not location_ids:
             return Response({
                 'error': 'At least one of company_ids or location_ids must be provided'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if company_ids and not isinstance(company_ids, list):
             return Response({
                 'error': 'company_ids must be a list'
             }, status=status.HTTP_400_BAD_REQUEST)
-            
+
         if location_ids and not isinstance(location_ids, list):
             return Response({
                 'error': 'location_ids must be a list'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             # Get role with validation
             try:
@@ -1955,14 +1921,14 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'error': 'Role not found',
                     'details': f'No active role found with ID: {role_id}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Check if role is system role (cannot be modified)
             if getattr(role, 'is_system_role', False):
                 return Response({
                     'error': 'Cannot modify system role',
                     'details': f'Role "{role.name}" is a system role and cannot be modified'
                 }, status=status.HTTP_403_FORBIDDEN)
-            
+
             # Validate companies if provided
             companies = []
             if company_ids:
@@ -1974,7 +1940,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid companies',
                         'details': f'Company IDs not found: {missing_ids}'
                     }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             # Validate locations if provided
             locations = []
             if location_ids:
@@ -1986,21 +1952,21 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid locations',
                         'details': f'Location IDs not found: {missing_ids}'
                     }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             with transaction.atomic():
                 # Create or get role extended permission
                 role_extended_permission, created = RoleExtentededPermission.objects.get_or_create(
                     role=role,
                     defaults={'is_active': True}
                 )
-                
+
                 # Add companies and locations using bulk operations
                 if companies:
                     role_extended_permission.companies.add(*companies)
-                
+
                 if locations:
                     role_extended_permission.locations.add(*locations)
-                
+
                 # Log the operation
                 self.log_action('CREATE' if created else 'UPDATE', role_extended_permission, {
                     'role_id': role_id,
@@ -2012,7 +1978,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'operation': 'assign_companies_locations_to_role',
                     'created_new_record': created
                 })
-            
+
             return Response({
                 'success': True,
                 'message': 'Companies and locations assigned to role successfully',
@@ -2040,17 +2006,17 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'created_new_record': created
                 }
             }, status=status.HTTP_200_OK)
-            
+
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"Role extended permission assignment failed for role {role_id}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Internal server error',
                 'message': 'Role extended permission assignment failed. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-    
+
     @require_permission(['role-permissions'],['delete'])
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_companies_locations_from_role(self, request):
@@ -2059,17 +2025,17 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         role_id = request.data.get('role_id')
         company_ids = request.data.get('company_ids', [])
         location_ids = request.data.get('location_ids', [])
-        
+
         if not role_id:
             return Response({
                 'error': 'role_id is required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if not company_ids and not location_ids:
             return Response({
                 'error': 'At least one of company_ids or location_ids must be provided'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             # Get role with validation
             try:
@@ -2079,14 +2045,14 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'error': 'Role not found',
                     'details': f'No active role found with ID: {role_id}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Check if role is system role (cannot be modified)
             if getattr(role, 'is_system_role', False):
                 return Response({
                     'error': 'Cannot modify system role',
                     'details': f'Role "{role.name}" is a system role and cannot be modified'
                 }, status=status.HTTP_403_FORBIDDEN)
-            
+
             # Get role extended permission with validation
             try:
                 role_extended_permission = RoleExtentededPermission.objects.get(role=role, is_active=True)
@@ -2095,7 +2061,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'error': 'Role extended permission not found',
                     'details': f'No extended permissions found for role: {role.name}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Validate companies to remove
             companies_to_remove = []
             if company_ids:
@@ -2107,7 +2073,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid companies',
                         'details': f'Company IDs not found: {missing_ids}'
                     }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             # Validate locations to remove
             locations_to_remove = []
             if location_ids:
@@ -2119,12 +2085,12 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid locations',
                         'details': f'Location IDs not found: {missing_ids}'
                     }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             with transaction.atomic():
                 # Remove companies and locations using bulk operations
                 companies_removed_count = 0
                 locations_removed_count = 0
-                
+
                 if companies_to_remove:
                     # Check which companies are actually assigned
                     assigned_companies = role_extended_permission.companies.filter(
@@ -2132,7 +2098,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                     companies_removed_count = assigned_companies.count()
                     role_extended_permission.companies.remove(*assigned_companies)
-                
+
                 if locations_to_remove:
                     # Check which locations are actually assigned
                     assigned_locations = role_extended_permission.locations.filter(
@@ -2140,17 +2106,17 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                     locations_removed_count = assigned_locations.count()
                     role_extended_permission.locations.remove(*assigned_locations)
-                
+
                 # Check if role extended permission should be deleted (no companies/locations left)
                 remaining_companies_count = role_extended_permission.companies.count()
                 remaining_locations_count = role_extended_permission.locations.count()
                 role_extended_permission_deleted = False
-                
+
                 if remaining_companies_count == 0 and remaining_locations_count == 0:
                     role_extended_permission_id = role_extended_permission.id
                     role_extended_permission.delete()
                     role_extended_permission_deleted = True
-                
+
                 # Log the operation
                 log_data = {
                     'role_id': role_id,
@@ -2164,7 +2130,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'remaining_locations': remaining_locations_count,
                     'operation': 'remove_companies_locations_from_role'
                 }
-                
+
                 if not role_extended_permission_deleted:
                     self.log_action('UPDATE', role_extended_permission, log_data)
                 else:
@@ -2172,7 +2138,7 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         **log_data,
                         'role_extended_permission_id': role_extended_permission_id
                     })
-            
+
             return Response({
                 'success': True,
                 'message': 'Companies and locations removed from role successfully',
@@ -2188,12 +2154,12 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'remaining_locations': remaining_locations_count
                 }
             }, status=status.HTTP_200_OK)
-            
+
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"Role extended permission removal failed for role {role_id}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Internal server error',
                 'message': 'Role extended permission removal failed. Please try again.'
@@ -2206,10 +2172,10 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     ViewSet for UserExtentededPermission model providing CRUD operations.
     Manages company and location access scope for users.
     """
-    
+
     queryset = UserExtentededPermission.objects.all()
     permission_classes = [IsAuthenticated]
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_user_extended_permissions(self, request):
@@ -2221,7 +2187,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
 
         serializer = UserExtentededPermissionSerializer(user_extended_permissions, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-user-extended-permission', url_name='fetch-user-extended-permission')
     def fetch_user_extended_permission(self, request, pk=None):
@@ -2230,12 +2196,12 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
             user_extended_permission = UserExtentededPermission.objects.select_related(
                 'user'
             ).prefetch_related('companies', 'locations').get(pk=pk)
-            
+
             serializer = UserExtentededPermissionSerializer(user_extended_permission)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except UserExtentededPermission.DoesNotExist:
             return Response({'error': 'User Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='create', url_name='create')
     def create_user_extended_permission(self, request):
@@ -2250,16 +2216,16 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         instance.companies.set(request.data['companies'])
                     if 'locations' in request.data:
                         instance.locations.set(request.data['locations'])
-                    
+
                     self.log_action('CREATE', instance, serializer.data)
                 return Response(
-                    UserExtentededPermissionSerializer(instance).data, 
+                    UserExtentededPermissionSerializer(instance).data,
                     status=status.HTTP_201_CREATED
                 )
             except IntegrityError as e:
                 return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['PUT'], url_path='update', url_name='update')
     def update_user_extended_permission(self, request, pk=None):
@@ -2276,16 +2242,16 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         instance.companies.set(request.data['companies'])
                     if 'locations' in request.data:
                         instance.locations.set(request.data['locations'])
-                    
+
                     self.log_action('UPDATE', instance, changes)
                 return Response(
-                    UserExtentededPermissionSerializer(instance).data, 
+                    UserExtentededPermissionSerializer(instance).data,
                     status=status.HTTP_200_OK
                 )
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except UserExtentededPermission.DoesNotExist:
             return Response({'error': 'User Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_user_extended_permission(self, request, pk=None):
@@ -2297,34 +2263,34 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                 self.log_action('DELETE', user_extended_permission, user_extended_permission_data)
                 user_extended_permission.delete()
             return Response(
-                {'message': 'User Extended Permission deleted successfully'}, 
+                {'message': 'User Extended Permission deleted successfully'},
                 status=status.HTTP_204_NO_CONTENT
             )
         except UserExtentededPermission.DoesNotExist:
             return Response({'error': 'User Extended Permission not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['employee-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='by-user/(?P<user_id>[^/.]+)', url_name='by-user')
     def fetch_by_user(self, request, user_id=None):
         """Retrieves extended permissions for a specific user."""
         try:
             from authentication.models import HRMUser
-            
+
             # Try to get user by employee_id first, then by username
             try:
                 user = HRMUser.objects.get(employee_profile__employee_id=user_id)
             except HRMUser.DoesNotExist:
                 user = HRMUser.objects.get(username=user_id)
-            
+
             user_extended_permissions = UserExtentededPermission.objects.filter(
                 user=user, is_active=True
             ).select_related('user').prefetch_related('companies', 'locations')
-            
+
             serializer = UserExtentededPermissionSerializer(user_extended_permissions, many=True)
             return Response(serializer.data, status=status.HTTP_200_OK)
         except HRMUser.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
-    
+
     @require_permission(['employee-permissions'],['location-permission'])
     @action(detail=False, methods=['POST'], url_path='assign', url_name='assign')
     def assign_companies_locations_to_user(self, request):
@@ -2333,31 +2299,31 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         user_id = request.data.get('user_id')
         company_ids = request.data.get('company_ids', [])
         location_ids = request.data.get('location_ids', [])
-        
+
         # Validate required fields
         if not user_id:
             return Response({
                 'error': 'user_id is required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if not company_ids and not location_ids:
             return Response({
                 'error': 'At least one of company_ids or location_ids must be provided'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if company_ids and not isinstance(company_ids, list):
             return Response({
                 'error': 'company_ids must be a list'
             }, status=status.HTTP_400_BAD_REQUEST)
-            
+
         if location_ids and not isinstance(location_ids, list):
             return Response({
                 'error': 'location_ids must be a list'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             from authentication.models import HRMUser
-            
+
             # Get user with optimized query
             try:
                 # Try employee_id first, then username
@@ -2372,7 +2338,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'error': 'User not found',
                     'details': f'No user found with ID or username: {user_id}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Validate companies if provided
             companies = []
             if company_ids:
@@ -2384,7 +2350,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid companies',
                         'details': f'Company IDs not found: {missing_ids}'
                     }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             # Validate locations if provided
             locations = []
             if location_ids:
@@ -2396,21 +2362,21 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid locations',
                         'details': f'Location IDs not found: {missing_ids}'
                     }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             with transaction.atomic():
                 # Create or get user extended permission
                 user_extended_permission, created = UserExtentededPermission.objects.get_or_create(
                     user=user,
                     defaults={'is_active': True}
                 )
-                
+
                 # Add companies and locations using bulk operations
                 if companies:
                     user_extended_permission.companies.add(*companies)
-                
+
                 if locations:
                     user_extended_permission.locations.add(*locations)
-                
+
                 # Log the operation
                 self.log_action('CREATE' if created else 'UPDATE', user_extended_permission, {
                     'user_id': user_id,
@@ -2422,7 +2388,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'operation': 'assign_companies_locations_to_user',
                     'created_new_record': created
                 })
-            
+
             return Response({
                 'success': True,
                 'message': 'Companies and locations assigned to user successfully',
@@ -2450,17 +2416,17 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'created_new_record': created
                 }
             }, status=status.HTTP_200_OK)
-            
+
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"User extended permission assignment failed for user {user_id}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Internal server error',
                 'message': 'User extended permission assignment failed. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-    
+
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['POST'], url_path='remove', url_name='remove')
     def remove_companies_locations_from_user(self, request):
@@ -2469,20 +2435,20 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         user_id = request.data.get('user_id')
         company_ids = request.data.get('company_ids', [])
         location_ids = request.data.get('location_ids', [])
-        
+
         if not user_id:
             return Response({
                 'error': 'user_id is required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         if not company_ids and not location_ids:
             return Response({
                 'error': 'At least one of company_ids or location_ids must be provided'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             from authentication.models import HRMUser
-            
+
             # Get user with optimized query
             try:
                 # Try employee_id first, then username
@@ -2497,7 +2463,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'error': 'User not found',
                     'details': f'No user found with ID or username: {user_id}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Get user extended permission with validation
             try:
                 user_extended_permission = UserExtentededPermission.objects.get(user=user, is_active=True)
@@ -2506,7 +2472,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'error': 'User extended permission not found',
                     'details': f'No extended permissions found for user: {user.username}'
                 }, status=status.HTTP_404_NOT_FOUND)
-            
+
             # Validate companies to remove
             companies_to_remove = []
             if company_ids:
@@ -2518,7 +2484,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid companies',
                         'details': f'Company IDs not found: {missing_ids}'
                     }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             # Validate locations to remove
             locations_to_remove = []
             if location_ids:
@@ -2530,12 +2496,12 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         'error': 'Invalid locations',
                         'details': f'Location IDs not found: {missing_ids}'
                     }, status=status.HTTP_400_BAD_REQUEST)
-            
+
             with transaction.atomic():
                 # Remove companies and locations using bulk operations
                 companies_removed_count = 0
                 locations_removed_count = 0
-                
+
                 if companies_to_remove:
                     # Check which companies are actually assigned
                     assigned_companies = user_extended_permission.companies.filter(
@@ -2543,7 +2509,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                     companies_removed_count = assigned_companies.count()
                     user_extended_permission.companies.remove(*assigned_companies)
-                
+
                 if locations_to_remove:
                     # Check which locations are actually assigned
                     assigned_locations = user_extended_permission.locations.filter(
@@ -2551,17 +2517,17 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     )
                     locations_removed_count = assigned_locations.count()
                     user_extended_permission.locations.remove(*assigned_locations)
-                
+
                 # Check if user extended permission should be deleted (no companies/locations left)
                 remaining_companies_count = user_extended_permission.companies.count()
                 remaining_locations_count = user_extended_permission.locations.count()
                 user_extended_permission_deleted = False
-                
+
                 if remaining_companies_count == 0 and remaining_locations_count == 0:
                     user_extended_permission_id = user_extended_permission.id
                     user_extended_permission.delete()
                     user_extended_permission_deleted = True
-                
+
                 # Log the operation
                 log_data = {
                     'user_id': user_id,
@@ -2575,7 +2541,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'remaining_locations': remaining_locations_count,
                     'operation': 'remove_companies_locations_from_user'
                 }
-                
+
                 if not user_extended_permission_deleted:
                     self.log_action('UPDATE', user_extended_permission, log_data)
                 else:
@@ -2583,7 +2549,7 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                         **log_data,
                         'user_extended_permission_id': user_extended_permission_id
                     })
-            
+
             return Response({
                 'success': True,
                 'message': 'Companies and locations removed from user successfully',
@@ -2599,12 +2565,12 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'remaining_locations': remaining_locations_count
                 }
             }, status=status.HTTP_200_OK)
-            
+
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"User extended permission removal failed for user {user_id}: {str(e)}", exc_info=True)
-            
+
             return Response({
                 'error': 'Internal server error',
                 'message': 'User extended permission removal failed. Please try again.'
@@ -2617,35 +2583,35 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         user_ids = request.data.get('user_ids', [])
         company_ids = request.data.get('company_ids', [])
         location_ids = request.data.get('location_ids', [])
-        
+
         if not user_ids or not (company_ids or location_ids):
             return Response({
                 'error': 'user_ids and at least one of company_ids or location_ids are required'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             from authentication.models import HRMUser
-            
+
             users = HRMUser.objects.filter(pk__in=user_ids)
             companies = Company.objects.filter(pk__in=company_ids) if company_ids else []
             locations = CompanyLocation.objects.filter(pk__in=location_ids) if location_ids else []
-            
+
             created_permissions = []
-            
+
             with transaction.atomic():
                 for user in users:
                     user_extended_permission, created = UserExtentededPermission.objects.get_or_create(
                         user=user,
                         defaults={'is_active': True}
                     )
-                    
+
                     if companies:
                         user_extended_permission.companies.add(*companies)
                     if locations:
                         user_extended_permission.locations.add(*locations)
-                    
+
                     created_permissions.append(user_extended_permission)
-                
+
                 self.log_action('CREATE', None, {
                     'user_ids': user_ids,
                     'company_ids': company_ids,
@@ -2653,12 +2619,12 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                     'created_count': len(created_permissions),
                     'operation': 'assign_bulk_extended_permission'
                 })
-            
+
             return Response({
                 'message': 'Extended permissions assigned successfully',
                 'assigned_count': len(created_permissions),
                 'data': UserExtentededPermissionSerializer(created_permissions, many=True).data
             }, status=status.HTTP_201_CREATED)
-            
+
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)

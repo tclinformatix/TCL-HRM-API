@@ -22,7 +22,8 @@ own, for the same reason application templates are gated on ``loan-settings``:
 they are configured from that page, and a feature no menu item declares is an
 orphan the reconciler correctly reports — nothing could ever grant it.
 
-Advices are gated on ``bank-advice`` OR ``payroll-run-management``. The letter is
+Advices are gated on ``bank-advice`` OR ``payroll-run-management`` (reading also on
+``payroll-disbursement``, whose users pay against them). The letter is
 raised from a payroll run, so anyone who can disburse a run can raise one for it;
 the separate feature exists for a finance user who handles bank correspondence
 and has no business inside payroll itself.
@@ -32,7 +33,7 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.utils.timezone import now
 from rest_framework import status as STATUS
 from rest_framework import viewsets
@@ -46,7 +47,9 @@ from report_engine.formatting import parse_date
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
-from ...models import BankAdvice, BankAdviceTemplate, PayrollRecord, PayrollRun
+from ...models import (
+    BankAdvice, BankAdviceTemplate, PayrollRecordPayment, PayrollRun,
+)
 from ...utils._utils_erp_accounting.utils_lookup_proxy import ERPLookupProxyBase
 from ...utils.bank_advice_templates import blocks as block_schema
 from ...utils.bank_advice_templates import generation
@@ -67,6 +70,10 @@ logger = logging.getLogger(__name__)
 
 TEMPLATE_FEATURES = ['payroll-settings']
 ADVICE_FEATURES = ['bank-advice', 'payroll-run-management']
+#: Reading an advice is also open to ``payroll-disbursement``: a disburser pays against the
+#: letter, and the disbursement window lists and opens it to do so. Raising, issuing and
+#: cancelling one stay with the two features above.
+ADVICE_VIEW_FEATURES = ADVICE_FEATURES + ['payroll-disbursement']
 
 
 def _name_list(lines, limit=5):
@@ -326,7 +333,7 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
         return advice
 
     # ── list / retrieve ─────────────────────────────────────────────────────
-    @require_permission(ADVICE_FEATURES, ['view'])
+    @require_permission(ADVICE_VIEW_FEATURES, ['view'])
     def fetch_all(self, request):
         def run():
             params = request.query_params
@@ -360,7 +367,7 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
                 status=STATUS.HTTP_200_OK)
         return self._handle(run, 'bank advice list')
 
-    @require_permission(ADVICE_FEATURES, ['view'])
+    @require_permission(ADVICE_VIEW_FEATURES, ['view'])
     def fetch_one(self, request, pk=None):
         return self._handle(
             lambda: Response(
@@ -369,7 +376,7 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
             'bank advice fetch')
 
     # ── the picker's data ───────────────────────────────────────────────────
-    @require_permission(ADVICE_FEATURES, ['view'])
+    @require_permission(ADVICE_VIEW_FEATURES, ['view'])
     def eligible_employees(self, request):
         """
         Who this run could be advised for, with the reasons they might not be.
@@ -417,7 +424,7 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
             }, status=STATUS.HTTP_200_OK)
         return self._handle(run, 'bank advice eligible employees')
 
-    @require_permission(ADVICE_FEATURES, ['view'])
+    @require_permission(ADVICE_VIEW_FEATURES, ['view'])
     def erp_bank_accounts(self, request):
         """
         Bank accounts salary may be paid from, for the letter's account picker.
@@ -571,11 +578,21 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
             # so a letter paid in two batches sits at ISSUED in between. Checking the
             # status alone would let somebody withdraw a letter that half its employees
             # have already been paid under.
-            paid = PayrollRecord.objects.filter(
-                payroll_run_id=advice.payroll_run_id,
-                employee_id__in=advice.lines.values_list('employee_id', flat=True),
-                is_paid=True,
-            ).count()
+            #
+            # Counted from the payment ledger: a payment made *against this letter*. Someone
+            # on it who was paid part of their salary another way does not make the letter
+            # untouchable — that is exactly when it needs cancelling and raising again for
+            # the smaller amount. Payments from before the ledger existed only carry the
+            # advice when their batch settled it, so those still count by employee, the
+            # way this check always did.
+            line_employees = advice.lines.values_list('employee_id', flat=True)
+            paid = (PayrollRecordPayment.objects
+                    .filter(status=PayrollRecordPayment.STATUS_POSTED)
+                    .filter(Q(bank_advice=advice)
+                            | Q(is_backfilled=True,
+                                payroll_run_id=advice.payroll_run_id,
+                                employee_id__in=line_employees))
+                    .values('employee_id').distinct().count())
             if paid:
                 raise ValidationError(
                     f'{paid} employee(s) on this advice have already been paid against '
@@ -588,7 +605,7 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
         return self._handle(run, 'bank advice cancel')
 
     # ── the document ────────────────────────────────────────────────────────
-    @require_permission(ADVICE_FEATURES, ['view'])
+    @require_permission(ADVICE_VIEW_FEATURES, ['view'])
     def download(self, request, pk=None):
         """The letter itself, regenerated from the stored rows every time.
 
@@ -607,7 +624,7 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
             return BankAdvicePDFRenderer(request, renderer).render_response()
         return self._handle(run, 'bank advice pdf')
 
-    @require_permission(ADVICE_FEATURES, ['view'])
+    @require_permission(ADVICE_VIEW_FEATURES, ['view'])
     def templates(self, request):
         """Which layouts the generate modal may offer for a company."""
         def run():

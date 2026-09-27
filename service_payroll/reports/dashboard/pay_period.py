@@ -143,11 +143,12 @@ class PayPeriodDashboard:
             'total_deductions': _money(totals['total_deductions']),
             'net_pay': _money(totals['total_net_pay']),
             'paid_count': len(paid),
-            'paid_amount': _money(sum((to_decimal(r.net_salary) for r in paid), ZERO)),
+            # Amounts include part payments: paid is what has left, unpaid what is owed.
+            'paid_amount': _money(sum((to_decimal(r.paid_to_date) for r in records), ZERO)),
             'unpaid_count': len(unpaid),
-            'unpaid_amount': _money(sum((to_decimal(r.net_salary) for r in unpaid), ZERO)),
+            'unpaid_amount': _money(sum((to_decimal(r.outstanding) for r in unpaid), ZERO)),
             'disbursement_rate': _ratio(
-                sum((to_decimal(r.net_salary) for r in paid), ZERO),
+                sum((to_decimal(r.paid_to_date) for r in records), ZERO),
                 sum((to_decimal(r.net_salary) for r in records), ZERO),
             ),
             # Raised this period vs collected against earlier periods — the two halves of
@@ -256,10 +257,10 @@ class PayPeriodDashboard:
             bucket = buckets[label]
             if record.is_paid:
                 bucket['paid'] += 1
-                bucket['paid_amount'] += to_decimal(record.net_salary)
             else:
                 bucket['unpaid'] += 1
-                bucket['unpaid_amount'] += to_decimal(record.net_salary)
+            bucket['paid_amount'] += to_decimal(record.paid_to_date)
+            bucket['unpaid_amount'] += to_decimal(record.outstanding)
 
         return [
             {'label': label,
