@@ -11,7 +11,7 @@ from system_manager.utils.error_handler import flatten_error
 class EmployeeResignationRequestViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee_resignation_request"
+    permission_name = "employee-resignation-request"
 
     @property
     def _employee_resignation_request_utils(self):

@@ -15,7 +15,7 @@ from system_manager.utils.audit_history_utils import (
 class EmployeeResignationManagementViewSet_(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "employee_resignation_management"
+    permission_name = "employee-resignation-management"
 
     @property
     def _employee_resignation_management_utils(self):
