@@ -578,7 +578,7 @@ class LogoutViewTest(APITestCase):
 
         # The user has no employee record; ActiveEmployeeMiddleware would
         # refuse every request before the view runs.
-        patcher = patch('authentication.middleware._employee_status', return_value='Active')
+        patcher = patch('authentication.middleware._employee_has_access', return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)
 

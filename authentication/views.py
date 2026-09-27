@@ -30,6 +30,7 @@ from utils.crud_logging import log_crud_operation
 from business_company.utils_audit import AuditLogMixin
 from rest_framework.permissions import IsAuthenticated,AllowAny
 from employee.models import EmployeeBasicInformation
+from .employee_access import has_access_q
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
 import logging
@@ -56,12 +57,12 @@ def find_user_by_identifier(identifier):
 
 
 def employee_is_active(user):
-    """Superusers pass; everyone else needs an Active employee record."""
+    """Superusers pass; everyone else needs an employee record that still has access."""
     if user.is_superuser:
         return True
     return (
         EmployeeBasicInformation.objects
-        .filter(employee_id=user.username, employee_status='Active')
+        .filter(has_access_q(), employee_id=user.username)
         .exists()
     )
 

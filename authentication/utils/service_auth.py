@@ -56,10 +56,11 @@ TOKEN_VALIDATION_CACHE_TTL = 60
 
 
 def _employee_is_active(user):
+    from authentication.employee_access import has_access_q
     from employee.models import EmployeeBasicInformation
     return (
         EmployeeBasicInformation.objects
-        .filter(employee_id=user.username, employee_status='Active')
+        .filter(has_access_q(), employee_id=user.username)
         .exists()
     )
 
