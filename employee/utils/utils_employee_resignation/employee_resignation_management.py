@@ -56,7 +56,7 @@ class EmployeeResignationManagementUtils(AuditLogMixin):
             builder.add_choices("status",STATUS_CHOICES)
             builder.add_choices("notice_period",NOTICE_PERIOD_TYPE_CHOICES)
         if employee == "true":
-            builder.add_employee(status=['Active'])
+            builder.add_employee(status=['Active','Resigned'])
 
         return builder.build()
 

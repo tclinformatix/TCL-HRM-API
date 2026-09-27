@@ -211,7 +211,7 @@ class MetadataBuilder:
             queryset = queryset.filter(employee_department__id__in=department_ids)
         self.add_queryset(
             key=key,
-            queryset=queryset,
+            queryset=queryset.distinct(),
             values=["employee_id","employee_first_name","employee_middle_name","employee_last_name",
                     "employee_department__name","employee_designation__title"],
             search=self.request.query_params.get("employee_search"),
