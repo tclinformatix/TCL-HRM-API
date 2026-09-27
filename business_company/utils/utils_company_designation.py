@@ -72,8 +72,6 @@ class CompanyDesignationUtils(AuditLogMixin):
                     Q(description__icontains=search)
                 ).distinct()
 
-            queryset = queryset.order_by('-designation_weight', 'title')
-
             paginated = self.request.query_params.get("paginated", "false")
             page = self.request.query_params.get("page")
 
