@@ -45,14 +45,11 @@ class CompanyDesignationUtils(AuditLogMixin):
 
     def fetch_all_designations(self):
         try:
-            queryset = Designation.objects.select_related('company').filter(company__in=self.companies).order_by('-created_at')
-
             company_id = self.request.query_params.get("company_id")
-
             if not company_id:
                 raise ValidationError({"company_id": "Company ID is required."})
 
-            queryset = queryset.filter(company__id=company_id)
+            queryset = Designation.objects.select_related('company').filter(company__id=company_id).order_by('-created_at')
 
             department_id = self.request.query_params.get("department_id")
             if department_id:
