@@ -123,7 +123,6 @@ class EmployeeResignationDetailSerializer(EmployeeSummaryMixin,
             'signatory_details',
             'signatory_history',
             'can_edit',
-            'can_hr_edit',
             'can_cancel',
             'can_submit',
         ]

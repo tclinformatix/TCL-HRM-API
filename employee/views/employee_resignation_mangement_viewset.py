@@ -99,6 +99,19 @@ class EmployeeResignationManagementViewSet_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission([permission_name],['submit'])
+    @action(detail=True, methods=["PATCH"], url_path="submit")
+    def submit_request(self, request,pk=None):
+        try:
+            return Response(
+                self._employee_resignation_management_utils.submit(pk),
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
     @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
