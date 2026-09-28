@@ -15,13 +15,13 @@ their own queue. An approval counted against somebody on this report is an
 approval that person can actually action right now — not one they are merely
 listed on for a later layer, which the layer rule excludes by construction.
 
-**One workflow cannot be attributed.** ``TerminationApproval`` has no signatory
-layer and its ``approved_by`` is a user rather than an employee, so there is
-genuinely no way to ask who the current approver is; the Approval Center gates it
-on the module permission and labels it as such. Those rows are counted and shown
-in their own line rather than dropped or spread across the people who happen to
-hold the permission — inventing an owner for them would put a name against work
-the system never assigned.
+**A row with no current approver is not attributed.** When the model's own rule
+names nobody who can act on a row right now, it is counted and shown on its own
+line rather than dropped or spread across people — inventing an owner for it
+would put a name against work the system never assigned.
+
+Resignation and termination approvals run on ERP's signatory engine, like the
+other ERP-bridge workflows, so they are not part of this HRM-side report.
 """
 
 from django.utils import timezone
@@ -316,12 +316,10 @@ class ApprovalWorkloadReport(BaseWorkforceReport):
         ]
         if unattributed:
             parts.append(
-                f'{unattributed} approval(s) could not be attributed to anybody. These '
-                'are resignation and termination approvals, which have no signatory '
-                'layer at all — the system gates them on holding the approve permission '
-                'rather than on a named assignment, so there is no owner to report. '
-                'They are shown on their own line rather than spread across everyone '
-                'who holds that permission.'
+                f'{unattributed} approval(s) could not be attributed to anybody: the '
+                'approval rule names nobody who can act on them right now, so there is '
+                'no owner to report. They are shown on their own line rather than '
+                'spread across people the system never assigned them to.'
             )
         for label, (shown, total) in truncated.items():
             parts.append(

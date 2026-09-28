@@ -73,11 +73,10 @@ class ApprovalCenterService:
         while the requests genuinely sat waiting on them. That is the reported
         "I am in the signatory layer for several modules and they do not appear".
 
-        **Holding the module's grant.** Still the only way in for a workflow
-        with NO approver column -- termination, whose `approved_by` is an
-        `HRMUser` and whose gate is `permission_gate`. There the row filter
-        cannot narrow anything, so the permission has to, and it does: both here
-        and again per row.
+        **Holding the module's grant.** The only way in for a workflow with NO
+        approver column. None is registered today (resignation and termination,
+        the last one, moved to ERP's signatory engine), but should one be added,
+        the row filter cannot narrow it, so the permission has to.
         """
         return [
             workflow for workflow in all_workflows()

@@ -18,10 +18,8 @@ The screen was gated on something unrelated to the thing that fills it.
 
 Widening it changes nothing about what the data is protected by, which was
 always the row filter and not the feature: a caller only sees rows they are
-personally named on, or (for termination, which has no signatory layer at all)
-rows their module permission already covers -- and that permission is still
-checked, per row, by `permission_gate`. Someone with neither signatory rows nor
-an approval grant now gets an empty panel instead of a 403.
+personally named on. Someone with no signatory rows now gets an empty panel
+instead of a 403.
 """
 import logging
 
