@@ -112,6 +112,8 @@ def update_employee_termination_status(employee_id, termination_type, terminatio
 def apply_employee_resignation(resignation_id):
     from django.db import transaction
     from employee.utils.utils_employee_resignation.utils_signatory_handler import EmployeeResignationSignatoryHandler
+    from employee.models import EmployeeStatusChangeAudit
+    from employee.serializer.employee_serializer.employee_basic_information_serializer import EXIT_STATUS_DATE_FIELDS
 
     with transaction.atomic():
         resignation = (
@@ -133,10 +135,24 @@ def apply_employee_resignation(resignation_id):
             logger.info(f'Employee Resignation {resignation_id} is {resignation.status}, skipping status update')
             return False
 
-        employee = resignation.employee
+        employee = EmployeeBasicInformation.objects.select_for_update().get(pk=resignation.employee_id)
+        old_status = employee.employee_status
+        old_date_field = EXIT_STATUS_DATE_FIELDS.get(old_status)
+        old_status_date = getattr(employee, old_date_field, None) if old_date_field else None
+
         employee.employee_status = 'Resigned'
         employee.employee_resigned_date = resignation.last_working_day
         employee.save(update_fields=['employee_status', 'employee_resigned_date'])
+
+        if old_status != employee.employee_status:
+            EmployeeStatusChangeAudit.objects.create(
+                employee=employee,
+                old_status=old_status,
+                new_status=employee.employee_status,
+                old_status_date=old_status_date,
+                new_status_date=employee.employee_resigned_date,
+                changed_by_name='System',
+            )
 
     logger.info(f'Employee {employee.employee_id} marked as Resigned from resignation {resignation_id}')
     return True
