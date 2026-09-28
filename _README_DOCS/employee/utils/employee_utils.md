@@ -237,15 +237,13 @@ The password is automatically generated using the following format:
 {company_employee_id_prefix}@{employee_id}
 ```
 
-**Example:**
-- Company prefix: `ABC`
-- Employee ID: `EMP001`
-- Generated password: `ABC@EMP001`
-
 **Security Notes:**
-- Password is set using `user.set_password()` which properly hashes the password
-- Initial password follows a predictable pattern for first-time login
-- Users should be prompted to change password on first login (implementation required separately)
+- Set through `authentication.session_security.set_default_password()`, which
+  hashes it and sets `must_change_password`.
+- The pattern is predictable, so it only works once: login with it returns a
+  token that can do nothing but change the password.
+- `manage.py flag_default_passwords --apply` flags existing accounts that still
+  use it.
 
 ---
 

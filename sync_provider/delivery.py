@@ -7,8 +7,6 @@ envelope) is kept byte-for-byte compatible with what ERP's ``ServiceAuthenticati
 verifies, so this must remain the only producer of the request body.
 """
 
-import hashlib
-import hmac
 import json
 import logging
 import threading
@@ -16,6 +14,8 @@ import time
 
 import requests
 from django.conf import settings
+
+from authentication.utils.service_signing import sign_headers
 
 logger = logging.getLogger(__name__)
 
@@ -57,20 +57,10 @@ def build_envelope(entity_type, entity_id, action, data):
 
 
 def _sign(body):
-    """HMAC-SHA256 over ``service_name:timestamp:body`` — matches ERP's verifier."""
-    service_name = settings.SERVICE_NAME
-    service_secret = settings.SERVICE_AUTH_SECRET
-    timestamp = str(int(time.time()))
-    message = f"{service_name}:{timestamp}:{body}"
-    signature = hmac.new(
-        service_secret.encode(), message.encode(), hashlib.sha256
-    ).hexdigest()
-    return {
-        'Content-Type': 'application/json',
-        'X-Service-Name': service_name,
-        'X-Service-Signature': signature,
-        'X-Timestamp': timestamp,
-    }
+    """HMAC headers for a webhook POST — matches ERP's verifier (see service_signing)."""
+    headers = sign_headers(settings.SERVICE_NAME, settings.SERVICE_AUTH_SECRET, body)
+    headers['Content-Type'] = 'application/json'
+    return headers
 
 
 def deliver_envelope(envelope):

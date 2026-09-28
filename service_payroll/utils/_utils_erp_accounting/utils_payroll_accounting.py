@@ -457,12 +457,19 @@ def build_batch_seq(payment_date, employee_ids):
 
 
 def build_disbursement_payload(payroll_run, records, instruction, payment_date,
-                               submitted_by_employee_id=None):
+                               submitted_by_employee_id=None, amounts=None, batch_seq=None):
     """
     The payload for one payment batch: who is being paid, how much, and out of what.
 
     ``records`` are the PayrollRecords being paid now — a partial run is normal, and each
     call produces its own voucher.
+
+    ``amounts`` (``{employee_id: Decimal}``) is what each is paid this time, when that is
+    only part of what they are owed; anyone absent is paid their whole net salary, which is
+    what every call made before partial payment existed sends. ERP posts whatever
+    ``net_salary`` says, so this is the only place the part-payment reaches the voucher.
+    ``batch_seq`` overrides the batch key for such a payment — see
+    ``PayrollDisbursementUtils.batch_seq_for`` — and is left ``None`` for a full one.
 
     ``instruction`` is a
     :class:`~service_payroll.utils._utils_erp_accounting.utils_disbursement_instruction.DisbursementInstruction`
@@ -479,15 +486,18 @@ def build_disbursement_payload(payroll_run, records, instruction, payment_date,
             "No unpaid payroll records were selected, so there is nothing to disburse."
         )
 
+    amounts = amounts or {}
     employees = []
     for record in records:
         method, bank_id, cash_id = instruction.for_employee(record.employee)
+        employee_id = record.employee.employee_id
         employees.append({
-            'employee_id': record.employee.employee_id,
+            'employee_id': employee_id,
             # As on the accrual: the payslip behind this payment, so the voucher can name
             # the documents it settles.
             'payroll_record_id': str(record.pk),
-            'net_salary': str(money(record.net_salary)),
+            # This batch's amount: the whole net salary, or the part being paid now.
+            'net_salary': str(money(amounts.get(str(employee_id), record.net_salary))),
             'payment_method': method,
             # An exception is paid differently from the rest of the batch. ERP writes an
             # exception's cheque from the exception cheque book, never the batch's.
@@ -502,7 +512,7 @@ def build_disbursement_payload(payroll_run, records, instruction, payment_date,
     payload = {
         'company_reference_id': str(payroll_run.company_id),
         'payroll_run_id': str(payroll_run.pk),
-        'batch_seq': build_batch_seq(payment_date, employee_ids),
+        'batch_seq': batch_seq or build_batch_seq(payment_date, employee_ids),
         'run_label': payroll_run.run_name,
         'payment_date': str(payment_date),
         'reference': payroll_run.run_name,

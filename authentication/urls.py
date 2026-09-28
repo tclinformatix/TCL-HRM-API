@@ -1,11 +1,9 @@
 from django.urls import path, include
-from rest_framework_simplejwt.views import TokenRefreshView
-
 from .views import (
     SignupView,
     VerifyEmailView,ServiceHealthCheck,
     LoginView,ResendVerificationView,LogoutView,PasswordResetRequestView,PasswordResetConfirmView,
-    AuthenticatedUser
+    AuthenticatedUser, CookieTokenRefreshView, WebSocketTicketView,
 )
 from .utils.service_auth import TokenValidationView
 
@@ -16,7 +14,8 @@ urlpatterns = [
     path('signup/', SignupView.as_view(), name='signup'),
     path('login/', LoginView.as_view(), name='login'),
     path('logout/', LogoutView.as_view(), name='logout'),
-    path('token/refresh/', TokenRefreshView.as_view(), name='token-refresh'),
+    path('token/refresh/', CookieTokenRefreshView.as_view(), name='token-refresh'),
+    path('ws-ticket/', WebSocketTicketView.as_view(), name='ws-ticket'),
 
     # Email verification
     path('verify-email/', VerifyEmailView.as_view(), name='verify_email'),

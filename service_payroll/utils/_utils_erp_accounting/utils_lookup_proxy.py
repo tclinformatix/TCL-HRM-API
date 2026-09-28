@@ -48,6 +48,11 @@ from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client imp
 #: four decorators.
 DISBURSING_FEATURES = ['loan-management', 'salary-advance-management']
 
+#: Who may pay a payroll run: the disbursement page's feature, or run management, where
+#: paying lived before that page existed. Mirrors ``DISBURSEMENT_FEATURES`` in
+#: ``utils_payroll_disbursement``.
+PAYROLL_PAYING_FEATURES = ['payroll-disbursement', 'payroll-run-management']
+
 
 class ERPLookupProxyBase:
     """
@@ -167,24 +172,28 @@ class PayrollERPLookupMixin(ERPLookupProxyBase):
     permission for the pickers would mean everyone who can pay a payroll suddenly facing
     empty dropdowns until an administrator granted them something new to do what they could
     already do.
+
+    Open to ``payroll-disbursement`` as well — the Payroll Disbursement page's feature — for
+    the same reason in reverse: a disburser granted only that page must not face empty
+    dropdowns either.
     """
 
-    @require_permission(['payroll-run-management'], ['mark-as-pay'])
+    @require_permission(PAYROLL_PAYING_FEATURES, ['mark-as-pay'])
     @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
     def erp_bank_accounts(self, request):
         return self._bank_accounts(request)
 
-    @require_permission(['payroll-run-management'], ['mark-as-pay'])
+    @require_permission(PAYROLL_PAYING_FEATURES, ['mark-as-pay'])
     @action(detail=False, methods=['get'], url_path='erp-cash-accounts')
     def erp_cash_accounts(self, request):
         return self._cash_accounts(request)
 
-    @require_permission(['payroll-run-management'], ['mark-as-pay'])
+    @require_permission(PAYROLL_PAYING_FEATURES, ['mark-as-pay'])
     @action(detail=False, methods=['get'], url_path='erp-cheque-books')
     def erp_cheque_books(self, request):
         return self._cheque_books(request)
 
-    @require_permission(['payroll-run-management'], ['mark-as-pay'])
+    @require_permission(PAYROLL_PAYING_FEATURES, ['mark-as-pay'])
     @action(detail=False, methods=['get'], url_path='erp-cost-centers')
     def erp_cost_centers(self, request):
         return self._cost_centers(request)

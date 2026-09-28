@@ -80,7 +80,10 @@ class ERPAccountingClient:
 
         url = _erp_api_base() + _BASE + endpoint.lstrip('/')
         body = json.dumps(data) if data else ''
-        headers = _sign(body)
+        if method == 'get':
+            headers = _sign(body, 'GET', params)
+        else:
+            headers = _sign(body)
         timeout = timeout or (READ_TIMEOUT if read_only else WRITE_TIMEOUT)
 
         try:

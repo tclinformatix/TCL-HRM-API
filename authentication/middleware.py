@@ -1,6 +1,7 @@
 from django.core.cache import cache
 from django.http import JsonResponse
 from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from employee.models import EmployeeBasicInformation
 
@@ -42,7 +43,10 @@ class ActiveEmployeeMiddleware:
                     jwt_auth.get_raw_token(jwt_auth.get_header(request))
                 )
                 user = jwt_auth.get_user(validated_token)
-            except (InvalidToken, TokenError):
+            except (InvalidToken, TokenError, AuthenticationFailed):
+                # Invalid, expired or refused (inactive user): the view's own
+                # authentication answers 401. AuthenticationFailed used to escape
+                # here and turn a deactivated user's request into a 500.
                 return self.get_response(request)
 
             if user and not user.is_anonymous and not user.is_superuser:

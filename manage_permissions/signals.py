@@ -5,7 +5,7 @@ Every write that can alter someone's effective access must retire the cached
 sets, or a revocation silently doesn't take effect. Two strategies:
 
   * User-scoped models (UserPermission, UserRole, UserExtendedPermission) →
-    invalidate just that user.
+    invalidate that user here, and bump the version for ERP's sake.
   * Everything else (Feature, Permission, Role, RolePermission,
     RoleExtendedPermission) → bump the global version. A single role edit can
     fan out to thousands of users; enumerating them on every save is worse than
@@ -55,8 +55,11 @@ def _invalidate_on_write(sender, instance, **kwargs):
         user_id = getattr(instance, 'user_id', None)
         if user_id:
             _on_commit(lambda: invalidate_user(user_id))
-        else:
-            _on_commit(bump_version)
+        # Also bump: ERP keys its own cache on the version only, so without it
+        # a change to one user's grants kept serving the old answer there for
+        # the cache TTL (or an hour, from its fallback copy). These edits are
+        # rare enough that retiring every entry costs nothing noticeable.
+        _on_commit(bump_version)
 
 
 @receiver(m2m_changed)
@@ -73,5 +76,4 @@ def _invalidate_on_m2m(sender, instance, action, **kwargs):
         user_id = getattr(instance, 'user_id', None)
         if user_id:
             _on_commit(lambda: invalidate_user(user_id))
-        else:
-            _on_commit(bump_version)
+        _on_commit(bump_version)  # see _invalidate_on_write

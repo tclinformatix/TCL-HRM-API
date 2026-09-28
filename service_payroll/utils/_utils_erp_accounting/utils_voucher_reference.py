@@ -130,12 +130,36 @@ def record_posted_batch(*, source_type, response, company=None):
             source_id=source_id,
             # The voucher's own facts, with this member's share as the amount — the batch
             # total would be wrong on every one of four hundred rows.
-            response={**response, 'amount': item.get('amount') or 0},
+            response={
+                **response,
+                **_item_voucher_fields(item),
+                'amount': item.get('amount') or 0,
+            },
             company=company,
         )
         posted.append(str(source_id))
 
     return {'posted': posted, 'skipped': skipped}
+
+
+def _item_voucher_fields(item):
+    """
+    The voucher one batch member actually landed on, where ERP says so.
+
+    A loan or advance batch that mixes payment methods is posted as one voucher per method,
+    each under that method's voucher type, and ERP names the covering voucher on every
+    item. Without this each member would be stamped with the batch's first voucher, and a
+    cash-paid loan would claim the bank voucher. An ERP too old to send per-item fields
+    posted one voucher for the whole batch, so falling back to the top level is right there.
+    """
+    fields = {}
+    if item.get('voucher_no'):
+        fields['voucher_no'] = item['voucher_no']
+    if item.get('journal_entry_id'):
+        fields['journal_entry_id'] = item['journal_entry_id']
+    if item.get('voucher_status'):
+        fields['status'] = item['voucher_status']
+    return fields
 
 
 def references_for_journal_entry(journal_entry_id):
@@ -252,8 +276,14 @@ def as_link(reference):
     if not reference:
         return None
     _, _, batch_seq = (reference.source_id or '').partition(':')
+    method_suffix = batch_seq.rpartition('-')[2].upper()
+    payment_method = (
+        method_suffix if reference.source_type == ERPVoucherReference.SOURCE_PAYROLL_DISB
+        and method_suffix in ('BANK', 'CASH', 'CHEQUE') else None
+    )
     return {
         'voucher_no': reference.voucher_no or None,
+        'payment_method': payment_method,
         'journal_entry_id': reference.journal_entry_id or None,
         'status': reference.status,
         'amount': str(reference.amount),

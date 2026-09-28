@@ -343,6 +343,9 @@ def apply(plan, drift, force_reparent=False, relabel=True,
 
     if prune_orphan_actions and drift.unused_actions:
         Action.objects.filter(name__in=drift.unused_actions).update(is_active=False)
+        # .update() sends no signal; switched-off actions change effective sets.
+        from .cache import bump_version
+        transaction.on_commit(bump_version)
         pruned = list(drift.unused_actions)
 
     return {

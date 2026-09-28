@@ -10,6 +10,7 @@ from .config import EmployeeMigrationConfiguration
 
 from employee.models import EmployeeBasicInformation
 from employee.serializers import EmployeeBasicInformationSerializer
+from authentication.session_security import set_default_password
 
 
 class EmployeeMigrator:
@@ -88,8 +89,7 @@ class EmployeeMigrator:
                             is_active=False,
                             is_verified=True
                         )
-                        pre_fix = employee.employee_company.employee_id_prefix
-                        user.set_password(f"{pre_fix}@{employee.employee_id}")
+                        set_default_password(user, employee)
                         user.save()
 
                 # Bug fix: removed incorrect 'categories' argument from add_mapping
