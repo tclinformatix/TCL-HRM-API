@@ -573,3 +573,15 @@ class MetadataBuilder:
             search_fields=["notice_period_name","notice_period_days"],
             limit=20
         )
+
+    def add_company_termination_policy_settings(self,key="termination_policy"):
+        from employee.models import CompanyTerminationPolicySettings
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=CompanyTerminationPolicySettings.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id","notice_period_name","notice_period_days"],
+            search=self.request.query_params.get("termination_policy_search"),
+            search_fields=["notice_period_name","notice_period_days"],
+            limit=20
+        )

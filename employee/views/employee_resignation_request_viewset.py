@@ -96,7 +96,7 @@ class EmployeeResignationRequestViewSet_(viewsets.ViewSet):
             )
 
     @require_permission([permission_name],['submit'])
-    @action(detail=True, methods=["PATCH"], url_path="submit")
+    @action(detail=True, methods=["POST"], url_path="submit")
     def submit_request(self, request,pk=None):
         try:
             return Response(

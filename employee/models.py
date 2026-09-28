@@ -510,15 +510,6 @@ STATUS_CHOICES = (
     ('cancelled', 'Cancelled'),
 )
 
-# Common notice period choices for all termination models
-NOTICE_PERIOD_TYPE_CHOICES = (
-    ('standard', 'Standard Notice Period'),
-    ('payment_in_lieu', 'Payment in Lieu of Notice'),
-    ('immediate', 'Immediate Termination'),
-    ('extended', 'Extended Notice Period'),
-    ('negotiated', 'Negotiated Notice Period'),
-)
-
 class CompanyResignationPolicySettings(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE,related_name='company_resignation_policy_settings')
     description = models.TextField(null=True,blank=True)
@@ -660,6 +651,22 @@ class EmployeeResignation(models.Model):
         return department_heads if department_heads else None
 
 
+class CompanyTerminationPolicySettings(models.Model):
+    company = models.ForeignKey(Company, on_delete=models.CASCADE,related_name='company_termination_policy_settings')
+    description = models.TextField(null=True,blank=True)
+    notice_period_name = models.CharField(max_length=30,null=False,blank=False)
+    notice_period_days = models.PositiveIntegerField(null=False,blank=False,default=30)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Company Termination Policy Setting"
+        verbose_name_plural = "Company Termination Policy Settings"
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.company.name} - {self.notice_period_name} - {self.notice_period_days}"
+
 class CompanyTermination(models.Model):
     """
     Company-initiated termination & Mutual agreements
@@ -711,7 +718,7 @@ class CompanyTermination(models.Model):
     initiation_date = models.DateField(default=date.today)
     
     # Notice Period Management
-    notice_period_type = models.CharField(max_length=20, choices=NOTICE_PERIOD_TYPE_CHOICES, default='standard')
+    notice_period_type = models.ForeignKey(CompanyTerminationPolicySettings,on_delete=models.PROTECT,related_name='company_termination')
     standard_notice_period_days = models.IntegerField(default=30)
     actual_notice_period_days = models.IntegerField(null=True, blank=True)
     notice_period_start_date = models.DateField(null=True, blank=True)
@@ -743,24 +750,32 @@ class CompanyTermination(models.Model):
         # Set default notice period start date if not provided
         if not self.notice_period_start_date:
             self.notice_period_start_date = self.initiation_date
-        
-        # Use actual notice period days if provided, otherwise use standard
-        notice_days = self.actual_notice_period_days or self.standard_notice_period_days
-        
-        # Calculate last working day based on notice period type
-        if self.notice_period_type == 'immediate':
-            self.last_working_day = self.notice_period_start_date
-            self.effective_date = self.notice_period_start_date
-        elif self.notice_period_type in ['standard', 'extended', 'negotiated'] and notice_days:
+
+        # The company policy owns the standard notice length. Copy it only when the
+        # policy is first set or swapped, so editing a policy later does not move the
+        # last working day of terminations already filed under it.
+        if self.notice_period_type_id and self._notice_period_type_changed():
+            self.standard_notice_period_days = self.notice_period_type.notice_period_days
+
+        # An agreed actual notice length (0 means leaving immediately) overrides the policy.
+        if self.actual_notice_period_days is not None:
+            notice_days = self.actual_notice_period_days
+        else:
+            notice_days = self.standard_notice_period_days or 0
+
+        if self.notice_period_start_date:
             self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
-            self.effective_date = self.last_working_day + timedelta(days=1)
-        elif self.notice_period_type == 'payment_in_lieu':
-            # Immediate effective date but calculate theoretical last working day
-            self.effective_date = self.notice_period_start_date
-            if notice_days:
-                self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
-        
+            # With no notice the termination takes effect the same day, otherwise the day after the last working day.
+            self.effective_date = self.last_working_day + timedelta(days=1) if notice_days else self.last_working_day
+
         super().save(*args, **kwargs)
+
+    def _notice_period_type_changed(self):
+        if self._state.adding or not self.pk:
+            return True
+        return not CompanyTermination.objects.filter(
+            pk=self.pk, notice_period_type_id=self.notice_period_type_id
+        ).exists()
 
     def _get_line_managers(self, employee):
         line_manager_relations = EmployeeReportingHierarchy.objects.filter(

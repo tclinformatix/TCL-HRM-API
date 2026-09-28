@@ -375,6 +375,35 @@ class EmployeeResignationAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related('employee', 'notice_period_type__company')
 
 
+@admin.register(CompanyTerminationPolicySettings)
+class CompanyTerminationPolicySettingsAdmin(admin.ModelAdmin):
+    list_display = ('id', 'notice_period_name', 'notice_period_days', 'company', 'termination_count', 'created_at')
+    list_filter = ('company', 'created_at')
+    search_fields = ('notice_period_name', 'description', 'company__name')
+    readonly_fields = ('created_at', 'updated_at')
+    autocomplete_fields = ('company',)
+
+    fieldsets = (
+        ('Policy', {
+            'fields': ('company', 'notice_period_name', 'notice_period_days', 'description')
+        }),
+        ('System Information', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('company').annotate(
+            _termination_count=Count('company_termination')
+        )
+
+    def termination_count(self, obj):
+        return obj._termination_count
+    termination_count.short_description = 'Terminations'
+    termination_count.admin_order_field = '_termination_count'
+
+
 @admin.register(CompanyTermination)
 class CompanyTerminationAdmin(admin.ModelAdmin):
     list_display = (
@@ -383,11 +412,13 @@ class CompanyTerminationAdmin(admin.ModelAdmin):
     )
     list_filter = (
         'status', 'termination_type', 'termination_reason', 
-        'initiated_by', 'notice_period_type', 'employee_agreement',
+        'initiated_by', 'notice_period_type__company', 'employee_agreement',
         'initiation_date', 'created_at'
     )
     search_fields = ('employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name')
-    readonly_fields = ('last_working_day', 'effective_date', 'created_at', 'updated_at')
+    # The model copies the standard days from the policy and computes the dates on save.
+    readonly_fields = ('standard_notice_period_days', 'last_working_day', 'effective_date', 'created_at', 'updated_at')
+    autocomplete_fields = ('notice_period_type',)
     
     fieldsets = (
         ('Employee Information', {
@@ -425,7 +456,7 @@ class CompanyTerminationAdmin(admin.ModelAdmin):
     
     
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee', 'initiated_by_user')
+        return super().get_queryset(request).select_related('employee', 'initiated_by_user', 'notice_period_type__company')
 
 
 @admin.register(TerminationApproval)

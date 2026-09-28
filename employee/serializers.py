@@ -712,7 +712,7 @@ class CompanyTerminationSerializer(serializers.ModelSerializer):
     termination_type_display = serializers.CharField(source='get_termination_type_display', read_only=True)
     termination_reason_display = serializers.CharField(source='get_termination_reason_display', read_only=True)
     initiated_by_display = serializers.CharField(source='get_initiated_by_display', read_only=True)
-    notice_period_type_display = serializers.CharField(source='get_notice_period_type_display', read_only=True)
+    notice_period_type_display = serializers.CharField(source='notice_period_type.notice_period_name', read_only=True, default=None)
     
     class Meta:
         model = CompanyTermination
@@ -778,9 +778,7 @@ class CompanyTerminationSerializer(serializers.ModelSerializer):
         termination_type = data.get('termination_type')
         settlement_amount = data.get('settlement_amount')
         employee_agreement = data.get('employee_agreement')
-        notice_period_type = data.get('notice_period_type')
-        payment_in_lieu_amount = data.get('payment_in_lieu_amount')
-        
+
         # Settlement amount validation for mutual agreements
         mutual_agreement_types = ['mutual_agreement', 'early_retirement', 'voluntary_redundancy']
         if termination_type in mutual_agreement_types and settlement_amount is None:
@@ -792,12 +790,6 @@ class CompanyTerminationSerializer(serializers.ModelSerializer):
         if termination_type in mutual_agreement_types and not employee_agreement:
             raise serializers.ValidationError({
                 'employee_agreement': 'Employee agreement is required for mutual agreement types.'
-            })
-        
-        # Payment in lieu validation
-        if notice_period_type == 'payment_in_lieu' and not payment_in_lieu_amount:
-            raise serializers.ValidationError({
-                'payment_in_lieu_amount': 'Payment amount is required for payment in lieu notice type.'
             })
         
         # Status validation
