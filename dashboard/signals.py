@@ -80,8 +80,9 @@ DOMAIN_MODELS = {
     'employee.employeeresignation': (
         analytics_cache.DOMAIN_EMPLOYEE, analytics_cache.DOMAIN_APPROVAL,
     ),
-    'employee.companytermination': (analytics_cache.DOMAIN_EMPLOYEE,),
-    'employee.terminationapproval': (analytics_cache.DOMAIN_APPROVAL,),
+    'employee.companytermination': (
+        analytics_cache.DOMAIN_EMPLOYEE, analytics_cache.DOMAIN_APPROVAL,
+    ),
     'employee.investmentsignatoryapproval': (analytics_cache.DOMAIN_APPROVAL,),
     'employee.employeeworkinglocationtransfersignatoryapprovallayer': (
         analytics_cache.DOMAIN_APPROVAL,

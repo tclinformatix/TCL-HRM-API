@@ -27,7 +27,9 @@ class EmployeeTerminationSignatoryHandler(SignatoryTaskHandler):
         employee_termination = self._get_employee_termination(hrm_object_id)
         if not employee_termination:
             return
-        link = notification_service.generate_link(f'')
+        link = notification_service.generate_link(
+            f'offboarding/employee-termination-management/{employee_termination.pk}?company={employee_termination.employee.employee_company_id}'
+        )
         if employee_termination.status == 'rejected':
             employee_termination.status = 'pending'
             employee_termination.save(update_fields=['status'])

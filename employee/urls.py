@@ -16,7 +16,6 @@ from .views import employee_export_data_viewset
 from employee.views.employee_hierarchy_viewset import EmployeeHierarchyViewSet
 from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
-from .employee_resignation_viewset import CompanyTerminationViewset,TerminationSignatoryLayerViewSet,TerminationApprovalViewSet
 from core_hr.reports.employee_information_download_viewsets import EmployeeAllInformationDownloadViewSet
 from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
 from .views.employee_attendance_records import EmployeeAttendanceRecordViewset
@@ -134,35 +133,6 @@ employee_work_schedule_routes = [
     path('all-employees-schedules/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_all_employees_schedules'}), name='company-all-schedules'),
 ]
 
-comapny_resignation_routes=[
-    path('create/',CompanyTerminationViewset.as_view({'post':'create_company_resignation_request'}),name='company-resignation-create'),
-    path('<int:pk>/update/', CompanyTerminationViewset.as_view({'patch': 'update_company_resignation_request'}), name='company-resignation-update'),
-    path('<int:pk>/detail/', CompanyTerminationViewset.as_view({'get': 'fetch_individual_company_resignation_request'}), name='employee-resignation-detail'),
-    path('all-company-resignations/', CompanyTerminationViewset.as_view({'get': 'fetch_all_company_resignation_requests'}), name='company-all-resignations'),
-    path('<int:pk>/delete/', CompanyTerminationViewset.as_view({'delete': 'delete_company_resignation_request'}), name='company-resignation-delete'),
-]
-
-termination_signatory_routes=[
-    path('create/',TerminationSignatoryLayerViewSet.as_view({'post':'create_layer'}),name='termination-signatory-create'),
-    path('<int:pk>/update/', TerminationSignatoryLayerViewSet.as_view({'patch': 'update_layer'}), name='termination-signatory-update'),
-    path('<int:pk>/detail/', TerminationSignatoryLayerViewSet.as_view({'get': 'fetch_layer'}), name='termination-signatory-detail'),
-    path('<int:pk>/delete/', TerminationSignatoryLayerViewSet.as_view({'delete': 'delete_layer'}), name='termination-signatory-delete'),
-    path('all-termination-signatory/', TerminationSignatoryLayerViewSet.as_view({'get': 'fetch_all'}), name='all-termination-signatory'),\
-    path('get-layers-dept/',TerminationSignatoryLayerViewSet.as_view({'get':'get_layers_by_department'}),name='termination-signatory-dept')
-]
-
-termination_approval_routes=[
-    path('create/',TerminationApprovalViewSet.as_view({'post':'create_approval_workflow'}),name='termination-approval-create'),
-    path('<int:pk>/approve/',TerminationApprovalViewSet.as_view({'patch':'approve_termination_request'}),name='termination-approval-approve'),
-    path('<int:pk>/reject/',TerminationApprovalViewSet.as_view({'patch':'reject_termination_request'}),name='reject-termination-request'),
-    path('<int:pk>/reverse/',TerminationApprovalViewSet.as_view({'patch':'reverse_termination_request'}),name='reverse-termination-request'),
-    path('get-all-approvals/',TerminationApprovalViewSet.as_view({'get':'fetch_all_approvals'}),name='fetch-all-approvals'),
-    path('<int:pk>/detail/',TerminationApprovalViewSet.as_view({'get':'fetch_individual_approval'}),name='fetch-individual-approvals'),
-    path('pending/',TerminationApprovalViewSet.as_view({'get':'get_pending_approvals'}),name='get-pending-approvals'),
-    path('get-pending-resignations/',TerminationApprovalViewSet.as_view({'get':'get_pending_resignation_requests'},name='get-pending-resignation')),
-    path('get-company-terminations/',TerminationApprovalViewSet.as_view({'get':'get_pending_company_terminations'}),name='get-company-resignations'),
-    path('approval-statistics/',TerminationApprovalViewSet.as_view({'get':'get_approval_statistics'}),name='get-approval-statistics')
-]
 # Employee Reporting Hierarchy routes
 employee_hierarchy_routes = [
     # Metadata for the filter bar and the create/edit forms
@@ -364,9 +334,6 @@ urlpatterns = [
     path('employee-police-case-info/', include(employee_police_case_info_routes)),
     path('employee-bank-info/', include(employee_bank_info_routes)),
     path('employee-work-schedule/', include(employee_work_schedule_routes)),
-    path('company-resignation/',include(comapny_resignation_routes)),
-    path('termination-signatory/',include(termination_signatory_routes)),
-    path('termination-approval/',include(termination_approval_routes)),
     path('employee-hierarchy/',include(employee_hierarchy_routes)),
     path('employee-export-data/', include(employee_export_data_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),

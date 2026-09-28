@@ -297,10 +297,13 @@ class EmployeeTerminationManagementUtils(AuditLogMixin):
             line_manager_employee_ids=line_manager_ids,
             department_head_employee_ids=department_head_ids,
             status='pending',
+            # Display-only in ERP's Approval Center. The submitter there is HR, so the
+            # employee being terminated has to be named in the payload.
             payload={
                 'employee_id': employee.employee_id,
-                'termination_type': employee_termination.termination_type,
-                'termination_reason': employee_termination.termination_reason,
+                'employee_name': employee.employee_full_name(),
+                'termination_type': employee_termination.get_termination_type_display(),
+                'termination_reason': employee_termination.get_termination_reason_display(),
                 'last_working_day': str(employee_termination.last_working_day) if employee_termination.last_working_day else None,
                 'effective_date': str(employee_termination.effective_date) if employee_termination.effective_date else None,
             },

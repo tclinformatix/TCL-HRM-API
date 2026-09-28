@@ -14,11 +14,11 @@ that reads them does not change. The two fields that absorb the inconsistency
 are `status_field` and `pending_values`, so the drift lives in the descriptor
 rather than as a branch in the query code:
 
-  * most models use `status`; `InvestmentSignatoryApproval` and
-    `TerminationApproval` use `approval_status`;
-  * most use `'Pending'`; `TerminationApproval` uses lowercase `'pending'`, and
-    `InvestmentSignatoryApproval` has BOTH in the table because its field
-    default is lowercase while its choices are capitalised.
+  * most models use `status`; `InvestmentSignatoryApproval` uses
+    `approval_status`;
+  * most use `'Pending'`; `InvestmentSignatoryApproval` has BOTH `'Pending'` and
+    `'pending'` in the table because its field default is lowercase while its
+    choices are capitalised.
 
 `is_current_approver` never reimplements approval logic. Each descriptor adapts
 the model's own method -- `get_current_approval_layer_people`, or leave's
@@ -206,7 +206,7 @@ def layer_people_gate(model, parent_attr):
     """
     "Is this employee in the current layer?", answered by the model.
 
-    Four of the six workflows expose `get_current_approval_layer_people(parent)`
+    Four of the five workflows expose `get_current_approval_layer_people(parent)`
     returning an `EmployeeBasicInformation` queryset. Calling it rather than
     reimplementing the layer walk is what keeps this module honest: if the rule
     changes, it changes in one place and the dashboard follows.
@@ -246,25 +246,4 @@ def row_method_gate(method_name):
     # approver in turn -- and without this it would run the model's rule (several
     # queries each) three times over for every leave approval in the company.
     gate.decides_per_row = True
-    return gate
-
-
-def permission_gate(feature, action):
-    """
-    For a workflow with no signatory layer at all.
-
-    `TerminationApproval` has no layer table and its `approved_by` is an
-    `HRMUser` rather than an employee, so there is genuinely no way to ask "am I
-    the current approver". Gating on the module permission is the honest
-    approximation, and the payload marks these rows `gated_by: 'permission'` so
-    the UI can say so rather than implying a personal assignment.
-    """
-    def gate(row, employee, _feature=feature, _action=action):
-        from manage_permissions.manage_permission_decorators import check_user_permission
-
-        user = getattr(employee, 'user_account', None)
-        if user is None:
-            return False
-        return check_user_permission(user, _feature, _action)
-
     return gate

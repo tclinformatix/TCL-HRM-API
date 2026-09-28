@@ -1,15 +1,16 @@
 """
 The registered HRM approval workflows.
 
-Six, not ten. The four missing ones are deliberate and are the most important
+Five, not eleven. The six missing ones are deliberate and are the most important
 thing in this file.
 
-`payroll_run`, `salary_advance`, `employee_loan` and
-`attendance_regularization_request` are all registered ERP-bridge task types --
-`signatory_bridge/registry.py` has a `register_task_handler` call for each, and
-their approvals live in ERP's `ERPSignatoryApproval` against an
-`HRMTaskSnapshot`. They reach the Approval Center through ERP's half, and
-registering them here as well would double-count them.
+`payroll_run`, `salary_advance`, `employee_loan`,
+`attendance_regularization_request`, `employee_resignation` and
+`employee_termination` are all registered ERP-bridge task types -- each has a
+`register_task_handler` call, and their approvals live in ERP's
+`ERPSignatoryApproval` against an `HRMTaskSnapshot`. They reach the Approval
+Center through ERP's half, and registering them here as well would double-count
+them.
 
 `PayrollSignatoryApprovalLayer` in particular has no remaining write or approve
 call site outside `admin.py` and `reports/`: the block in the old
@@ -23,7 +24,6 @@ from dashboard.core import features as F
 from employee.models import (
     EmployeeWorkingLocationTransferSignatoryApprovalLayer,
     InvestmentSignatoryApproval,
-    TerminationApproval,
 )
 from salary_appraisal.models import SalaryIncrementSignatoryApprovalLayer
 from service_leave_management.models import (
@@ -35,7 +35,6 @@ from .registry import (
     WorkflowActions,
     WorkflowDescriptor,
     layer_people_gate,
-    permission_gate,
     register,
     row_method_gate,
 )
@@ -48,7 +47,6 @@ ENCASHMENT_APPROVAL = 'encashment-approval'
 INVESTMENT_APPROVAL = 'investment-approval'
 TRANSFER_APPROVAL = 'employee-working-location-transfer-approval'
 INCREMENT_APPROVAL = 'salary-increment-approval'
-TERMINATION_APPROVAL = 'termination-approval'
 
 
 def _seen_by(*features):
@@ -202,39 +200,4 @@ register(WorkflowDescriptor(
         if getattr(row.salary_increment_request, 'increment_percentage', None) is not None
         else ''
     ),
-))
-
-register(WorkflowDescriptor(
-    key='termination_approval',
-    label='Resignation / Termination',
-    module='Employees',
-    model=TerminationApproval,
-    parent_path='employee_resignation',
-    subject_path='employee_resignation__employee',
-    # No approver column that names an employee: `approved_by` is an `HRMUser`.
-    approver_paths=(),
-    # And therefore no way to ask "am I the current approver". Permission-gated,
-    # and marked as such in the payload so the UI does not imply a personal
-    # assignment that does not exist.
-    is_current_approver=permission_gate('employee-resignation', 'approve'),
-    deep_link='/employees/termination-approval?id={parent_pk}',
-    requires=_seen_by(TERMINATION_APPROVAL),
-    # PATCH, not POST -- this viewset predates the others and never moved.
-    actions=WorkflowActions(
-        approve='/api/employee/termination-approval/{approval_pk}/approve/',
-        reject='/api/employee/termination-approval/{approval_pk}/reject/',
-        method='PATCH',
-    ),
-    status_field='approval_status',
-    pending_values=('pending',),
-    select_related=(
-        'employee_resignation', 'employee_resignation__employee', 'company_termination',
-    ),
-    title=lambda row: (
-        f"{_name(getattr(row.employee_resignation, 'employee', None))} - "
-        f"{row.get_approval_type_display()}"
-        if row.employee_resignation else f"Termination - {row.get_approval_type_display()}"
-    ),
-    subtitle=lambda row: str(getattr(row.employee_resignation, 'last_working_day', '') or ''),
-    extra={'gated_by': 'permission'},
 ))

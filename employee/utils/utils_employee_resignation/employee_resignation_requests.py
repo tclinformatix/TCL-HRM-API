@@ -231,7 +231,7 @@ class EmployeeResignationRequestUtils(AuditLogMixin):
             department_head_employee_ids=department_head_ids,
             status='pending',
             payload={
-                'resignation_reason': employee_resignation.resignation_reason,
+                'resignation_reason': employee_resignation.get_resignation_reason_display(),
                 'last_working_day': str(employee_resignation.last_working_day) if employee_resignation.last_working_day else None,
             },
         )

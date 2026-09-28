@@ -26,7 +26,9 @@ class EmployeeResignationSignatoryHandler(SignatoryTaskHandler):
         employee_resignation = self._get_employee_resignation(hrm_object_id)
         if not employee_resignation:
             return
-        link = notification_service.generate_link(f'')
+        link = notification_service.generate_link(
+            f'offboarding/employee-resignation-management/{employee_resignation.pk}?company={employee_resignation.employee.employee_company_id}'
+        )
         if employee_resignation.status == 'rejected':
             employee_resignation.status = 'pending'
             employee_resignation.save(update_fields=['status'])
@@ -61,7 +63,7 @@ class EmployeeResignationSignatoryHandler(SignatoryTaskHandler):
 
         def send():
             link = notification_service.generate_link(
-                f''
+                f'offboarding/my-resignation-requests/{employee_resignation.pk}?company={employee_resignation.employee.employee_company_id}'
             )
             notification = notification_service.create_notification(
                 title="Resignation Request Approved",
@@ -86,10 +88,10 @@ class EmployeeResignationSignatoryHandler(SignatoryTaskHandler):
 
         def send():
             link = notification_service.generate_link(
-                f''
+                f'offboarding/my-resignation-requests/{employee_resignation.pk}?company={employee_resignation.employee.employee_company_id}'
             )
             notification = notification_service.create_notification(
-                title="Resingation Request Rejected",
+                title="Resignation Request Rejected",
                 description=f"Your resignation request has been rejected.",
                 link=link,
                 company=employee_resignation.employee.employee_company,

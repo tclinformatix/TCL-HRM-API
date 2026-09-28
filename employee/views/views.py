@@ -62,9 +62,9 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                          'designation','bonus-records','salary-advance-management','employee-permissions',
                          'employee-role-assign','loan-analytics','loan-calculator','hr-leave-requests',
                          'leave-balance','leave-reports','signatory-layers','investment-signatory',
-                         'employee-list','company-termination','employee-allowances','employee-deductions',
+                         'employee-list','employee-allowances','employee-deductions',
                          'employee-hierarchy','employee-investment','employee-salary-management',
-                         'employee-salary-structures','termination-signatory','payment-method-management','payroll-record-management',
+                         'employee-salary-structures','payment-method-management','payroll-record-management',
                          'payroll-run-management','payroll-signatory','generate-documents','encashment-signatory-layers'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):

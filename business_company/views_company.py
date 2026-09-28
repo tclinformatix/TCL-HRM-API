@@ -588,7 +588,7 @@ class CompanyDepartmentViewSet(AuditLogMixin, viewsets.ViewSet):
                          'designation','employee-id-settings','employee-permissions',
                          'employee-role-assign','leave-reports','signatory-layers','employee-list',
                          'add-employee','employee-hierarchy','employee-salary-management','employee-salary-structures',
-                         'termination-signatory','payroll-run-management','generate-documents'],['view'])
+                         'payroll-run-management','generate-documents'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_departments(self, request):
         """
