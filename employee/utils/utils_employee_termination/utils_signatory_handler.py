@@ -66,7 +66,7 @@ class EmployeeTerminationSignatoryHandler(SignatoryTaskHandler):
             )
             notification = notification_service.create_notification(
                 title="Termination Request Approved",
-                description=f"Termination Request for for Employee {employee_termination.employee.employee_full_name()}({employee_termination.employee.employee_id}) has been approved.",
+                description=f"Termination Request for Employee {employee_termination.employee.employee_full_name()}({employee_termination.employee.employee_id}) has been approved.",
                 link=link,
                 company=employee_termination.employee.employee_company,
             )
@@ -91,7 +91,7 @@ class EmployeeTerminationSignatoryHandler(SignatoryTaskHandler):
             )
             notification = notification_service.create_notification(
                 title="Termination Request Rejected",
-                description=f"Termination Request for for Employee {employee_termination.employee.employee_full_name()}({employee_termination.employee.employee_id}) has been approved.",
+                description=f"Termination Request for Employee {employee_termination.employee.employee_full_name()}({employee_termination.employee.employee_id}) has been approved.",
                 link=link,
                 company=employee_termination.employee.employee_company,
             )
