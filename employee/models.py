@@ -516,6 +516,22 @@ NOTICE_PERIOD_TYPE_CHOICES = (
     ('negotiated', 'Negotiated Notice Period'),
 )
 
+class CompanyResignationPolicyType(models.Model):
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE,related_name='company_resignation_policy_type')
+    name = models.CharField(max_length=30,null=False,blank=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Company Resignation Policy Type"
+        verbose_name_plural = "Company Resignation Policy Types"
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.name} - {self.pk}"
+
 class EmployeeResignation(models.Model):
     """
     Employee self-initiated resignation

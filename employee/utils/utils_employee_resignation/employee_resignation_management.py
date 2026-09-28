@@ -152,7 +152,7 @@ class EmployeeResignationManagementUtils(AuditLogMixin):
 
             serializer = EmployeeResignationCreateSerializer(
                 data=self.request.data,
-                context={'request':self.request,'employee':employee}
+                context={'request':self.request,'employee':employee,'allow_previous_dates':True}
             )
             serializer.is_valid(raise_exception=True)
             employee_resignation = serializer.save()
@@ -183,7 +183,7 @@ class EmployeeResignationManagementUtils(AuditLogMixin):
                 employee_resignation,
                 data=self.request.data,
                 partial=True,
-                context={'request':self.request}
+                context={'request':self.request,'allow_previous_dates':True}
             )
             serializer.is_valid(raise_exception=True)
             if not serializer.validated_data:
