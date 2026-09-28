@@ -79,7 +79,7 @@ class EmployeeResignationSignatoryHandler(SignatoryTaskHandler):
                 return
 
             if employee_resignation.status == 'approved':
-                self.revert_employee_resignation(employee_resignation)
+                self.revert_employee_resignation(employee_resignation, payload)
 
             employee_resignation.status = 'rejected'
             employee_resignation.save(update_fields=['status'])
@@ -101,14 +101,33 @@ class EmployeeResignationSignatoryHandler(SignatoryTaskHandler):
     def _resignation_task_name(employee_resignation):
         return f"PK:{employee_resignation.pk}-{employee_resignation.employee.employee_id}: Employee Resignation"
 
-    def revert_employee_resignation(self, employee_resignation):
+    @transaction.atomic
+    def revert_employee_resignation(self, employee_resignation, payload=None):
+        from ...models import EmployeeBasicInformation, EmployeeStatusChangeAudit
+
         PeriodicTask.objects.filter(name=self._resignation_task_name(employee_resignation)).delete()
 
-        employee = employee_resignation.employee
+        employee = EmployeeBasicInformation.objects.select_for_update().get(pk=employee_resignation.employee_id)
         if employee.employee_status == 'Resigned':
+            old_status_date = employee.employee_resigned_date
             employee.employee_status = 'Active'
             employee.employee_resigned_date = None
             employee.save(update_fields=['employee_status', 'employee_resigned_date'])
+
+            actor_employee = self.actor_employee(payload)
+            actor_id = (payload or {}).get('actor')
+            EmployeeStatusChangeAudit.objects.create(
+                employee=employee,
+                old_status='Resigned',
+                new_status='Active',
+                old_status_date=old_status_date,
+                new_status_date=None,
+                changed_by=getattr(actor_employee, 'user_account', None) if actor_employee else None,
+                changed_by_employee=actor_employee,
+                changed_by_name=(
+                    actor_employee.employee_full_name() if actor_employee else str(actor_id or 'System')
+                ),
+            )
 
     def update_employee_status(self, employee_resignation):
         last_working_day = employee_resignation.last_working_day or timezone.localdate()

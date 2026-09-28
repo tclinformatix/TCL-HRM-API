@@ -3,7 +3,7 @@ from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, When
 from django.utils import timezone
 
 from system_manager.utils.metadata_builder import MetadataBuilder
@@ -19,7 +19,7 @@ from ..serializer.company_relationship_serializer import (
     CompanyRelationshipCreateSerializer,
     CompanyRelationshipUpdateSerializer,
 )
-
+from employee.models import EmployeeBasicInformation
 
 class CompanyRelationshipUtils(AuditLogMixin):
     """Business logic and data access layer for Company Relationships."""
@@ -42,6 +42,16 @@ class CompanyRelationshipUtils(AuditLogMixin):
 
         if static == "true":
             all_companies = Company.objects.all().order_by('name')
+            user_company = self.get_user_company()
+            if user_company is not None:
+                all_companies = all_companies.order_by(
+                    Case(
+                        When(pk=user_company.pk, then=0),
+                        default=1,
+                        output_field=IntegerField(),
+                    ),
+                    'name',
+                )
             builder.add_serializer("companies", all_companies, CompanyListSerializer)
             builder.add_serializer("user_companies", self.companies, CompanyListSerializer)
             builder.add_choices("relationship_types", CompanyRelationship.RELATIONSHIP_TYPES)
@@ -67,6 +77,12 @@ class CompanyRelationshipUtils(AuditLogMixin):
             builder.data["company_relationships"] = comp_data.get("relationships", [])
 
         return builder.build()
+
+    def get_user_company(self):
+        employee = EmployeeBasicInformation.objects.select_related('employee_company').filter(
+            employee_id=self.request.user.username
+        ).first()
+        return employee.employee_company if employee else None
 
     def fetch_all_company_relationships(self):
         """Retrieve paginated company relationships filtered by company, type, active status, and search."""
