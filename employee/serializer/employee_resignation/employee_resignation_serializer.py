@@ -269,7 +269,7 @@ class EmployeeResignationWriteSerializer(WriteValidationMixin,
     def validate_notice_period_start_date(self, value):
         # Leaving an already-saved start date untouched must not fail just because time passed.
         unchanged = self.instance is not None and value == self.instance.notice_period_start_date
-        allow_previous_dates = self.context.get('allow_previous_dates')
+        allow_previous_dates = self.context.get('allow_previous_dates',False)
         if not allow_previous_dates:
             if value and value < date.today() and not unchanged:
                 raise serializers.ValidationError(_("Notice period start date cannot be in the past."))
