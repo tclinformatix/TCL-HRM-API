@@ -47,66 +47,6 @@ def update_employee_working_location(transfer_request_id,employee_id,final_worki
     except Exception as e:
         logger.error(f'Error:{e}')
         return {'error':f'Error: {e}'}
-
-@shared_task
-def update_employee_termination_status(employee_id, termination_type, termination_id):
-    task_name = f"{termination_type}_status_update_{termination_id}_{employee_id}"
-    
-    try:
-        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-        
-        # Verify the termination is still valid
-        if termination_type == 'resignation':
-            termination = EmployeeResignation.objects.get(id=termination_id, status='approved')
-        elif termination_type == 'company_termination':
-            termination = CompanyTermination.objects.get(id=termination_id, status='approved')
-        else:
-            logger.error(f"Invalid termination type: {termination_type}")
-            return False
-        
-        # Update employee status
-        employee.employee_status = 'Inactive'
-        employee.employee_termination_date = termination.last_working_day
-        employee.save()
-        
-        # Update termination status to completed
-        termination.status = 'completed'
-        termination.save()
-        
-        # Delete the periodic task since it's completed and no longer needed
-        try:
-            task = PeriodicTask.objects.filter(name=task_name)
-            if task.exists():
-                task.delete()
-                logger.info(f"Deleted completed termination task: {task_name}")
-        except Exception as task_delete_error:
-            logger.warning(f"Failed to delete completed task {task_name}: {str(task_delete_error)}")
-            # Don't fail the main task if task deletion fails
-        
-        logger.info(f"Successfully updated employee {employee_id} status to inactive and cleaned up task")
-        return True
-        
-    except EmployeeBasicInformation.DoesNotExist:
-        logger.error(f"Employee {employee_id} not found")
-        # Delete the task since employee doesn't exist
-        try:
-            PeriodicTask.objects.filter(name=task_name).delete()
-        except:
-            pass
-        return False
-        
-    except (EmployeeResignation.DoesNotExist, CompanyTermination.DoesNotExist):
-        logger.error(f"Termination record not found or not approved: {termination_type} {termination_id}")
-        # Delete the task since termination doesn't exist or isn't approved
-        try:
-            PeriodicTask.objects.filter(name=task_name).delete()
-        except:
-            pass
-        return False
-        
-    except Exception as e:
-        logger.error(f"Error updating employee termination status: {str(e)}")
-        return False
     
 @shared_task
 def apply_employee_resignation(resignation_id):
@@ -155,4 +95,53 @@ def apply_employee_resignation(resignation_id):
             )
 
     logger.info(f'Employee {employee.employee_id} marked as Resigned from resignation {resignation_id}')
+    return True
+
+@shared_task
+def apply_employee_termination(termination_id):
+    from django.db import transaction
+    from employee.utils.utils_employee_termination.utils_signatory_handler import EmployeeTerminationSignatoryHandler
+    from employee.models import EmployeeStatusChangeAudit
+    from employee.serializer.employee_serializer.employee_basic_information_serializer import EXIT_STATUS_DATE_FIELDS
+
+    with transaction.atomic():
+        termination = (
+            CompanyTermination.objects
+            .select_for_update(of=('self',))
+            .select_related('employee')
+            .filter(pk=termination_id)
+            .first()
+        )
+        if not termination:
+            logger.error(f'No Employee Termination found with this id:{termination_id}')
+            return False
+
+        PeriodicTask.objects.filter(
+            name=EmployeeTerminationSignatoryHandler._termination_task_name(termination)
+        ).delete()
+
+        if termination.status != 'approved':
+            logger.info(f'Employee Termination {termination_id} is {termination.status}, skipping status update')
+            return False
+
+        employee = EmployeeBasicInformation.objects.select_for_update().get(pk=termination.employee_id)
+        old_status = employee.employee_status
+        old_date_field = EXIT_STATUS_DATE_FIELDS.get(old_status)
+        old_status_date = getattr(employee, old_date_field, None) if old_date_field else None
+
+        employee.employee_status = 'Terminated'
+        employee.employee_termination_date= termination.last_working_day
+        employee.save(update_fields=['employee_status', 'employee_termination_date'])
+
+        if old_status != employee.employee_status:
+            EmployeeStatusChangeAudit.objects.create(
+                employee=employee,
+                old_status=old_status,
+                new_status=employee.employee_status,
+                old_status_date=old_status_date,
+                new_status_date=employee.employee_termination_date,
+                changed_by_name='System',
+            )
+
+    logger.info(f'Employee {employee.employee_id} marked as Termination from termination {termination_id}')
     return True
