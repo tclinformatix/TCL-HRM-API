@@ -495,8 +495,11 @@ class EmployeeWorkSchedule(models.Model):
 from django.conf import settings
 from datetime import date, timedelta
 
+def getResignationDocumentPath(instance, filename):
+    return f'employee_documents/resignation/{instance.employee.employee_id}/{filename}'
 def getTerminationDocumentPath(instance, filename):
     return f'employee_documents/termination/{instance.employee.employee_id}/{filename}'
+
 
 # Common status choices for all termination models
 STATUS_CHOICES = (
@@ -516,21 +519,21 @@ NOTICE_PERIOD_TYPE_CHOICES = (
     ('negotiated', 'Negotiated Notice Period'),
 )
 
-class CompanyResignationPolicyType(models.Model):
-
-    company = models.ForeignKey(Company, on_delete=models.CASCADE,related_name='company_resignation_policy_type')
-    name = models.CharField(max_length=30,null=False,blank=False)
-
+class CompanyResignationPolicySettings(models.Model):
+    company = models.ForeignKey(Company, on_delete=models.CASCADE,related_name='company_resignation_policy_settings')
+    description = models.TextField(null=True,blank=True)
+    notice_period_name = models.CharField(max_length=30,null=False,blank=False)
+    notice_period_days = models.PositiveIntegerField(null=False,blank=False,default=30)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = "Company Resignation Policy Type"
-        verbose_name_plural = "Company Resignation Policy Types"
+        verbose_name = "Company Resignation Policy Setting"
+        verbose_name_plural = "Company Resignation Policy Settings"
         ordering = ['-created_at']
     
     def __str__(self):
-        return f"{self.name} - {self.pk}"
+        return f"{self.company.name} - {self.notice_period_name} - {self.notice_period_days}"
 
 class EmployeeResignation(models.Model):
     """
@@ -558,16 +561,20 @@ class EmployeeResignation(models.Model):
     submission_date = models.DateField(default=date.today)
     
     # Notice Period Management
-    notice_period_type = models.CharField(max_length=20, choices=NOTICE_PERIOD_TYPE_CHOICES, default='standard')
+    notice_period_type = models.ForeignKey(CompanyResignationPolicySettings,on_delete=models.PROTECT,related_name='employee_resignation')
     standard_notice_period_days = models.IntegerField(default=30)
     actual_notice_period_days = models.IntegerField(null=True, blank=True)
     notice_period_start_date = models.DateField(null=True, blank=True)
     last_working_day = models.DateField(null=True, blank=True)
     payment_in_lieu_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     
-    resignation_letter = models.FileField(upload_to=getTerminationDocumentPath, null=True, blank=True)
+    resignation_letter = models.FileField(upload_to=getResignationDocumentPath, null=True, blank=True)
     employee_comments = models.TextField(null=True, blank=True)
-    
+
+    # Filed by HR through resignation management rather than by the employee.
+    # HR sees its own drafts there; an employee's drafts stay private until submitted.
+    created_by_hr = models.BooleanField(default=False)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -583,21 +590,30 @@ class EmployeeResignation(models.Model):
         # Set default notice period start date if not provided
         if not self.notice_period_start_date:
             self.notice_period_start_date = self.submission_date
-        
-        # Use actual notice period days if provided, otherwise use standard
-        notice_days = self.actual_notice_period_days or self.standard_notice_period_days
-        
-        # Calculate last working day based on notice period type
-        if self.notice_period_type == 'immediate':
-            self.last_working_day = self.notice_period_start_date
-        elif self.notice_period_type in ['standard', 'extended', 'negotiated'] and notice_days:
+
+        # The company policy owns the standard notice length. Copy it only when the
+        # policy is first set or swapped, so editing a policy later does not move the
+        # last working day of resignations already filed under it.
+        if self.notice_period_type_id and self._notice_period_type_changed():
+            self.standard_notice_period_days = self.notice_period_type.notice_period_days
+
+        # An agreed actual notice length (0 means leaving immediately) overrides the policy.
+        if self.actual_notice_period_days is not None:
+            notice_days = self.actual_notice_period_days
+        else:
+            notice_days = self.standard_notice_period_days or 0
+
+        if self.notice_period_start_date:
             self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
-        elif self.notice_period_type == 'payment_in_lieu':
-            # No actual working days, but calculate theoretical last day for reference
-            if notice_days:
-                self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
 
         super().save(*args, **kwargs)
+
+    def _notice_period_type_changed(self):
+        if self._state.adding or not self.pk:
+            return True
+        return not EmployeeResignation.objects.filter(
+            pk=self.pk, notice_period_type_id=self.notice_period_type_id
+        ).exists()
 
     def _get_line_managers(self, employee):
         line_manager_relations = EmployeeReportingHierarchy.objects.filter(

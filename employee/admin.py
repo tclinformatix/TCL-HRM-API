@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.db.models import Count
 from .models import *
 # Register your models here.
 
@@ -302,25 +303,56 @@ class EmployeeAdditionalDocumentsAdmin(admin.ModelAdmin):
         return obj.employee_id.employee_full_name()
     get_employee_name.short_description = 'Employee Name'
 
+@admin.register(CompanyResignationPolicySettings)
+class CompanyResignationPolicySettingsAdmin(admin.ModelAdmin):
+    list_display = ('id', 'notice_period_name', 'notice_period_days', 'company', 'resignation_count', 'created_at')
+    list_filter = ('company', 'created_at')
+    search_fields = ('notice_period_name', 'description', 'company__name')
+    readonly_fields = ('created_at', 'updated_at')
+    autocomplete_fields = ('company',)
+
+    fieldsets = (
+        ('Policy', {
+            'fields': ('company', 'notice_period_name', 'notice_period_days', 'description')
+        }),
+        ('System Information', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('company').annotate(
+            _resignation_count=Count('employee_resignation')
+        )
+
+    def resignation_count(self, obj):
+        return obj._resignation_count
+    resignation_count.short_description = 'Resignations'
+    resignation_count.admin_order_field = '_resignation_count'
+
+
 @admin.register(EmployeeResignation)
 class EmployeeResignationAdmin(admin.ModelAdmin):
     list_display = (
-        'employee', 'resignation_reason', 'status', 
+        'employee', 'resignation_reason', 'status',
         'submission_date', 'last_working_day', 'notice_period_type'
     )
     list_filter = (
-        'status', 'resignation_reason', 'notice_period_type', 
+        'status', 'resignation_reason', 'created_by_hr', 'notice_period_type__company',
         'submission_date', 'created_at'
     )
     search_fields = ('employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name')
-    readonly_fields = ('last_working_day', 'created_at', 'updated_at')
+    # The model copies the standard days from the policy and computes the last working day on save.
+    readonly_fields = ('standard_notice_period_days', 'last_working_day', 'created_at', 'updated_at')
+    autocomplete_fields = ('notice_period_type',)
     
     fieldsets = (
         ('Employee Information', {
             'fields': ('employee',)
         }),
         ('Resignation Details', {
-            'fields': ('resignation_reason', 'reason_details', 'status', 'submission_date')
+            'fields': ('resignation_reason', 'reason_details', 'status', 'submission_date', 'created_by_hr')
         }),
         ('Notice Period', {
             'fields': (
@@ -340,7 +372,7 @@ class EmployeeResignationAdmin(admin.ModelAdmin):
     
     
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee')
+        return super().get_queryset(request).select_related('employee', 'notice_period_type__company')
 
 
 @admin.register(CompanyTermination)

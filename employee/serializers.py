@@ -648,8 +648,8 @@ class EmployeeResignationSerializer(serializers.ModelSerializer):
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     resignation_reason_display = serializers.CharField(source='get_resignation_reason_display', read_only=True)
-    notice_period_type_display = serializers.CharField(source='get_notice_period_type_display', read_only=True)
-    
+    notice_period_type_display = serializers.CharField(source='notice_period_type.notice_period_name', read_only=True, default=None)
+
     class Meta:
         model = EmployeeResignation
         fields = [
@@ -694,21 +694,6 @@ class EmployeeResignationSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
         """Cross-field validation"""
-        notice_period_type = data.get('notice_period_type')
-        payment_in_lieu_amount = data.get('payment_in_lieu_amount')
-        
-        # Payment in lieu amount required for payment_in_lieu type
-        if notice_period_type == 'payment_in_lieu' and not payment_in_lieu_amount:
-            raise serializers.ValidationError({
-                'payment_in_lieu_amount': 'Payment amount is required for payment in lieu notice type.'
-            })
-        
-        # Payment in lieu amount should not be set for other types
-        if notice_period_type != 'payment_in_lieu' and payment_in_lieu_amount:
-            raise serializers.ValidationError({
-                'payment_in_lieu_amount': 'Payment amount should only be set for payment in lieu notice type.'
-            })
-        
         # Status validation
         status = data.get('status', 'initiated')
         if self.instance and self.instance.status == 'completed':

@@ -23,7 +23,7 @@ from rest_framework import serializers
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
-from ...models import EmployeeResignation
+from ...models import CompanyResignationPolicySettings, EmployeeResignation
 from ..employee_serializer.base_serializer import (
     EmployeeSummaryMixin,
     FileURLMixin,
@@ -52,7 +52,7 @@ class EmployeeResignationListSerializer(EmployeeSummaryMixin,
     employee_details = serializers.SerializerMethodField()
     resignation_reason_display = serializers.CharField(source='get_resignation_reason_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
-    notice_period_type_display = serializers.CharField(source='get_notice_period_type_display', read_only=True)
+    notice_period_type_display = serializers.CharField(source='notice_period_type.notice_period_name', read_only=True, default=None)
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
 
@@ -69,6 +69,7 @@ class EmployeeResignationListSerializer(EmployeeSummaryMixin,
             'notice_period_type',
             'notice_period_type_display',
             'last_working_day',
+            'created_by_hr',
             'created_at',
             'can_edit',
             'can_delete',
@@ -91,7 +92,8 @@ class EmployeeResignationDetailSerializer(EmployeeSummaryMixin,
     employee_details = serializers.SerializerMethodField()
     resignation_reason_display = serializers.CharField(source='get_resignation_reason_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
-    notice_period_type_display = serializers.CharField(source='get_notice_period_type_display', read_only=True)
+    notice_period_type_display = serializers.CharField(source='notice_period_type.notice_period_name', read_only=True, default=None)
+    notice_period_policy_days = serializers.IntegerField(source='notice_period_type.notice_period_days', read_only=True, default=None)
     resignation_letter = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
@@ -112,6 +114,7 @@ class EmployeeResignationDetailSerializer(EmployeeSummaryMixin,
             'submission_date',
             'notice_period_type',
             'notice_period_type_display',
+            'notice_period_policy_days',
             'standard_notice_period_days',
             'actual_notice_period_days',
             'notice_period_start_date',
@@ -119,6 +122,7 @@ class EmployeeResignationDetailSerializer(EmployeeSummaryMixin,
             'payment_in_lieu_amount',
             'resignation_letter',
             'employee_comments',
+            'created_by_hr',
             'created_at',
             'updated_at',
             'signatory_details',
@@ -222,10 +226,16 @@ class EmployeeResignationDetailSerializer(EmployeeSummaryMixin,
 class EmployeeResignationWriteSerializer(WriteValidationMixin,
                                          serializers.ModelSerializer):
     """
-    Shared validation for create/update. ``status``, ``submission_date`` and
-    ``last_working_day`` are server-owned: status moves through submit and the
-    signatory handler, and the model computes the last working day on save.
+    Shared validation for create/update. ``status``, ``submission_date``,
+    ``standard_notice_period_days`` and ``last_working_day`` are server-owned:
+    status moves through submit and the signatory handler, and the model copies
+    the standard days from the chosen company resignation policy and computes
+    the last working day on save.
     """
+
+    notice_period_type = serializers.PrimaryKeyRelatedField(
+        queryset=CompanyResignationPolicySettings.objects.select_related('company'),
+    )
 
     class Meta:
         model = EmployeeResignation
@@ -234,7 +244,6 @@ class EmployeeResignationWriteSerializer(WriteValidationMixin,
             'resignation_reason',
             'reason_details',
             'notice_period_type',
-            'standard_notice_period_days',
             'actual_notice_period_days',
             'notice_period_start_date',
             'payment_in_lieu_amount',
@@ -250,8 +259,18 @@ class EmployeeResignationWriteSerializer(WriteValidationMixin,
         value = blank_to_none(value)
         return value.strip() if isinstance(value, str) else value
 
-    def validate_standard_notice_period_days(self, value):
-        return self._validate_notice_days(value)
+    def validate_notice_period_type(self, value):
+        employee = self._resignation_employee()
+        if employee is not None and value.company_id != employee.employee_company_id:
+            raise serializers.ValidationError(
+                _("Selected resignation policy does not belong to the employee's company.")
+            )
+        return value
+
+    def _resignation_employee(self):
+        if self.instance is not None:
+            return self.instance.employee
+        return self.context.get('employee')
 
     def validate_actual_notice_period_days(self, value):
         return self._validate_notice_days(value)
@@ -293,31 +312,6 @@ class EmployeeResignationWriteSerializer(WriteValidationMixin,
         if value.size > RESIGNATION_LETTER_MAX_SIZE:
             raise serializers.ValidationError(_("Resignation letter cannot be larger than 10MB."))
         return value
-
-    def validate(self, data):
-        self._validate_payment_in_lieu(data)
-        return data
-
-    def _validate_payment_in_lieu(self, data):
-        notice_period_type = self.resolve(data, 'notice_period_type', 'standard')
-
-        if notice_period_type == 'payment_in_lieu':
-            if not self.resolve(data, 'payment_in_lieu_amount'):
-                raise serializers.ValidationError({
-                    'payment_in_lieu_amount': [
-                        _("Payment amount is required for payment in lieu notice type.")
-                    ]
-                })
-            return
-
-        if data.get('payment_in_lieu_amount'):
-            raise serializers.ValidationError({
-                'payment_in_lieu_amount': [
-                    _("Payment amount should only be set for payment in lieu notice type.")
-                ]
-            })
-        # Switching away from payment in lieu drops the amount saved for it.
-        data['payment_in_lieu_amount'] = None
 
 
 class EmployeeResignationCreateSerializer(EmployeeResignationWriteSerializer):

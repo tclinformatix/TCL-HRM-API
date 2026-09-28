@@ -8,13 +8,14 @@ from business_company.serializers import CompanyListSerializer
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from ...models import EmployeeResignation,STATUS_CHOICES,NOTICE_PERIOD_TYPE_CHOICES,EmployeeBasicInformation
+from ...models import EmployeeResignation,STATUS_CHOICES,EmployeeBasicInformation
 from ...serializer.employee_resignation.employee_resignation_serializer import (EmployeeResignationListSerializer,EmployeeResignationCreateSerializer,EmployeeResignationUpdateSerializer,
                                                                                 EmployeeResignationDetailSerializer,SIGNATORY_TASK_TYPE)
 from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
 
 # Fields recorded in the audit log's before/after snapshot.
 AUDITED_FIELDS = (
+    'status',
     'resignation_reason',
     'reason_details',
     'notice_period_type',
@@ -28,6 +29,9 @@ AUDITED_FIELDS = (
 
 # HR can withdraw a request until a signatory has approved it.
 CANCELLABLE_STATUSES = ('draft', 'pending')
+
+# An employee's own draft stays private to them until submitted; HR only sees drafts it created.
+HR_VISIBLE_RESIGNATIONS = ~Q(status='draft') | Q(created_by_hr=True)
 
 
 def _audit_snapshot(employee_resignation):
@@ -49,19 +53,22 @@ class EmployeeResignationManagementUtils(AuditLogMixin):
         builder = MetadataBuilder(self.request)
         static = self.request.query_params.get("static","false")
         employee = self.request.query_params.get("employee","false")
+        resignation_policy = self.request.query_params.get("resignation_policy","false")
 
         if static == "true":
             builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("resignation_reason",EmployeeResignation.RESIGNATION_REASONS)
             builder.add_choices("status",STATUS_CHOICES)
-            builder.add_choices("notice_period",NOTICE_PERIOD_TYPE_CHOICES)
         if employee == "true":
             builder.add_employee(status=['Active','Resigned'])
-
+        if resignation_policy == "true":
+            builder.add_company_resignation_policy_settings()
         return builder.build()
 
     def _get_resignation(self,pk,lock=False):
-        queryset = EmployeeResignation.objects.select_related('employee','employee__employee_company')
+        queryset = EmployeeResignation.objects.select_related(
+            'employee','employee__employee_company','notice_period_type'
+        ).filter(HR_VISIBLE_RESIGNATIONS)
         if lock:
             queryset = queryset.select_for_update(of=('self',))
         employee_resignation = get_object_or_404(queryset,pk=pk)
@@ -96,11 +103,13 @@ class EmployeeResignationManagementUtils(AuditLogMixin):
             status_ = self.request.query_params.get("status")
             employee_id = self.request.query_params.get("employee_id")
             resignation_reason = self.request.query_params.get("resignation_reason")
+            notice_period_type = self.request.query_params.get("notice_period_type")
             search = self.request.query_params.get("search")
 
             queryset = EmployeeResignation.objects.select_related(
-                'employee','employee__employee_department','employee__employee_designation'
+                'employee','employee__employee_department','employee__employee_designation','notice_period_type'
             ).filter(
+                HR_VISIBLE_RESIGNATIONS,
                 employee__employee_company__id=company_id,
                 employee__employee_working_location__in=self.locations,
             ).order_by('-created_at')
@@ -110,6 +119,8 @@ class EmployeeResignationManagementUtils(AuditLogMixin):
                 queryset = queryset.filter(employee__employee_id=employee_id)
             if resignation_reason:
                 queryset = queryset.filter(resignation_reason=resignation_reason)
+            if notice_period_type:
+                queryset = queryset.filter(notice_period_type__id=notice_period_type)
             if search:
                 queryset = NameSearch.annotate(
                     queryset,
@@ -155,7 +166,7 @@ class EmployeeResignationManagementUtils(AuditLogMixin):
                 context={'request':self.request,'employee':employee,'allow_previous_dates':True}
             )
             serializer.is_valid(raise_exception=True)
-            employee_resignation = serializer.save()
+            employee_resignation = serializer.save(created_by_hr=True)
 
             self.log_action(
                 request=self.request,

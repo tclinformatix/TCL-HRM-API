@@ -6,13 +6,14 @@ from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from ...models import EmployeeResignation,STATUS_CHOICES,NOTICE_PERIOD_TYPE_CHOICES,EmployeeBasicInformation
+from ...models import EmployeeResignation,STATUS_CHOICES,EmployeeBasicInformation
 from ...serializer.employee_resignation.employee_resignation_serializer import (EmployeeResignationListSerializer,EmployeeResignationCreateSerializer,EmployeeResignationUpdateSerializer,
                                                                                 EmployeeResignationDetailSerializer,SIGNATORY_TASK_TYPE)
 from signatory_bridge.client import ERPSignatoryClient
 
 # Fields recorded in the audit log's before/after snapshot.
 AUDITED_FIELDS = (
+    'status',
     'resignation_reason',
     'reason_details',
     'notice_period_type',
@@ -43,12 +44,14 @@ class EmployeeResignationRequestUtils(AuditLogMixin):
     def utils(self):
         builder = MetadataBuilder(self.request)
         static = self.request.query_params.get("static","false")
+        resignation_policy = self.request.query_params.get("resignation_policy","false")
 
         if static == "true":
             builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("resignation_reason",EmployeeResignation.RESIGNATION_REASONS)
             builder.add_choices("status",STATUS_CHOICES)
-            builder.add_choices("notice_period",NOTICE_PERIOD_TYPE_CHOICES)
+        if resignation_policy == "true":
+            builder.add_company_resignation_policy_settings()
 
         return builder.build()
 
@@ -61,7 +64,7 @@ class EmployeeResignationRequestUtils(AuditLogMixin):
             raise ValidationError("Current user does not have employee instance")
 
     def _get_own_resignation(self,pk,lock=False):
-        queryset = EmployeeResignation.objects.select_related('employee','employee__employee_company')
+        queryset = EmployeeResignation.objects.select_related('employee','employee__employee_company','notice_period_type')
         if lock:
             queryset = queryset.select_for_update(of=('self',))
         employee_resignation = get_object_or_404(queryset,pk=pk)
@@ -75,7 +78,7 @@ class EmployeeResignationRequestUtils(AuditLogMixin):
             employee = self._current_employee()
             status_ = self.request.query_params.get("status")
             queryset = EmployeeResignation.objects.select_related(
-                'employee','employee__employee_department','employee__employee_designation'
+                'employee','employee__employee_department','employee__employee_designation','notice_period_type'
             ).filter(employee=employee).order_by('-created_at')
             if status_:
                 queryset = queryset.filter(status=status_)

@@ -561,3 +561,15 @@ class MetadataBuilder:
             search_fields=["name","short_name"],
             limit=20
         )
+
+    def add_company_resignation_policy_settings(self,key="resignation_policy"):
+        from employee.models import CompanyResignationPolicySettings
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=CompanyResignationPolicySettings.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id","notice_period_name","notice_period_days"],
+            search=self.request.query_params.get("resignation_policy_search"),
+            search_fields=["notice_period_name","notice_period_days"],
+            limit=20
+        )
