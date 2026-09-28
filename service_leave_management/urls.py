@@ -2,20 +2,11 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
-    CompanyLeavePolicyViewSet,
-    CompanyLeaveSignatoryLayerViewSet,
-    HRLeaveRequestViewSet,
-    LeaveApprovalViewSet,
-    EmployeeLeaveBalanceViewSet,
-    EmployeeLeaveViewSet,
-    LeaveReportViewSet,
     EmployeeEncashmentViewset,
     EncashmentSignatoryLayerViewset,
     EmployeeEncashmentApprovalViewset,
     HREncashmentViewset
 )
-
-from .reports.urls import leave_section_report_routes
 encashment_routes = [
     path('my-earned-leave-balance/',EmployeeEncashmentViewset.as_view({'get': 'my_earned_leave_balance'}), name='my-earned-leave-balance'),
     path('my-encashments/',EmployeeEncashmentViewset.as_view({'get': 'my_encashment_requests'}), name='my-encashment-requests'),
