@@ -68,7 +68,7 @@ class EmployeeResignationManagementUtils(AuditLogMixin):
     def _get_resignation(self,pk,lock=False):
         queryset = EmployeeResignation.objects.select_related(
             'employee','employee__employee_company','notice_period_type'
-        ).filter(HR_VISIBLE_RESIGNATIONS)
+        )#.filter(HR_VISIBLE_RESIGNATIONS)
         if lock:
             queryset = queryset.select_for_update(of=('self',))
         employee_resignation = get_object_or_404(queryset,pk=pk)
@@ -109,6 +109,7 @@ class EmployeeResignationManagementUtils(AuditLogMixin):
             queryset = EmployeeResignation.objects.select_related(
                 'employee','employee__employee_department','employee__employee_designation','notice_period_type'
             ).filter(
+                #HR_VISIBLE_RESIGNATIONS,
                 employee__employee_company__id=company_id,
                 employee__employee_working_location__in=self.locations,
             ).order_by('-created_at')
