@@ -100,18 +100,18 @@ class ApprovalTestBase(WorkspaceTestBase):
 
 class RegisteredWorkflowsTest(TestCase):
 
-    def test_exactly_the_five_hrm_native_workflows_are_registered(self):
+    def test_exactly_the_four_hrm_native_workflows_are_registered(self):
         self.assertEqual(
             set(WORKFLOWS),
             {
                 'leave_request', 'leave_encashment', 'employee_investment',
-                'working_location_transfer', 'salary_increment',
+                'salary_increment',
             },
         )
 
     def test_erp_bridge_workflows_are_not_registered_here(self):
         """
-        These six live in ERP's signatory engine and reach the Approval Center
+        These live in ERP's signatory engine and reach the Approval Center
         through ERP's half. A descriptor here would double-count them -- and
         `PayrollSignatoryApprovalLayer` has no remaining writer at all, so its
         block in the old endpoint was reading a table nothing fills.
@@ -119,7 +119,8 @@ class RegisteredWorkflowsTest(TestCase):
         for key in ('payroll_run', 'salary_advance', 'employee_loan',
                     'attendance_regularization_request',
                     'employee_resignation', 'employee_termination',
-                    'termination_approval'):
+                    'termination_approval', 'employee_working_location_transfer',
+                    'working_location_transfer'):
             self.assertNotIn(key, WORKFLOWS)
 
     def test_every_workflow_delegates_its_gate(self):

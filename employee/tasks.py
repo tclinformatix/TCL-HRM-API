@@ -1,8 +1,5 @@
 from celery import shared_task
-from .models import (EmployeeBasicInformation, EmployeeResignation, CompanyTermination, EmployeeWorkingLocationTransferSignatoryLayer, 
-                     EmployeeWorkingLocationTransferSignatoryApprovalLayer,
-                     EmployeeWorkingLocationTransferRequest)
-from business_company.models import CompanyLocation
+from .models import EmployeeBasicInformation, EmployeeResignation, CompanyTermination, EmployeeWorkingLocationTransferRequest
 from django_celery_beat.models import PeriodicTask
 import logging
 from notification.utils.service import notification_service
@@ -10,44 +7,63 @@ from notification.utils.service import notification_service
 logger = logging.getLogger(__name__)
 
 @shared_task
-def update_employee_working_location(transfer_request_id,employee_id,final_working_location_id):
-    try:
-        employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
-        new_working_location = CompanyLocation.objects.get(pk=final_working_location_id)
-        transfer_request = EmployeeWorkingLocationTransferRequest.objects.get(pk=transfer_request_id)
-        employee.employee_working_location = new_working_location
-        employee.save()
+def apply_employee_working_location_transfer(transfer_request_id):
+    from django.db import transaction
+    from employee.utils.utils_employee_working_location_transfer.utils_signatory_handler import EmployeeWorkingLocationTransferSignatoryHandler
+
+    with transaction.atomic():
+        transfer_request = (
+            EmployeeWorkingLocationTransferRequest.objects
+            .select_for_update(of=('self',))
+            .select_related('employee', 'employee__employee_company', 'transferred_location', 'initiated_by')
+            .filter(pk=transfer_request_id)
+            .first()
+        )
+        if not transfer_request:
+            logger.error(f'No Employee Working Location Transfer Request found with this id:{transfer_request_id}')
+            return False
+
+        PeriodicTask.objects.filter(
+            name=EmployeeWorkingLocationTransferSignatoryHandler._transfer_task_name(transfer_request)
+        ).delete()
+
+        if transfer_request.status != 'Approved' or transfer_request.transfer_applied:
+            logger.info(
+                f'Employee Working Location Transfer Request {transfer_request_id} is {transfer_request.status} '
+                f'(applied={transfer_request.transfer_applied}), skipping location update'
+            )
+            return False
+
+        employee = EmployeeBasicInformation.objects.select_for_update().get(pk=transfer_request.employee_id)
+        employee.employee_working_location_id = transfer_request.transferred_location_id
+        employee.save(update_fields=['employee_working_location'])
         transfer_request.transfer_applied = True
-        transfer_request.save()
+        transfer_request.save(update_fields=['transfer_applied'])
 
-        #notify employee
-        link = notification_service.generate_link(f'employees/employee-working-location-transfer?id={transfer_request.pk}')
-        notification = notification_service.create_notification(title=f"Your Working Location has been Transferred",description=f"Your Working Location has been transferred to {new_working_location.name}. Welcome to {new_working_location.name}",
-                                                            link=link,company=employee.employee_company)
-        notification_service.send_to_user(notification,employee.employee_id)
-
-        #notify all signatories
-        all_action_taker = EmployeeWorkingLocationTransferSignatoryApprovalLayer.get_all_action_taken_employees(transfer_request)
-        notification = notification_service.create_notification(title=f"Employee Working Location Transferred",description=f"Employee, {employee.employee_full_name()}({employee.employee_id}) has been transferred to {new_working_location.name}.",
-                                                            link=link,company=employee.employee_company)
-        for _ in all_action_taker:
-            notification_service.send_to_user(notification,_.employee_id)
-
-        #notify one who initiated the request
+    new_location = transfer_request.transferred_location
+    try:
+        notification = notification_service.create_notification(
+            title="Your Working Location has been Transferred",
+            description=f"Your Working Location has been transferred to {new_location.name}. Welcome to {new_location.name}",
+            link=EmployeeWorkingLocationTransferSignatoryHandler._request_link(transfer_request),
+            company=employee.employee_company,
+        )
+        notification_service.send_to_user(notification, employee.employee_id)
         initiator = transfer_request.initiated_by
-        notification_service.send_to_user(notification,initiator.employee_id)
+        if initiator and initiator.pk != employee.pk:
+            notification = notification_service.create_notification(
+                title="Employee Working Location Transferred",
+                description=f"Employee, {employee.employee_full_name()}({employee.employee_id}) has been transferred to {new_location.name}.",
+                link=EmployeeWorkingLocationTransferSignatoryHandler._management_link(transfer_request),
+                company=employee.employee_company,
+            )
+            notification_service.send_to_user(notification, initiator.employee_id)
+    except Exception:
+        logger.exception(f'Working location transfer {transfer_request_id} applied, but its notification failed')
 
+    logger.info(f'Employee {employee.employee_id} moved to location {new_location.pk} from transfer request {transfer_request_id}')
+    return True
 
-    except EmployeeBasicInformation.DoesNotExist:
-        logger.error(f'No Employee Found with this employee_id:{employee_id}')
-        return {'error':f'No Employee Found with this employee_id:{employee_id}'}
-    except CompanyLocation.DoesNotExist:
-        logger.error(f'No Location found wiht this id:{final_working_location_id}')
-        return {'error':f'No Location found wiht this id:{final_working_location_id}'}
-    except Exception as e:
-        logger.error(f'Error:{e}')
-        return {'error':f'Error: {e}'}
-    
 @shared_task
 def apply_employee_resignation(resignation_id):
     from django.db import transaction

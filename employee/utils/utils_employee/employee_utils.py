@@ -147,6 +147,7 @@ class EmployeeUtils(AuditLogMixin):
             builder.add_location()
         if export_type == "true":
             builder.add_choices("export_report_types", EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES)
+            builder.data["export_custom_columns"] = EmployeeReportExport.custom_column_options()
         if employee_pay_period == "true":
             employee_id = self.request.query_params.get("employee_id")
             if not employee_id:

@@ -1,12 +1,13 @@
 """
 The registered HRM approval workflows.
 
-Five, not eleven. The six missing ones are deliberate and are the most important
-thing in this file.
+Four, not eleven. The seven missing ones are deliberate and are the most
+important thing in this file.
 
 `payroll_run`, `salary_advance`, `employee_loan`,
-`attendance_regularization_request`, `employee_resignation` and
-`employee_termination` are all registered ERP-bridge task types -- each has a
+`attendance_regularization_request`, `employee_resignation`,
+`employee_termination` and `employee_working_location_transfer` are all
+registered ERP-bridge task types -- each has a
 `register_task_handler` call, and their approvals live in ERP's
 `ERPSignatoryApproval` against an `HRMTaskSnapshot`. They reach the Approval
 Center through ERP's half, and registering them here as well would double-count
@@ -21,10 +22,7 @@ Importing this module registers everything; `dashboard/approvals/__init__.py`
 does that, and the service imports the package.
 """
 from dashboard.core import features as F
-from employee.models import (
-    EmployeeWorkingLocationTransferSignatoryApprovalLayer,
-    InvestmentSignatoryApproval,
-)
+from employee.models import InvestmentSignatoryApproval
 from salary_appraisal.models import SalaryIncrementSignatoryApprovalLayer
 from service_leave_management.models import (
     EncashmentSignatoryApprovalLayer,
@@ -45,7 +43,6 @@ from .registry import (
 LEAVE_APPROVAL = 'leave-approval'
 ENCASHMENT_APPROVAL = 'encashment-approval'
 INVESTMENT_APPROVAL = 'investment-approval'
-TRANSFER_APPROVAL = 'employee-working-location-transfer-approval'
 INCREMENT_APPROVAL = 'salary-increment-approval'
 
 
@@ -144,30 +141,6 @@ register(WorkflowDescriptor(
     select_related=('investment', 'investment__employee', 'signatory_layer'),
     title=lambda row: f"{_name(row.investment.employee)} - Investment",
     subtitle=lambda row: str(getattr(row.investment, 'investment_type', '') or ''),
-))
-
-register(WorkflowDescriptor(
-    key='working_location_transfer',
-    label='Working Location Transfer',
-    module='Employees',
-    model=EmployeeWorkingLocationTransferSignatoryApprovalLayer,
-    parent_path='transfer_request',
-    subject_path='transfer_request__employee',
-    approver_paths=('signatory__signatory',),
-    is_current_approver=layer_people_gate(
-        EmployeeWorkingLocationTransferSignatoryApprovalLayer, 'transfer_request',
-    ),
-    deep_link='/employees/employee-working-location-transfer-approval?id={parent_pk}',
-    requires=_seen_by(TRANSFER_APPROVAL),
-    actions=WorkflowActions(
-        approve='/api/employee/employee-working-location-transfer-signatory-approval-layer/'
-                '{approval_pk}/approve/',
-        reject='/api/employee/employee-working-location-transfer-signatory-approval-layer/'
-               '{approval_pk}/reject/',
-    ),
-    select_related=('transfer_request', 'transfer_request__employee', 'signatory'),
-    title=lambda row: f"{_name(row.transfer_request.employee)} - Transfer",
-    subtitle=lambda row: str(getattr(row.transfer_request, 'transfer_date', '') or ''),
 ))
 
 register(WorkflowDescriptor(
