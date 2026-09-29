@@ -25,7 +25,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from ...models import CompanyTermination, CompanyTerminationPolicySettings
+from ...models import CompanyTermination, CompanyTerminationPolicySettings, EmployeeResignation
 from ..employee_serializer.base_serializer import (
     EmployeeSummaryMixin,
     FileURLMixin,
@@ -40,6 +40,20 @@ SIGNATORY_TASK_TYPE = 'employee_termination'
 
 # A termination in any of these states blocks HR from opening another one for the same employee.
 OPEN_TERMINATION_STATUSES = ('draft', 'pending', 'approved')
+
+# A resignation in any of these states blocks a termination from being created or submitted.
+BLOCKING_RESIGNATION_STATUSES = ('pending', 'approved')
+
+
+def ensure_no_active_resignation(employee):
+    active_resignation = EmployeeResignation.objects.filter(
+        employee=employee,
+        status__in=BLOCKING_RESIGNATION_STATUSES,
+    ).first()
+    if active_resignation:
+        raise serializers.ValidationError(
+            _(f"Employee has a resignation request in {active_resignation.get_status_display()} status. Termination request cannot be placed.")
+        )
 
 # Termination types that need a settlement and the employee's agreement.
 MUTUAL_AGREEMENT_TYPES = ('mutual_agreement', 'early_retirement', 'voluntary_redundancy')
@@ -377,6 +391,7 @@ class EmployeeTerminationCreateSerializer(EmployeeTerminationWriteSerializer):
             raise serializers.ValidationError(
                 _(f"Employee already has a termination request in {open_termination.get_status_display()} status.")
             )
+        ensure_no_active_resignation(employee)
         return data
 
     def create(self, validated_data):
