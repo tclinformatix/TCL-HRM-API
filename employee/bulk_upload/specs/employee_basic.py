@@ -519,7 +519,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
         return obj
 
     def commit_row(self, ctx, normalized):
-        from employee.utils.employee_utils import EmployeeUtils
+        from employee.utils.utils_employee.employee_utils import EmployeeUtils
 
         employee_id = normalized.get('employee_id')
         resolution_errors = RowErrors()

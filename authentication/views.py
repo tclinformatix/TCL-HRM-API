@@ -20,7 +20,8 @@ from .session_security import (
     SID_CLAIM, auth_limit, bump_auth_version, clear_limit, clear_refresh_cookie,
     consume_code, cookie_request_is_same_origin, generate_code, invalidate_user_caches,
     issue_password_change_token, issue_tokens, limit_reached, rate_limit_exceeded,
-    refresh_cookie_name, refresh_token_from_request, revoke_session, set_refresh_cookie,
+    refresh_cookie_name, refresh_token_from_request, remember_rotation, revoke_session,
+    rotation_successor, set_refresh_cookie,
     token_payload, token_rejection_reason, too_many_requests,
 )
 from employee.models import EmployeeContactInformation
@@ -30,6 +31,7 @@ from utils.crud_logging import log_crud_operation
 from business_company.utils_audit import AuditLogMixin
 from rest_framework.permissions import IsAuthenticated,AllowAny
 from employee.models import EmployeeBasicInformation
+from .employee_access import has_access_q
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
 import logging
@@ -56,12 +58,12 @@ def find_user_by_identifier(identifier):
 
 
 def employee_is_active(user):
-    """Superusers pass; everyone else needs an Active employee record."""
+    """Superusers pass; everyone else needs an employee record that still has access."""
     if user.is_superuser:
         return True
     return (
         EmployeeBasicInformation.objects
-        .filter(employee_id=user.username, employee_status='Active')
+        .filter(has_access_q(), employee_id=user.username)
         .exists()
     )
 
@@ -988,7 +990,16 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
                     'super_user': request.user.is_superuser
                 })
 
-            employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
+            # select_related because the serializer reads the company, the
+            # department and the designation by name: without it this is four
+            # queries for one profile, on an endpoint every page load hits.
+            employee = (
+                EmployeeBasicInformation.objects
+                .select_related(
+                    'employee_company', 'employee_department', 'employee_designation'
+                )
+                .get(employee_id=request.user.username)
+            )
             serializer = UserDetailsSerializer(employee,context={'request': request})
             return Response(serializer.data)
 
@@ -1200,10 +1211,16 @@ class CookieTokenRefreshView(views.APIView):
         if not raw_refresh:
             return self._refused('No refresh token.')
 
+        reused = False
         try:
             refresh = RefreshToken(raw_refresh)
         except TokenError:
-            return self._refused('Token is invalid or expired')
+            # Blacklisted moments ago by a concurrent refresh from another tab?
+            refresh = rotation_successor(raw_refresh)
+            if refresh is None:
+                return self._refused('Token is invalid or expired')
+            raw_refresh = str(refresh)
+            reused = True
 
         user = User.objects.filter(pk=refresh.get('user_id')).first()
         reason = 'user_missing' if user is None else token_rejection_reason(user, refresh)
@@ -1216,14 +1233,22 @@ class CookieTokenRefreshView(views.APIView):
                 pass
             return self._refused('Your session has ended. Please sign in again.', reason)
 
-        serializer = TokenRefreshSerializer(data={'refresh': raw_refresh})
-        try:
-            serializer.is_valid(raise_exception=True)
-        except Exception:
-            return self._refused('Token is invalid or expired')
+        if reused:
+            # Hand out the successor as it is; rotating it again would only
+            # start the same race over.
+            new_access = str(refresh.access_token)
+            new_refresh = raw_refresh
+        else:
+            serializer = TokenRefreshSerializer(data={'refresh': raw_refresh})
+            try:
+                serializer.is_valid(raise_exception=True)
+            except Exception:
+                return self._refused('Token is invalid or expired')
 
-        new_access = serializer.validated_data['access']
-        new_refresh = serializer.validated_data.get('refresh', raw_refresh)
+            new_access = serializer.validated_data['access']
+            new_refresh = serializer.validated_data.get('refresh', raw_refresh)
+            if new_refresh != raw_refresh:
+                remember_rotation(refresh, new_refresh)
         body = {'access': new_access}
         if getattr(settings, 'AUTH_RETURN_REFRESH_IN_BODY', True):
             body['refresh'] = new_refresh

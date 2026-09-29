@@ -100,24 +100,27 @@ class ApprovalTestBase(WorkspaceTestBase):
 
 class RegisteredWorkflowsTest(TestCase):
 
-    def test_exactly_the_six_hrm_native_workflows_are_registered(self):
+    def test_exactly_the_four_hrm_native_workflows_are_registered(self):
         self.assertEqual(
             set(WORKFLOWS),
             {
                 'leave_request', 'leave_encashment', 'employee_investment',
-                'working_location_transfer', 'salary_increment', 'termination_approval',
+                'salary_increment',
             },
         )
 
     def test_erp_bridge_workflows_are_not_registered_here(self):
         """
-        These four live in ERP's signatory engine and reach the Approval Center
+        These live in ERP's signatory engine and reach the Approval Center
         through ERP's half. A descriptor here would double-count them -- and
         `PayrollSignatoryApprovalLayer` has no remaining writer at all, so its
         block in the old endpoint was reading a table nothing fills.
         """
         for key in ('payroll_run', 'salary_advance', 'employee_loan',
-                    'attendance_regularization_request'):
+                    'attendance_regularization_request',
+                    'employee_resignation', 'employee_termination',
+                    'termination_approval', 'employee_working_location_transfer',
+                    'working_location_transfer'):
             self.assertNotIn(key, WORKFLOWS)
 
     def test_every_workflow_delegates_its_gate(self):
@@ -255,22 +258,6 @@ class ActionableRowsTest(ApprovalTestBase):
 
         self.assertEqual(service.summary()['total'], 0)
         self.assertEqual(service.actionable(WORKFLOWS['leave_request']), [])
-
-    def test_a_workflow_with_no_approver_column_still_needs_the_grant(self):
-        """
-        Termination is the exception, and it has to stay one.
-
-        `TerminationApproval` has no signatory layer and no employee-valued
-        approver column, so `_named_approver` cannot narrow it at all -- the
-        module permission is the only thing standing between a caller and every
-        pending resignation in scope. It is checked here AND per row by
-        `permission_gate`.
-        """
-        user = self.user('ungranted-termination', self.approver)
-
-        service = ApprovalCenterService(self.context_for(user))
-
-        self.assertNotIn(WORKFLOWS['termination_approval'], service.visible_workflows())
 
 
 class ParityWithTheModelTest(ApprovalTestBase):

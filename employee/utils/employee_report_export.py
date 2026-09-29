@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 from business_company.models import Company, CompanyLocation, CompanyDepartment
@@ -9,6 +10,7 @@ from employee.models import (
 )
 from service_payroll.models import EmployeeSalaryStructure
 from system_manager.utils.private_user_data import PrivateUserData
+from employee.utils.employee_report_renderer import is_link_fmt
 
 EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES = (
     ('employee_summary', 'Employee Summary'),
@@ -24,7 +26,14 @@ EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES = (
     ('employee_bank_information', 'Employee Bank Information'),
     ('employee_work_schedule', 'Employee Work Schedule'),
     ('employee_salary_structure', 'Employee Salary Structure'),
+    ('employee_custom', 'Custom Employee Report'),
 )
+
+CUSTOM_REPORT_TYPE = 'employee_custom'
+
+# Landscape A4 fits roughly this many columns next to the fixed identifying
+# ones (S/N, Employee ID, Name) before cells get too narrow to read.
+MAX_CUSTOM_COLUMNS = 10
 
 
 class EmployeeReportExport:
@@ -43,7 +52,22 @@ class EmployeeReportExport:
             return None
         return [v for v in value.split(',') if v]
 
-    def get_queryset(self, report_type):
+    RELATED_PREFETCHES = {
+        'employee_summary': ['employeenationalityinformation', 'employeecontactinformation', 'employeebankinformation', 'salary_assignments'],
+        'employee_personal_information': ['employeepersonalinformation'],
+        'employee_contact_information': ['employeecontactinformation'],
+        'employee_emergency_contact_information': ['employeeemergencycontactinformation_set'],
+        'employee_educational_information': ['employeeeducationalinformation'],
+        'employee_work_experience': ['employeeworkexperience'],
+        'employee_nationality_information': ['employeenationalityinformation'],
+        'employee_medical_history': ['employeemedicalhistory'],
+        'employee_police_case_information': ['employeepolicecaseinformation'],
+        'employee_bank_information': ['employeebankinformation'],
+        'employee_work_schedule': ['employee_work_schedule'],
+        'employee_salary_structure': ['salary_assignments'],
+    }
+
+    def get_queryset(self, report_types):
         request = self.request
         company_id = request.query_params.get('company_id')
         if not company_id:
@@ -57,21 +81,12 @@ class EmployeeReportExport:
         )
 
         related_needed = {
-            'employee_summary': ['employeenationalityinformation', 'employeecontactinformation', 'employeebankinformation', 'salary_assignments'],
-            'employee_personal_information': ['employeepersonalinformation'],
-            'employee_contact_information': ['employeecontactinformation'],
-            'employee_emergency_contact_information': ['employeeemergencycontactinformation_set'],
-            'employee_educational_information': ['employeeeducationalinformation'],
-            'employee_work_experience': ['employeeworkexperience'],
-            'employee_nationality_information': ['employeenationalityinformation'],
-            'employee_medical_history': ['employeemedicalhistory'],
-            'employee_police_case_information': ['employeepolicecaseinformation'],
-            'employee_bank_information': ['employeebankinformation'],
-            'employee_work_schedule': ['employee_work_schedule'],
-            'employee_salary_structure': ['salary_assignments'],
+            related
+            for report_type in report_types
+            for related in self.RELATED_PREFETCHES.get(report_type, [])
         }
-        for related in related_needed.get(report_type, []):
-            queryset = queryset.prefetch_related(related)
+        if related_needed:
+            queryset = queryset.prefetch_related(*related_needed)
 
         location_ids = self._split_ids(request.query_params.get('location_ids'))
         if location_ids:
@@ -512,27 +527,157 @@ class EmployeeReportExport:
             assignment.remarks,
         ]
 
+    # -- custom report --------------------------------------------------------
+    # The user picks columns from any of the per-type specs above. Each spec
+    # column at index i (i >= 2, past S/N and Employee ID) is the value at
+    # row_builder(employee)[i - 1], so the existing row builders are reused
+    # as-is and the custom report can never drift from the fixed reports.
+
+    CUSTOM_FIXED_COLUMNS = [
+        ('S/N', 0.4, 'center', 'text'),
+        ('Employee ID', 0.8, 'center', 'text'),
+        ('Name', 1.4, 'left', 'text'),
+    ]
+
+    @staticmethod
+    def _column_slug(label):
+        return re.sub(r'[^a-z0-9]+', '_', label.lower().replace("'", '')).strip('_')
+
+    CUSTOM_EXCLUDED_TYPES = {
+        'employee_summary',
+        CUSTOM_REPORT_TYPE,
+        'employee_medical_history',
+        'employee_police_case_information',
+    }
+
+    # Keyed by the column's slug in its fixed report.
+    CUSTOM_EXCLUDED_COLUMNS = {
+        # Covered by the fixed Name column.
+        'employee_basic_information.first_name',
+        'employee_basic_information.middle_name',
+        'employee_basic_information.last_name',
+        'employee_work_schedule.effective_from',
+        'employee_work_schedule.effective_to',
+        'employee_work_schedule.is_current',
+        'employee_salary_structure.effective_from',
+        'employee_salary_structure.effective_to',
+        'employee_salary_structure.is_active',
+        'employee_salary_structure.remarks',
+    }
+
+    # The salary row builder already resolves the custom override before
+    # falling back to the structure's base salary, so this is simply "Salary".
+    CUSTOM_LABEL_OVERRIDES = {
+        'employee_salary_structure.base_salary': 'Salary',
+    }
+
+    @classmethod
+    def custom_column_catalogue(cls):
+        """{column_key: (report_type, row_index, column_spec)} for every
+        selectable column, in display order. File/link columns (photo,
+        certificates, scanned documents) are never offered."""
+        catalogue = {}
+        for report_type, _ in EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES:
+            if report_type in cls.CUSTOM_EXCLUDED_TYPES:
+                continue
+            columns_attr, _ = cls.REPORT_TYPE_CONFIG[report_type]
+            for index, column in enumerate(getattr(cls, columns_attr)):
+                if index < 2 or is_link_fmt(column[3]):
+                    continue
+                key = f'{report_type}.{cls._column_slug(column[0])}'
+                if key in cls.CUSTOM_EXCLUDED_COLUMNS:
+                    continue
+                if key in cls.CUSTOM_LABEL_OVERRIDES:
+                    column = (cls.CUSTOM_LABEL_OVERRIDES[key],) + column[1:]
+                    key = f'{report_type}.{cls._column_slug(column[0])}'
+                catalogue[key] = (report_type, index - 1, column)
+        return catalogue
+
+    @classmethod
+    def custom_column_options(cls):
+        """Column picker metadata for the UI, grouped by employee table."""
+        groups = {}
+        for key, (report_type, _, column) in cls.custom_column_catalogue().items():
+            groups.setdefault(report_type, []).append({'key': key, 'label': column[0]})
+        labels = dict(EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES)
+        return {
+            'max_columns': MAX_CUSTOM_COLUMNS,
+            'fixed_columns': [c[0] for c in cls.CUSTOM_FIXED_COLUMNS],
+            'groups': [
+                {'key': report_type, 'label': labels[report_type], 'columns': columns}
+                for report_type, columns in groups.items()
+            ],
+        }
+
+    def _selected_custom_columns(self):
+        raw_values = self.request.query_params.getlist('columns') or self.request.query_params.getlist('columns[]')
+        keys = []
+        for value in raw_values:
+            for key in str(value).split(','):
+                key = key.strip()
+                if key and key not in keys:
+                    keys.append(key)
+
+        if not keys:
+            return {"error": "Select at least one column for the custom report"}
+        if len(keys) > MAX_CUSTOM_COLUMNS:
+            return {"error": f"A custom report can include at most {MAX_CUSTOM_COLUMNS} columns"}
+
+        catalogue = self.custom_column_catalogue()
+        invalid = [key for key in keys if key not in catalogue]
+        if invalid:
+            return {"error": f"Invalid columns: {', '.join(invalid)}"}
+        return [catalogue[key] for key in keys]
+
+    def _build_custom_rows(self, queryset, selected):
+        row_builders = {
+            report_type: getattr(self, self.REPORT_TYPE_CONFIG[report_type][1])
+            for report_type, _, __ in selected
+        }
+        rows = []
+        for idx, employee in enumerate(queryset, start=1):
+            # Row builders return None when the employee has no related record;
+            # the custom report keeps the employee and leaves those cells blank.
+            built = {report_type: builder(employee) for report_type, builder in row_builders.items()}
+            values = [
+                built[report_type][row_index] if built[report_type] else None
+                for report_type, row_index, _ in selected
+            ]
+            rows.append([idx, employee.employee_id, employee.employee_full_name()] + values)
+        return rows
+
     # -- report assembly ------------------------------------------------------
 
     def build_report_data(self, report_type, export_format='pdf'):
-        queryset = self.get_queryset(report_type)
+        if report_type == CUSTOM_REPORT_TYPE:
+            selected = self._selected_custom_columns()
+            if isinstance(selected, dict):
+                return selected
+            queryset = self.get_queryset({rt for rt, _, __ in selected})
+        else:
+            queryset = self.get_queryset([report_type])
         if isinstance(queryset, dict):
             return queryset
 
         company = Company.objects.filter(pk=self.request.query_params.get('company_id')).first()
         report_type_label = dict(EMPLOYEE_EXPORT_REPORT_TYPE_CHOICES)[report_type]
-        columns_attr, row_builder_name = self.REPORT_TYPE_CONFIG[report_type]
-        columns = getattr(self, columns_attr)
-        row_builder = getattr(self, row_builder_name)
 
-        rows = []
-        idx = 1
-        for employee in queryset:
-            row = row_builder(employee)
-            if row is None:
-                continue
-            rows.append([idx] + row)
-            idx += 1
+        if report_type == CUSTOM_REPORT_TYPE:
+            columns = self.CUSTOM_FIXED_COLUMNS + [column for _, __, column in selected]
+            rows = self._build_custom_rows(queryset, selected)
+        else:
+            columns_attr, row_builder_name = self.REPORT_TYPE_CONFIG[report_type]
+            columns = getattr(self, columns_attr)
+            row_builder = getattr(self, row_builder_name)
+
+            rows = []
+            idx = 1
+            for employee in queryset:
+                row = row_builder(employee)
+                if row is None:
+                    continue
+                rows.append([idx] + row)
+                idx += 1
 
         request = self.request
         department_ids = self._split_ids(request.query_params.get('department_ids'))
@@ -553,7 +698,7 @@ class EmployeeReportExport:
         ext = 'xlsx' if export_format == 'excel' else 'pdf'
 
         return {
-            'title': f'{report_type_label} Report',
+            'title': report_type_label if report_type == CUSTOM_REPORT_TYPE else f'{report_type_label} Report',
             'company': company,
             'summary': summary,
             'sections': [

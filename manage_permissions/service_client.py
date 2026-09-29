@@ -40,10 +40,16 @@ def service_base_urls():
 
     A service with no URL is dropped rather than raising: adding a second
     service must never be able to break reconciliation of the first.
+
+    That last promise was not kept while the ERP fallback ran only when
+    PERMISSION_REGISTRY_SERVICES was *entirely* empty -- naming any other
+    service in the setting silently stopped ERP being reconciled at all. The
+    derivation is a default for ERP now, not an either/or, so an explicit
+    entry still wins and a second service costs ERP nothing.
     """
     configured = dict(getattr(settings, 'PERMISSION_REGISTRY_SERVICES', {}) or {})
 
-    if not configured:
+    if not configured.get('erp_service'):
         derived = _base_from_webhook(getattr(settings, 'ERP_WEBHOOK_URL', None))
         if derived:
             configured['erp_service'] = derived

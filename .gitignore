@@ -11,6 +11,7 @@ media
 .claude
 .codegraph/
 .playwright-mcp/
+.codex/
 
 # If you are using PyCharm # 
 # User-specific stuff
@@ -162,6 +163,7 @@ logs/
 # Timestamped .env backups (taken before editing broker/Redis settings)
 .env.backup-*
 
+.postman/
 # Database dumps and exports never belong in git
 *.sql
 *.sql.gz

@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.db.models import Count
 from .models import *
 # Register your models here.
 
@@ -302,25 +303,56 @@ class EmployeeAdditionalDocumentsAdmin(admin.ModelAdmin):
         return obj.employee_id.employee_full_name()
     get_employee_name.short_description = 'Employee Name'
 
+@admin.register(CompanyResignationPolicySettings)
+class CompanyResignationPolicySettingsAdmin(admin.ModelAdmin):
+    list_display = ('id', 'notice_period_name', 'notice_period_days', 'company', 'resignation_count', 'created_at')
+    list_filter = ('company', 'created_at')
+    search_fields = ('notice_period_name', 'description', 'company__name')
+    readonly_fields = ('created_at', 'updated_at')
+    autocomplete_fields = ('company',)
+
+    fieldsets = (
+        ('Policy', {
+            'fields': ('company', 'notice_period_name', 'notice_period_days', 'description')
+        }),
+        ('System Information', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('company').annotate(
+            _resignation_count=Count('employee_resignation')
+        )
+
+    def resignation_count(self, obj):
+        return obj._resignation_count
+    resignation_count.short_description = 'Resignations'
+    resignation_count.admin_order_field = '_resignation_count'
+
+
 @admin.register(EmployeeResignation)
 class EmployeeResignationAdmin(admin.ModelAdmin):
     list_display = (
-        'employee', 'resignation_reason', 'status', 
+        'employee', 'resignation_reason', 'status',
         'submission_date', 'last_working_day', 'notice_period_type'
     )
     list_filter = (
-        'status', 'resignation_reason', 'notice_period_type', 
+        'status', 'resignation_reason', 'created_by_hr', 'notice_period_type__company',
         'submission_date', 'created_at'
     )
     search_fields = ('employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name')
-    readonly_fields = ('last_working_day', 'created_at', 'updated_at')
+    # The model copies the standard days from the policy and computes the last working day on save.
+    readonly_fields = ('standard_notice_period_days', 'last_working_day', 'created_at', 'updated_at')
+    autocomplete_fields = ('notice_period_type',)
     
     fieldsets = (
         ('Employee Information', {
             'fields': ('employee',)
         }),
         ('Resignation Details', {
-            'fields': ('resignation_reason', 'reason_details', 'status', 'submission_date')
+            'fields': ('resignation_reason', 'reason_details', 'status', 'submission_date', 'created_by_hr')
         }),
         ('Notice Period', {
             'fields': (
@@ -340,7 +372,36 @@ class EmployeeResignationAdmin(admin.ModelAdmin):
     
     
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee')
+        return super().get_queryset(request).select_related('employee', 'notice_period_type__company')
+
+
+@admin.register(CompanyTerminationPolicySettings)
+class CompanyTerminationPolicySettingsAdmin(admin.ModelAdmin):
+    list_display = ('id', 'notice_period_name', 'notice_period_days', 'company', 'termination_count', 'created_at')
+    list_filter = ('company', 'created_at')
+    search_fields = ('notice_period_name', 'description', 'company__name')
+    readonly_fields = ('created_at', 'updated_at')
+    autocomplete_fields = ('company',)
+
+    fieldsets = (
+        ('Policy', {
+            'fields': ('company', 'notice_period_name', 'notice_period_days', 'description')
+        }),
+        ('System Information', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',)
+        })
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('company').annotate(
+            _termination_count=Count('company_termination')
+        )
+
+    def termination_count(self, obj):
+        return obj._termination_count
+    termination_count.short_description = 'Terminations'
+    termination_count.admin_order_field = '_termination_count'
 
 
 @admin.register(CompanyTermination)
@@ -351,11 +412,13 @@ class CompanyTerminationAdmin(admin.ModelAdmin):
     )
     list_filter = (
         'status', 'termination_type', 'termination_reason', 
-        'initiated_by', 'notice_period_type', 'employee_agreement',
+        'initiated_by', 'notice_period_type__company', 'employee_agreement',
         'initiation_date', 'created_at'
     )
     search_fields = ('employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name')
-    readonly_fields = ('last_working_day', 'effective_date', 'created_at', 'updated_at')
+    # The model copies the standard days from the policy and computes the dates on save.
+    readonly_fields = ('standard_notice_period_days', 'last_working_day', 'effective_date', 'created_at', 'updated_at')
+    autocomplete_fields = ('notice_period_type',)
     
     fieldsets = (
         ('Employee Information', {
@@ -393,124 +456,8 @@ class CompanyTerminationAdmin(admin.ModelAdmin):
     
     
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('employee', 'initiated_by_user')
+        return super().get_queryset(request).select_related('employee', 'initiated_by_user', 'notice_period_type__company')
 
-
-@admin.register(TerminationApproval)
-class TerminationApprovalAdmin(admin.ModelAdmin):
-    list_display = (
-        'id','get_employee_id', 'get_employee_name', 'get_termination_type',
-        'approval_type', 'approval_status', 'approved_by', 'approval_date', 'sequence_order'
-    )
-    list_filter = (
-        'approval_type', 'approval_status', 'is_required',
-        'approval_date', 'created_at'
-    )
-    search_fields = (
-        'employee_resignation__employee__employee_id',
-        'employee_resignation__employee__employee_first_name',
-        'employee_resignation__employee__employee_last_name',
-        'company_termination__employee__employee_id',
-        'company_termination__employee__employee_first_name',
-        'company_termination__employee__employee_last_name'
-    )
-    readonly_fields = ('created_at', 'updated_at')
-    
-    fieldsets = (
-        ('Termination Reference', {
-            'fields': ('employee_resignation', 'company_termination')
-        }),
-        ('Approval Details', {
-            'fields': (
-                'approval_type', 'approval_status', 'approved_by',
-                'approval_date', 'comments'
-            )
-        }),
-        ('Workflow Settings', {
-            'fields': ('is_required', 'sequence_order')
-        }),
-        ('System Information', {
-            'fields': ('created_at', 'updated_at'),
-            'classes': ('collapse',)
-        })
-    )
-    
-    def get_employee_id(self, obj):
-        if obj.employee_resignation:
-            return obj.employee_resignation.employee.employee_id
-        elif obj.company_termination:
-            return obj.company_termination.employee.employee_id
-        return '-'
-    get_employee_id.short_description = 'Employee ID'
-    
-    def get_employee_name(self, obj):
-        if obj.employee_resignation:
-            return obj.employee_resignation.employee.employee_full_name()
-        elif obj.company_termination:
-            return obj.company_termination.employee.employee_full_name()
-        return '-'
-    get_employee_name.short_description = 'Employee Name'
-    
-    def get_termination_type(self, obj):
-        if obj.employee_resignation:
-            return 'Employee Resignation'
-        elif obj.company_termination:
-            return obj.company_termination.get_termination_type_display()
-        return '-'
-    get_termination_type.short_description = 'Termination Type'
-    
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related(
-            'employee_resignation__employee',
-            'company_termination__employee',
-            'approved_by'
-        )
-
-
-@admin.register(TerminationSignatoryLayer)
-class TerminationSignatoryLayerAdmin(admin.ModelAdmin):
-    list_display = (
-        'signatory_layer', 'signatory', 'signatory_department',
-        'get_roles'
-    )
-    list_filter = (
-        'signatory_layer', 'is_dept_head', 'is_hr', 'is_management',
-         'created_at'
-    )
-    search_fields = (
-        'signatory__employee_id', 'signatory__employee_first_name', 
-        'signatory__employee_last_name', 'signatory_department__name'
-    )
-    readonly_fields = ('created_at', 'updated_at')
-    
-    fieldsets = (
-        ('Signatory Information', {
-            'fields': ('signatory_layer', 'signatory_department', 'signatory')
-        }),
-        ('Roles', {
-            'fields': ('is_dept_head', 'is_hr', 'is_management')
-        }),
-        ('System Information', {
-            'fields': ('created_at', 'updated_at'),
-            'classes': ('collapse',)
-        })
-    )
-    
-    def get_roles(self, obj):
-        roles = []
-        if obj.is_dept_head:
-            roles.append('Dept Head')
-        if obj.is_hr:
-            roles.append('HR')
-        if obj.is_management:
-            roles.append('Management')
-        return ', '.join(roles) if roles else '-'
-    get_roles.short_description = 'Roles'
-    
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related(
-            'signatory', 'signatory_department'
-        )
 
 @admin.register(EmployeeReportingHierarchy)
 class EmployeeReportingHierarchyAdmin(admin.ModelAdmin):
@@ -626,59 +573,9 @@ class EmployeeWorkingLocationTransferRequestAdmin(admin.ModelAdmin):
 
     search_fields = (
         'employee__employee_id',
-        'employee__first_name',
-        'employee__last_name',
+        'employee__employee_first_name',
+        'employee__employee_last_name',
     )
-
-@admin.register(EmployeeWorkingLocationTransferSignatoryLayer)
-class EmployeeWorkingLocationTransferSignatoryLayerAdmin(admin.ModelAdmin):
-    list_display = (
-        'id',
-        'company',
-        'signatory_layer',
-        'display_signatories'
-    )
-
-    search_fields = (
-        'company__name',
-        'signatory__first_name',
-        'signatory__last_name',
-        'signatory__employee_id',
-    )
-
-    list_filter = ('company',)
-
-    filter_horizontal = ('signatory',)
-
-    def display_signatories(self, obj):
-        return ", ".join([str(e) for e in obj.signatory.all()])
-
-    display_signatories.short_description = "Signatories"
-
-
-@admin.register(EmployeeWorkingLocationTransferSignatoryApprovalLayer)
-class EmployeeWorkingLocationTransferSignatoryApprovalLayerAdmin(admin.ModelAdmin):
-    list_display = (
-        'id',
-        'transfer_request',
-        'signatory',
-        'status',
-        'action_by',
-    )
-
-    list_filter = (
-        'status',
-        'signatory__company',
-        'signatory__signatory_layer'
-    )
-
-    search_fields = (
-        'transfer_request__employee__employee_id',
-        'transfer_request__employee__first_name',
-        'transfer_request__employee__last_name',
-    )
-
-
 
 @admin.register(EmployeeSkillCatalogue)
 class EmployeeSkillCatalogueAdmin(admin.ModelAdmin):

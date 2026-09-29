@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 from authentication.models import HRMUser
 from business_company.models import Company
 from employee.models import EmployeeBasicInformation
-from employee.utils.employee_utils import EmployeeUtils
+from employee.utils.utils_employee.employee_utils import EmployeeUtils
 from manage_permissions.constants import DEFAULT_EMPLOYEE_ROLE
 from manage_permissions.models import (
     Action, Feature, Permission, PermissionBulkOperation, Role, RolePermission, UserRole,

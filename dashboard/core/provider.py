@@ -18,6 +18,7 @@ through `ScopeFilter`, and never format a URL for the frontend. A provider that
 needs to link somewhere returns a relative path and lets the client prefix it.
 """
 import logging
+from dataclasses import dataclass, field
 
 from django.utils import timezone
 
@@ -29,6 +30,34 @@ logger = logging.getLogger(__name__)
 
 # provider key -> provider class
 PROVIDERS = {}
+
+
+@dataclass(frozen=True)
+class AIParam:
+    """One parameter an AI-facing provider reads beyond the universal date
+    range -- ``AttendanceBreakdownProvider``'s ``?by=`` dimension, not
+    ``date_from``/``date_to``, which ``ai_access`` gets for free from
+    :class:`AnalyticsContext` the same way every dashboard endpoint does.
+    """
+
+    name: str
+    type: str = 'string'
+    choices: tuple = None
+    required: bool = False
+
+
+@dataclass(frozen=True)
+class AIMetric:
+    """One number in a provider's payload, named for whoever reads the
+    response without having read this provider's ``build()`` -- the AI
+    service, or a person debugging what it was told.
+    """
+
+    name: str
+    unit: str = ''
+    #: A key into ``dashboard.discovery`` (AI repo) / a future glossary, or
+    #: ``''`` when the name is self-explanatory (``present``, ``absent``).
+    definition_key: str = ''
 
 
 class ImproperlyConfiguredProvider(Exception):
@@ -77,6 +106,44 @@ class AnalyticsProvider:
 
     # Set on providers that read the caller's own record. Enforced, not advisory.
     per_employee = False
+
+    # -- AI access (ai_access/), all optional ---------------------------
+    #
+    # ``None`` means "not exposed to the AI assistant" -- the default, and the
+    # only thing that changes what ``ai_access.views`` will serve. Everything
+    # below it is metadata for a provider that has opted in; it is never read
+    # by the dashboard's own views, only by ``ai_access``, and it lives here
+    # rather than in that app because a provider's shape and what it means are
+    # one fact, not two things kept in sync by hand. See
+    # docs/claude-tasks/ai-request-understanding/plan.md, Phase 3.
+    ai_summary = None
+    #: :class:`AIParam` tuple, beyond the date range ``AnalyticsContext``
+    #: already resolves for every provider.
+    ai_params = ()
+    ai_metrics = ()
+    #: The key in this provider's ``build()`` output holding its ranked list
+    #: (``AttendanceSummaryProvider``'s ``watchlist``), if any -- what
+    #: ``ai_access``'s ``?limit=`` truncates. ``None`` if this provider has no
+    #: such list.
+    ai_list_field = None
+
+    @classmethod
+    def ai_strip(cls, data):
+        """Remove anything from this provider's payload that must never
+        reach the AI-facing endpoint, even though the dashboard's own client
+        needs it.
+
+        The default is the identity function -- most providers have nothing
+        to strip, and this is never called by the dashboard's own views,
+        only by ``ai_access``, so a provider that does not override it is
+        completely unaffected. Override when a payload carries a write
+        affordance (an approval action, a confirm endpoint) alongside data
+        that is otherwise fine to read -- ``LeaveSummaryProvider`` is the
+        first case: a model retelling "you can approve this by..." is a
+        trust problem even though nothing this read-only endpoint returns
+        could actually execute it.
+        """
+        return data
 
     def __init__(self, context):
         self.context = context

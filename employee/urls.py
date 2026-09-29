@@ -14,9 +14,7 @@ from .views.views import (
 )
 from .views import employee_export_data_viewset
 from employee.views.employee_hierarchy_viewset import EmployeeHierarchyViewSet
-from .views_external_operations import ExternalOperationsViewSet
 from .employee_work_schedule_views import EmployeeWorkScheduleViewSet
-from .employee_resignation_viewset import EmployeeResignationViewset,CompanyTerminationViewset,TerminationSignatoryLayerViewSet,TerminationApprovalViewSet
 from core_hr.reports.employee_information_download_viewsets import EmployeeAllInformationDownloadViewSet
 from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
 from .views.employee_attendance_records import EmployeeAttendanceRecordViewset
@@ -24,9 +22,6 @@ from .views.employee_newcomer_termination_count import EmployeeNewComerTerminati
 from .views.investment_signatory_layer import InvestmentSignatoryLayerViewSet
 from .views.investment_signatory_approvals import InvestmentSignatoryApprovalViewSet
 from .views.employee_investments_viewset import EmployeeInvestmentsViewSet
-from .views.employee_working_location_transfer_signatory_layer_viewset import EmployeeWorkingLocationTransferSignatoryLayerViewset
-from .views.employee_working_location_transfer_viewset import EmployeeWorkingLocationTransferRequestViewset
-from .views.employee_working_location_transfer_signatory_approval_layer_viewset import EmployeeWorkingLocationTransferApprovalViewset
 # Create the URL patterns for each viewset
 
 
@@ -134,45 +129,6 @@ employee_work_schedule_routes = [
     path('all-employees-schedules/', EmployeeWorkScheduleViewSet.as_view({'get': 'get_all_employees_schedules'}), name='company-all-schedules'),
 ]
 
-employee_resignation_routes = [
-    
-    path('create/', EmployeeResignationViewset.as_view({'post': 'create_resignation_request'}), name='employee-resignation-create'),
-    path('<int:pk>/update/', EmployeeResignationViewset.as_view({'patch': 'update_resignation_request'}), name='employee-resignation-update'),
-    path('<int:pk>/delete/', EmployeeResignationViewset.as_view({'delete': 'delete_resignation_request'}), name='employee-resignation-delete'),
-    path('<int:pk>/detail/', EmployeeResignationViewset.as_view({'get': 'fetch_individual_resignation_request'}), name='employee-resignation-detail'),
-    path('all-resignation-requests/', EmployeeResignationViewset.as_view({'get': 'fetch_all_resignation_requests'}), name='employee-resignation-list'),
-  
-]
-
-comapny_resignation_routes=[
-    path('create/',CompanyTerminationViewset.as_view({'post':'create_company_resignation_request'}),name='company-resignation-create'),
-    path('<int:pk>/update/', CompanyTerminationViewset.as_view({'patch': 'update_company_resignation_request'}), name='company-resignation-update'),
-    path('<int:pk>/detail/', CompanyTerminationViewset.as_view({'get': 'fetch_individual_company_resignation_request'}), name='employee-resignation-detail'),
-    path('all-company-resignations/', CompanyTerminationViewset.as_view({'get': 'fetch_all_company_resignation_requests'}), name='company-all-resignations'),
-    path('<int:pk>/delete/', CompanyTerminationViewset.as_view({'delete': 'delete_company_resignation_request'}), name='company-resignation-delete'),
-]
-
-termination_signatory_routes=[
-    path('create/',TerminationSignatoryLayerViewSet.as_view({'post':'create_layer'}),name='termination-signatory-create'),
-    path('<int:pk>/update/', TerminationSignatoryLayerViewSet.as_view({'patch': 'update_layer'}), name='termination-signatory-update'),
-    path('<int:pk>/detail/', TerminationSignatoryLayerViewSet.as_view({'get': 'fetch_layer'}), name='termination-signatory-detail'),
-    path('<int:pk>/delete/', TerminationSignatoryLayerViewSet.as_view({'delete': 'delete_layer'}), name='termination-signatory-delete'),
-    path('all-termination-signatory/', TerminationSignatoryLayerViewSet.as_view({'get': 'fetch_all'}), name='all-termination-signatory'),\
-    path('get-layers-dept/',TerminationSignatoryLayerViewSet.as_view({'get':'get_layers_by_department'}),name='termination-signatory-dept')
-]
-
-termination_approval_routes=[
-    path('create/',TerminationApprovalViewSet.as_view({'post':'create_approval_workflow'}),name='termination-approval-create'),
-    path('<int:pk>/approve/',TerminationApprovalViewSet.as_view({'patch':'approve_termination_request'}),name='termination-approval-approve'),
-    path('<int:pk>/reject/',TerminationApprovalViewSet.as_view({'patch':'reject_termination_request'}),name='reject-termination-request'),
-    path('<int:pk>/reverse/',TerminationApprovalViewSet.as_view({'patch':'reverse_termination_request'}),name='reverse-termination-request'),
-    path('get-all-approvals/',TerminationApprovalViewSet.as_view({'get':'fetch_all_approvals'}),name='fetch-all-approvals'),
-    path('<int:pk>/detail/',TerminationApprovalViewSet.as_view({'get':'fetch_individual_approval'}),name='fetch-individual-approvals'),
-    path('pending/',TerminationApprovalViewSet.as_view({'get':'get_pending_approvals'}),name='get-pending-approvals'),
-    path('get-pending-resignations/',TerminationApprovalViewSet.as_view({'get':'get_pending_resignation_requests'},name='get-pending-resignation')),
-    path('get-company-terminations/',TerminationApprovalViewSet.as_view({'get':'get_pending_company_terminations'}),name='get-company-resignations'),
-    path('approval-statistics/',TerminationApprovalViewSet.as_view({'get':'get_approval_statistics'}),name='get-approval-statistics')
-]
 # Employee Reporting Hierarchy routes
 employee_hierarchy_routes = [
     # Metadata for the filter bar and the create/edit forms
@@ -247,10 +203,6 @@ employee_investments = [
 ]
 
 
-external_scripts_routes = [
-    path('write-basic-info-in-employee-info/', ExternalOperationsViewSet.as_view({'post': 'write_basic_info_in_Employee_info'}), name='write-basic-info-in-employee-info'),
-]
-
 # TODO: Remove legacy endpoints and code
 employee_export_data_routes =[
     path('export-formats/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_formats'}), name='employee-export-formats'),
@@ -280,42 +232,6 @@ employee_emergency_contact = [
 ]
 
 
-employee_working_location_transfer_signatory_layer_routes = [
-
-    path('fetch-utils/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'get': 'fetch_utils'}), name='fetch-utils'),
-    path('fetch-all-signatory-layer/', EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'get': 'get_all_signatory_layers'}), name='get-all-signatory-layers'),
-    path('<int:pk>/fetch-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'get':'get_individual_signatory_layer'}),name='get-individual-signatory-layer'),
-    path('create-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'post':'create_employee_working_location_transfer_signatory_layer'}),name='create-employee-working-location-transfer-signatory-layer'),
-    path('<int:pk>/update-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'patch':'update_employee_working_location_transfer_signatory_layer'}),name='update-employee-working-location-transfer-signatory-layer'),
-    path('<int:pk>/delete-signatory-layer/',EmployeeWorkingLocationTransferSignatoryLayerViewset.as_view({'delete':'delete_employee_working_location_transfer_signatory_layer'}),name='delete-employee-working-location-transfer-signatory-layer')
-
-]
-
-
-employee_working_location_transfer_signatory_approval_layer_routes = [
-
-    path('fetch-signatory-request/', EmployeeWorkingLocationTransferApprovalViewset.as_view({'get': 'fetch_signatory_requests'}), name='fetch-signatory-requests'),
-    path('<int:pk>/fetch-request/', EmployeeWorkingLocationTransferApprovalViewset.as_view({'get': 'fetch_request'}), name='fetch-request'),
-    path('can-override/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'get':'fetch_can_override'}),name='fetch-can-override'),
-    path('<int:pk>/can-approve-or-reject/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'get':'can_approve_or_reject'}),name='can-approve-or-reject'),
-    path('<int:pk>/approve/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'post':'approve'}),name='approve'),
-    path('<int:pk>/reject/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'post':'reject'}),name='reject'),
-    path('<int:pk>/override/',EmployeeWorkingLocationTransferApprovalViewset.as_view({'post':'override'}),name='override'),
-
-]
-
-employee_working_location_transfer_requests_rooutes = [
-
-    path('fetch-utils/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get': 'fetch_utils'}), name='fetch-utils'),
-    path('fetch-request/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get': 'fetch_initiator_request'}), name='fetch-initiator-request'),
-    path('<int:pk>/fetch-a-request/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get':'fetch_request'}), name='fetch-a-request'),
-    path('fetch-location-request/',EmployeeWorkingLocationTransferRequestViewset.as_view({'get': 'fetch_location_transfer_history'}), name='fetch-location-transfer-history'),
-    path('create/',EmployeeWorkingLocationTransferRequestViewset.as_view({'post': 'create_transfer_request'}), name='create-transfer-request'),
-    path('<int:pk>/update/',EmployeeWorkingLocationTransferRequestViewset.as_view({'put': 'update_transfer_request'}), name='update-transfer-request'),
-    path('<int:pk>/delete/',EmployeeWorkingLocationTransferRequestViewset.as_view({'delete': 'delete_transfer_request'}), name='delete-transfer-request'),
-
-]
-
 ##########################################################################################################################################################
 from .views.employee_viewset import (EmployeeBasicInformationViewSet_,
                                      EmployeePersonalInformationViewSet_,
@@ -330,6 +246,13 @@ from .views.employee_viewset import (EmployeeBasicInformationViewSet_,
                                      EmployeeEmergencyContactInformationViewSet_,
                                      EmployeeSalaryStructureViewSet_)
 from .views.employee_bulk_views import EmployeeBulkUploadViewSet
+from .views.employee_resignation_request_viewset import EmployeeResignationRequestViewSet_
+from .views.employee_resignation_mangement_viewset import EmployeeResignationManagementViewSet_
+from .views.company_resignation_policy_settings_viewset import CompanyResignationPolicySettingsViewSet_
+from .views.employee_termination_management_viewset import EmployeeTerminationManagementViewSet_
+from .views.company_termination_policy_settings_viewset import CompanyTerminationPolicySettingsViewSet_
+from .views.employee_working_location_transfer_request_viewset import EmployeeWorkingLocationTransferRequestViewSet_
+from .views.employee_working_location_transfer_management_viewset import EmployeeWorkingLocationTransferManagementViewSet_
 
 router = DefaultRouter()
 router.register('employee/bulk', EmployeeBulkUploadViewSet, basename='employee-bulk')
@@ -345,7 +268,13 @@ router.register('employee/bank-information', EmployeeBankInformationViewSet_,bas
 router.register('employee/work-schedule', EmployeeWorkScheduleViewSet_,basename='employee-work-schedule-information')
 router.register('employee/emergency-contact-information', EmployeeEmergencyContactInformationViewSet_,basename='employee-emergency-contact-information')
 router.register('employee/salary-structure', EmployeeSalaryStructureViewSet_,basename='employee-salary-structure-information')
-
+router.register('employee/employee-resignation-requests',EmployeeResignationRequestViewSet_,basename='employee-resignation-request')
+router.register('employee/employee-resignation-management',EmployeeResignationManagementViewSet_,basename='employee-resignation-management')
+router.register('employee/company-resignation-policy-settings',CompanyResignationPolicySettingsViewSet_,basename='company-resignation-policy-settings')
+router.register('employee/employee-termination-management',EmployeeTerminationManagementViewSet_,basename='employee-termination-management')
+router.register('employee/company-termination-policy-settings',CompanyTerminationPolicySettingsViewSet_,basename='company-termination-policy-settings')
+router.register('employee/employee-working-location-transfer-requests',EmployeeWorkingLocationTransferRequestViewSet_,basename='employee-working-location-transfer-request')
+router.register('employee/employee-working-location-transfer-management',EmployeeWorkingLocationTransferManagementViewSet_,basename='employee-working-location-transfer-management')
 
 # Combine all routes under their respective paths
 from .reports.urls import employee_report_routes
@@ -354,7 +283,6 @@ urlpatterns = [
     path('reports/', include(employee_report_routes)),
 
     # TODO: REMOVE LEGACY ENDPOINTS
-    path('external-scripts/', include(external_scripts_routes)),
     path('employees/', include(employee_basic_info_routes)),
     path('employee-personal-info/', include(employee_personal_info_routes)),
     path('employee-educational-info/', include(employee_educational_info_routes)),
@@ -365,10 +293,6 @@ urlpatterns = [
     path('employee-police-case-info/', include(employee_police_case_info_routes)),
     path('employee-bank-info/', include(employee_bank_info_routes)),
     path('employee-work-schedule/', include(employee_work_schedule_routes)),
-    path('employee-resignations/',include(employee_resignation_routes)),
-    path('company-resignation/',include(comapny_resignation_routes)),
-    path('termination-signatory/',include(termination_signatory_routes)),
-    path('termination-approval/',include(termination_approval_routes)),
     path('employee-hierarchy/',include(employee_hierarchy_routes)),
     path('employee-export-data/', include(employee_export_data_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),
@@ -378,12 +302,6 @@ urlpatterns = [
     path('investments/',include(investments)),
     path('employee-investments/',include(employee_investments)),
     path('employee-emergency-contacts/', include(employee_emergency_contact)),
-
-
-    #employee working location transfer
-    path('employee-working-location-transfer-signatory-layer/',include(employee_working_location_transfer_signatory_layer_routes)),
-    path('employee-working-location-transfer-signatory-approval-layer/',include(employee_working_location_transfer_signatory_approval_layer_routes)),
-    path('employee-working-location-transfer-request-layer/',include(employee_working_location_transfer_requests_rooutes)),
 
 
     path('', include(router.urls)),

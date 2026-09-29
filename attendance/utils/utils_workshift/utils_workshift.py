@@ -136,8 +136,8 @@ class WorkShiftUtils(AuditLogMixin):
             workshift = get_object_or_404(WorkShift, id=pk)
             PrivateUserData.can_action_bulk(self.request,list(workshift.company.values_list('id', flat=True)),list(workshift.location.values_list('id', flat=True)),
                                                         "You do not have permission to update the companies and locations in the workshift")
-            employee_ids = EmployeeWorkSchedule.objects.filter(workshift=workshift).values_list('employee__id', flat=True)
-            employees = EmployeeBasicInformation.objects.filter(id__in=employee_ids)
+            employee_ids = EmployeeWorkSchedule.objects.filter(workshift=workshift).values_list('employee_id', flat=True)
+            employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
             search  = self.request.query_params.get("search",None)
             if search:
                 employees = NameSearch.annotate(employees)

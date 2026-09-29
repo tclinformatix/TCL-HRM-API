@@ -9,6 +9,7 @@ class MetadataBuilder:
         self.request = request
         self.user_companies,self.user_locations = PrivateUserData._get_user_company_and_location(self.request)
         self.location_ids = [loc.id for loc in self.user_locations]
+        self.company_ids = [com.id for com in self.user_companies]
         self.company_id = None
         self.employee_id = None
         self.data = {}
@@ -108,6 +109,28 @@ class MetadataBuilder:
             limit=20
         )
 
+    def add_transfer_location(self,key='locations',employee=None):
+        """
+        The company's locations an employee can be transferred to: every location
+        except the one they currently work at. Not narrowed to the user's own
+        location access, since an employee's target location lies outside it.
+        """
+        from business_company.models import CompanyLocation
+        self.require_company()
+        if employee is None:
+            employee = self.get_employee()
+        queryset = CompanyLocation.objects.filter(company__id=self.company_id)
+        if employee.employee_working_location_id:
+            queryset = queryset.exclude(id=employee.employee_working_location_id)
+        self.add_queryset(
+            key=key,
+            queryset=queryset.order_by('name'),
+            values=["id","name","location_code"],
+            search=self.request.query_params.get("location_search"),
+            search_fields=["name","location_code"],
+            limit=20
+        )
+
     def add_department(self,key="departments"):
         """
         The company's departments, for a picker.
@@ -169,6 +192,18 @@ class MetadataBuilder:
             limit=20
         )
 
+    def add_department_type(self, key="department_types"):
+        from business_company.models import DepartmentType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=DepartmentType.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id", "department_type", "description"],
+            search=self.request.query_params.get("department_type_search"),
+            search_fields=["department_type", "description"],
+            limit=20
+        )
+
     def add_designation(self,key="designations"):
         from business_company.models import Designation
         self.require_company()
@@ -198,7 +233,7 @@ class MetadataBuilder:
             queryset = queryset.filter(employee_department__id__in=department_ids)
         self.add_queryset(
             key=key,
-            queryset=queryset,
+            queryset=queryset.distinct(),
             values=["employee_id","employee_first_name","employee_middle_name","employee_last_name",
                     "employee_department__name","employee_designation__title"],
             search=self.request.query_params.get("employee_search"),
@@ -513,5 +548,86 @@ class MetadataBuilder:
                 "employee__employee_middle_name",
                 "employee__employee_last_name",
             ],
+            limit=20
+        )
+
+    def add_company_group(self,key="company_group"):
+        from business_company.models import CompanyGroup
+        self.add_queryset(
+            key=key,
+            queryset=CompanyGroup.objects.all().order_by('-created_at'),
+            values=["id","name"],
+            search=self.request.query_params.get("company_group_search"),
+            search_fields=["name"],
+            limit=20
+        )
+
+    def add_industry(self,key="industry"):
+        from business_company.models import Industry
+        self.add_queryset(
+            key=key,
+            queryset=Industry.objects.all().order_by('-created_at'),
+            values=["id","name"],
+            search=self.request.query_params.get("industry_search"),
+            search_fields=["name"],
+            limit=20
+        )
+
+    def add_company(self,key="company"):
+        from business_company.models import Company
+        self.add_queryset(
+            key=key,
+            queryset=Company.objects.filter(pk__in=self.company_ids).order_by('-created_at'),
+            values=["id","name","short_name"],
+            search=self.request.query_params.get("company_search"),
+            search_fields=["name","short_name"],
+            limit=20
+        )
+
+    def add_company_resignation_policy_settings(self,key="resignation_policy"):
+        from employee.models import CompanyResignationPolicySettings
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=CompanyResignationPolicySettings.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id","notice_period_name","notice_period_days"],
+            search=self.request.query_params.get("resignation_policy_search"),
+            search_fields=["notice_period_name","notice_period_days"],
+            limit=20
+        )
+
+    def add_company_termination_policy_settings(self,key="termination_policy"):
+        from employee.models import CompanyTerminationPolicySettings
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=CompanyTerminationPolicySettings.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id","notice_period_name","notice_period_days"],
+            search=self.request.query_params.get("termination_policy_search"),
+            search_fields=["notice_period_name","notice_period_days"],
+            limit=20
+        )
+
+    def add_allowance_type(self,key="allowance_type"):
+        from service_payroll.models import AllowanceType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=AllowanceType.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id","allowance_name","allowance_code"],
+            search=self.request.query_params.get("allowance_type_search"),
+            search_fields=["allowance_name","allowance_code"],
+            limit=20
+        )
+
+    def add_deduction_type(self,key="deduction_type"):
+        from service_payroll.models import DeductionType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=DeductionType.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id","deduction_name","deduction_code"],
+            search=self.request.query_params.get("deduction_type_search"),
+            search_fields=["deduction_name","deduction_code"],
             limit=20
         )

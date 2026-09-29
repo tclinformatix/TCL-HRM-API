@@ -16,7 +16,7 @@ from business_company.models import (
     Company, CompanyDepartment, CompanyLocation, Designation,
 )
 from employee.models import EmployeeBasicInformation, EmployeeContactInformation
-from employee.utils.employee_utils import EmployeeUtils
+from employee.utils.utils_employee.employee_utils import EmployeeUtils
 
 User = get_user_model()
 

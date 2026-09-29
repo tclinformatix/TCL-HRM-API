@@ -495,27 +495,36 @@ class EmployeeWorkSchedule(models.Model):
 from django.conf import settings
 from datetime import date, timedelta
 
+def getResignationDocumentPath(instance, filename):
+    return f'employee_documents/resignation/{instance.employee.employee_id}/{filename}'
 def getTerminationDocumentPath(instance, filename):
     return f'employee_documents/termination/{instance.employee.employee_id}/{filename}'
 
+
 # Common status choices for all termination models
 STATUS_CHOICES = (
-    ('initiated', 'Initiated'),
-    ('pending_approval', 'Pending Approval'),
+    ('draft', 'Draft'),
+    ('pending', 'Pending'),
     ('approved', 'Approved'),
     ('rejected', 'Rejected'),
-    ('completed', 'Completed'),
     ('cancelled', 'Cancelled'),
 )
 
-# Common notice period choices for all termination models
-NOTICE_PERIOD_TYPE_CHOICES = (
-    ('standard', 'Standard Notice Period'),
-    ('payment_in_lieu', 'Payment in Lieu of Notice'),
-    ('immediate', 'Immediate Termination'),
-    ('extended', 'Extended Notice Period'),
-    ('negotiated', 'Negotiated Notice Period'),
-)
+class CompanyResignationPolicySettings(models.Model):
+    company = models.ForeignKey(Company, on_delete=models.CASCADE,related_name='company_resignation_policy_settings')
+    description = models.TextField(null=True,blank=True)
+    notice_period_name = models.CharField(max_length=30,null=False,blank=False)
+    notice_period_days = models.PositiveIntegerField(null=False,blank=False,default=30)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Company Resignation Policy Setting"
+        verbose_name_plural = "Company Resignation Policy Settings"
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.company.name} - {self.notice_period_name} - {self.notice_period_days}"
 
 class EmployeeResignation(models.Model):
     """
@@ -543,16 +552,20 @@ class EmployeeResignation(models.Model):
     submission_date = models.DateField(default=date.today)
     
     # Notice Period Management
-    notice_period_type = models.CharField(max_length=20, choices=NOTICE_PERIOD_TYPE_CHOICES, default='standard')
+    notice_period_type = models.ForeignKey(CompanyResignationPolicySettings,on_delete=models.PROTECT,related_name='employee_resignation')
     standard_notice_period_days = models.IntegerField(default=30)
     actual_notice_period_days = models.IntegerField(null=True, blank=True)
     notice_period_start_date = models.DateField(null=True, blank=True)
     last_working_day = models.DateField(null=True, blank=True)
     payment_in_lieu_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     
-    resignation_letter = models.FileField(upload_to=getTerminationDocumentPath, null=True, blank=True)
+    resignation_letter = models.FileField(upload_to=getResignationDocumentPath, null=True, blank=True)
     employee_comments = models.TextField(null=True, blank=True)
-    
+
+    # Filed by HR through resignation management rather than by the employee.
+    # HR sees its own drafts there; an employee's drafts stay private until submitted.
+    created_by_hr = models.BooleanField(default=False)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -568,22 +581,91 @@ class EmployeeResignation(models.Model):
         # Set default notice period start date if not provided
         if not self.notice_period_start_date:
             self.notice_period_start_date = self.submission_date
-        
-        # Use actual notice period days if provided, otherwise use standard
-        notice_days = self.actual_notice_period_days or self.standard_notice_period_days
-        
-        # Calculate last working day based on notice period type
-        if self.notice_period_type == 'immediate':
-            self.last_working_day = self.notice_period_start_date
-        elif self.notice_period_type in ['standard', 'extended', 'negotiated'] and notice_days:
+
+        # The company policy owns the standard notice length. Copy it only when the
+        # policy is first set or swapped, so editing a policy later does not move the
+        # last working day of resignations already filed under it.
+        if self.notice_period_type_id and self._notice_period_type_changed():
+            self.standard_notice_period_days = self.notice_period_type.notice_period_days
+
+        # An agreed actual notice length (0 means leaving immediately) overrides the policy.
+        if self.actual_notice_period_days is not None:
+            notice_days = self.actual_notice_period_days
+        else:
+            notice_days = self.standard_notice_period_days or 0
+
+        if self.notice_period_start_date:
             self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
-        elif self.notice_period_type == 'payment_in_lieu':
-            # No actual working days, but calculate theoretical last day for reference
-            if notice_days:
-                self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
-        
+
         super().save(*args, **kwargs)
 
+    def _notice_period_type_changed(self):
+        if self._state.adding or not self.pk:
+            return True
+        return not EmployeeResignation.objects.filter(
+            pk=self.pk, notice_period_type_id=self.notice_period_type_id
+        ).exists()
+
+    def _get_line_managers(self, employee):
+        line_manager_relations = EmployeeReportingHierarchy.objects.filter(
+            employee=employee,
+            is_active=True,
+            manager__isnull=False
+        ).select_related('manager').order_by('hierarchy_level')
+
+        if not line_manager_relations.exists():
+            return None
+
+        line_managers = [relation.manager for relation in line_manager_relations]
+        line_managers = [manager for manager in line_managers if (manager != employee and manager.employee_status == 'Active')]
+
+        return line_managers if line_managers else None
+
+    def _get_department_heads(self, employee):
+        from django.db.models import Max
+
+        if not employee.employee_department:
+            return None
+
+        department_employees = EmployeeBasicInformation.objects.filter(
+            employee_status = 'Active',
+            employee_department=employee.employee_department,
+            employee_designation__isnull=False
+        ).select_related('employee_designation')
+
+        if not department_employees.exists():
+            return None
+
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
+
+        if highest_weight is None:
+            return None
+
+        department_heads = list(department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
+        ).exclude(pk=employee.pk))
+
+        return department_heads if department_heads else None
+
+
+class CompanyTerminationPolicySettings(models.Model):
+    company = models.ForeignKey(Company, on_delete=models.CASCADE,related_name='company_termination_policy_settings')
+    description = models.TextField(null=True,blank=True)
+    notice_period_name = models.CharField(max_length=30,null=False,blank=False)
+    notice_period_days = models.PositiveIntegerField(null=False,blank=False,default=30)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Company Termination Policy Setting"
+        verbose_name_plural = "Company Termination Policy Settings"
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.company.name} - {self.notice_period_name} - {self.notice_period_days}"
 
 class CompanyTermination(models.Model):
     """
@@ -636,7 +718,7 @@ class CompanyTermination(models.Model):
     initiation_date = models.DateField(default=date.today)
     
     # Notice Period Management
-    notice_period_type = models.CharField(max_length=20, choices=NOTICE_PERIOD_TYPE_CHOICES, default='standard')
+    notice_period_type = models.ForeignKey(CompanyTerminationPolicySettings,on_delete=models.PROTECT,related_name='company_termination')
     standard_notice_period_days = models.IntegerField(default=30)
     actual_notice_period_days = models.IntegerField(null=True, blank=True)
     notice_period_start_date = models.DateField(null=True, blank=True)
@@ -668,150 +750,76 @@ class CompanyTermination(models.Model):
         # Set default notice period start date if not provided
         if not self.notice_period_start_date:
             self.notice_period_start_date = self.initiation_date
-        
-        # Use actual notice period days if provided, otherwise use standard
-        notice_days = self.actual_notice_period_days or self.standard_notice_period_days
-        
-        # Calculate last working day based on notice period type
-        if self.notice_period_type == 'immediate':
-            self.last_working_day = self.notice_period_start_date
-            self.effective_date = self.notice_period_start_date
-        elif self.notice_period_type in ['standard', 'extended', 'negotiated'] and notice_days:
+
+        # The company policy owns the standard notice length. Copy it only when the
+        # policy is first set or swapped, so editing a policy later does not move the
+        # last working day of terminations already filed under it.
+        if self.notice_period_type_id and self._notice_period_type_changed():
+            self.standard_notice_period_days = self.notice_period_type.notice_period_days
+
+        # An agreed actual notice length (0 means leaving immediately) overrides the policy.
+        if self.actual_notice_period_days is not None:
+            notice_days = self.actual_notice_period_days
+        else:
+            notice_days = self.standard_notice_period_days or 0
+
+        if self.notice_period_start_date:
             self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
-            self.effective_date = self.last_working_day + timedelta(days=1)
-        elif self.notice_period_type == 'payment_in_lieu':
-            # Immediate effective date but calculate theoretical last working day
-            self.effective_date = self.notice_period_start_date
-            if notice_days:
-                self.last_working_day = self.notice_period_start_date + timedelta(days=notice_days)
-        
+            # With no notice the termination takes effect the same day, otherwise the day after the last working day.
+            self.effective_date = self.last_working_day + timedelta(days=1) if notice_days else self.last_working_day
+
         super().save(*args, **kwargs)
 
+    def _notice_period_type_changed(self):
+        if self._state.adding or not self.pk:
+            return True
+        return not CompanyTermination.objects.filter(
+            pk=self.pk, notice_period_type_id=self.notice_period_type_id
+        ).exists()
 
-class TerminationApproval(models.Model):
-    """
-    Generic approval model for all termination types
-    """
-    APPROVAL_TYPE_CHOICES = (
-        ('department_head', 'Department Head'),
-        ('hr', 'HR Department'),
-        ('management', 'Management'),
-        ('employee_agreement', 'Employee Agreement'),
-    )
-    
-    APPROVAL_STATUS_CHOICES = (
-        ('pending', 'Pending'),
-        ('approved', 'Approved'),
-        ('rejected', 'Rejected')
-    )
-    
-    # Generic relations to termination models
-    employee_resignation = models.ForeignKey(
-        EmployeeResignation, 
-        on_delete=models.CASCADE, 
-        null=True, 
-        blank=True, 
-        related_name="approvals"
-    )
-    company_termination = models.ForeignKey(
-        CompanyTermination, 
-        on_delete=models.CASCADE, 
-        null=True, 
-        blank=True, 
-        related_name="approvals"
-    )
-    
-    approval_type = models.CharField(max_length=20, choices=APPROVAL_TYPE_CHOICES)
-    approval_status = models.CharField(max_length=15, choices=APPROVAL_STATUS_CHOICES, default='pending')
-    
-    approved_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, 
-        on_delete=models.SET_NULL, 
-        null=True, 
-        blank=True
-    )
-    approval_date = models.DateTimeField(null=True, blank=True)
-    comments = models.TextField(null=True, blank=True)
-    
-    is_required = models.BooleanField(default=True)
-    sequence_order = models.IntegerField(default=1)  # For approval workflow order
-    
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    
-    class Meta:
-        verbose_name = "Termination Approval"
-        verbose_name_plural = "Termination Approvals"
-        ordering = ['sequence_order']
-        unique_together = [
-            ['employee_resignation', 'approval_type'],
-            ['company_termination', 'approval_type']
-        ]
-    
-    def __str__(self):
-        if self.employee_resignation:
-            return f"{self.employee_resignation.employee.employee_id} - {self.get_approval_type_display()} - {self.approval_status}"
-        elif self.company_termination:
-            return f"{self.company_termination.employee.employee_id} - {self.get_approval_type_display()} - {self.approval_status}"
-        return f"Approval - {self.get_approval_type_display()}"
-    
-    @property
-    def termination_instance(self):
-        """Get the related termination instance"""
-        return self.employee_resignation or self.company_termination
-    
-class TerminationSignatoryLayer(models.Model):
-    """
-    Signatory layer for termination approvals
-    """
-    
-    signatory_layer = models.IntegerField(
-        default=1, 
-        help_text="Signatory layer for the termination. Higher numbers indicate higher layers."
-    )
-    
-    # Signatory information
-    signatory_department = models.ForeignKey(
-        'business_company.CompanyDepartment', 
-        on_delete=models.SET_NULL, 
-        null=True, 
-        blank=True,
-        help_text="Department of the signatory"
-    )
-    signatory = models.ForeignKey(
-        'EmployeeBasicInformation', 
-        on_delete=models.SET_NULL, 
-        null=True, 
-        blank=True,
-        help_text="Employee who is the signatory for this layer"
-    )
-    
-    # Role identification
-    is_dept_head = models.BooleanField(
-        default=False,
-        help_text="True if this signatory is a department head"
-    )
-    is_hr = models.BooleanField(
-        default=False,
-        help_text="True if this signatory is from HR department"
-    )
-    is_management = models.BooleanField(
-        default=False,
-        help_text="True if this signatory is from management"
-    )
-    
-    comments = models.TextField(null=True, blank=True)
-    
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    def _get_line_managers(self, employee):
+        line_manager_relations = EmployeeReportingHierarchy.objects.filter(
+            employee=employee,
+            is_active=True,
+            manager__isnull=False
+        ).select_related('manager').order_by('hierarchy_level')
 
-    def __str__(self):
-        return f"Signatory Layer {self.signatory_layer} - {self.signatory.employee_id if self.signatory else 'No Signatory'}"
+        if not line_manager_relations.exists():
+            return None
+
+        line_managers = [relation.manager for relation in line_manager_relations]
+        line_managers = [manager for manager in line_managers if (manager != employee and manager.employee_status == 'Active')]
+
+        return line_managers if line_managers else None
     
-    class Meta:
-        verbose_name = "Termination Signatory Layer"
-        verbose_name_plural = "Termination Signatory Layers"
-        ordering = ['signatory_layer']
+    def _get_department_heads(self, employee):
+        from django.db.models import Max
+
+        if not employee.employee_department:
+            return None
+
+        department_employees = EmployeeBasicInformation.objects.filter(
+            employee_status = 'Active',
+            employee_department=employee.employee_department,
+            employee_designation__isnull=False
+        ).select_related('employee_designation')
+
+        if not department_employees.exists():
+            return None
+
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
+
+        if highest_weight is None:
+            return None
+
+        department_heads = list(department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
+        ).exclude(pk=employee.pk))
+
+        return department_heads if department_heads else None
 
 
 class EmployeeReportingHierarchy(models.Model):
@@ -1183,6 +1191,7 @@ class EmployeeSpecificHoliday(models.Model):
 class EmployeeWorkingLocationTransferRequest(models.Model):
 
     STATUS_CHOICES = [
+        ('Draft','Draft'),
         ('Pending', 'Pending'),
         ('Approved', 'Approved'),
         ('Rejected', 'Rejected'),
@@ -1194,7 +1203,7 @@ class EmployeeWorkingLocationTransferRequest(models.Model):
     transferred_location = models.ForeignKey(CompanyLocation,on_delete=models.DO_NOTHING,related_name='employee_transferred_working_location')
     reason = models.TextField()
     transfer_date = models.DateField()
-    status = models.CharField(max_length=50,default='Pending',choices=STATUS_CHOICES)
+    status = models.CharField(max_length=50,default='Draft',choices=STATUS_CHOICES)
     initiated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,related_name='employee_working_location_transfer_request_initiated_by')
     
     transfer_applied = models.BooleanField(default=False)
@@ -1207,275 +1216,50 @@ class EmployeeWorkingLocationTransferRequest(models.Model):
     def __str__(self):
         return f"Employee Working Transfer Request for: {self.employee.employee_full_name()}({self.employee.employee_id}). Location transfer from {self.current_location.name} to {self.transferred_location.name}. Transfer initiated by {self.initiated_by.employee_full_name()}({self.initiated_by.employee_id})"
 
-    def get_current_pending_approval_layer(self):
-        return self.approval_layers.filter(
-            status='Pending'
-        ).order_by('signatory__signatory_layer').first()
-    
-    def get_next_approval_layer(self, current_layer):
+    def _get_line_managers(self, employee):
+        line_manager_relations = EmployeeReportingHierarchy.objects.filter(
+            employee=employee,
+            is_active=True,
+            manager__isnull=False
+        ).select_related('manager').order_by('hierarchy_level')
 
-        if not current_layer:
+        if not line_manager_relations.exists():
             return None
-        
-        current_layer_number = current_layer.signatory.signatory_layer
-        next_layer_number = current_layer_number + 1
-        
-        try:
-            next_layer = self.approval_layers.get(
-                signatory__signatory_layer=next_layer_number
-            )
-            return next_layer
-        except EmployeeWorkingLocationTransferSignatoryApprovalLayer.DoesNotExist:
+
+        line_managers = [relation.manager for relation in line_manager_relations]
+        line_managers = [manager for manager in line_managers if (manager != employee and manager.employee_status == 'Active')]
+
+        return line_managers if line_managers else None
+
+    def _get_department_heads(self, employee):
+        from django.db.models import Max
+
+        if not employee.employee_department:
             return None
-        
-    def get_or_create_current_approval_layer(self):
-        company = self.employee.employee_company
-        
-        # Check which layer the requester belongs to
-        requester_layers = EmployeeWorkingLocationTransferSignatoryLayer.get_employee_signatory_layers(
-            self.employee, 
-            company
-        )
 
-        if requester_layers.exists():
-            requester_layer_number = requester_layers.first().signatory_layer
-            if EmployeeWorkingLocationTransferSignatoryLayer.is_employee_in_highest_layer(self.employee, company):
-                return {'success': 'All layer created'}
-            starting_layer_number = requester_layer_number + 1
-        else:
-            starting_layer_number = 1
-        
-        existing_layers = self.approval_layers.order_by('-signatory__signatory_layer')
-        
-        if not existing_layers.exists():
-            # No approval layers exist, create all layers at once
-            all_signatory_layers = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(
-                company=company,
-                signatory_layer__gte=starting_layer_number
-            ).order_by('signatory_layer')
-            
-            if not all_signatory_layers.exists():
-                return {'error': 'No signatory layer created'}
-            
-            # Create all approval layers
-            approval_layers_to_create = []
-            for signatory_layer in all_signatory_layers:
-                approval_layers_to_create.append(
-                    EmployeeWorkingLocationTransferSignatoryApprovalLayer(
-                        transfer_request=self,
-                        signatory=signatory_layer,
-                        status='Pending'
-                    )
-                )
-            
-            EmployeeWorkingLocationTransferSignatoryApprovalLayer.objects.bulk_create(approval_layers_to_create)
-            
-            # Return the first pending layer
-            return self.approval_layers.filter(status='Pending').order_by('signatory__signatory_layer').first()
-        
-        # Get the highest layer that exists for this request
-        highest_approval_layer = existing_layers.first()
-        
-        # If the highest layer is not approved, return it (it's the current layer)
-        if highest_approval_layer.status != 'Approved':
-            return highest_approval_layer
-        
-        # The highest layer is approved, check if there are more layers
-        next_layer_number = highest_approval_layer.signatory.signatory_layer + 1
-        next_signatory_layer = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(
-            company=company,
-            signatory_layer=next_layer_number
-        ).first()
-        
-        if not next_signatory_layer:
-            # No more layers to approve, all approvals complete
-            return {'success': 'All layer created'}
-        
-        # Return the next pending layer (should already exist from initial creation)
-        return self.approval_layers.filter(
-            status='Pending',
-            signatory__signatory_layer=next_layer_number
-        ).first()
+        department_employees = EmployeeBasicInformation.objects.filter(
+            employee_status = 'Active',
+            employee_department=employee.employee_department,
+            employee_designation__isnull=False
+        ).select_related('employee_designation')
+
+        if not department_employees.exists():
+            return None
+
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
+
+        if highest_weight is None:
+            return None
+
+        department_heads = list(department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
+        ).exclude(pk=employee.pk))
+
+        return department_heads if department_heads else None
     
-class EmployeeWorkingLocationTransferSignatoryLayer(models.Model):
-
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='employee_working_location_transfer_signatory_layers')
-    signatory_layer = models.IntegerField(default=1)
-    signatory = models.ManyToManyField(EmployeeBasicInformation)
-    
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    
-    def clean(self):
-        super().clean()
-
-        if (self.signatory_layer < 0):
-            raise ValidationError(
-                "Signatory layer must be more than 0"
-            )
-        
-        if EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(
-            company=self.company,
-            signatory_layer=self.signatory_layer
-        ).exclude(pk=self.pk).exists():
-            raise ValidationError(
-                f"A signatory layer with number {self.signatory_layer} already exists for this company."
-            )
-        
-        existing_layers = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(
-            company=self.company
-        ).exclude(pk=self.pk).order_by('signatory_layer')
-
-        if existing_layers.exists():
-            existing_layer_numbers = list(existing_layers.values_list('signatory_layer', flat=True))
-            
-            # If this is not the first layer, check sequential order
-            if self.signatory_layer != 1:
-                expected_layer = max(existing_layer_numbers) + 1
-                if self.signatory_layer != expected_layer and self.signatory_layer not in existing_layer_numbers:
-                    raise ValidationError(
-                        f"Signatory layer must be sequential. Expected layer {expected_layer}, but got {self.signatory_layer}."
-                    )
-        
-        if self.pk:
-            current_employees = self.signatory.all()
-            for employee in current_employees:
-                existing_layers = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(
-                    company=self.company,
-                    signatory=employee
-                ).exclude(pk=self.pk)
-                
-                if existing_layers.exists():
-                    raise ValidationError(
-                        f"Employee {employee} is already assigned to another signatory layer for this company."
-                    )
-                
-    def validate_employees_not_in_other_layers(self, employees):
-
-        for employee in employees:
-            existing_layers = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(
-                company=self.company,
-                signatory=employee
-            ).exclude(pk=self.pk)
-            
-            if existing_layers.exists():
-                raise ValidationError(
-                    f"Employee {employee} is already assigned to another signatory layer for this company."
-                )
-    
-    def add_signatories(self, *employees):
-
-        self.validate_employees_not_in_other_layers(employees)
-        self.signatory.add(*employees)
-        
-    def set_signatories(self, employees):
-
-        self.validate_employees_not_in_other_layers(employees)
-        self.signatory.set(employees)
-
-    def save(self, *args, **kwargs):
-        self.clean()
-        super().save(*args, **kwargs)
-
-    def __str__(self):
-        return f"{self.company.name} - Layer {self.signatory_layer}"
-
-    def _get_lowest_layer(self):
-        lowest_layer = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(company=self.company).order_by('signatory_layer').first()
-        return lowest_layer
-    
-    def _get_highest_layer(self):
-        highest_layer = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(company=self.company).order_by('-signatory_layer').first()
-        return highest_layer
-
-    @staticmethod
-    def get_employee_signatory_layers(employee, company):
-        return EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(company=company,signatory__in=[employee])
-    
-    @staticmethod
-    def is_employee_in_highest_layer(employee, company):
-        highest_layer = EmployeeWorkingLocationTransferSignatoryLayer.objects.filter(company=company).order_by('-signatory_layer').first()
-        if highest_layer:
-            return highest_layer.signatory.filter(employee_id=employee.employee_id).exists()
-        return False
-
-    class Meta:
-        verbose_name = "Employee Working Location Transfer Signatory Layer"
-        verbose_name_plural = "Employee Working Location Transfer Signatory Layers"
-        ordering = ['company', 'signatory_layer']
-
-class EmployeeWorkingLocationTransferSignatoryApprovalLayer(models.Model):
-
-    APPROVAL_STATUS_CHOICES = [
-        ('Pending', 'Pending'),
-        ('Approved', 'Approved'),
-        ('Rejected', 'Rejected'),
-    ]
-
-    transfer_request = models.ForeignKey(EmployeeWorkingLocationTransferRequest, on_delete=models.CASCADE, related_name='approval_layers')
-    signatory = models.ForeignKey(EmployeeWorkingLocationTransferSignatoryLayer, on_delete=models.CASCADE)
-    status = models.CharField(max_length=50, default='Pending', choices=APPROVAL_STATUS_CHOICES)
-    comments = models.JSONField(default=dict,blank=True,help_text="Store method-specific fields as JSON")
-
-    action_by = models.ForeignKey(EmployeeBasicInformation,null=True,blank=True,on_delete=models.DO_NOTHING)
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    def __str__(self):
-        return f"Approval Layer for {self.transfer_request} - {self.signatory}"
-    
-    @staticmethod
-    def get_current_approval_layer(transfer_request):
-        return EmployeeWorkingLocationTransferSignatoryApprovalLayer.objects.filter(transfer_request=transfer_request, status='Pending').order_by('signatory__signatory_layer').first()
-    
-    @staticmethod
-    def get_current_approval_layer_people(transfer_request):
-        current_layer = EmployeeWorkingLocationTransferSignatoryApprovalLayer.get_current_approval_layer(transfer_request)
-        if current_layer:
-            return current_layer.signatory.signatory.all()
-        return EmployeeBasicInformation.objects.none()
-    
-    @staticmethod
-    def can_approve_or_reject(employee,transfer_request):
-        current_approval_layer_people = EmployeeWorkingLocationTransferSignatoryApprovalLayer.get_current_approval_layer_people(transfer_request)
-        if employee in current_approval_layer_people and employee != transfer_request.employee:
-            return True
-        else:
-            return False
-    
-    def is_previous_layer_approved(self):
-    
-        current_layer_number = self.signatory.signatory_layer
-        
-        # Get the previous layer (one level lower)
-        previous_layer_number = current_layer_number - 1
-        
-        if previous_layer_number < 1:
-            # No previous layer exists, so return True
-            return True
-        
-        try:
-            previous_approval_layer = EmployeeWorkingLocationTransferSignatoryApprovalLayer.objects.get(
-                transfer_request=self.transfer_request,
-                signatory__signatory_layer=previous_layer_number
-            )
-            return previous_approval_layer.status == 'Approved'
-        except EmployeeWorkingLocationTransferSignatoryApprovalLayer.DoesNotExist:
-            return True
-        
-    @staticmethod
-    def get_all_action_taken_employees(transfer_request):
-
-        return EmployeeBasicInformation.objects.filter(
-            employeeworkinglocationtransfersignatoryapprovallayer__transfer_request=transfer_request
-        ).exclude(
-            employeeworkinglocationtransfersignatoryapprovallayer__action_by=None
-        ).distinct().order_by(
-            'employeeworkinglocationtransfersignatoryapprovallayer__signatory__signatory_layer'
-        )
-
-
 # ==========================================================================
 # Skills / Competencies (consumed by ERP Resource Planning — Phase 2)
 # Minimal viable model: a per-company skill catalogue + an employee skill
