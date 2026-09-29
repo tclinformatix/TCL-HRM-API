@@ -226,31 +226,35 @@ employee_salary_structure_routes = [
 # Employee Allowance routes
 from service_payroll.views.employee_related.employee_allowance import EmployeeAllowanceViewSet
 employee_allowance_routes = [
+    path('utils/', EmployeeAllowanceViewSet.as_view({'get': 'employee_allowance_utils'}), name='employee-allowance-utils'),
     path('fetch-all/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_all'}), name='employee-allowance-fetch-all'),
-    path('<int:pk>/fetch-allowance/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_allowance'}), name='employee-allowance-fetch'),
+    path('<int:pk>/details/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_details'}), name='employee-allowance-details'),
     path('fetch-by-employee/', EmployeeAllowanceViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-allowance-by-employee'),
     path('create/', EmployeeAllowanceViewSet.as_view({'post': 'create_allowance'}), name='employee-allowance-create'),
-    path('<int:pk>/update/', EmployeeAllowanceViewSet.as_view({'put': 'update_allowance'}), name='employee-allowance-update'),
+    path('<int:pk>/update/', EmployeeAllowanceViewSet.as_view({'put': 'update_allowance', 'patch': 'update_allowance'}), name='employee-allowance-update'),
     path('<int:pk>/delete/', EmployeeAllowanceViewSet.as_view({'delete': 'delete_allowance'}), name='employee-allowance-delete'),
     path('bulk-create/', EmployeeAllowanceViewSet.as_view({'post': 'bulk_create_allowances'}), name='employee-allowance-bulk-create'),
-    path('allowance-types/', EmployeeAllowanceViewSet.as_view({'get': 'get_allowance_types'}), name='employee-allowance-types'),
-    path('download-template/', EmployeeAllowanceViewSet.as_view({'get': 'download_template_file'}), name='download-template-file'),
-    path('bulk-create-from-excel/', EmployeeAllowanceViewSet.as_view({'post': 'bulk_add_allowances'}), name='bulk-add-allowances'),
+    path('download-template/', EmployeeAllowanceViewSet.as_view({'get': 'download_template_file'}), name='employee-allowance-download-template'),
+    path('bulk-create-from-excel/', EmployeeAllowanceViewSet.as_view({'post': 'bulk_add_allowances'}), name='employee-allowance-bulk-create-from-excel'),
+    path('<int:pk>/history/', EmployeeAllowanceViewSet.as_view({'get': 'get_history'}), name='employee-allowance-history'),
+    path('model-history/', EmployeeAllowanceViewSet.as_view({'get': 'get_model_history'}), name='employee-allowance-model-history'),
 ]
 
 # Employee Deduction routes
 from service_payroll.views.employee_related.employee_deduction import EmployeeDeductionViewSet
 employee_deduction_routes = [
+    path('utils/', EmployeeDeductionViewSet.as_view({'get': 'employee_deduction_utils'}), name='employee-deduction-utils'),
     path('fetch-all/', EmployeeDeductionViewSet.as_view({'get': 'fetch_all'}), name='employee-deduction-fetch-all'),
-    path('<int:pk>/fetch-deduction/', EmployeeDeductionViewSet.as_view({'get': 'fetch_deduction'}), name='employee-deduction-fetch'),
+    path('<int:pk>/details/', EmployeeDeductionViewSet.as_view({'get': 'fetch_details'}), name='employee-deduction-details'),
     path('fetch-by-employee/', EmployeeDeductionViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-deduction-by-employee'),
     path('create/', EmployeeDeductionViewSet.as_view({'post': 'create_deduction'}), name='employee-deduction-create'),
-    path('<int:pk>/update/', EmployeeDeductionViewSet.as_view({'put': 'update_deduction'}), name='employee-deduction-update'),
+    path('<int:pk>/update/', EmployeeDeductionViewSet.as_view({'put': 'update_deduction', 'patch': 'update_deduction'}), name='employee-deduction-update'),
     path('<int:pk>/delete/', EmployeeDeductionViewSet.as_view({'delete': 'delete_deduction'}), name='employee-deduction-delete'),
     path('bulk-create/', EmployeeDeductionViewSet.as_view({'post': 'bulk_create_deductions'}), name='employee-deduction-bulk-create'),
-    path('deduction-types/', EmployeeDeductionViewSet.as_view({'get': 'get_deduction_types'}), name='employee-deduction-types'),
-    path('download-template/', EmployeeDeductionViewSet.as_view({'get': 'download_template_file'}), name='download-template-file'),
-    path('bulk-create-from-excel/', EmployeeDeductionViewSet.as_view({'post': 'bulk_add_deductions'}), name='bulk-add-deductions'),
+    path('download-template/', EmployeeDeductionViewSet.as_view({'get': 'download_template_file'}), name='employee-deduction-download-template'),
+    path('bulk-create-from-excel/', EmployeeDeductionViewSet.as_view({'post': 'bulk_add_deductions'}), name='employee-deduction-bulk-create-from-excel'),
+    path('<int:pk>/history/', EmployeeDeductionViewSet.as_view({'get': 'get_history'}), name='employee-deduction-history'),
+    path('model-history/', EmployeeDeductionViewSet.as_view({'get': 'get_model_history'}), name='employee-deduction-model-history'),
 ]
 
 # Employee Salary Management routes (Advanced operations)

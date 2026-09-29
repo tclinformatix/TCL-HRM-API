@@ -928,34 +928,6 @@ class SalaryStructureAllowanceSerializer(serializers.ModelSerializer):
             instance.allowances.set(allowances)
         return instance
 
-# class SalaryStructureAllowanceDeductionSerializer(serializers.ModelSerializer):
-#     """Serializer for managing allowances and deductions in salary structure"""
-    
-#     allowance_details = AllowanceTypeBasicSerializer(source='allowances', many=True, read_only=True)
-#     deduction_details = DeductionTypeBasicSerializer(source='deductions', many=True, read_only=True)
-    
-#     class Meta:
-#         model = SalaryStructure
-#         fields = ['id', 'allowances', 'deductions', 'allowance_details', 'deduction_details']
-    
-#     def update(self, instance, validated_data):
-#         """Custom update to handle many-to-many relationships"""
-#         allowances = validated_data.pop('allowances', None)
-#         deductions = validated_data.pop('deductions', None)
-        
-#         # Update other fields
-#         for attr, value in validated_data.items():
-#             setattr(instance, attr, value)
-#         instance.save()
-        
-#         # Update many-to-many relationships
-#         if allowances is not None:
-#             instance.allowances.set(allowances)
-        
-#         if deductions is not None:
-#             instance.deductions.set(deductions)
-        
-#         return instance
 
 class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     """Serializer for employee salary structure assignments"""
@@ -1089,165 +1061,287 @@ class EmployeeSalaryStructureDetailSerializer(EmployeeSalaryStructureSerializer)
         fields = EmployeeSalaryStructureSerializer.Meta.fields + ['actual_base_salary']
 
 
-class EmployeeAllowanceSerializer(serializers.ModelSerializer):
-    """Serializer for employee allowances"""
-    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
-    employee_full_name = serializers.SerializerMethodField(read_only=True)
+# ---------------------------------------------------------------------------
+# Employee allowance / deduction: list, detail, create, update
+# ---------------------------------------------------------------------------
+
+class BlankToNoneMixin:
+    """Treat '' as None for the fields in ``blank_to_none_fields``.
+
+    Form posts send an empty string for a cleared date or amount, which the
+    DateField / DecimalField would otherwise reject as invalid.
+    """
+    blank_to_none_fields = ()
+
+    def to_internal_value(self, data):
+        blanks = [f for f in self.blank_to_none_fields if f in data and data[f] == '']
+        if blanks:
+            data = data.copy()  # Don't modify original data
+            for field in blanks:
+                data[field] = None
+        return super().to_internal_value(data)
+
+
+def validate_effective_dates(serializer, data):
+    """Check effective_to >= effective_from, falling back to the instance.
+
+    On a partial update only one of the two dates may be sent, so each side is
+    resolved from validated data first and the saved row second.
+    """
+    instance = serializer.instance
+    effective_from = data.get('effective_from', getattr(instance, 'effective_from', None))
+    effective_to = data.get('effective_to', getattr(instance, 'effective_to', None))
+
+    if effective_from and effective_to and effective_to < effective_from:
+        raise serializers.ValidationError({
+            'effective_to': "Effective to date cannot be before effective from date."
+        })
+
+
+def validate_type_company(employee, type_obj, field_name, label):
+    """The allowance/deduction type must belong to the employee's company."""
+    if not type_obj.is_active:
+        raise serializers.ValidationError({field_name: f"Selected {label} is inactive."})
+
+    company_id = getattr(employee, 'employee_company_id', None)
+    if company_id and type_obj.company_id != company_id:
+        raise serializers.ValidationError({
+            field_name: f"Selected {label} does not belong to the employee's company."
+        })
+
+
+class EmployeeAllowanceListSerializer(serializers.ModelSerializer):
+    """Lightweight serializer for listing employee allowances"""
+    employee_code = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_full_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     allowance_name = serializers.CharField(source='allowance_type.allowance_name', read_only=True)
     allowance_code = serializers.CharField(source='allowance_type.allowance_code', read_only=True)
+    calculation_type = serializers.CharField(source='allowance_type.calculation_type', read_only=True)
     is_taxable = serializers.BooleanField(source='allowance_type.is_taxable', read_only=True)
-    
+    amount = serializers.DecimalField(source='get_amount', max_digits=15, decimal_places=2, read_only=True)
+
     class Meta:
         model = EmployeeAllowance
         fields = [
-            'id', 'employee', 'employee_name', 'employee_full_name',
-            'allowance_type', 'allowance_name', 'allowance_code', 'is_taxable',
-            'amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
-            'created_at', 'updated_at'
+            'id', 'employee', 'employee_code', 'employee_full_name',
+            'allowance_type', 'allowance_name', 'allowance_code', 'calculation_type', 'is_taxable',
+            'amount', 'effective_from', 'effective_to', 'is_active',
         ]
+        read_only_fields = fields
 
-    def to_internal_value(self, data):
-        """Convert empty strings to None for nullable date fields"""
-        # Handle effective_to empty string
-        if 'effective_to' in data and data['effective_to'] == '':
-            data = data.copy()  # Don't modify original data
-            data['effective_to'] = None
-            
-        # Handle amount empty string  
-        if 'amount' in data and data['amount'] == '':
-            data = data.copy()
-            data['amount'] = None
-            
-        return super().to_internal_value(data)
-    
-    def get_employee_full_name(self, obj):
-        parts = [
-            obj.employee.employee_first_name,
-            obj.employee.employee_middle_name,
-            obj.employee.employee_last_name
+
+class EmployeeAllowanceDetailSerializer(serializers.ModelSerializer):
+    """Full serializer for a single employee allowance"""
+    employee_details = serializers.SerializerMethodField()
+    allowance_type_details = serializers.SerializerMethodField()
+    # `amount` is the effective amount; `override_amount` is what is stored on the row
+    amount = serializers.DecimalField(source='get_amount', max_digits=15, decimal_places=2, read_only=True)
+    override_amount = serializers.DecimalField(source='amount', max_digits=15, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = EmployeeAllowance
+        fields = [
+            'id', 'employee', 'employee_details',
+            'allowance_type', 'allowance_type_details',
+            'amount', 'override_amount', 'effective_from', 'effective_to',
+            'is_active', 'remarks', 'created_at', 'updated_at',
         ]
-        return ' '.join(filter(None, parts))
-    
+        read_only_fields = fields
+
+    def get_employee_details(self, obj):
+        return employee_details(obj.employee)
+
+    def get_allowance_type_details(self, obj):
+        allowance_type = obj.allowance_type
+        return {
+            'id': allowance_type.id,
+            'allowance_name': allowance_type.allowance_name,
+            'allowance_code': allowance_type.allowance_code,
+            'calculation_type': allowance_type.calculation_type,
+            'default_amount': allowance_type.default_amount,
+            'is_taxable': allowance_type.is_taxable,
+            'is_mandatory': allowance_type.is_mandatory,
+        }
+
+
+class EmployeeAllowanceCreateSerializer(BlankToNoneMixin, serializers.ModelSerializer):
+    """Serializer for assigning an allowance to an employee"""
+    blank_to_none_fields = ('amount', 'effective_to')
+
+    class Meta:
+        model = EmployeeAllowance
+        fields = [
+            'id', 'employee', 'allowance_type', 'amount',
+            'effective_from', 'effective_to', 'is_active', 'remarks',
+        ]
+        read_only_fields = ['id']
+
     def validate(self, data):
-        """Validate the allowance assignment"""
-        effective_from = data.get('effective_from')
-        effective_to = data.get('effective_to')
-        amount = data.get('amount')
-        
-        if effective_to and effective_to < effective_from:
-            raise serializers.ValidationError(
-                "Effective to date cannot be before effective from date."
-            )
-
-        if amount and amount < 0:
-            raise serializers.ValidationError(
-                "Amount cannot be less than 0"
-            )
-        
+        validate_effective_dates(self, data)
+        validate_type_company(data['employee'], data['allowance_type'], 'allowance_type', 'allowance type')
         return data
-    
+
     def to_representation(self, instance):
-        """Override to show computed amount in responses"""
-        data = super().to_representation(instance)
-        
-        # Show the effective amount (override or default)
-        if instance.amount and instance.amount > 0:
-            data['amount'] = instance.amount
-        else:
-            data['amount'] = instance.allowance_type.default_amount
-            
+        return EmployeeAllowanceDetailSerializer(instance, context=self.context).data
+
+
+class EmployeeAllowanceUpdateSerializer(BlankToNoneMixin, serializers.ModelSerializer):
+    """Serializer for updating an employee allowance.
+
+    Employee and allowance type are fixed once assigned; changing either is a
+    new assignment, not an edit.
+    """
+    blank_to_none_fields = ('amount', 'effective_to')
+
+    class Meta:
+        model = EmployeeAllowance
+        fields = [
+            'id', 'employee', 'allowance_type', 'amount',
+            'effective_from', 'effective_to', 'is_active', 'remarks',
+        ]
+        read_only_fields = ['id', 'employee', 'allowance_type']
+
+    def validate(self, data):
+        validate_effective_dates(self, data)
         return data
 
-
-class EmployeeAllowanceDetailSerializer(EmployeeAllowanceSerializer):
-    """Detailed serializer with nested objects"""
-    employee = EmployeeBasicInfoSerializer(read_only=True)
-    allowance_type = AllowanceTypeBasicSerializer(read_only=True)
+    def to_representation(self, instance):
+        return EmployeeAllowanceDetailSerializer(instance, context=self.context).data
 
 
-class EmployeeDeductionSerializer(serializers.ModelSerializer):
-    """Serializer for employee deductions"""
-    employee_name = serializers.CharField(source='employee.employee_first_name', read_only=True)
-    employee_full_name = serializers.SerializerMethodField(read_only=True)
+class EmployeeDeductionListSerializer(serializers.ModelSerializer):
+    """Lightweight serializer for listing employee deductions"""
+    employee_code = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_full_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     deduction_name = serializers.CharField(source='deduction_type.deduction_name', read_only=True)
     deduction_code = serializers.CharField(source='deduction_type.deduction_code', read_only=True)
     deduction_category = serializers.CharField(source='deduction_type.category', read_only=True)
-    
+    calculation_type = serializers.CharField(source='deduction_type.calculation_type', read_only=True)
+    amount = serializers.DecimalField(source='get_amount', max_digits=15, decimal_places=2, read_only=True)
+    max_deduction_amount = serializers.DecimalField(
+        source='get_max_deduction_amount', max_digits=15, decimal_places=2, read_only=True)
+
     class Meta:
         model = EmployeeDeduction
         fields = [
-            'id', 'employee', 'employee_name', 'employee_full_name',
-            'deduction_type', 'deduction_name', 'deduction_code', 'deduction_category',
-            'amount', 'max_deduction_amount', 'effective_from', 'effective_to', 'is_active', 'remarks',
-            'created_at', 'updated_at'
+            'id', 'employee', 'employee_code', 'employee_full_name',
+            'deduction_type', 'deduction_name', 'deduction_code', 'deduction_category', 'calculation_type',
+            'amount', 'max_deduction_amount', 'effective_from', 'effective_to', 'is_active',
         ]
+        read_only_fields = fields
 
-    def to_internal_value(self, data):
-        """Convert empty strings to None for nullable date fields"""
-        # Handle effective_to empty string
-        if 'effective_to' in data and data['effective_to'] == '':
-            data = data.copy()  # Don't modify original data
-            data['effective_to'] = None
-            
-        # Handle amount empty string  
-        if 'amount' in data and data['amount'] == '':
-            data = data.copy()
-            data['amount'] = None
-            
-        return super().to_internal_value(data)
-    
-    def get_employee_full_name(self, obj):
-        parts = [
-            obj.employee.employee_first_name,
-            obj.employee.employee_middle_name,
-            obj.employee.employee_last_name
+
+class EmployeeDeductionDetailSerializer(serializers.ModelSerializer):
+    """Full serializer for a single employee deduction"""
+    employee_details = serializers.SerializerMethodField()
+    deduction_type_details = serializers.SerializerMethodField()
+    # Effective values (override or type default) alongside the stored overrides
+    amount = serializers.DecimalField(source='get_amount', max_digits=15, decimal_places=2, read_only=True)
+    max_deduction_amount = serializers.DecimalField(
+        source='get_max_deduction_amount', max_digits=15, decimal_places=2, read_only=True)
+    override_amount = serializers.DecimalField(source='amount', max_digits=15, decimal_places=2, read_only=True)
+    override_max_deduction_amount = serializers.DecimalField(
+        source='max_deduction_amount', max_digits=15, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = EmployeeDeduction
+        fields = [
+            'id', 'employee', 'employee_details',
+            'deduction_type', 'deduction_type_details',
+            'amount', 'override_amount', 'max_deduction_amount', 'override_max_deduction_amount',
+            'effective_from', 'effective_to', 'is_active', 'remarks', 'created_at', 'updated_at',
         ]
-        return ' '.join(filter(None, parts))
-    
-    def validate(self, data):
-        """Validate the deduction assignment"""
-        effective_from = data.get('effective_from')
-        effective_to = data.get('effective_to')
-        amount = data.get('amount')
-        max_deduction_amount = data.get('max_deduction_amount')
-        deduction_type = data.get('deduction_type')
-        
-        if effective_to and effective_to < effective_from:
-            raise serializers.ValidationError(
-                "Effective to date cannot be before effective from date."
-            )
-        
-        if amount and amount < 0:
-            raise serializers.ValidationError(
-                "Amount cannot be less than 0"
-            )
-        
-        # Determine effective amounts for validation
-        effective_amount = amount if amount and amount > 0 else (deduction_type.default_amount if deduction_type else 0)
-        effective_max_amount = max_deduction_amount if max_deduction_amount is not None else (deduction_type.max_deduction_amount if deduction_type else None)
-        
-        if effective_max_amount and effective_amount > effective_max_amount:
-            raise serializers.ValidationError(
-                "Deduction amount cannot exceed maximum deduction amount"
-            )
-        
-        return data
-    
+        read_only_fields = fields
+
+    def get_employee_details(self, obj):
+        return employee_details(obj.employee)
+
+    def get_deduction_type_details(self, obj):
+        deduction_type = obj.deduction_type
+        return {
+            'id': deduction_type.id,
+            'deduction_name': deduction_type.deduction_name,
+            'deduction_code': deduction_type.deduction_code,
+            'category': deduction_type.category,
+            'calculation_type': deduction_type.calculation_type,
+            'default_amount': deduction_type.default_amount,
+            'max_deduction_amount': deduction_type.max_deduction_amount,
+            'is_mandatory': deduction_type.is_mandatory,
+        }
+
+
+class EmployeeDeductionWriteMixin(BlankToNoneMixin):
+    """Validation shared by the deduction create and update serializers"""
+    blank_to_none_fields = ('amount', 'max_deduction_amount', 'effective_to')
+
+    def validate_max_deduction_amount(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Maximum deduction amount cannot be less than 0.")
+        return value
+
+    def validate_amount_within_max(self, data):
+        """Effective amount must not exceed the effective maximum.
+
+        Mirrors EmployeeDeduction.get_amount / get_max_deduction_amount: an
+        override of 0 or None falls back to the deduction type's value.
+        """
+        instance = self.instance
+        deduction_type = data.get('deduction_type') or getattr(instance, 'deduction_type', None)
+        if deduction_type is None:
+            return
+
+        amount = data.get('amount', getattr(instance, 'amount', None))
+        max_amount = data.get('max_deduction_amount', getattr(instance, 'max_deduction_amount', None))
+
+        effective_amount = amount if amount and amount > 0 else deduction_type.default_amount
+        effective_max = max_amount if max_amount and max_amount > 0 else deduction_type.max_deduction_amount
+
+        if effective_max and effective_amount > effective_max:
+            raise serializers.ValidationError({
+                'amount': f"Deduction amount cannot exceed maximum deduction amount of {effective_max}."
+            })
+
     def to_representation(self, instance):
-        """Override to show computed amounts in responses"""
-        data = super().to_representation(instance)
-        
-        # Show effective amounts (override or default)
-        data['amount'] = instance.get_amount()
-        data['max_deduction_amount'] = instance.get_max_deduction_amount()
-        
+        return EmployeeDeductionDetailSerializer(instance, context=self.context).data
+
+
+class EmployeeDeductionCreateSerializer(EmployeeDeductionWriteMixin, serializers.ModelSerializer):
+    """Serializer for assigning a deduction to an employee"""
+
+    class Meta:
+        model = EmployeeDeduction
+        fields = [
+            'id', 'employee', 'deduction_type', 'amount', 'max_deduction_amount',
+            'effective_from', 'effective_to', 'is_active', 'remarks',
+        ]
+        read_only_fields = ['id']
+
+    def validate(self, data):
+        validate_effective_dates(self, data)
+        validate_type_company(data['employee'], data['deduction_type'], 'deduction_type', 'deduction type')
+        self.validate_amount_within_max(data)
         return data
 
 
-class EmployeeDeductionDetailSerializer(EmployeeDeductionSerializer):
-    """Detailed serializer with nested objects"""
-    employee = EmployeeBasicInfoSerializer(read_only=True)
-    deduction_type = DeductionTypeBasicSerializer(read_only=True)
+class EmployeeDeductionUpdateSerializer(EmployeeDeductionWriteMixin, serializers.ModelSerializer):
+    """Serializer for updating an employee deduction.
+
+    Employee and deduction type are fixed once assigned; changing either is a
+    new assignment, not an edit.
+    """
+
+    class Meta:
+        model = EmployeeDeduction
+        fields = [
+            'id', 'employee', 'deduction_type', 'amount', 'max_deduction_amount',
+            'effective_from', 'effective_to', 'is_active', 'remarks',
+        ]
+        read_only_fields = ['id', 'employee', 'deduction_type']
+
+    def validate(self, data):
+        validate_effective_dates(self, data)
+        self.validate_amount_within_max(data)
+        return data
 
 
 # List serializers for dropdowns and related data

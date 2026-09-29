@@ -364,3 +364,75 @@ class CompanyDepartmentUtils(AuditLogMixin):
         except Exception:
             raise
 
+    @transaction.atomic
+    def remove_employees_from_department(self):
+        try:
+            from employee.models import EmployeeBasicInformation
+
+            employee_ids = self.request.data.get('employee_ids')
+            if employee_ids is None and self.request.data.get('employee_id'):
+                employee_ids = [self.request.data.get('employee_id')]
+            department_id = self.request.data.get('department_id')
+
+            if not employee_ids or not department_id:
+                raise ValidationError("employee_ids and department_id are required.")
+
+            if not isinstance(employee_ids, list):
+                raise ValidationError("employee_ids must be a list.")
+
+            department = get_object_or_404(CompanyDepartment, pk=department_id)
+
+            employees = EmployeeBasicInformation.objects.filter(employee_id__in=employee_ids)
+            found_ids = set(employees.values_list('employee_id', flat=True))
+            missing_ids = [emp_id for emp_id in employee_ids if emp_id not in found_ids]
+
+            if missing_ids:
+                raise ValidationError(f"Employees not found: {missing_ids}")
+
+            removed_employees = []
+            skipped_employees = []
+
+            for employee in employees:
+                if employee.employee_department_id != department.pk:
+                    skipped_employees.append({
+                        'employee_id': employee.employee_id,
+                        'name': employee.employee_full_name(),
+                        'reason': "Employee is not assigned to this department"
+                    })
+                    continue
+
+                employee.employee_department = None
+                employee.save()
+
+                removed_employees.append({
+                    'employee_id': employee.employee_id,
+                    'name': employee.employee_full_name(),
+                })
+
+            log_changes = {
+                'operation': 'remove_employees_from_department',
+                'total_requested': len(employee_ids),
+                'successfully_removed': len(removed_employees),
+                'skipped': len(skipped_employees),
+                'department': department.name,
+                'removed_employee_ids': [e['employee_id'] for e in removed_employees],
+            }
+
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='CompanyDepartment, EmployeeBasicInformation',
+                record_id=f"Dept:{department.pk}",
+                changes=log_changes
+            )
+
+            return {
+                'message': f"Successfully removed {len(removed_employees)} employee(s) from {department.name}.",
+                'total_requested': len(employee_ids),
+                'successfully_removed': len(removed_employees),
+                'removed_employees': removed_employees,
+                'skipped_employees': skipped_employees,
+            }
+        except Exception:
+            raise
+

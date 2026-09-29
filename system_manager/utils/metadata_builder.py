@@ -585,3 +585,27 @@ class MetadataBuilder:
             search_fields=["notice_period_name","notice_period_days"],
             limit=20
         )
+
+    def add_allowance_type(self,key="allowance_type"):
+        from service_payroll.models import AllowanceType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=AllowanceType.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id","allowance_name","allowance_code"],
+            search=self.request.query_params.get("allowance_type_search"),
+            search_fields=["allowance_name","allowance_code"],
+            limit=20
+        )
+
+    def add_deduction_type(self,key="deduction_type"):
+        from service_payroll.models import DeductionType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=DeductionType.objects.filter(company__id=self.company_id).order_by('-created_at'),
+            values=["id","deduction_name","deduction_code"],
+            search=self.request.query_params.get("deduction_type_search"),
+            search_fields=["deduction_name","deduction_code"],
+            limit=20
+        )
