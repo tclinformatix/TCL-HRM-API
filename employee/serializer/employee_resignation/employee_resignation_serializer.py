@@ -40,7 +40,7 @@ SIGNATORY_TASK_TYPE = 'employee_resignation'
 OPEN_RESIGNATION_STATUSES = ('draft', 'pending', 'approved')
 
 # A termination in any of these states blocks a resignation from being created or submitted.
-BLOCKING_TERMINATION_STATUSES = ('pending', 'approved')
+BLOCKING_TERMINATION_STATUSES = ('draft','pending', 'approved')
 
 
 def ensure_no_active_termination(employee):

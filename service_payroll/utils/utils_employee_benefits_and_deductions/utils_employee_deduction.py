@@ -27,6 +27,7 @@ class EmployeeDeductionsUtils(AuditLogMixin):
         'Employee ID', 'Deduction Type Code', 'Amount', 'Max Deduction Amount',
         'Effective From Date', 'Effective To Date', 'Is Active', 'Remarks'
     ]
+    TEMPLATE_DUMMY_ROW = ['EMP-0001', 'LOAN', 2000, 24000, '2026-01-01', '2026-12-31', 'Yes', 'Monthly loan repayment']
 
     def __init__(self,request):
         self.request = request
@@ -249,6 +250,7 @@ class EmployeeDeductionsUtils(AuditLogMixin):
             ws = wb.active
             ws.title = self.TEMPLATE_SHEET
             ws.append(self.TEMPLATE_HEADERS)
+            ws.append(self.TEMPLATE_DUMMY_ROW)
 
             ws_employee = wb.create_sheet('Employees')
             ws_employee.append(['Employee ID','First Name','Last Name'])
