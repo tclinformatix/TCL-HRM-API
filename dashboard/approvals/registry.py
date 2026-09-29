@@ -206,7 +206,7 @@ def layer_people_gate(model, parent_attr):
     """
     "Is this employee in the current layer?", answered by the model.
 
-    Four of the five workflows expose `get_current_approval_layer_people(parent)`
+    Three of the four workflows expose `get_current_approval_layer_people(parent)`
     returning an `EmployeeBasicInformation` queryset. Calling it rather than
     reimplementing the layer walk is what keeps this module honest: if the rule
     changes, it changes in one place and the dashboard follows.

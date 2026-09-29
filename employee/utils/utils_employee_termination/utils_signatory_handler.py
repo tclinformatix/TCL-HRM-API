@@ -64,7 +64,7 @@ class EmployeeTerminationSignatoryHandler(SignatoryTaskHandler):
 
         def send():
             link = notification_service.generate_link(
-                f''
+                f'offboarding/employee-termination-management/{employee_termination.pk}?company={employee_termination.employee.employee_company_id}'
             )
             notification = notification_service.create_notification(
                 title="Termination Request Approved",
@@ -89,7 +89,7 @@ class EmployeeTerminationSignatoryHandler(SignatoryTaskHandler):
 
         def send():
             link = notification_service.generate_link(
-                f''
+                f'offboarding/employee-termination-management/{employee_termination.pk}?company={employee_termination.employee.employee_company_id}'
             )
             notification = notification_service.create_notification(
                 title="Termination Request Rejected",
