@@ -29,6 +29,7 @@ import hmac
 import logging
 import secrets
 import uuid
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import cache
@@ -86,6 +87,58 @@ def issue_password_change_token(user):
     token[SID_CLAIM] = new_session_id()
     token[AUTH_VERSION_CLAIM] = user.auth_version
     return token
+
+
+# How long a rotated-out refresh token may still be exchanged for its successor.
+ROTATED_REFRESH_KEY = 'auth:rotated_refresh:{}'
+ROTATION_GRACE_SECONDS = 60
+
+
+def remember_rotation(old_refresh, new_refresh):
+    """
+    Record which token replaced ``old_refresh``, for ROTATION_GRACE_SECONDS.
+
+    Refresh rotation blacklists the old token, but every tab of a browser
+    shares the one cookie: two tabs (or a retry whose first answer was lost)
+    that refresh together both send the old token, and the second used to be
+    refused, which signed out every tab. Within the grace window the second
+    caller gets the successor instead.
+    """
+    try:
+        jti = old_refresh[jwt_settings.JTI_CLAIM]
+        cache.set(ROTATED_REFRESH_KEY.format(jti), str(new_refresh), ROTATION_GRACE_SECONDS)
+    except Exception:
+        logger.warning("Could not record refresh rotation", exc_info=True)
+
+
+def rotation_successor(raw_refresh, max_hops=3):
+    """
+    The live refresh token that ``raw_refresh`` was recently rotated into, or
+    None. The signature and expiry of ``raw_refresh`` are verified first, so an
+    unsigned or expired token never reaches the cache.
+    """
+    from rest_framework_simplejwt.state import token_backend
+
+    current = raw_refresh
+    for _ in range(max_hops):
+        try:
+            payload = token_backend.decode(current, verify=True)
+        except Exception:
+            return None
+        if payload.get(jwt_settings.TOKEN_TYPE_CLAIM) != 'refresh':
+            return None
+        try:
+            successor = cache.get(ROTATED_REFRESH_KEY.format(payload.get(jwt_settings.JTI_CLAIM)))
+        except Exception:
+            return None
+        if not successor:
+            return None
+        try:
+            return RefreshToken(successor)
+        except Exception:
+            # Rotated again since; follow the chain.
+            current = successor
+    return None
 
 
 def _refresh_lifetime_seconds():
@@ -250,7 +303,25 @@ def cookie_request_is_same_origin(request):
         or getattr(settings, 'CORS_ALLOWED_ORIGINS', None)
         or []
     )
-    return not allowed or origin in allowed
+    return not allowed or origin in allowed or _origin_is_same_host(request, origin)
+
+
+def _origin_is_same_host(request, origin):
+    """
+    True when the page is served from this API's own host on another port
+    (frontend :3000, API :8000). That is the same site, the only place a
+    SameSite cookie is sent from anyway.
+
+    Without this, the allowlist had to name every address a dev machine is
+    reached by; when its LAN IP changed, every refresh from the new address was
+    refused as cross-site and the user was signed out on each token expiry.
+    """
+    try:
+        origin_host = urlsplit(origin).hostname
+        request_host = urlsplit(f'//{request.get_host()}').hostname
+    except Exception:
+        return False
+    return bool(origin_host) and origin_host == request_host
 
 
 # ---------------------------------------------------------------------------

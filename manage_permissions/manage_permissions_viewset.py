@@ -1634,6 +1634,16 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
                 {"feature_name": "feature2", "action_name": "create"}
             ]
         }
+
+        Two kinds of caller, and they are trusted with different subjects. A
+        signed sibling service may ask about any named user -- ERP and Nexora
+        AI both authorise on behalf of somebody they are serving. A signed-in
+        person may ask only about themselves, and `user_name` is *overwritten*
+        with their own username rather than checked against it: there is then
+        no spelling of the request that asks about a colleague.
+
+        The browser is the second kind, and is by far the busier of the two --
+        every gated page in Nexora asks this before it renders.
         """
         user_name = request.data.get('user_name')
         checks = request.data.get('checks', [])
@@ -1644,6 +1654,7 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
             # read any user's permissions. A logged-in caller only ever gets
             # its own answers.
             user_name = request.user.username
+
 
         if not user_name or not checks:
             return Response({

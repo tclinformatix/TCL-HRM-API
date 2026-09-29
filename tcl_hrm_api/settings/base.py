@@ -82,6 +82,10 @@ INSTALLED_APPS = [
     # startup check that the widget catalogue matches the provider registry,
     # both of which need the app to be installed.
     'dashboard',
+    # The AI assistant's read-only view of `dashboard.core`'s providers. Owns
+    # no models; installed so Django resolves its app label the same way as
+    # everything else that appears in a stack trace or a test label.
+    'ai_access',
 ]
 
 # Service Authentication

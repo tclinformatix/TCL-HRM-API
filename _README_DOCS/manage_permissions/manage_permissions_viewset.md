@@ -331,3 +331,87 @@ GET /api/service_permission/permission-check/feature-permissions/?user_id=EMP001
 **403 Forbidden:** System role modification attempted
 **404 Not Found:** Resource not found
 **500 Internal Server Error:** Server error with logging
+---
+
+## The service-to-service surface
+
+Nine endpoints across `PermissionCheckViewSet` / `EffectiveAccessMixin` /
+`FeatureViewSet` are called by sibling services (ERP, Nexora AI) rather than by
+a browser. They authenticate with an HMAC signature, not a session or a JWT:
+
+```
+X-Service-Name       erp_service | nexora_ai
+X-Timestamp          1700000000
+X-Service-Signature  HMAC-SHA256(SERVICE_AUTH_SECRET, "<name>:<timestamp>:<body>")
+```
+
+### They now require that signature — they did not before
+
+Every one of them was declared `authentication_classes=[ServiceAuthentication],
+permission_classes=[AllowAny]`, which reads as "service auth is enough" and was
+not. `ServiceAuthentication.authenticate` returns `None` — not a failure — for a
+request carrying no `X-Service-Name` header, so that session and JWT auth can
+run on the same view. Paired with `AllowAny`, a request with **no headers at
+all** was admitted.
+
+A *bad* signature was always refused. Sending *none* was not. So any caller who
+could reach HRM could ask these endpoints what a named employee may do, and
+which companies and locations they may see, unauthenticated.
+
+`ServiceAuthentication` now marks the request when a signature verifies, and
+`IsSignedService` (in `authentication/utils/service_auth.py`) requires that
+mark. Every affected endpoint uses it.
+
+> Pairing `ServiceAuthentication` with `AllowAny` on a new endpoint reintroduces
+> this. Use `IsSignedService`.
+
+ERP's `permission_manager/client.py` and Nexora AI's clients always sign, so
+nothing legitimate changed. `feature/bulk-create/` — the menu ingest — already
+documented itself as requiring a signature; it now does.
+
+### `access-snapshot/` — for Nexora AI
+
+```python
+POST /api/service_permission/permission-check/access-snapshot/
+{"user_id": "TCL10104", "company_id": 4}     # company_id optional
+
+{
+  "user": "TCL10104",
+  "is_superuser": false,
+  "permissions": {"employee-leave": ["view"], "record-attendance": ["view"]},
+  "companies": [{"id": 4, "name": "Tanvir Constructions Ltd"}],
+  "locations": [{"id": 3, "name": "Gazipur Plant", "company_id": 4}],
+  "version": "..."
+}
+```
+
+One call answering what `get-user-permissions/`,
+`get-user-companies-locations/` and `version/` answer between them. It exists
+because Nexora AI has to decide, **before** a model is prompted, which of its
+abilities to offer someone and which locations an answer may cover. Three
+sequential calls to HRM is not a thing to do while a user watches a cursor
+blink, and two of the three would be cached against different keys and could
+disagree with each other.
+
+Two details that are the point rather than decoration:
+
+* **Locations come back with names.** The id-only endpoint cannot support
+  "across Gazipur and Savar, the two sites you have access to", and resolving
+  those names in Nexora AI would need permissions most employees do not hold.
+* **`version` is the global permission version.** The caller embeds it in its
+  cache key, so any grant or revocation anywhere in the mesh retires every
+  cached snapshot in seconds rather than at the end of a TTL.
+
+The permission map is produced by `PermissionCheckUtils.get_effective_permission_map`
+and the companies/locations by `PrivateUserData._get_user_company_and_location_by_username`
+— the same helpers `get-user-permissions/` and `get-user-companies-locations/`
+use, so the three can never disagree.
+`tests/permission_test_cases/test_access_snapshot.py` asserts that against the
+other endpoints rather than against a literal, so a change to either is caught
+here instead of in production.
+
+> An employee with no extended grant still gets their own
+> `employee_working_location`. Nexora AI relies on this: it refuses
+> location-scoped tools to anyone with no locations, and if that were everyone
+> without an extended grant the feature would be invisible to most of the
+> company.

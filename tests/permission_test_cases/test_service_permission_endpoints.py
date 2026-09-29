@@ -202,3 +202,113 @@ class ServicePermissionEndpointTests(TestCase):
         )
         self.assertIn(response.status_code,
                       [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN])
+
+
+@override_settings(ALLOWED_SERVICES=[SERVICE], SERVICE_AUTH_SECRET=SECRET)
+class BulkCheckCallerTests(TestCase):
+    """Who may call `bulk-check`, and about whom.
+
+    This endpoint has two callers with different auth and different rights, and
+    treating it as service-only took the product down. The browser asks it --
+    with the user's own JWT -- before rendering anything permission-gated,
+    which is most of Nexora. Behind a signature-only gate the call 401s, the
+    frontend reads any non-OK response as "no", and somebody holding every
+    permission they need is shown Access Denied on page after page.
+
+    Widening it back to "anyone authenticated" would reopen what the gate
+    closed, because the question is *about a named user*: any logged-in
+    employee could enumerate a colleague's permissions. So the dividing line is
+    the subject, not the door -- a service may ask about anybody, a person only
+    about themselves.
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = HRMUser.objects.create_user(
+            username='TCL10095', email='u@example.com', password='x')
+        self.colleague = HRMUser.objects.create_user(
+            username='TCL10104', email='c@example.com', password='x')
+
+        self.feature = Feature.objects.create(name='my-leave-requests')
+        self.view = Action.objects.create(name='view')
+        permission = Permission.objects.create(
+            feature=self.feature, action=self.view,
+            permission_name='my-leave-requests.view', is_active=True,
+        )
+        # The colleague holds it; TCL10095 does not. That asymmetry is what
+        # makes the impersonation test meaningful.
+        up = UserPermission.objects.create(
+            user=self.colleague, permission_type='GRANT', is_active=True,
+            effective_from=timezone.now() - timedelta(days=1),
+        )
+        up.permission.set([permission])
+
+    CHECKS = [{'feature_name': 'my-leave-requests', 'action_name': 'view'}]
+
+    def _body(self, **extra):
+        return json.dumps({'checks': self.CHECKS, **extra})
+
+    def _signed(self, payload):
+        body = json.dumps(payload)
+        ts = str(time.time())
+        signature = hmac.new(
+            SECRET.encode(), f'{SERVICE}:{ts}:{body}'.encode(), hashlib.sha256,
+        ).hexdigest()
+        return self.client.post(
+            BASE + 'bulk-check/', data=body, content_type='application/json',
+            HTTP_X_SERVICE_NAME=SERVICE, HTTP_X_SERVICE_SIGNATURE=signature,
+            HTTP_X_TIMESTAMP=ts,
+        )
+
+    def test_an_unauthenticated_caller_is_still_refused(self):
+        """The hole the signature gate was added to close. It stays closed."""
+        response = self.client.post(
+            BASE + 'bulk-check/', data=self._body(user_name='TCL10104'),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_a_signed_service_may_ask_about_anybody(self):
+        """ERP and Nexora AI authorise on behalf of somebody they are serving,
+        so the subject is legitimately not the caller."""
+        response = self._signed({'user_name': 'TCL10104', 'checks': self.CHECKS})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        body = response.json()
+        self.assertEqual(body['user'], 'TCL10104')
+        self.assertTrue(body['results'][0]['has_permission'])
+
+    def test_a_signed_in_user_may_ask_about_themselves(self):
+        """The browser's case, and the one that was broken."""
+        self.client.force_authenticate(user=self.colleague)
+        response = self.client.post(
+            BASE + 'bulk-check/', data=self._body(), content_type='application/json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        body = response.json()
+        self.assertEqual(body['user'], 'TCL10104')
+        self.assertTrue(body['results'][0]['has_permission'])
+
+    def test_a_user_cannot_ask_about_a_colleague(self):
+        """Not refused -- answered about themselves.
+
+        Overwriting the subject rather than comparing it means there is no
+        spelling of the request that asks about somebody else, so no case to
+        get wrong later. TCL10095 does not hold the permission and TCL10104
+        does, so a leak would be visible as a `True` here.
+        """
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(
+            BASE + 'bulk-check/', data=self._body(user_name='TCL10104'),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        body = response.json()
+        self.assertEqual(body['user'], 'TCL10095')
+        self.assertFalse(body['results'][0]['has_permission'])
+
+    def test_the_browser_need_not_send_a_subject_at_all(self):
+        self.client.force_authenticate(user=self.colleague)
+        response = self.client.post(
+            BASE + 'bulk-check/', data=self._body(), content_type='application/json',
+        )
+        self.assertEqual(response.json()['user'], 'TCL10104')

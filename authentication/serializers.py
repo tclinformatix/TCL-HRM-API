@@ -241,10 +241,21 @@ class UserDetailsSerializer(serializers.ModelSerializer):
             'employee_hiring_date':obj.employee_hiring_date,
             'employee_joining_date':obj.employee_joining_date,
             'employee_termination_date':obj.employee_termination_date,
-            'department_id':obj.employee_department.pk if obj.employee_department else None,
-            'designation_id':obj.employee_designation.pk if obj.employee_designation else None,
-            'appointment_location_id':obj.employee_appointment_location.pk if obj.employee_appointment_location else None,
-            'working_location_id':obj.employee_working_location.pk if obj.employee_working_location else None,
+            'company_id':obj.employee_company_id,
+            # The names beside the ids. An id is enough to link a record, but
+            # anything that has to *read* as a person's role -- a profile
+            # header, a greeting, the context Nexora AI is given about who it
+            # is talking to -- needs the words, and resolving them one id at a
+            # time from the client costs a permissioned round trip per label
+            # that most employees are not allowed to make about their own job
+            # title.
+            'company_name':obj.employee_company.name if obj.employee_company else "",
+            'department_id':obj.employee_department_id,
+            'department_name':obj.employee_department.name if obj.employee_department else "",
+            'designation_id':obj.employee_designation_id,
+            'designation_title':obj.employee_designation.title if obj.employee_designation else "",
+            'appointment_location_id':obj.employee_appointment_location_id,
+            'working_location_id':obj.employee_working_location_id,
             'contact_information':{
                 'employee_personal_phone':contact_information.employee_personal_contact_no if contact_information else "",
                 'employee_office_phone':contact_information.employee_office_contact_no if contact_information else "",
