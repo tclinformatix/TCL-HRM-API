@@ -31,7 +31,7 @@ from attendance import metrics
 from dashboard.core.attendance_math import aggregate, aggregate_weekdays, build_windows
 from dashboard.core.cache import TTL_HISTORICAL, TTL_SERIES, TTL_TODAY
 from dashboard.core.errors import BadParameter
-from dashboard.core.provider import AnalyticsProvider, register
+from dashboard.core.provider import AIMetric, AIParam, AnalyticsProvider, register
 from employee.models import (
     EmployeeBasicInformation,
     EmployeeContactInformation,
@@ -219,6 +219,15 @@ class WorkforceSummaryProvider(HRProvider):
     cache_ttl = TTL_HISTORICAL
     cache_domains = ('employee',)
 
+    ai_summary = 'Headcount, movement (joiners/leavers) and composition for a period.'
+    ai_metrics = (
+        AIMetric(name='employed', unit='people'),
+        AIMetric(name='departed', unit='people'),
+        AIMetric(name='joiners', unit='people'),
+        AIMetric(name='leavers', unit='people'),
+        AIMetric(name='net', unit='people'),
+    )
+
     def build(self):
         everyone = self.employees(active_only=False)
 
@@ -327,6 +336,17 @@ class WorkforceBreakdownProvider(HRProvider):
     widget = 'hr.workforce_breakdown'
     cache_ttl = TTL_HISTORICAL
     cache_domains = ('employee',)
+
+    ai_summary = (
+        'Headcount split by one dimension -- department, location, '
+        'designation, status, gender, age band or tenure band.'
+    )
+    ai_params = (
+        AIParam(name='by', type='string',
+                choices=tuple(BREAKDOWNS) + DERIVED_BREAKDOWNS, required=False),
+    )
+    ai_metrics = (AIMetric(name='value', unit='people'),)
+    ai_list_field = 'rows'
 
     def dimension(self):
         return param_utils.get_str(
@@ -468,6 +488,15 @@ class HeadcountSeriesProvider(HRProvider):
     cache_ttl = TTL_SERIES
     cache_domains = ('employee',)
 
+    ai_summary = 'Headcount, joiners and leavers over time -- a trend, not a single figure.'
+    ai_metrics = (
+        AIMetric(name='headcount', unit='people'),
+        AIMetric(name='joiners', unit='people'),
+        AIMetric(name='leavers', unit='people'),
+        AIMetric(name='net', unit='people'),
+    )
+    ai_list_field = 'points'
+
     #: The same guard `AttendanceSeriesProvider` carries, for the same reason:
     #: each bucket is an independent pass, so an unbounded range would let one
     #: request walk years of days.
@@ -586,6 +615,25 @@ class AttendanceSummaryProvider(HRProvider):
     cache_ttl = TTL_TODAY
     cache_domains = ('attendance', 'employee', 'holiday')
 
+    # Phase 3's first AI-exposed provider -- see ai_access/views.py and
+    # docs/claude-tasks/ai-request-understanding/plan.md.
+    ai_summary = (
+        'Attendance health for a period: the pooled rate, coverage, and the '
+        'people carrying the shortfall.'
+    )
+    ai_metrics = (
+        AIMetric(name='rate', unit='percent', definition_key='attendance_rate'),
+        AIMetric(name='coverage', unit='percent',
+                 definition_key='how much of the period was actually recorded, '
+                                'not part of the rate itself'),
+        AIMetric(name='present', unit='days'),
+        AIMetric(name='absent', unit='days'),
+        AIMetric(name='late', unit='days'),
+        AIMetric(name='on_leave', unit='days'),
+        AIMetric(name='working_days', unit='days'),
+    )
+    ai_list_field = 'watchlist'
+
     def build(self):
         employees = list(self.employees().select_related(
             'employee_company', 'employee_working_location', 'employee_department',
@@ -689,6 +737,20 @@ class AttendanceSeriesProvider(HRProvider):
     cache_ttl = TTL_SERIES
     cache_domains = ('attendance', 'employee', 'holiday')
 
+    ai_summary = (
+        'Attendance over time, bucketed by day, week or month -- a trend, '
+        'not a single figure.'
+    )
+    ai_metrics = (
+        AIMetric(name='rate', unit='percent', definition_key='attendance_rate'),
+        AIMetric(name='present', unit='days'),
+        AIMetric(name='absent', unit='days'),
+        AIMetric(name='late', unit='days'),
+        AIMetric(name='on_leave', unit='days'),
+        AIMetric(name='working_days', unit='days'),
+    )
+    ai_list_field = 'points'
+
     #: A guard, not a preference. Each bucket is an independent aggregation, so
     #: an unbounded range would let one request walk years of days.
     MAX_BUCKETS = 60
@@ -738,6 +800,19 @@ class AttendanceBreakdownProvider(HRProvider):
     widget = 'hr.attendance_breakdown'
     cache_ttl = TTL_SERIES
     cache_domains = ('attendance', 'employee', 'holiday')
+
+    ai_summary = 'Attendance rate by department or location, worst first.'
+    ai_params = (
+        AIParam(name='by', type='string', choices=('department', 'location'),
+                required=False),
+    )
+    ai_metrics = (
+        AIMetric(name='rate', unit='percent', definition_key='attendance_rate'),
+        AIMetric(name='employees', unit='people'),
+        AIMetric(name='absent', unit='days'),
+        AIMetric(name='unrecorded_days', unit='days'),
+    )
+    ai_list_field = 'rows'
 
     def dimension(self):
         return param_utils.get_str(
@@ -825,6 +900,34 @@ class LeaveSummaryProvider(HRProvider):
     # A domain missing here is a panel still showing somebody as absent after
     # their attendance has been corrected.
     cache_domains = ('leave', 'employee', 'attendance')
+
+    ai_summary = (
+        'Who is not at work today: on approved leave, waiting on a pending '
+        'request, or absent with nothing on file.'
+    )
+    ai_metrics = (
+        AIMetric(name='on_leave_today', unit='people'),
+        AIMetric(name='pending_requests', unit='people'),
+        AIMetric(name='absent_today_count', unit='people'),
+    )
+
+    @classmethod
+    def ai_strip(cls, data):
+        """`pending_people` carries `can_act`/`approval_id`/`actions` for the
+        Approval Center's own write flow (see `_decisions_for`) -- none of it
+        belongs in a read-only AI tool's output. Copied rather than mutated
+        in place: this is only ever called from `ai_access`, but a payload
+        that silently lost a field for the dashboard's own client because it
+        shared a reference with this method would be a much worse bug to
+        chase than the one this method exists to prevent.
+        """
+        stripped = dict(data)
+        stripped['pending_people'] = [
+            {k: v for k, v in row.items()
+             if k not in ('can_act', 'approval_id', 'actions')}
+            for row in data.get('pending_people') or []
+        ]
+        return stripped
 
     #: How far ahead a pending application is still "coming up". Beyond this it
     #: is a plan rather than a staffing fact, and it belongs in the leave module
