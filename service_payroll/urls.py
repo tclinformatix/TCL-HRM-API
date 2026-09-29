@@ -211,16 +211,14 @@ salary_structure_advanced_routes = [
 # Employee Salary Structure routes
 from service_payroll.views.employee_related.employee_salary_structure import EmployeeSalaryStructureViewSet
 employee_salary_structure_routes = [
+    path('utils/', EmployeeSalaryStructureViewSet.as_view({'get': 'employee_salary_structure_utils'}), name='employee-salary-structure-utils'),
     path('fetch-all/', EmployeeSalaryStructureViewSet.as_view({'get': 'fetch_all'}), name='employee-salary-structure-fetch-all'),
-    path('<int:pk>/fetch-assignment/', EmployeeSalaryStructureViewSet.as_view({'get': 'fetch_assignment'}), name='employee-salary-structure-fetch'),
-    path('fetch-by-employee/', EmployeeSalaryStructureViewSet.as_view({'get': 'fetch_by_employee'}), name='employee-salary-structure-by-employee'),
-    path('fetch-current-assignment/', EmployeeSalaryStructureViewSet.as_view({'get': 'fetch_current_assignment'}), name='employee-salary-structure-current'),
-    path('create/', EmployeeSalaryStructureViewSet.as_view({'post': 'create_assignment'}), name='employee-salary-structure-create'),
-    path('<int:pk>/update/', EmployeeSalaryStructureViewSet.as_view({'put': 'update_assignment'}), name='employee-salary-structure-update'),
-    path('<int:pk>/delete/', EmployeeSalaryStructureViewSet.as_view({'delete': 'delete_assignment'}), name='employee-salary-structure-delete'),
-    path('<int:pk>/deactivate/', EmployeeSalaryStructureViewSet.as_view({'post': 'deactivate_assignment'}), name='employee-salary-structure-deactivate'),
-    path('assignment-history/', EmployeeSalaryStructureViewSet.as_view({'get': 'get_assignment_history'}), name='employee-salary-structure-history'),
-    path('related-data/', EmployeeSalaryStructureViewSet.as_view({'get': 'get_related_data'}), name='employee-salary-structure-related-data'),
+    path('<int:pk>/details/', EmployeeSalaryStructureViewSet.as_view({'get': 'fetch_details'}), name='employee-salary-structure-details'),
+    path('create/', EmployeeSalaryStructureViewSet.as_view({'post': 'create_salary_structure'}), name='employee-salary-structure-create'),
+    path('<int:pk>/update/', EmployeeSalaryStructureViewSet.as_view({'patch': 'update_salary_structure'}), name='employee-salary-structure-update'),
+    path('<int:pk>/delete/', EmployeeSalaryStructureViewSet.as_view({'delete': 'delete_salary_structure'}), name='employee-salary-structure-delete'),
+    path('<int:pk>/history/', EmployeeSalaryStructureViewSet.as_view({'get': 'get_history'}), name='employee-salary-structure-history'),
+    path('model-history/', EmployeeSalaryStructureViewSet.as_view({'get': 'get_model_history'}), name='employee-salary-structure-model-history'),
 ]
 
 # Employee Allowance routes
@@ -256,15 +254,6 @@ employee_deduction_routes = [
     path('<int:pk>/history/', EmployeeDeductionViewSet.as_view({'get': 'get_history'}), name='employee-deduction-history'),
     path('model-history/', EmployeeDeductionViewSet.as_view({'get': 'get_model_history'}), name='employee-deduction-model-history'),
 ]
-
-# Employee Salary Management routes (Advanced operations)
-from service_payroll.views.employee_related.employee_salary_management import EmployeeSalaryManagementViewSet
-employee_salary_management_routes = [
-    path('salary-breakdown/', EmployeeSalaryManagementViewSet.as_view({'get': 'get_employee_salary_breakdown'}), name='employee-salary-breakdown'),
-    path('employees-without-structure/', EmployeeSalaryManagementViewSet.as_view({'get': 'get_employees_without_salary_structure'}), name='employees-without-salary-structure'),
-    path('bulk-assign-structure/', EmployeeSalaryManagementViewSet.as_view({'post': 'assign_salary_structure_to_employees'}), name='bulk-assign-salary-structure'),
-]
-
 # Tax Bracket routes
 from service_payroll.views.tax_bracket.tax_bracket import TaxBracketViewSet
 tax_bracket_routes = [
@@ -794,7 +783,6 @@ urlpatterns = [
     path('employee-salary-structures/', include(employee_salary_structure_routes)),
     path('employee-allowances/', include(employee_allowance_routes)),
     path('employee-deductions/', include(employee_deduction_routes)),
-    path('employee-salary-management/', include(employee_salary_management_routes)),
 
     path('overtime-types/', include(overtime_type_routes)),
     path('overtime-records/', include(overtime_record_routes)),
