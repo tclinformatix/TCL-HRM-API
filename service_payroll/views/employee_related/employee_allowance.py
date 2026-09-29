@@ -113,7 +113,7 @@ class EmployeeAllowanceViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['bulk-upload'])
     @action(detail=False, methods=["GET"], url_path="download-template")
     def download_template_file(self, request):
         try:
@@ -123,7 +123,7 @@ class EmployeeAllowanceViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['create'])
+    @require_permission([permission_name],['bulk-upload'])
     @action(detail=False, methods=["POST"], url_path="bulk-create-from-excel")
     def bulk_add_allowances(self, request):
         try:
