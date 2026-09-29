@@ -109,6 +109,28 @@ class MetadataBuilder:
             limit=20
         )
 
+    def add_transfer_location(self,key='locations',employee=None):
+        """
+        The company's locations an employee can be transferred to: every location
+        except the one they currently work at. Not narrowed to the user's own
+        location access, since an employee's target location lies outside it.
+        """
+        from business_company.models import CompanyLocation
+        self.require_company()
+        if employee is None:
+            employee = self.get_employee()
+        queryset = CompanyLocation.objects.filter(company__id=self.company_id)
+        if employee.employee_working_location_id:
+            queryset = queryset.exclude(id=employee.employee_working_location_id)
+        self.add_queryset(
+            key=key,
+            queryset=queryset.order_by('name'),
+            values=["id","name","location_code"],
+            search=self.request.query_params.get("location_search"),
+            search_fields=["name","location_code"],
+            limit=20
+        )
+
     def add_department(self,key="departments"):
         """
         The company's departments, for a picker.
