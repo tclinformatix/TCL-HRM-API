@@ -5,6 +5,7 @@ from business_company.serializer.company_designation_serializer import (
     CompanyDesignationCreateSerializer,
 )
 from bulk_operations.registry import register_spec
+from bulk_operations.utils.audit import log_bulk_action
 from bulk_operations.spec import (
     KIND_BOOL,
     KIND_INT,
@@ -97,6 +98,8 @@ class DesignationBulkUploadSpec(BulkUploadSpec):
         serializer = CompanyDesignationCreateSerializer(data=payload)
         serializer.is_valid(raise_exception=True)
         instance = serializer.save()
+        if ctx.job is not None:
+            log_bulk_action(ctx.job, 'CREATE', instance, changes=dict(serializer.data), record_id=instance.pk)
         return instance, instance.title
 
 
