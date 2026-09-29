@@ -91,6 +91,16 @@ CACHES = {
             }
         }
     }
+# `manage.py test` also runs on these settings, and its tests clear the cache
+# and bump the permission version. On the dev server's Redis DB that moved
+# `perm:version` every second while a suite ran (every open tab reloaded its
+# menu each minute), wiped revoked sessions and rate limits, and let test users'
+# permission sets land on the keys of dev users with the same ids.
+if len(sys.argv) > 1 and sys.argv[1] == 'test':
+    CACHES["default"]["LOCATION"] = (
+        f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:"
+        f"{os.environ.get('REDIS_SERVER_PORT')}/{os.environ.get('REDIS_DB_TRUE_TEST_RUNNER', '13')}"
+    )
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
