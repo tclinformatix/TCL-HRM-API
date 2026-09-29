@@ -25,7 +25,7 @@ class CompanyDepartmentBulkUploadSpec(BulkUploadSpec):
     description = 'Create company departments — one row per department.'
 
     instructions = (
-        'Department Name and Department ID Prefix are required.',
+        'Department Name, Department ID Prefix, and Department Type are required.',
         'Department ID Prefix must be a non-negative whole number (e.g. 0, 10, 20).',
         'Location, Parent Department, and Department Type can be chosen from dropdowns / references.',
         'Department Type accepts comma-separated types (e.g. "HR & Admin, Operations").',
@@ -39,7 +39,7 @@ class CompanyDepartmentBulkUploadSpec(BulkUploadSpec):
         ColumnSpec('department_id_prefix', 'ID Prefix', KIND_TEXT, required=True, width=16, default='0'),
         ColumnSpec('location', 'Location', KIND_LOOKUP, reference='locations', width=24),
         ColumnSpec('parent_department', 'Parent Department', KIND_LOOKUP, reference='parent_departments', width=24),
-        ColumnSpec('department_type', 'Department Type', KIND_LOOKUP, reference='department_types', width=26),
+        ColumnSpec('department_type', 'Department Type', KIND_LOOKUP, required=True, reference='department_types', width=26),
         ColumnSpec('description', 'Description', KIND_TEXT, width=36),
     )
 
@@ -68,9 +68,11 @@ class CompanyDepartmentBulkUploadSpec(BulkUploadSpec):
     )
 
     def sample_row(self, ctx):
+        department_type = DepartmentType.objects.filter(company=ctx.company).order_by('department_type').first()
         return {
             'name': 'Software Engineering',
             'department_id_prefix': '10',
+            'department_type': department_type.department_type if department_type else '',
             'description': 'Product development and engineering team',
         }
 
@@ -143,6 +145,8 @@ class CompanyDepartmentBulkUploadSpec(BulkUploadSpec):
             errors.add(f'A department with name "{name}" already exists in this company.', 'name')
 
         resolved = self._resolve(ctx, row, errors)
+        if not errors and not resolved['department_type_ids']:
+            errors.add('Department Type is required.', 'department_type')
         if errors:
             return row
 
@@ -171,6 +175,8 @@ class CompanyDepartmentBulkUploadSpec(BulkUploadSpec):
         from bulk_operations.spec import RowErrors
         errors = RowErrors()
         resolved = self._resolve(ctx, normalized, errors)
+        if not errors and not resolved['department_type_ids']:
+            errors.add('Department Type is required.', 'department_type')
         if errors:
             raise ValueError('; '.join(e['message'] for e in errors))
 

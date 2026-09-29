@@ -66,7 +66,8 @@ class CompanyDepartmentUtils(AuditLogMixin):
             queryset = (
                 CompanyDepartment.objects.select_related('company', 'location', 'parent_department')
                 .prefetch_related('department_type')
-                .filter(company__id=company_id, location__in=self.locations)
+                .filter(company__id=company_id)
+                .filter(Q(location__isnull=True) | Q(location__in=self.locations))
                 .order_by('-created_at')
             )
 
