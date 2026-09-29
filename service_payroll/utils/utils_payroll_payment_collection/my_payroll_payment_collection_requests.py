@@ -211,10 +211,6 @@ class MyPayrollPaymentCollectionRequestUtils(AuditLogMixin):
 
     def download_application(self, pk, template_id=None):
         instance = self._get_own_instance(pk)
-        if instance.status != 'APPROVED':
-            raise ValidationError(
-                "The application document is available only once your request is fully approved."
-            )
         self.log_action(
             request=self.request,
             action='READ',
