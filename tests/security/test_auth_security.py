@@ -247,6 +247,48 @@ class RefreshTests(SecurityTestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    @override_settings(AUTH_TRUSTED_ORIGINS=['https://app.example.com'])
+    def test_cookie_refresh_accepts_the_apis_own_host_on_another_port(self):
+        # Frontend :3000 and API :8000 on one dev machine, whatever its IP is today.
+        self._cookie()
+        response = self.client.post(
+            '/api/auth/token/refresh/', {}, format='json', HTTP_ORIGIN='http://testserver:3000', **AJAX,
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_concurrent_refreshes_with_one_cookie_both_succeed(self):
+        # Two tabs share the cookie; both send it before either sees the rotation.
+        first = self._cookie()
+        old = first.cookies[REFRESH_COOKIE].value
+        winner = self.client.post('/api/auth/token/refresh/', {}, format='json', **AJAX)
+        successor = winner.cookies[REFRESH_COOKIE].value  # read before the client reuses the morsel
+        self.client.cookies[REFRESH_COOKIE] = old
+        late = self.client.post('/api/auth/token/refresh/', {}, format='json', **AJAX)
+        self.assertEqual(winner.status_code, 200)
+        self.assertEqual(late.status_code, 200)
+        self.assertNotEqual(successor, old)
+        self.assertEqual(late.cookies[REFRESH_COOKIE].value, successor)
+        self.assertEqual(AccessToken(late.data['access'])['sid'], AccessToken(first.data['access'])['sid'])
+
+    def test_a_rotated_token_is_refused_once_the_grace_window_passes(self):
+        from django.core.cache import cache
+        from authentication.session_security import ROTATED_REFRESH_KEY
+        old = self._cookie().cookies[REFRESH_COOKIE].value
+        self.client.post('/api/auth/token/refresh/', {}, format='json', **AJAX)
+        cache.delete(ROTATED_REFRESH_KEY.format(RefreshToken(old, verify=False)['jti']))
+        self.client.cookies[REFRESH_COOKIE] = old
+        self.assertEqual(self.client.post('/api/auth/token/refresh/', {}, format='json', **AJAX).status_code, 401)
+
+    def test_the_grace_window_does_not_outlive_logout(self):
+        first = self._cookie()
+        old = first.cookies[REFRESH_COOKIE].value
+        self.client.post('/api/auth/token/refresh/', {}, format='json', **AJAX)
+        # The client now holds the rotated cookie.
+        with no_erp_calls():
+            self.client.post('/api/auth/logout/', {}, format='json', **AJAX)
+        self.client.cookies[REFRESH_COOKIE] = old
+        self.assertEqual(self.client.post('/api/auth/token/refresh/', {}, format='json', **AJAX).status_code, 401)
+
     def test_refresh_refuses_a_blocked_user(self):
         self._cookie()
         HRMUser.objects.filter(pk=self.user.pk).update(is_blocked=True)

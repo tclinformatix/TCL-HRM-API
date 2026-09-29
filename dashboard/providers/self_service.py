@@ -24,7 +24,7 @@ from attendance.models import AttendanceRecord
 from dashboard.core import features as F
 from dashboard.core.attendance_math import build_window
 from dashboard.core.errors import BadParameter
-from dashboard.core.provider import AnalyticsProvider, register
+from dashboard.core.provider import AIMetric, AnalyticsProvider, register
 from dashboard.core import params as param_utils
 from employee.models import EmployeeReportingHierarchy, EmployeeWorkSchedule
 from employee.utils.utils_employee_hierarchy.utils_hierarchy_graph import HierarchyGraphBuilder
@@ -729,6 +729,29 @@ class MyAttendanceProvider(SelfServiceProvider):
     widget = 'me.attendance'
     cache_domains = ('attendance', 'holiday', 'employee')
 
+    # AI exposure: the assistant's `attendance_summary`/`attendance_series`
+    # datasets are company/location-wide by design (`AttendanceSummaryProvider`'s
+    # own docstring) and were never meant to answer "my attendance" -- see
+    # `agent/tools/catalog/attendance.py`'s `attendance_today` in the AI repo,
+    # which says as much in its own description. A real conversation asked for
+    # "my attendance" and got the whole-company figure instead, because no
+    # self-scoped attendance dataset existed for the assistant to prefer. This
+    # is that dataset -- the same provider the workspace's own "My attendance"
+    # section already reads, so the number the assistant reports is the number
+    # on screen, not a second computation of it.
+    ai_summary = (
+        "The caller's own attendance over a period: the rate, and how many "
+        'days were present, absent, late or on leave.'
+    )
+    ai_metrics = (
+        AIMetric(name='rate', unit='percent', definition_key='attendance_rate'),
+        AIMetric(name='present', unit='days'),
+        AIMetric(name='absent', unit='days'),
+        AIMetric(name='late', unit='days'),
+        AIMetric(name='on_leave', unit='days'),
+        AIMetric(name='working_days', unit='days'),
+    )
+
     def build(self):
         employee = self.employee
         start, end = self.context.date_from, self.context.date_to
@@ -1119,6 +1142,33 @@ class MyPayForecastProvider(SelfServiceProvider):
     number labelled "your pay" that quietly omits tax is worse than no number.
     """
 
+    # AI exposure: a live audit of the assistant found this refused every
+    # "what will my pay be" / "what's my expected pay" question outright
+    # ("I can't access individual payslips with the available tools") because
+    # no self-scoped payroll dataset had ever been declared -- the same class
+    # of gap `me.attendance` had before its own fix. `ai_params` is
+    # deliberately empty: this always answers for the pay period covering
+    # `context.as_of` (today, absent an explicit `?as_of=`), the same
+    # "snapshot, not a caller-chosen period" shape `payroll.forecast` already
+    # has on the AI side -- `date_from`/`date_to` a model sends are resolved
+    # and ignored, exactly as that dataset's own formatter documents. Only
+    # the top-level scalars are exposed as metrics; `rules_in_force` and
+    # `attendance_deductions` are nested detail the AI-side formatter reads
+    # from `values` directly and turns into prose, not a number a person
+    # would read as a standalone fact.
+    ai_summary = (
+        "The caller's own attendance-based pay estimate for the pay period "
+        'covering today: gross, attendance deductions, committed loan/advance '
+        'recoveries, and the projected pre-tax total -- explicitly excluding '
+        'tax, statutory deductions, allowances and bonuses.'
+    )
+    ai_metrics = (
+        AIMetric(name='gross', unit='currency'),
+        AIMetric(name='daily_wage', unit='currency'),
+        AIMetric(name='attendance_deduction_total', unit='currency'),
+        AIMetric(name='projected_before_tax', unit='currency'),
+    )
+
     key = 'me.pay_forecast'
     widget = 'me.pay_forecast'
     cache_domains = ('attendance', 'payroll', 'employee')
@@ -1328,9 +1378,42 @@ class MyPayslipsProvider(SelfServiceProvider):
     answers a different question ("what was I last *paid*").
     """
 
+    # AI exposure: same live-audit finding as `me.pay_forecast` above --
+    # "what is my payslip" was refused outright. `ai_list_field = 'periods'`
+    # so `?limit=` truncates it the same way every other ranked-list dataset
+    # is capped; the AI-side formatter (`agent/tools/catalog/datasets.py`,
+    # AI repo) reads `periods[0]` as "the most recent payslip" rather than
+    # trying to match the model's `period` argument against a period name --
+    # this provider does not accept a date range (see `build()`), so there is
+    # nothing for `date_from`/`date_to` to select between; asking about a
+    # specific past period is a known, deliberately unbuilt gap (see that
+    # formatter's own docstring).
+    ai_summary = (
+        "The pay periods the caller has an actual payroll statement for, "
+        'most recent first: net pay and whether each was paid or only '
+        'calculated. Not the pay forecast for the period still in progress '
+        '-- use me.pay_forecast for that.'
+    )
+    ai_metrics = (AIMetric(name='count', unit='periods'),)
+    ai_list_field = 'periods'
+
     key = 'me.payslips'
     widget = 'me.payslips'
     cache_domains = ('payroll', 'employee')
+
+    @classmethod
+    def ai_strip(cls, data):
+        """`download_path` is this provider's own API route, meant for the
+        workspace's download control -- not a frontend page, and not
+        something the assistant should ever retype into a reply or let a
+        `facts` chip surface verbatim (see `agent.evidence.facts`: any
+        top-level string survives its scalar check). The assistant already
+        has its own, separate way to point at a report
+        (`agent.reporting`/`export_report`); this is not that.
+        """
+        data = dict(data)
+        data.pop('download_path', None)
+        return data
 
     #: Enough to fill a picker several years deep without an unbounded read.
     LIMIT = 60

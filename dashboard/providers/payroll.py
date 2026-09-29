@@ -56,7 +56,7 @@ from dashboard.core import features as F
 from dashboard.core import params as param_utils
 from dashboard.core.cache import TTL_HISTORICAL, TTL_SERIES, TTL_TODAY
 from dashboard.core.errors import BadParameter
-from dashboard.core.provider import AnalyticsProvider, register
+from dashboard.core.provider import AIMetric, AnalyticsProvider, register
 from salary_appraisal.models import SalaryIncrementRequest
 from service_payroll.utils.utils_payroll.utils_payroll_disbursement import paid_to_date_expr
 from service_payroll.models import (
@@ -309,6 +309,22 @@ class PayrollSummaryProvider(PayrollProvider):
     # Short, because "who has been paid" changes while somebody is watching it.
     cache_ttl = TTL_TODAY
 
+    ai_summary = (
+        'One pay period: what it cost, how many are paid, who is still '
+        'missing a record. Only for a caller with exactly one company in '
+        'scope -- a caller holding several gets a needs_company notice '
+        'instead of a cross-company total, the same as this tab does.'
+    )
+    ai_metrics = (
+        AIMetric(name='employees', unit='people'),
+        AIMetric(name='net', unit='currency'),
+        AIMetric(name='gross', unit='currency'),
+        AIMetric(name='deductions', unit='currency'),
+        AIMetric(name='paid_count', unit='people'),
+        AIMetric(name='unpaid_count', unit='people'),
+        AIMetric(name='missing', unit='people'),
+    )
+
     def build(self):
         company = self.resolve_company()
         if company is None:
@@ -452,6 +468,21 @@ class PayrollPeriodsProvider(PayrollProvider):
     widget = 'payroll.periods'
     cache_ttl = TTL_SERIES
 
+    ai_summary = (
+        'Payroll cost and disbursement over the last 12 pay periods, oldest '
+        'first -- one line per period, not a single total. Only for a '
+        'caller with exactly one company in scope, the same as '
+        'payroll.summary.'
+    )
+    ai_metrics = (
+        AIMetric(name='employees', unit='people'),
+        AIMetric(name='net', unit='currency'),
+        AIMetric(name='gross', unit='currency'),
+        AIMetric(name='deductions', unit='currency'),
+        AIMetric(name='paid_count', unit='people'),
+        AIMetric(name='disbursement_rate', unit='percent'),
+    )
+
     def build(self):
         company = self.resolve_company()
         if company is None:
@@ -530,6 +561,16 @@ class PayrollDeductionsProvider(PayrollProvider):
     widget = 'payroll.deductions'
     cache_ttl = TTL_HISTORICAL
 
+    ai_summary = (
+        'What came off pay in one period, family by family, in the order '
+        'the engine applies them (not sorted by size). Only for a caller '
+        'with exactly one company in scope, the same as payroll.summary.'
+    )
+    ai_metrics = (
+        AIMetric(name='total_deductions', unit='currency'),
+        AIMetric(name='total_earnings', unit='currency'),
+    )
+
     def build(self):
         company = self.resolve_company()
         if company is None:
@@ -538,7 +579,8 @@ class PayrollDeductionsProvider(PayrollProvider):
         period = self.resolve_period(company)
         if period is None:
             return {'company': {'id': company.pk, 'name': company.name},
-                    'period': None, 'families': [], 'earnings': []}
+                    'period': None, 'periods_exist': False,
+                    'families': [], 'earnings': []}
 
         records = list(self.records_in(period))
         totals = payroll_summary.deduction_totals(records)
@@ -562,9 +604,15 @@ class PayrollDeductionsProvider(PayrollProvider):
                 )[:TOP_N],
             })
 
+        total_deductions = sum((totals[family] for family in DEDUCTION_FAMILY_ORDER), ZERO)
+        total_earnings = base + earnings['allowances'] + earnings['overtime'] + earnings['bonuses']
+
         return {
             'company': {'id': company.pk, 'name': company.name},
             'period': self.period_facts(period),
+            'periods_exist': True,
+            'total_deductions': _money(total_deductions),
+            'total_earnings': _money(total_earnings),
             'families': families,
             'earnings': [
                 {'label': 'Base salary', 'value': _money(base)},
@@ -617,6 +665,17 @@ class PayrollExceptionsProvider(PayrollProvider):
     widget = 'payroll.exceptions'
     cache_ttl = TTL_TODAY
     cache_domains = ('payroll', 'employee')
+
+    ai_summary = (
+        'What is wrong with payroll right now, worst first -- failed ERP '
+        'postings, stalled runs, overdue payments, zero-take-home records '
+        'and missing payroll records, each naming who or what to go fix. '
+        'Only for a caller with exactly one company in scope, the same as '
+        'payroll.summary.'
+    )
+    ai_metrics = (
+        AIMetric(name='total', unit='count'),
+    )
 
     def build(self):
         company = self.resolve_company()
@@ -853,6 +912,25 @@ class PayrollForecastProvider(PayrollProvider):
     widget = 'payroll.forecast'
     cache_ttl = TTL_HISTORICAL
     cache_domains = ('payroll', 'employee')
+
+    ai_summary = (
+        'An estimate of the next pay period\'s cost -- the last settled '
+        'period\'s actual cost, adjusted for joiners, leavers and approved '
+        'increments. Not a forecasting model: it names what it does not '
+        'account for (attendance-driven deductions, bonuses, overtime, tax '
+        'changes), and that disclosure must always accompany the number, '
+        'not just be available on request. Committed loan/advance recovery '
+        'is reported separately -- it lowers net pay, not the company\'s '
+        'cost, so it is never folded into the estimate. Only for a caller '
+        'with exactly one company in scope, the same as payroll.summary.'
+    )
+    ai_metrics = (
+        AIMetric(name='base_gross', unit='currency'),
+        AIMetric(name='estimated_gross', unit='currency'),
+        AIMetric(name='change', unit='currency'),
+        AIMetric(name='change_percent', unit='percent'),
+        AIMetric(name='committed_recovery', unit='currency'),
+    )
 
     def cache_extra(self):
         """
@@ -1119,6 +1197,23 @@ class PayrollComparisonProvider(PayrollProvider):
     key = 'payroll.comparison'
     widget = 'payroll.comparison'
     cache_ttl = TTL_HISTORICAL
+
+    ai_summary = (
+        'Compare the current pay period against the previous one payroll '
+        'actually ran in, decomposed into who joined, who left and whose '
+        'pay changed -- the three reasons that sum to the exact net '
+        'movement, with any residual named rather than absorbed. Neither '
+        'period is chosen by name here; the comparison is always "now vs '
+        'the last period with payroll in it". Only for a caller with '
+        'exactly one company in scope, the same as payroll.summary.'
+    )
+    ai_metrics = (
+        AIMetric(name='net_change', unit='currency'),
+        AIMetric(name='gross_change', unit='currency'),
+        AIMetric(name='headcount_change', unit='people'),
+        AIMetric(name='joiners_count', unit='people'),
+        AIMetric(name='leavers_count', unit='people'),
+    )
 
     #: Employees listed per movement group. The rest are counted, and the
     #: comparison report behind the same filters has the full list.
@@ -1576,6 +1671,27 @@ class PayrollDisbursementProvider(PayrollProvider):
     # Short: "who has been paid" is the figure most likely to change while
     # somebody is looking at it, and this is the panel they are looking at.
     cache_ttl = TTL_TODAY
+
+    ai_summary = (
+        'Who has been paid this period, run by run: disbursement rate, '
+        'salaries still to move, and how paid salaries actually went out. '
+        'Reachable only with the mark-as-pay grant -- the same narrower '
+        'gate this panel enforces everywhere else, since it is a work '
+        'queue for the people who can act on it, not a general report. '
+        'Only for a caller with exactly one company in scope, the same as '
+        'payroll.summary.'
+    )
+    ai_metrics = (
+        AIMetric(name='employees', unit='people'),
+        AIMetric(name='paid_count', unit='people'),
+        AIMetric(name='unpaid_count', unit='people'),
+        AIMetric(name='net', unit='currency'),
+        AIMetric(name='paid_amount', unit='currency'),
+        AIMetric(name='outstanding', unit='currency'),
+        AIMetric(name='rate', unit='percent'),
+        AIMetric(name='runs_awaiting', unit='count'),
+    )
+    ai_list_field = 'runs'
 
     #: Statuses a run can be disbursed from. `mark_as_paid` is what actually
     #: decides; this only decides whether the panel offers the link.

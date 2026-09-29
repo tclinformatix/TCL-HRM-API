@@ -1119,12 +1119,23 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
             )
                
             # Filter based on user role and turn
+            #
+            # `can_act_now` says whether this approver's turn has actually come
+            # round, and it is the same `_can_user_act_now()` that `approve_leave`
+            # and `reject_leave` enforce. Without it the queue was answering a
+            # question nobody asked -- "are you named on this?" -- while callers
+            # read it as "can you decide this?", and the two differ constantly:
+            # a department head is named from the moment the request is created
+            # but may not act until the line manager has gone first. Those rows
+            # are still returned, because a queue that hides work coming your way
+            # is its own kind of wrong; they are now merely labelled.
             valid_approvals = []
             for approval in pending_approvals:
                 if approval.line_manager:
                     if approval.leave_request.leave_policy.is_line_manager_first_signatory:
                         approval_data = LeaveRequestApprovalSerializer(approval, context={'request': request}).data
                         approval_data['can_override'] = False
+                        approval_data['can_act_now'] = approval._can_user_act_now()
                         approval_data['approver_type'] = 'Line Manager'
                         valid_approvals.append(approval_data)
                 elif approval.department_lead:
@@ -1132,6 +1143,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                     if approval.leave_request.leave_policy.is_department_lead_first_signatory:
                         approval_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
                         approval_data['can_override'] = False
+                        approval_data['can_act_now'] = approval._can_user_act_now()
                         approval_data['approver_type'] = 'Department Head'
                         valid_approvals.append(approval_data)
                 elif approval.signatory_layer:
@@ -1149,6 +1161,9 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         service_leave_management = ServiceLeaveManagementUtils()
                         approval_data['all_layer_statuses'] = service_leave_management._get_all_layer_statuses(approval.leave_request)
                         approval_data['can_override'] = True
+                        # The highest layer can settle a request outright, which
+                        # is what overriding means -- so its turn is always now.
+                        approval_data['can_act_now'] = True
                         approval_data['approver_type'] = f'Highest Layer ({approval.signatory_layer.signatory_layer})'
                         valid_approvals.append(approval_data)
                     else:
@@ -1156,6 +1171,7 @@ class LeaveApprovalViewSet(AuditLogMixin, viewsets.ViewSet):
                         if approval._can_user_act_now():
                             approval_data = LeaveRequestApprovalSerializer(approval,context={'request': request}).data
                             approval_data['can_override'] = False
+                            approval_data['can_act_now'] = True
                             approval_data['approver_type'] = f'Layer {approval.signatory_layer.signatory_layer}'
                             valid_approvals.append(approval_data)
             

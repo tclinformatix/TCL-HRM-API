@@ -20,8 +20,6 @@ Security Model:
 """
 
 import hashlib
-import hmac
-import time
 import logging
 import json
 from django.conf import settings
@@ -31,7 +29,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.utils.decorators import method_decorator
-from rest_framework import authentication, exceptions
+from rest_framework import authentication, exceptions, permissions
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, BasePermission
 
@@ -363,7 +361,8 @@ class ServiceAuthentication(authentication.BaseAuthentication):
 
         request.service_name = service_name
         logger.debug(f"Service authenticated: {service_name}")
-        # No user object for a service; request.auth marks the request as one.
+        # No user object for a service; request.auth marks the request as one
+        # for `is_service_request`.
         return (None, SERVICE_AUTH)
 
     def authenticate_header(self, request):
@@ -377,7 +376,22 @@ def is_service_request(request):
 
 
 class IsVerifiedService(BasePermission):
-    """Only a request that passed ServiceAuthentication."""
+    """
+    The caller proved it is a whitelisted sibling service.
+
+    Required on every endpoint that pairs `ServiceAuthentication` with
+    `AllowAny`. That pair reads as "service auth is enough", and it is not:
+    `ServiceAuthentication.authenticate` returns None for a request carrying no
+    `X-Service-Name` -- deliberately, so session and JWT auth can run on the
+    same view -- and `AllowAny` then admits it. A request with no headers at
+    all therefore passed, and these endpoints answer questions like "what may
+    this employee do" and "which locations may they see" about any named user.
+
+    A bad signature was always refused. Sending none at all was not, which is
+    the inversion that makes this worth a class of its own rather than a note.
+    """
+
+    message = 'This endpoint is only callable by a signed Nexora service.'
 
     def has_permission(self, request, view):
         return is_service_request(request)
@@ -389,6 +403,18 @@ class IsServiceOrAuthenticated(BasePermission):
 
     For endpoints both ERP and the frontend call. The view must still decide
     which user a JWT caller may ask about (see `permission_subject`).
+
+    ``permission-check/bulk-check/`` is the case this exists for: the browser
+    asks it, with the user's own JWT, before rendering anything gated -- which
+    is most of Nexora. A service-only gate 401s that call, the frontend reads
+    any non-OK response as "no", and a user with every permission they need is
+    shown Access Denied on page after page. Widening it back to "anyone
+    authenticated" would instead let any logged-in employee ask about a
+    colleague, because the question these endpoints answer is *about a named
+    user*. So the subject, not the door, is what the view must narrow for a
+    JWT caller -- overwriting it with the authenticated username rather than
+    comparing the two, so there is no spelling of the request that asks about
+    somebody else.
     """
 
     def has_permission(self, request, view):
