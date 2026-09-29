@@ -19,6 +19,7 @@ import logging
 
 from business_company.models import CompanyDepartment, CompanyLocation, Designation
 from bulk_operations.registry import register_spec
+from bulk_operations.utils.audit import bulk_changes, log_bulk_action
 from bulk_operations.spec import (
     KIND_CHOICE,
     KIND_DATE,
@@ -26,6 +27,7 @@ from bulk_operations.spec import (
     KIND_LOOKUP,
     KIND_TEXT,
     BulkUploadSpec,
+    CellRule,
     ColumnSpec,
     ReferenceSpec,
     RowErrors,
@@ -69,6 +71,8 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
     instructions = (
         'Employee ID, Names, Department, Designation, both Locations and '
         'Hiring/Joining Date are required.',
+        "Employee ID must start with the company's Employee ID prefix "
+        '(see the sample row).',
         'If Employee ID already exists it will be UPDATED; otherwise a new '
         'employee is CREATED.',
         "Personal Information: leave the whole section blank, or fill any of "
@@ -166,12 +170,85 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
 
     def sample_row(self, ctx):
         return {
-            'employee_id': 'EMP001',
+            'employee_id': f'{self._employee_id_prefix(ctx) or "EMP"}001',
             'first_name': 'John',
             'last_name': 'Doe',
             'hiring_date': '2024-01-15',
             'joining_date': '2024-01-20',
         }
+
+    # ── Excel template: live red highlighting ────────────────────────────────
+    # Each rule mirrors a check the server makes anyway (prefix, in-file
+    # duplicates, the basic serializer's date order, the contact serializer's
+    # email check, `_resolve`'s Effective From requirement) — the sheet just
+    # flags it while the user is still typing.
+
+    @staticmethod
+    def _email_rule(key, header):
+        return CellRule(
+            key,
+            f'AND(LEN({{{key}}})>0,OR(ISERROR(FIND("@",{{{key}}})),'
+            f'ISERROR(FIND(".",{{{key}}},FIND("@",{{{key}}})+2)),'
+            f'ISNUMBER(FIND(" ",TRIM({{{key}}})))))',
+            f'{header} must be a valid email address, e.g. name@example.com.',
+            title='Invalid email',
+        )
+
+    def cell_rules(self, ctx):
+        rules = [
+            CellRule(
+                'employee_id',
+                'AND(LEN({employee_id})>0,COUNTIF({employee_id_range},{employee_id})>1)',
+                'Each Employee ID may appear only once in the file.',
+                title='Duplicate Employee ID',
+            ),
+            CellRule(
+                'joining_date',
+                'AND(ISNUMBER({hiring_date}),ISNUMBER({joining_date}),'
+                '{joining_date}<{hiring_date})',
+                'Joining Date cannot be earlier than Hiring Date.',
+                title='Joining before hiring',
+            ),
+            self._email_rule('personal_email', 'Personal Email'),
+            self._email_rule('office_email', 'Office Email'),
+            CellRule(
+                'effective_from',
+                'AND(LEN({salary_structure})>0,LEN({effective_from})=0)',
+                'Effective From is required when a Salary Structure is chosen.',
+                title='Effective From required',
+                block_entry=False,
+            ),
+        ]
+        prefix = self._employee_id_prefix(ctx)
+        if prefix:
+            literal = prefix.replace('"', '""')
+            rules.insert(0, CellRule(
+                'employee_id',
+                f'AND(LEN({{employee_id}})>0,OR(LEN({{employee_id}})<={len(prefix)},'
+                f'NOT(EXACT(LEFT({{employee_id}},{len(prefix)}),"{literal}"))))',
+                f'Employee ID must start with "{prefix}" followed by the number, '
+                f'e.g. {prefix}001.',
+                title='Missing company prefix',
+            ))
+        return rules
+
+    # ── Employee ID prefix ───────────────────────────────────────────────────
+
+    @staticmethod
+    def _employee_id_prefix(ctx):
+        return (getattr(ctx.company, 'employee_id_prefix', '') or '').strip()
+
+    def _check_employee_id_prefix(self, ctx, employee_id, errors):
+        """The Employee ID must start with the company's `employee_id_prefix`."""
+        prefix = self._employee_id_prefix(ctx)
+        if not prefix or not employee_id:
+            return
+        employee_id = str(employee_id).strip()
+        if not employee_id.startswith(prefix) or len(employee_id) == len(prefix):
+            errors.add(
+                f'Employee ID "{employee_id}" must start with the company '
+                f'prefix "{prefix}" (e.g. {prefix}001).', 'employee_id',
+            )
 
     # ── Lookup resolution, cached per job run via ctx.cache ──────────────────
 
@@ -346,6 +423,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
 
     def validate_row(self, ctx, row, errors):
         employee_id = row.get('employee_id')
+        self._check_employee_id_prefix(ctx, employee_id, errors)
         resolved = self._resolve(ctx, row, errors)
         if errors:
             return row
@@ -420,11 +498,32 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
 
     # ── Commit (re-runs the same branching, this time saving) ───────────────
 
+    @staticmethod
+    def _save_with_audit(ctx, serializer, existing, record_id=None):
+        """
+        Save a validated serializer and write the matching CREATE/UPDATE audit
+        entry, tagged with the bulk job. Record IDs follow the single-employee
+        endpoints (the Employee ID) so bulk changes show up in the same history.
+        An update that changed nothing is not logged.
+        """
+        old_data = type(serializer)(existing).data if existing is not None else None
+        obj = serializer.save()
+        if ctx.job is None:
+            return obj
+        if existing is None:
+            log_bulk_action(ctx.job, 'CREATE', obj, changes=dict(serializer.data), record_id=record_id)
+        else:
+            changes = bulk_changes(old_data, serializer.data)
+            if changes:
+                log_bulk_action(ctx.job, 'UPDATE', obj, changes=changes, record_id=record_id)
+        return obj
+
     def commit_row(self, ctx, normalized):
         from employee.utils.employee_utils import EmployeeUtils
 
         employee_id = normalized.get('employee_id')
         resolution_errors = RowErrors()
+        self._check_employee_id_prefix(ctx, employee_id, resolution_errors)
         resolved = self._resolve(ctx, normalized, resolution_errors)
         if resolution_errors:
             raise ValueError('; '.join(entry['message'] for entry in resolution_errors))
@@ -440,7 +539,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
                 existing_employee, data=basic_payload, partial=True,
             )
         basic_serializer.is_valid(raise_exception=True)
-        employee = basic_serializer.save()
+        employee = self._save_with_audit(ctx, basic_serializer, existing_employee, employee_id)
 
         if is_create:
             EmployeeUtils._provision_new_employee(employee)
@@ -455,7 +554,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
                     existing_personal, data=personal_payload, partial=True,
                 )
             personal_serializer.is_valid(raise_exception=True)
-            personal_serializer.save()
+            self._save_with_audit(ctx, personal_serializer, existing_personal, employee_id)
 
         contact_payload = self._contact_payload(employee_id, normalized)
         if contact_payload:
@@ -467,7 +566,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
                     existing_contact, data=contact_payload, partial=True,
                 )
             contact_serializer.is_valid(raise_exception=True)
-            contact_serializer.save()
+            self._save_with_audit(ctx, contact_serializer, existing_contact, employee_id)
 
         bank_payload = self._bank_payload(employee_id, normalized, resolved)
         if bank_payload:
@@ -479,7 +578,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
                     existing_bank, data=bank_payload, partial=True,
                 )
             bank_serializer.is_valid(raise_exception=True)
-            bank_serializer.save()
+            self._save_with_audit(ctx, bank_serializer, existing_bank, employee_id)
 
         salary_payload = self._salary_payload(employee.pk, normalized, resolved)
         if salary_payload:
@@ -491,7 +590,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
                     existing_salary, data=salary_payload, partial=True,
                 )
             salary_serializer.is_valid(raise_exception=True)
-            salary_serializer.save()
+            self._save_with_audit(ctx, salary_serializer, existing_salary)
 
         label = (
             employee.employee_full_name()

@@ -237,6 +237,34 @@ class SectionSpec:
 
 
 @dataclass
+class CellRule:
+    """
+    An in-Excel check on one column of the template's data grid.
+
+    `invalid` is an Excel formula that is TRUE when the cell is wrong. Write
+    it for the first data row using `{column_key}` for that row's cell in
+    any column (e.g. `{joining_date}<{hiring_date}`) and
+    `{column_key_range}` for the whole absolute column range (for COUNTIF
+    style checks). Guard against blanks yourself — a blank cell is usually
+    the `required` rule's business, not this one's.
+
+    The template paints a failing cell red (conditional formatting — also
+    catches pasted values), and, when `block_entry` is set, refuses a
+    typed value with `message` (data validation — Excel can only run this
+    on the cell being edited, so leave it off for rules whose anchor cell is
+    blank when wrong).
+
+    Excel-side only: every rule must also be enforced in `validate_row`.
+    """
+
+    column: str
+    invalid: str
+    message: str
+    title: str = 'Check this value'
+    block_entry: bool = True
+
+
+@dataclass
 class SpecContext:
     """
     What a spec gets instead of an HTTP request.
@@ -399,6 +427,10 @@ class BulkUploadSpec:
     def sample_row(self, ctx):
         """An illustrative row shown in the template. Never imported."""
         return {}
+
+    def cell_rules(self, ctx):
+        """`CellRule`s the Excel template highlights live. Flat specs only."""
+        return ()
 
     # ── Validation hooks ─────────────────────────────────────────────────────
 
