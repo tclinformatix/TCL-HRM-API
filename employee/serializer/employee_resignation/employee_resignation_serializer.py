@@ -23,7 +23,7 @@ from rest_framework import serializers
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
-from ...models import CompanyResignationPolicySettings, EmployeeResignation
+from ...models import CompanyResignationPolicySettings, CompanyTermination, EmployeeResignation
 from ..employee_serializer.base_serializer import (
     EmployeeSummaryMixin,
     FileURLMixin,
@@ -38,6 +38,20 @@ SIGNATORY_TASK_TYPE = 'employee_resignation'
 
 # A resignation in any of these states blocks the employee from opening another one.
 OPEN_RESIGNATION_STATUSES = ('draft', 'pending', 'approved')
+
+# A termination in any of these states blocks a resignation from being created or submitted.
+BLOCKING_TERMINATION_STATUSES = ('pending', 'approved')
+
+
+def ensure_no_active_termination(employee):
+    active_termination = CompanyTermination.objects.filter(
+        employee=employee,
+        status__in=BLOCKING_TERMINATION_STATUSES,
+    ).first()
+    if active_termination:
+        raise serializers.ValidationError(
+            _(f"Employee has a termination request in {active_termination.get_status_display()} status. Resignation request cannot be placed.")
+        )
 
 MAX_NOTICE_PERIOD_DAYS = 365
 MAX_PAYMENT_IN_LIEU_AMOUNT = Decimal('99999999.99')
@@ -327,6 +341,7 @@ class EmployeeResignationCreateSerializer(EmployeeResignationWriteSerializer):
             raise serializers.ValidationError(
                 _(f"You already have a resignation request in {open_resignation.get_status_display()} status.")
             )
+        ensure_no_active_termination(employee)
         return data
 
     def create(self, validated_data):
