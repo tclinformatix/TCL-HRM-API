@@ -27,6 +27,13 @@ class EmployeeDeductionsUtils(AuditLogMixin):
         'Employee ID', 'Deduction Type Code', 'Amount', 'Max Deduction Amount',
         'Effective From Date', 'Effective To Date', 'Is Active', 'Remarks'
     ]
+    # Reference rows only, written to a separate sheet so they are never imported.
+    SAMPLE_SHEET = 'Sample Data'
+    SAMPLE_ROWS = [
+        ['EMP-0001', 'LOAN', 2000, 24000, '2026-01-01', '2026-12-31', 'Yes', 'Monthly loan repayment'],
+        ['EMP-0002', 'PF', 1200, None, '2026-01-01', None, 'Yes', 'No end date, runs until changed'],
+        ['EMP-0003', 'ADV', None, None, '2026-02-01', None, 'No', 'Blank amounts use the type defaults'],
+    ]
 
     def __init__(self,request):
         self.request = request
@@ -249,6 +256,11 @@ class EmployeeDeductionsUtils(AuditLogMixin):
             ws = wb.active
             ws.title = self.TEMPLATE_SHEET
             ws.append(self.TEMPLATE_HEADERS)
+
+            ws_sample = wb.create_sheet(self.SAMPLE_SHEET)
+            ws_sample.append(self.TEMPLATE_HEADERS)
+            for sample_row in self.SAMPLE_ROWS:
+                ws_sample.append(sample_row)
 
             ws_employee = wb.create_sheet('Employees')
             ws_employee.append(['Employee ID','First Name','Last Name'])
