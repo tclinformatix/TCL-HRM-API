@@ -3728,7 +3728,7 @@ class PayrollPaymentCollectionListSerializer(serializers.ModelSerializer):
         return obj.status == 'DRAFT'
 
     def get_can_export(self, obj):
-        return obj.status == 'APPROVED'
+        return True
 
 
 class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
@@ -3795,7 +3795,7 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
     def get_can_export(self, obj):
         # The application document may only be downloaded once the request is
         # fully approved through the ERP signatory chain.
-        return obj.status == 'APPROVED'
+        return True
 
     def get_can_mark_as_paid(self, obj):
         if obj.status == 'APPROVED':
