@@ -50,7 +50,7 @@ class EmployeeWorkingLocationTransferRequestUtils(AuditLogMixin):
             builder.add_serializer("companies",self.companies,CompanyListSerializer)
             builder.add_choices("status",EmployeeWorkingLocationTransferRequest.STATUS_CHOICES)
         if location == "true":
-            builder.add_location()
+            builder.add_transfer_location(employee=self._current_employee())
         return builder.build()
 
     def _current_employee(self):
