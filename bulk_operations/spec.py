@@ -99,6 +99,11 @@ class ColumnSpec:
                 return None
 
         if self.kind == KIND_TEXT:
+            # A number typed into a General-format cell (a phone number, an
+            # ID) comes back from openpyxl as an int or float; don't let it
+            # become "1234567890.0".
+            if isinstance(value, float) and value.is_integer():
+                value = int(value)
             return str(value).strip()
 
         if self.kind == KIND_INT:

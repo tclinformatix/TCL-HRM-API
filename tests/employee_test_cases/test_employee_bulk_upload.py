@@ -11,7 +11,7 @@ from bulk_operations.models import BulkUploadJob
 from bulk_operations.spec import RowErrors
 from business_company.models import Company, CompanyDepartment, CompanyLocation, Designation
 from employee.bulk_upload.specs.employee_basic import employee_bulk_spec
-from employee.models import EmployeeBasicInformation
+from employee.models import EmployeeBasicInformation, EmployeeNationalityInformation
 
 
 class EmployeeBulkUploadTest(TestCase):
@@ -156,3 +156,44 @@ class EmployeeBulkUploadTest(TestCase):
         self.assertTrue(CRUDLog.objects.filter(
             model_name='EmployeeContactInformation', record_id='BLK001', action='CREATE',
         ).exists())
+
+    # ── Nationality ──────────────────────────────────────────────────────────
+
+    def test_nationality_block_is_created_and_updated(self):
+        employee_bulk_spec.commit_row(self.ctx, self.row(nationality='indian', passport_number='a1234567'))
+        info = EmployeeNationalityInformation.objects.get(employee_id__employee_id='BLK001')
+        self.assertEqual(info.employee_nationality, 'Indian')
+        self.assertEqual(info.employee_passport_number, 'A1234567')
+
+        employee_bulk_spec.commit_row(self.ctx, self.row(national_id='1234567890'))
+        info.refresh_from_db()
+        self.assertEqual(info.employee_national_id, '1234567890')
+        self.assertEqual(info.employee_nationality, 'Indian')
+        self.assertTrue(CRUDLog.objects.filter(
+            model_name='EmployeeNationalityInformation', record_id='BLK001', action='UPDATE',
+        ).exists())
+
+    def test_blank_nationality_section_creates_nothing(self):
+        employee_bulk_spec.commit_row(self.ctx, self.row())
+        self.assertFalse(EmployeeNationalityInformation.objects.exists())
+
+    def test_nationality_without_identity_document_is_rejected(self):
+        employee_bulk_spec.commit_row(self.ctx, self.row())
+        errors = self.validate(self.row(nationality='Bangladeshi'))
+        self.assertIn('employee_national_id', [e['field'] for e in errors], errors)
+
+    def test_id_and_phone_columns_are_text_formatted(self):
+        sheet = self.template()
+        headers = {sheet.cell(row=4, column=i).value: i for i in range(1, sheet.max_column + 1)}
+        for header in ('National ID', 'Passport Number', 'SSN', 'Personal Contact', 'Account Number'):
+            self.assertEqual(sheet.cell(row=5, column=headers[header]).number_format, '@', header)
+
+    def test_numeric_national_id_cell_is_read_as_digits(self):
+        column = employee_bulk_spec.column('national_id')
+        self.assertEqual(column.coerce(1234567890.0), '1234567890')
+        self.assertEqual(column.coerce(1234567890), '1234567890')
+        self.assertEqual(column.coerce(12.5), '12.5')
+
+    def test_unknown_nationality_is_rejected(self):
+        errors = self.validate(self.row(nationality='Martian', ssn='123'))
+        self.assertIn('nationality', [e['field'] for e in errors])

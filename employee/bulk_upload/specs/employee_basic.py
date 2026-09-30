@@ -2,8 +2,8 @@
 Bulk upload spec: Employee.
 
 Unlike a simple one-serializer-per-row spec, an employee row fans out to up
-to five conditional sub-blocks — Basic Info (always), then Personal /
-Contact / Bank Info (each only if any of its fields are filled), then a
+to six conditional sub-blocks — Basic Info (always), then Personal /
+Nationality / Contact / Bank Info (each only if any of its fields are filled), then a
 Salary Structure assignment (only if one is named). This mirrors what the
 retired `EmployeeUtils._process_bulk_employee_row` used to do in one pass;
 here the same logic is split across `validate_row` (checks every serializer
@@ -36,6 +36,7 @@ from employee.models import (
     EmployeeBankInformation,
     EmployeeBasicInformation,
     EmployeeContactInformation,
+    EmployeeNationalityInformation,
     EmployeePersonalInformation,
 )
 from employee.serializer import (
@@ -45,6 +46,8 @@ from employee.serializer import (
     EmployeeBasicInformationUpdateSerializer,
     EmployeeContactInformationCreateSerializer,
     EmployeeContactInformationUpdateSerializer,
+    EmployeeNationalityInformationCreateSerializer,
+    EmployeeNationalityInformationUpdateSerializer,
     EmployeePersonalInformationCreateSerializer,
     EmployeePersonalInformationUpdateSerializer,
     EmployeeSalaryStructureCreateSerializer,
@@ -77,6 +80,8 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
         'employee is CREATED.',
         "Personal Information: leave the whole section blank, or fill any of "
         "its fields.",
+        "Nationality Information: leave the whole section blank, or fill it "
+        "with at least one of National ID, Passport Number or SSN.",
         "Contact Information: leave the whole section blank, or fill any of "
         "its fields.",
         "Bank Information: leave the whole section blank, or fill any of its "
@@ -114,9 +119,16 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
         ColumnSpec('religion', 'Religion', KIND_CHOICE, width=14,
                    choices=tuple(label for _code, label in EmployeePersonalInformation.RELIGION_LIST)),
         ColumnSpec('date_of_birth', 'Date of Birth', KIND_DATE, width=16),
-        ColumnSpec('personal_contact', 'Personal Contact', KIND_TEXT, width=18),
-        ColumnSpec('alternative_contact', 'Alternative Contact', KIND_TEXT, width=18),
-        ColumnSpec('office_contact', 'Office Contact', KIND_TEXT, width=18),
+        ColumnSpec('nationality', 'Nationality', KIND_CHOICE, width=16,
+                   choices=tuple(label for _code, label in EmployeeNationalityInformation.NATIONALITY_CHOICE_LIST)),
+        # Long digit strings: formatted as Text ('@') so Excel neither rounds a
+        # 17-digit National ID nor drops a phone number's leading zero.
+        ColumnSpec('national_id', 'National ID', KIND_TEXT, width=20, number_format='@'),
+        ColumnSpec('passport_number', 'Passport Number', KIND_TEXT, width=18, number_format='@'),
+        ColumnSpec('ssn', 'SSN', KIND_TEXT, width=16, number_format='@'),
+        ColumnSpec('personal_contact', 'Personal Contact', KIND_TEXT, width=18, number_format='@'),
+        ColumnSpec('alternative_contact', 'Alternative Contact', KIND_TEXT, width=18, number_format='@'),
+        ColumnSpec('office_contact', 'Office Contact', KIND_TEXT, width=18, number_format='@'),
         ColumnSpec('personal_email', 'Personal Email', KIND_TEXT, width=26),
         ColumnSpec('office_email', 'Office Email', KIND_TEXT, width=26),
         ColumnSpec('present_address', 'Present Address', KIND_TEXT, width=32),
@@ -125,7 +137,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
         ColumnSpec('branch_name', 'Branch Name', KIND_TEXT, width=22),
         ColumnSpec('bank_address', 'Bank Address', KIND_TEXT, width=28),
         ColumnSpec('account_holder_name', 'Account Holder Name', KIND_TEXT, width=24),
-        ColumnSpec('account_number', 'Account Number', KIND_TEXT, width=20),
+        ColumnSpec('account_number', 'Account Number', KIND_TEXT, width=20, number_format='@'),
         ColumnSpec('account_type', 'Account Type', KIND_CHOICE, width=14,
                    choices=tuple(label for _code, label in EmployeeBankInformation.ACCOUNT_TYPE)),
         ColumnSpec('salary_structure', 'Salary Structure', KIND_LOOKUP,
@@ -258,6 +270,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
             'marital_status': _reverse_choice_map(EmployeePersonalInformation.MARITAL_STATUS_CHOICE_LIST),
             'blood_group': _reverse_choice_map(EmployeePersonalInformation.BLOOD_GROUP_CHOICE_LIST),
             'religion': _reverse_choice_map(EmployeePersonalInformation.RELIGION_LIST),
+            'nationality': _reverse_choice_map(EmployeeNationalityInformation.NATIONALITY_CHOICE_LIST),
             'account_type': _reverse_choice_map(EmployeeBankInformation.ACCOUNT_TYPE),
         }
 
@@ -317,6 +330,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
             'marital_status': choice('marital_status', 'marital_status', 'Marital Status'),
             'blood_group': choice('blood_group', 'blood_group', 'Blood Group'),
             'religion': choice('religion', 'religion', 'Religion'),
+            'nationality': choice('nationality', 'nationality', 'Nationality'),
             'account_type': choice('account_type', 'account_type', 'Account Type'),
             'salary_structure': None,
         }
@@ -380,6 +394,23 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
         return payload if any(v for k, v in payload.items() if k != 'employee_id') else None
 
     @staticmethod
+    def _nationality_payload(employee_id, normalized, resolved):
+        payload = {
+            'employee_id': employee_id,
+            'employee_nationality': resolved['nationality'],
+            'employee_national_id': normalized.get('national_id'),
+            'employee_passport_number': normalized.get('passport_number'),
+            'employe_ssn': normalized.get('ssn'),
+        }
+        if not any(v for k, v in payload.items() if k != 'employee_id'):
+            return None
+        if payload['employee_nationality'] is None:
+            # Blank nationality falls back to the model default rather than
+            # sending None, which the non-null field would reject.
+            del payload['employee_nationality']
+        return payload
+
+    @staticmethod
     def _contact_payload(employee_id, normalized):
         payload = {
             'employee_id': employee_id,
@@ -440,7 +471,7 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
         if not basic_serializer.is_valid():
             errors.extend_from_serializer(basic_serializer.errors)
 
-        # Personal/Contact/Bank's `employee_id` is a FK to EmployeeBasicInformation,
+        # Personal/Nationality/Contact/Bank's `employee_id` is a FK to EmployeeBasicInformation,
         # which doesn't exist yet on create until commit_row saves it — so, like
         # the salary block below, only re-validate these here when updating an
         # existing employee. commit_row re-validates regardless, so a create-time
@@ -457,6 +488,18 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
                     )
                 if not personal_serializer.is_valid():
                     errors.extend_from_serializer(personal_serializer.errors)
+
+            nationality_payload = self._nationality_payload(employee_id, row, resolved)
+            if nationality_payload:
+                existing_nationality = EmployeeNationalityInformation.objects.filter(employee_id=existing_employee).first()
+                if existing_nationality is None:
+                    nationality_serializer = EmployeeNationalityInformationCreateSerializer(data=nationality_payload)
+                else:
+                    nationality_serializer = EmployeeNationalityInformationUpdateSerializer(
+                        existing_nationality, data=nationality_payload, partial=True,
+                    )
+                if not nationality_serializer.is_valid():
+                    errors.extend_from_serializer(nationality_serializer.errors)
 
             contact_payload = self._contact_payload(employee_id, row)
             if contact_payload:
@@ -555,6 +598,18 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
                 )
             personal_serializer.is_valid(raise_exception=True)
             self._save_with_audit(ctx, personal_serializer, existing_personal, employee_id)
+
+        nationality_payload = self._nationality_payload(employee_id, normalized, resolved)
+        if nationality_payload:
+            existing_nationality = EmployeeNationalityInformation.objects.filter(employee_id=employee).first()
+            if existing_nationality is None:
+                nationality_serializer = EmployeeNationalityInformationCreateSerializer(data=nationality_payload)
+            else:
+                nationality_serializer = EmployeeNationalityInformationUpdateSerializer(
+                    existing_nationality, data=nationality_payload, partial=True,
+                )
+            nationality_serializer.is_valid(raise_exception=True)
+            self._save_with_audit(ctx, nationality_serializer, existing_nationality, employee_id)
 
         contact_payload = self._contact_payload(employee_id, normalized)
         if contact_payload:
