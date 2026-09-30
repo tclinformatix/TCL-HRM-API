@@ -63,6 +63,7 @@ from .serializers import (
 )
 from .spec import SpecContext
 from .templates_engine import build_template
+from .utils.audit import log_job_event
 from .utils.filenames import build_error_report_filename, build_template_filename
 
 logger = logging.getLogger(__name__)
@@ -281,6 +282,19 @@ class BulkJobActionsMixin:
         job.source_file = upload
         job.save()
 
+        log_job_event(
+            request, job, 'CREATE',
+            operation=f'Uploaded "{job.original_filename}" for bulk {spec.label} import',
+            changes={
+                'feature': job.feature,
+                'spec': spec.key,
+                'company': str(company),
+                'file': job.original_filename,
+                'format': upload_format,
+                'strict_mode': strict,
+            },
+        )
+
         executor = runner.enqueue(job, runner.JOB_VALIDATE)
         logger.info('Bulk job %s queued for %s via %s', job.pk, spec.key, executor)
 
@@ -452,6 +466,15 @@ class BulkJobActionsMixin:
             strict_mode=not skip_invalid,
             status_message='Import queued…',
         )
+        log_job_event(
+            request, job, 'UPDATE',
+            operation=f'Confirmed bulk import of "{job.original_filename}"',
+            changes={
+                'status': {'old': BulkJobStatus.VALIDATED, 'new': BulkJobStatus.COMMITTING},
+                'valid_rows': job.valid_rows,
+                'skip_invalid': skip_invalid,
+            },
+        )
         executor = runner.enqueue(job, runner.JOB_COMMIT, skip_invalid=skip_invalid)
         logger.info('Bulk job %s commit queued via %s', job.pk, executor)
 
@@ -475,10 +498,16 @@ class BulkJobActionsMixin:
                 status=STATUS.HTTP_400_BAD_REQUEST,
             )
 
+        previous_status = job.status
         job.touch(
             status=BulkJobStatus.CANCELLED,
             status_message='Cancelled — nothing was imported.',
             finished_at=timezone.now(),
+        )
+        log_job_event(
+            request, job, 'UPDATE',
+            operation=f'Cancelled bulk import of "{job.original_filename}"',
+            changes={'status': {'old': previous_status, 'new': BulkJobStatus.CANCELLED}},
         )
         return Response(
             {'message': 'Cancelled. Nothing was imported.',

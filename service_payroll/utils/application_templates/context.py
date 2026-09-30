@@ -405,13 +405,38 @@ class ApplicationContextBuilder:
             entries = []
             for sequence in sorted(data.keys(), key=_sequence_sort_key):
                 entry = data[sequence]
-                entries.extend(entry if isinstance(entry, list) else [entry])
+                entries.extend(ApplicationContextBuilder._collapse_layer(
+                    entry if isinstance(entry, list) else [entry]))
         elif isinstance(data, list):
             entries = data
         else:
             return []
         return [ApplicationContextBuilder._signatory_box(entry)
                 for entry in entries if isinstance(entry, dict)]
+
+    @staticmethod
+    def _collapse_layer(entries):
+        """One layer's entries -> the ones that belong on the page.
+
+        The bridge returns one entry per *assigned* approver, and once any member
+        of a multi-person layer acts, every entry in that layer carries the same
+        ``action_by_information`` — so printing them all repeated the actor once
+        per member. An acted-on layer keeps one box per distinct actor; a layer
+        nobody has touched yet keeps every assigned approver, since any of them
+        may still sign.
+        """
+        entries = [e for e in entries if isinstance(e, dict)]
+        acted, seen = [], set()
+        for entry in entries:
+            actor = entry.get('action_by_information') or {}
+            if not actor.get('full_name'):
+                continue
+            key = actor.get('id') or actor.get('full_name')
+            if key in seen:
+                continue
+            seen.add(key)
+            acted.append(entry)
+        return acted or entries
 
     @staticmethod
     def _signatory_box(entry):

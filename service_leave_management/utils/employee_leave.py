@@ -466,7 +466,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             employee = self.request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
             PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location.pk)
-            if leave_request.status in ['Cancelled','Rejected','Approved']:
+            if leave_request.status in ['Pending','Cancelled','Rejected','Approved']:
                 raise ValidationError(f"Already {leave_request.status}")
 
             now = timezone.now()

@@ -5,6 +5,7 @@ from business_company.serializer.company_department_serializer import (
     CompanyDepartmentCreateSerializer,
 )
 from bulk_operations.registry import register_spec
+from bulk_operations.utils.audit import log_bulk_action
 from bulk_operations.spec import (
     KIND_LOOKUP,
     KIND_TEXT,
@@ -193,6 +194,8 @@ class CompanyDepartmentBulkUploadSpec(BulkUploadSpec):
         serializer = CompanyDepartmentCreateSerializer(data=payload)
         serializer.is_valid(raise_exception=True)
         instance = serializer.save()
+        if ctx.job is not None:
+            log_bulk_action(ctx.job, 'CREATE', instance, changes=dict(serializer.data), record_id=instance.pk)
         return instance, instance.name
 
 

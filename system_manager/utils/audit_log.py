@@ -15,7 +15,7 @@ class AuditLogMixin:
     Tracks all CRUD operations with user, timestamp, and change details.
     """
 
-    def log_action(self, request, action, model_name, record_id, changes=None):
+    def log_action(self, request, action, model_name, record_id, changes=None, operation=None):
         """
         Log CRUD action to audit trail
 
@@ -25,6 +25,8 @@ class AuditLogMixin:
             model_name: Name of the model being operated on
             record_id: ID or identifier of the record
             changes: Dictionary of changes made (for CREATE/UPDATE/DELETE)
+            operation: Optional one-line description; the history view shows it
+                as the entry's headline instead of the bare action name.
 
         Never raises: audit logging must not fail the operation it is recording.
 
@@ -65,6 +67,7 @@ class AuditLogMixin:
                     # writing audit rows that could not answer "who did this?".
                     user_display_name=get_actor_display_name(user),
                     action=action,
+                    operation=operation,
                     model_name=model_name,
                     record_id=str(record_id),
                     timestamp=timezone.now(),

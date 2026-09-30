@@ -27,9 +27,11 @@ Three techniques matter:
 Dropdowns are a convenience, never a guarantee — Excel validation can be
 pasted straight past. Every rule is re-checked server-side.
 """
+import re
 from io import BytesIO
 
 from openpyxl import Workbook
+from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
@@ -68,6 +70,10 @@ FILL_OPTIONAL = PatternFill('solid', start_color='D9D9D9', end_color='D9D9D9')
 FILL_LOCKED = PatternFill('solid', start_color='BDD7EE', end_color='BDD7EE')
 FILL_COMPUTED = PatternFill('solid', start_color='FFF2CC', end_color='FFF2CC')
 FILL_TITLE = PatternFill('solid', start_color='F2F2F2', end_color='F2F2F2')
+#: Conditional-format fill for a cell that breaks a `CellRule`. Needs both
+#: colours set — Excel reads `bgColor` for conditional fills.
+FILL_INVALID = PatternFill('solid', start_color='FFC7CE', end_color='FFC7CE', bgColor='FFC7CE')
+INVALID_FONT = Font(color='9C0006', bold=True)
 
 THIN = Side(style='thin', color='BFBFBF')
 BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
@@ -102,6 +108,26 @@ def _safe_sheet_title(raw, used):
     return candidate
 
 
+def _protect(sheet, allow_filter_sort=True):
+    """
+    Lock the sheet's content but not its layout.
+
+    Protection is there so headers and reference data can't be edited, not
+    to stop people reading their own data: resizing columns/rows and cell
+    formatting (e.g. turning on wrap text) stay allowed. In openpyxl a
+    `False` here means "not protected", i.e. the user may do it.
+    """
+    protection = sheet.protection
+    protection.sheet = True
+    protection.formatColumns = False
+    protection.formatRows = False
+    protection.formatCells = False
+    if allow_filter_sort:
+        protection.autoFilter = False
+        protection.sort = False
+    protection.enable()
+
+
 def _defined_name(spec_key, reference_key):
     """A legal, collision-resistant Excel defined name for a reference list."""
     token = ''.join(
@@ -125,22 +151,21 @@ def build_xlsx_template(spec, ctx):
 
         columns = list(spec.columns)
         width = max(len(columns), 1)
+        rules = tuple(spec.cell_rules(ctx) or ())
 
-        _write_header_block(sheet, spec, ctx, width)
+        _write_header_block(sheet, spec, ctx, width, has_rules=bool(rules))
         _write_column_headers(sheet, columns)
         _prepare_data_area(sheet, columns)
 
         reference_data = _write_reference_sheets(workbook, spec, ctx, used_titles)
-        _apply_validations(workbook, sheet, spec, columns, reference_data, used_titles)
+        validated = _apply_validations(workbook, sheet, spec, columns, reference_data, used_titles)
+        _apply_cell_rules(sheet, columns, rules, validated)
 
         _write_rows(sheet, columns, spec.prepopulate(ctx) or [], reference_data)
         _write_computed_formulas(sheet, columns)
 
         sheet.freeze_panes = f'A{DATA_START_ROW}'
-        sheet.protection.sheet = True
-        sheet.protection.autoFilter = False
-        sheet.protection.sort = False
-        sheet.protection.enable()
+        _protect(sheet)
 
     buffer = BytesIO()
     workbook.save(buffer)
@@ -199,10 +224,7 @@ def _build_sectioned_workbook(workbook, spec, ctx, used_titles):
         _write_computed_formulas(sheet, columns)
 
         sheet.freeze_panes = f'A{DATA_START_ROW}'
-        sheet.protection.sheet = True
-        sheet.protection.autoFilter = False
-        sheet.protection.sort = False
-        sheet.protection.enable()
+        _protect(sheet)
 
 
 def _write_section_header_block(sheet, spec, section, ctx, width, section_index, section_count):
@@ -381,7 +403,7 @@ def _apply_section_validations(workbook, sheet, spec, section, columns, referenc
 
 # ── Header block ─────────────────────────────────────────────────────────────
 
-def _write_header_block(sheet, spec, ctx, width):
+def _write_header_block(sheet, spec, ctx, width, has_rules=False):
     from django.utils.timezone import localtime, now
 
     last_col = get_column_letter(width)
@@ -414,10 +436,13 @@ def _write_header_block(sheet, spec, ctx, width):
             'filter the list, or open a "Ref - …" sheet and use its filter arrows '
             'to search, then copy the "Value to paste" column'
         )
-    lines.append(
+    colour_key = (
         'Colour key — green: required · grey: optional · '
         'blue: pre-filled, do not edit · yellow: auto-filled reference'
     )
+    if has_rules:
+        colour_key += ' · red: this value will be rejected, fix it before uploading'
+    lines.append(colour_key)
     sheet.merge_cells(f'A{INSTRUCTION_ROW}:{last_col}{INSTRUCTION_ROW}')
     instructions = sheet[f'A{INSTRUCTION_ROW}']
     instructions.value = '   •   '.join(lines)
@@ -527,10 +552,7 @@ def _write_reference_sheets(workbook, spec, ctx, used_titles):
         last_column = get_column_letter(len(headings))
         sheet.auto_filter.ref = f'A1:{last_column}{max(len(rows) + 1, 2)}'
         sheet.freeze_panes = 'A2'
-        sheet.protection.sheet = True
-        sheet.protection.autoFilter = False
-        sheet.protection.sort = False
-        sheet.protection.enable()
+        _protect(sheet)
 
         name = _defined_name(spec.key, reference.key)
         if rows:
@@ -599,7 +621,9 @@ def _write_dependency_map(workbook, spec, reference_info, parent_info, used_titl
 # ── Data validation ──────────────────────────────────────────────────────────
 
 def _apply_validations(workbook, sheet, spec, columns, reference_data, used_titles):
+    """Returns the keys of the columns that got a data validation."""
     letters = {column.key: get_column_letter(i) for i, column in enumerate(columns, start=1)}
+    validated = set()
 
     for column in columns:
         if column.locked or column.computed:
@@ -691,6 +715,82 @@ def _apply_validations(workbook, sheet, spec, columns, reference_data, used_titl
 
         sheet.add_data_validation(validation)
         validation.add(target)
+        validated.add(column.key)
+
+    return validated
+
+
+# ── Cell rules (live red highlighting) ───────────────────────────────────────
+
+_RULE_PLACEHOLDER = re.compile(r'\{(\w+)\}')
+
+
+def _render_rule_formula(formula, letters):
+    """
+    `{column_key}` -> that column's cell on the first data row (relative, so
+    Excel shifts it down the range); `{column_key_range}` -> the column's
+    whole absolute data range.
+    """
+    def substitute(match):
+        key = match.group(1)
+        if key in letters:
+            return f'{letters[key]}{DATA_START_ROW}'
+        if key.endswith('_range') and key[:-len('_range')] in letters:
+            letter = letters[key[:-len('_range')]]
+            return f'${letter}${DATA_START_ROW}:${letter}${DATA_END_ROW}'
+        raise ValueError(f'Cell rule refers to unknown column "{key}".')
+
+    return _RULE_PLACEHOLDER.sub(substitute, formula)
+
+
+def _apply_cell_rules(sheet, columns, rules, validated):
+    """
+    Paint cells that break a `CellRule` red, and, where the column has no
+    dropdown of its own, refuse such a value as it is typed.
+
+    Conditional formatting is what catches pasted values (data validation
+    doesn't fire on paste); Excel allows one data validation per cell, so a
+    column that already has a dropdown gets the red highlight only.
+    """
+    if not rules:
+        return
+    letters = {column.key: get_column_letter(i) for i, column in enumerate(columns, start=1)}
+    headers = {column.key: column.header for column in columns}
+
+    blocking = {}
+    for rule in rules:
+        if rule.column not in letters:
+            raise ValueError(f'Cell rule targets unknown column "{rule.column}".')
+        letter = letters[rule.column]
+        target = f'{letter}{DATA_START_ROW}:{letter}{DATA_END_ROW}'
+        invalid = _render_rule_formula(rule.invalid, letters)
+
+        sheet.conditional_formatting.add(
+            target,
+            FormulaRule(formula=[invalid], fill=FILL_INVALID, font=INVALID_FONT, stopIfTrue=False),
+        )
+        if rule.block_entry and rule.column not in validated:
+            blocking.setdefault(rule.column, []).append((invalid, rule))
+
+    for key, entries in blocking.items():
+        letter = letters[key]
+        invalid_any = entries[0][0] if len(entries) == 1 else f'OR({",".join(f for f, _ in entries)})'
+        validation = DataValidation(
+            type='custom',
+            formula1=f'NOT({invalid_any})',
+            allow_blank=True,
+            showErrorMessage=True,
+            errorStyle='stop',
+        )
+        # Excel caps these: 32 chars for titles, 225 for the error, 255 for the prompt.
+        message = ' '.join(rule.message for _, rule in entries)
+        validation.errorTitle = entries[0][1].title[:32]
+        validation.error = message[:225]
+        validation.promptTitle = headers[key][:32]
+        validation.prompt = message[:255]
+        validation.showInputMessage = True
+        sheet.add_data_validation(validation)
+        validation.add(f'{letter}{DATA_START_ROW}:{letter}{DATA_END_ROW}')
 
 
 def _choice_sheet_validation(workbook, spec, column, used_titles, namespace=None):

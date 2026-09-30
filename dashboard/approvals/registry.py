@@ -11,14 +11,9 @@ record.
 
 Here a workflow is DATA. Adding one is a `WorkflowDescriptor(...)`; the service
 that reads them does not change. The two fields that absorb the inconsistency
-are `status_field` and `pending_values`, so the drift lives in the descriptor
-rather than as a branch in the query code:
-
-  * most models use `status`; `InvestmentSignatoryApproval` uses
-    `approval_status`;
-  * most use `'Pending'`; `InvestmentSignatoryApproval` has BOTH `'Pending'` and
-    `'pending'` in the table because its field default is lowercase while its
-    choices are capitalised.
+are `status_field` and `pending_values`, so a model whose status column or
+pending value differs from the defaults says so in its descriptor rather than
+as a branch in the query code.
 
 `is_current_approver` never reimplements approval logic. Each descriptor adapts
 the model's own method -- `get_current_approval_layer_people`, or leave's
@@ -206,7 +201,7 @@ def layer_people_gate(model, parent_attr):
     """
     "Is this employee in the current layer?", answered by the model.
 
-    Three of the four workflows expose `get_current_approval_layer_people(parent)`
+    Two of the three workflows expose `get_current_approval_layer_people(parent)`
     returning an `EmployeeBasicInformation` queryset. Calling it rather than
     reimplementing the layer walk is what keeps this module honest: if the rule
     changes, it changes in one place and the dashboard follows.

@@ -29,6 +29,7 @@ from ..constants import (
     RowCommitState,
 )
 from ..models import BulkUploadJobRow
+from ..utils.audit import log_bulk_action
 
 logger = logging.getLogger(__name__)
 
@@ -352,6 +353,18 @@ def _finalise(job, spec, committed, failed, skipped, documents=0, created=None,
         result_summary=summary,
         status_message=' · '.join(parts) + '.',
         finished_at=timezone.now(),
+    )
+    log_bulk_action(
+        job, 'UPDATE', job,
+        operation=f'Bulk {spec.label} import of "{job.original_filename}" finished: '
+                  + ' · '.join(parts),
+        changes={
+            'status': str(status),
+            'committed_rows': committed,
+            'failed_rows': failed,
+            'skipped_rows': skipped,
+            'committed_documents': documents,
+        },
     )
     return {
         'committed': committed,

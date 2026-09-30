@@ -19,9 +19,6 @@ from core_hr.reports.employee_information_download_viewsets import EmployeeAllIn
 from .employee_document_file_upload_viewset import EmployeeDocumentFileViewset
 from .views.employee_attendance_records import EmployeeAttendanceRecordViewset
 from .views.employee_newcomer_termination_count import EmployeeNewComerTerminationCountViewset
-from .views.investment_signatory_layer import InvestmentSignatoryLayerViewSet
-from .views.investment_signatory_approvals import InvestmentSignatoryApprovalViewSet
-from .views.employee_investments_viewset import EmployeeInvestmentsViewSet
 # Create the URL patterns for each viewset
 
 
@@ -173,36 +170,6 @@ employee_hierarchy_routes = [
     path('deactivate/', EmployeeHierarchyViewSet.as_view({'post': 'deactivate_hierarchy'}), name='employee-hierarchy-deactivate-legacy'),
 ]
 
-investments = [
-
-    #creating signatory layers
-    path('fetch-signatory-layers/',InvestmentSignatoryLayerViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
-    path('<int:pk>/fetch-signatory-layer/', InvestmentSignatoryLayerViewSet.as_view({'get': 'fetch_signatory_layer'}), name='fetch-signatory-layer'),
-    path('create-layer/',InvestmentSignatoryLayerViewSet.as_view({'post': 'create_investment_signatory_layer'}), name='create--investment-signatory-layer'),
-    path('<int:pk>/update-layer/',InvestmentSignatoryLayerViewSet.as_view({'put': 'update_investment_signatory_layer'}), name='update-investment-signatory-layer'),
-    path('<int:pk>/delete-layer/',InvestmentSignatoryLayerViewSet.as_view({'delete': 'delete_investment_signatory_layer'}), name='delete-investment-signatory-layer'),
-
-    #approval layers
-    path('fetch-all-approval-layer-status/',InvestmentSignatoryApprovalViewSet.as_view({'get': 'fetch_all_investment_approval_status'}), name='fetch-all-investment-approval-status'),
-    path('fetch-all-approval-layer/',InvestmentSignatoryApprovalViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
-    path('<int:pk>/fetch-approval/',InvestmentSignatoryApprovalViewSet.as_view({'get': 'fetch_approval'}), name='fetch-approval'),
-    path('<int:pk>/approve/',InvestmentSignatoryApprovalViewSet.as_view({'post': 'approve'}), name='approve'),
-    path('<int:pk>/reject/',InvestmentSignatoryApprovalViewSet.as_view({'post': 'reject'}), name='reject'),
-
-]
-
-employee_investments = [
-
-    path('my-investments/',EmployeeInvestmentsViewSet.as_view({'get': 'get_my_investments'}), name='get-my-investments'),
-    path('fetch-all/',EmployeeInvestmentsViewSet.as_view({'get': 'fetch_all'}), name='fetch-all'),
-    path('<int:pk>/fetch-investment/',EmployeeInvestmentsViewSet.as_view({'get': 'fetch_investment'}), name='fetch_investment'),
-    path('create-request/',EmployeeInvestmentsViewSet.as_view({'post': 'create_employee_investment'}), name='create-employee-investment'),
-    path('<int:pk>/update-request/',EmployeeInvestmentsViewSet.as_view({'put': 'update_employee_investment'}), name='update-employee-investment'),
-    path('<int:pk>/delete-request/',EmployeeInvestmentsViewSet.as_view({'delete': 'delete_employee_investment'}), name='delete-employee-investment'),
-
-]
-
-
 # TODO: Remove legacy endpoints and code
 employee_export_data_routes =[
     path('export-formats/', employee_export_data_viewset.EmployeeExportViewSet.as_view({'get': 'export_formats'}), name='employee-export-formats'),
@@ -248,6 +215,8 @@ from .views.employee_viewset import (EmployeeBasicInformationViewSet_,
 from .views.employee_bulk_views import EmployeeBulkUploadViewSet
 from .views.employee_resignation_request_viewset import EmployeeResignationRequestViewSet_
 from .views.employee_resignation_mangement_viewset import EmployeeResignationManagementViewSet_
+from .views.employee_investment_request_viewset import EmployeeInvestmentRequestViewSet_
+from .views.employee_investment_management_viewset import EmployeeInvestmentManagementViewSet_
 from .views.company_resignation_policy_settings_viewset import CompanyResignationPolicySettingsViewSet_
 from .views.employee_termination_management_viewset import EmployeeTerminationManagementViewSet_
 from .views.company_termination_policy_settings_viewset import CompanyTerminationPolicySettingsViewSet_
@@ -270,6 +239,8 @@ router.register('employee/emergency-contact-information', EmployeeEmergencyConta
 router.register('employee/salary-structure', EmployeeSalaryStructureViewSet_,basename='employee-salary-structure-information')
 router.register('employee/employee-resignation-requests',EmployeeResignationRequestViewSet_,basename='employee-resignation-request')
 router.register('employee/employee-resignation-management',EmployeeResignationManagementViewSet_,basename='employee-resignation-management')
+router.register('employee/employee-investment-requests',EmployeeInvestmentRequestViewSet_,basename='employee-investment-request')
+router.register('employee/employee-investment-management',EmployeeInvestmentManagementViewSet_,basename='employee-investment-management')
 router.register('employee/company-resignation-policy-settings',CompanyResignationPolicySettingsViewSet_,basename='company-resignation-policy-settings')
 router.register('employee/employee-termination-management',EmployeeTerminationManagementViewSet_,basename='employee-termination-management')
 router.register('employee/company-termination-policy-settings',CompanyTerminationPolicySettingsViewSet_,basename='company-termination-policy-settings')
@@ -299,8 +270,6 @@ urlpatterns = [
     path('employee-information-download/', include(employee_information_download_routes)),
     path('employee-document-uploads/',include(employee_document_routes)),
     path('employee-newcomer/',include(employee_newcomer_routes)),
-    path('investments/',include(investments)),
-    path('employee-investments/',include(employee_investments)),
     path('employee-emergency-contacts/', include(employee_emergency_contact)),
 
 

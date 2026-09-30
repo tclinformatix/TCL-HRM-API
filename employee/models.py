@@ -924,7 +924,7 @@ class EmployeeReportingHierarchy(models.Model):
             self.company_id = self.employee.employee_company_id
         super().save(*args, **kwargs)
 
-# Models for employee investments and signatory layers
+# Models for employee investments (approvals run on the ERP signatory engine)
 def get_fiscal_year_choices():
     current_year = datetime.datetime.now().year
     return [(str(year), f"{year}-{year + 1}") for year in range(current_year - 10, current_year + 1)]
@@ -948,9 +948,11 @@ class EmployeeInvestments(models.Model):
     )
     
     DECLARATION_STATUS_CHOICES = (
+        ('Draft', 'Draft'),
         ('Pending', 'Pending'),
         ('Approved', 'Approved'),
         ('Rejected', 'Rejected'),
+        ('Cancelled', 'Cancelled'),
     )
         
     
@@ -965,7 +967,10 @@ class EmployeeInvestments(models.Model):
     investment_document = models.FileField(upload_to=getEmployeeInvestmentsDocumentPath, null=True, blank=True, verbose_name="Investment Document")
     
     declaration_date = models.DateField(auto_now_add=True, verbose_name="Declaration Date")
-    declaration_status= models.CharField(max_length=20, choices=DECLARATION_STATUS_CHOICES, default='Pending', verbose_name="Declaration Status")
+    declaration_status= models.CharField(max_length=20, choices=DECLARATION_STATUS_CHOICES, default='Draft', verbose_name="Declaration Status")
+
+    # Filed by HR through investment management rather than by the employee.
+    created_by_hr = models.BooleanField(default=False)
     class Meta:
         verbose_name = "Employee Investment"
         verbose_name_plural = "Employee Investments"
@@ -973,183 +978,49 @@ class EmployeeInvestments(models.Model):
     def __str__(self):
         return f"{self.employee.employee_id} - {self.investment_type} - {self.investment_amount}"
 
-class InvestmentSignatoryLayer(models.Model):
-    """
-    Signatory layer for investment approvals
-    """
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="investment_signatory_layers",help_text="Company for which the investment signatory layer is defined")
-    signatory_layer = models.IntegerField(default=1,help_text="Signatory layer for the investment. Higher numbers indicate higher layers.")
-    signatory_employee = models.ManyToManyField(EmployeeBasicInformation)
+    def _get_line_managers(self, employee):
+        line_manager_relations = EmployeeReportingHierarchy.objects.filter(
+            employee=employee,
+            is_active=True,
+            manager__isnull=False
+        ).select_related('manager').order_by('hierarchy_level')
 
-    class Meta:
-        verbose_name = "Investment Signatory Layer"
-        verbose_name_plural = "Investment Signatory Layers"
-        constraints = [
-            models.UniqueConstraint(fields=['company', 'signatory_layer'], name='unique_company_signatory_layer')
-        ]
-        
-    def get_all_signatory_people(self):
-        employees = self.signatory_employee.all()
-        if employees.exists():
-            names = ", ".join([e.employee_full_name() for e in employees if e is not None])
-        else:
-            names = "No Signatory"
-        return names
-    
-    def clean(self):
-        super().clean()
+        if not line_manager_relations.exists():
+            return None
 
-        if (self.signatory_layer < 0):
-            raise ValidationError(
-                "Signatory layer must be more than 0"
-            )
-        
-        if InvestmentSignatoryLayer.objects.filter(
-            company=self.company,
-            signatory_layer=self.signatory_layer
-        ).exclude(pk=self.pk).exists():
-            raise ValidationError(
-                f"A signatory layer with number {self.signatory_layer} already exists for this company."
-            )
-        
-        existing_layers = InvestmentSignatoryLayer.objects.filter(
-            company=self.company
-        ).exclude(pk=self.pk).order_by('signatory_layer')
+        line_managers = [relation.manager for relation in line_manager_relations]
+        line_managers = [manager for manager in line_managers if (manager != employee and manager.employee_status == 'Active')]
 
-        if existing_layers.exists():
-            existing_layer_numbers = list(existing_layers.values_list('signatory_layer', flat=True))
-            
-            # If this is not the first layer, check sequential order
-            if self.signatory_layer != 1:
-                expected_layer = max(existing_layer_numbers) + 1
-                if self.signatory_layer != expected_layer and self.signatory_layer not in existing_layer_numbers:
-                    raise ValidationError(
-                        f"Signatory layer must be sequential. Expected layer {expected_layer}, but got {self.signatory_layer}."
-                    )
-        
-        if self.pk:
-            current_employees = self.signatory_employee.all()
-            for employee in current_employees:
-                existing_layers = InvestmentSignatoryLayer.objects.filter(
-                    company=self.company,
-                    signatory_employee=employee
-                ).exclude(pk=self.pk)
-                
-                if existing_layers.exists():
-                    raise ValidationError(
-                        f"Employee {employee} is already assigned to another signatory layer for this company."
-                    )
-    
-    
-    def validate_employees_not_in_other_layers(self, employees):
-        for employee in employees:
-            existing_layers = InvestmentSignatoryLayer.objects.filter(
-                company=self.company,
-                signatory_employee=employee
-            ).exclude(pk=self.pk)
-            
-            if existing_layers.exists():
-                raise ValidationError(
-                    f"Employee {employee} is already assigned to another signatory layer for this company."
-                )
-    
-    def add_signatories(self, *employees):
+        return line_managers if line_managers else None
 
-        self.validate_employees_not_in_other_layers(employees)
-        self.signatory_employee.add(*employees)
-        
-    def set_signatories(self, employees):
+    def _get_department_heads(self, employee):
+        from django.db.models import Max
 
-        self.validate_employees_not_in_other_layers(employees)
-        self.signatory_employee.set(employees)
+        if not employee.employee_department:
+            return None
 
-    def _get_lowest_layer(self):
-        lowest_layer = InvestmentSignatoryLayer.objects.filter(company=self.company).order_by('signatory_layer').first()
-        return lowest_layer
-    
-    def _get_highest_layer(self):
-        highest_layer = InvestmentSignatoryLayer.objects.filter(company=self.company).order_by('-signatory_layer').first()
-        return highest_layer
+        department_employees = EmployeeBasicInformation.objects.filter(
+            employee_status = 'Active',
+            employee_department=employee.employee_department,
+            employee_designation__isnull=False
+        ).select_related('employee_designation')
 
-    @staticmethod
-    def get_employee_signatory_layers(employee, company):
-        return InvestmentSignatoryLayer.objects.filter(company=company,signatory_employee__in=[employee])
-    
-    @staticmethod
-    def is_employee_in_highest_layer(employee, company):
-        highest_layer = InvestmentSignatoryLayer.objects.filter(company=company).order_by('-signatory_layer').first()
-        if highest_layer:
-            return highest_layer.signatory_employee.filter(employee_id=employee.employee_id).exists()
-        return False
-    
-    
-    def save(self, *args, **kwargs):
-        self.clean()
-        super().save(*args, **kwargs)
+        if not department_employees.exists():
+            return None
 
+        highest_weight = department_employees.filter(
+            employee_designation__is_management=True
+        ).aggregate(Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
 
-    def __str__(self):
-        names = self.get_all_signatory_people()
-        return f"{self.company.name} - Signatory Layer {self.signatory_layer} -> {names}"
+        if highest_weight is None:
+            return None
 
-class InvestmentSignatoryApproval(models.Model):
-    """
-    Approval model for investment declarations
-    """
-    APPROVAL_STATUS_CHOICES = (
-        ('Pending', 'Pending'),
-        ('Approved', 'Approved'),
-        ('Rejected', 'Rejected'),
-    )
-    
-    investment = models.ForeignKey(EmployeeInvestments, on_delete=models.CASCADE, related_name="approvals")
-    signatory_layer = models.ForeignKey(InvestmentSignatoryLayer, on_delete=models.CASCADE, related_name="approvals")
-    
-    approval_status = models.CharField(max_length=20, choices=APPROVAL_STATUS_CHOICES, default='pending', verbose_name="Approval Status")
-    action_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.SET_NULL,related_name="approved_investments",null=True)
-    approval_date = models.DateTimeField(null=True, blank=True, verbose_name="Approval Date")
-    comments = models.TextField(null=True, blank=True, verbose_name="Comments")
-    
-    class Meta:
-        verbose_name = "Investment Signatory Approval"
-        verbose_name_plural = "Investment Signatory Approvals"
+        department_heads = list(department_employees.filter(
+            employee_designation__is_management=True,
+            employee_designation__designation_weight=highest_weight
+        ).exclude(pk=employee.pk))
 
-
-    @staticmethod
-    def get_current_approval_layer(investment):
-        return InvestmentSignatoryApproval.objects.filter(investment=investment, approval_status='Pending').order_by('signatory_layer__signatory_layer').first()
-    
-    @staticmethod
-    def get_current_approval_layer_people(investment):
-        current_layer = InvestmentSignatoryApproval.get_current_approval_layer(investment)
-        if current_layer:
-            return current_layer.signatory_layer.signatory_employee.all()
-        return EmployeeBasicInformation.objects.none()
-    
-    def is_previous_layer_approved(self):
-    
-        current_layer_number = self.signatory_layer.signatory_layer
-        
-        # Get the previous layer (one level lower)
-        previous_layer_number = current_layer_number - 1
-        
-        if previous_layer_number < 1:
-            # No previous layer exists, so return True
-            return True
-        
-        try:
-            previous_approval_layer = InvestmentSignatoryApproval.objects.get(
-                investment=self.investment,
-                signatory_layer__signatory_layer=previous_layer_number
-            )
-            return previous_approval_layer.approval_status == 'Approved'
-        except InvestmentSignatoryApproval.DoesNotExist:
-            return True
-    
-    def __str__(self):
-        approved_by = self.action_by.employee_full_name() if self.action_by else "N/A"
-        return f"{self.investment.employee.employee_id} - {self.investment.investment_type} - {self.approval_status} -> Signatories: {self.signatory_layer.get_all_signatory_people()} on Layer {self.signatory_layer.signatory_layer}, Approved By: {approved_by}"
-    
+        return department_heads if department_heads else None
 
 class EmployeeSpecificHoliday(models.Model):
 
