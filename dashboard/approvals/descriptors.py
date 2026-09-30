@@ -1,12 +1,13 @@
 """
 The registered HRM approval workflows.
 
-Four, not eleven. The seven missing ones are deliberate and are the most
+Three, not eleven. The eight missing ones are deliberate and are the most
 important thing in this file.
 
 `payroll_run`, `salary_advance`, `employee_loan`,
 `attendance_regularization_request`, `employee_resignation`,
-`employee_termination` and `employee_working_location_transfer` are all
+`employee_termination`, `employee_working_location_transfer` and
+`employee_investment` are all
 registered ERP-bridge task types -- each has a
 `register_task_handler` call, and their approvals live in ERP's
 `ERPSignatoryApproval` against an `HRMTaskSnapshot`. They reach the Approval
@@ -22,7 +23,6 @@ Importing this module registers everything; `dashboard/approvals/__init__.py`
 does that, and the service imports the package.
 """
 from dashboard.core import features as F
-from employee.models import InvestmentSignatoryApproval
 from salary_appraisal.models import SalaryIncrementSignatoryApprovalLayer
 from service_leave_management.models import (
     EncashmentSignatoryApprovalLayer,
@@ -42,7 +42,6 @@ from .registry import (
 # `Feature` row today, granted to the people who approve that kind of request.
 LEAVE_APPROVAL = 'leave-approval'
 ENCASHMENT_APPROVAL = 'encashment-approval'
-INVESTMENT_APPROVAL = 'investment-approval'
 INCREMENT_APPROVAL = 'salary-increment-approval'
 
 
@@ -116,31 +115,6 @@ register(WorkflowDescriptor(
     subtitle=lambda row: (
         f"{row.encashment_request.number_of_days_requested} day(s)"
     ),
-))
-
-register(WorkflowDescriptor(
-    key='employee_investment',
-    label='Investment Declaration',
-    module='Investment',
-    model=InvestmentSignatoryApproval,
-    parent_path='investment',
-    subject_path='investment__employee',
-    approver_paths=('signatory_layer__signatory_employee',),
-    is_current_approver=layer_people_gate(InvestmentSignatoryApproval, 'investment'),
-    deep_link='/investment/investment-approval?id={parent_pk}',
-    requires=_seen_by(INVESTMENT_APPROVAL),
-    actions=WorkflowActions(
-        approve='/api/employee/investments/{approval_pk}/approve/',
-        reject='/api/employee/investments/{approval_pk}/reject/',
-    ),
-    # `approval_status`, not `status` -- and both cases exist in the table,
-    # because the field default is lowercase while the choices are capitalised.
-    status_field='approval_status',
-    pending_values=('Pending', 'pending'),
-    created_path='approval_date',
-    select_related=('investment', 'investment__employee', 'signatory_layer'),
-    title=lambda row: f"{_name(row.investment.employee)} - Investment",
-    subtitle=lambda row: str(getattr(row.investment, 'investment_type', '') or ''),
 ))
 
 register(WorkflowDescriptor(

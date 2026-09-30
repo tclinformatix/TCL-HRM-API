@@ -492,65 +492,28 @@ class EmployeeReportingHierarchyAdmin(admin.ModelAdmin):
 
 @admin.register(EmployeeInvestments)
 class EmployeeInvestmentsAdmin(admin.ModelAdmin):
-    list_display = ('id','employee', 'investment_type', 'investment_amount', 'investment_date','declaration_status', 'declaration_date')
-    list_filter = ('investment_type', 'investment_date', 'declaration_status')
-    search_fields = ('employee__employee_id', 'employee__employee_first_name', 'investment_type')
-    ordering = ('employee__employee_id', 'investment_date')
+    list_display = ('id','employee', 'fiscal_year', 'investment_type', 'investment_amount', 'investment_date','declaration_status', 'created_by_hr', 'declaration_date')
+    list_filter = ('declaration_status', 'investment_type', 'created_by_hr', 'employee__employee_company', 'fiscal_year', 'investment_date')
+    search_fields = ('employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name', 'investment_type')
+    ordering = ('-declaration_date', '-id')
+    readonly_fields = ('declaration_date',)
+    list_select_related = ('employee',)
 
-@admin.register(InvestmentSignatoryLayer)
-class InvestmentSignatoryLayerAdmin(admin.ModelAdmin):
-    list_display = ('company', 'signatory_layer', 'get_signatory_employees')
-    list_filter = ('company', 'signatory_layer')
-    search_fields = ('company__name', 'signatory_employee__employee_id', 'signatory_employee__employee_first_name')
-    filter_horizontal = ('signatory_employee',)  # Better UI for ManyToMany field
-    ordering = ('company', 'signatory_layer')
-    
-    def get_signatory_employees(self, obj):
-        """Display signatory employees in list view"""
-        return obj.get_all_signatory_people()
-    get_signatory_employees.short_description = 'Signatory Employees'
-
-
-@admin.register(InvestmentSignatoryApproval)
-class InvestmentSignatoryApprovalAdmin(admin.ModelAdmin):
-    list_display = (
-        'get_investment_employee', 'get_investment_type', 'signatory_layer',
-        'approval_status', 'action_by', 'approval_date'
-    )
-    list_filter = ('approval_status', 'signatory_layer__company', 'signatory_layer__signatory_layer', 'approval_date')
-    search_fields = (
-        'investment__employee__employee_id',
-        'investment__employee__employee_first_name',
-        'investment__employee__employee_last_name',
-        'action_by__employee_id',
-        'action_by__employee_first_name',
-        'action_by__employee_last_name'
-    )
-    ordering = ('-approval_date', 'investment__employee__employee_id')
-    readonly_fields = ('approval_date',)  # Make approval_date readonly if it's auto-set
-    
-    def get_investment_employee(self, obj):
-        """Display investment employee"""
-        return f"{obj.investment.employee.employee_id} - {obj.investment.employee.employee_full_name()}"
-    get_investment_employee.short_description = 'Investment Employee'
-    get_investment_employee.admin_order_field = 'investment__employee__employee_id'
-    
-    def get_investment_type(self, obj):
-        """Display investment type"""
-        return obj.investment.investment_type
-    get_investment_type.short_description = 'Investment Type'
-    get_investment_type.admin_order_field = 'investment__investment_type'
-    
-    # Optional: Add fieldsets for better organization in detail view
     fieldsets = (
-        ('Investment Information', {
-            'fields': ('investment', 'signatory_layer')
+        ('Employee Information', {
+            'fields': ('employee',)
         }),
-        ('Approval Details', {
-            'fields': ('approval_status', 'action_by', 'approval_date', 'comments')
+        ('Investment Details', {
+            'fields': (
+                'fiscal_year', 'investment_type', 'investment_amount', 'investment_description',
+                'investment_date', 'maturity_date', 'investment_document',
+            )
+        }),
+        ('Declaration', {
+            'fields': ('declaration_status', 'declaration_date', 'created_by_hr')
         }),
     )
-    
+
 @admin.register(EmployeeWorkingLocationTransferRequest)
 class EmployeeWorkingLocationTransferRequestAdmin(admin.ModelAdmin):
     list_display = (

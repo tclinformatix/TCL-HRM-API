@@ -159,6 +159,7 @@ DEFAULT_PERMISSION_SET = {
     'my-payroll-payment-collection': ('view', 'create', 'update', 'delete', 'submit', 'export'),
     'employee-resignation': ('view', 'create', 'update', 'delete'),
     'employee-investment': ('view',),
+    'employee-investment-request': ('view', 'create', 'update', 'cancel', 'submit'),
     'employee-working-location-transfer-request': ('view', 'create', 'update', 'cancel', 'submit'),
     # ERP asset requests.
     'my-asset-requests': ('view', 'create', 'update', 'delete', 'submit', 'resubmit'),
