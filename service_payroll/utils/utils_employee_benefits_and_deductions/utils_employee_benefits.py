@@ -1,5 +1,3 @@
-import io
-from openpyxl import Workbook,load_workbook
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.pagination import Pagination
@@ -9,25 +7,14 @@ from rest_framework.exceptions import ValidationError
 from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from business_company.models import Company
-from employee.models import EmployeeBasicInformation
-from utils.date_conversion import DateConversion
 from django.db import transaction
 from django.db.models import Q
-from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
-from ...models import EmployeeAllowance,AllowanceType
+from ...models import EmployeeAllowance
 from ...serializers import EmployeeAllowanceListSerializer,EmployeeAllowanceDetailSerializer,EmployeeAllowanceCreateSerializer,EmployeeAllowanceUpdateSerializer
 
 
 class EmployeeBenefitsUtils(AuditLogMixin):
-
-    TEMPLATE_SHEET = 'Template - Bulk Allowance Add'
-    TEMPLATE_HEADERS = [
-        'Employee ID', 'Allowance Type Code', 'Amount',
-        'Effective From Date', 'Effective To Date', 'Is Active', 'Remarks'
-    ]
-    TEMPLATE_DUMMY_ROW = ['EMP-0001', 'HRA', 5000, '2026-01-01', '2026-12-31', 'Yes', 'House rent allowance']
 
     def __init__(self,request):
         self.request = request
@@ -228,184 +215,6 @@ class EmployeeBenefitsUtils(AuditLogMixin):
             return {
                 'message':f'Successfully created {len(created)} allowances',
                 'allowances':created
-            }
-        except Exception:
-            raise
-
-    def download_template(self):
-        try:
-            company = self._get_company(self.request.query_params.get('company_id'))
-
-            employees = EmployeeBasicInformation.objects.filter(
-                employee_company=company,
-                employee_working_location__in=self.locations,
-                employee_status='Active'
-            ).values('employee_id','employee_first_name','employee_last_name')
-            allowance_types = AllowanceType.objects.filter(
-                company=company,
-                is_active=True
-            ).values('allowance_code','allowance_name','calculation_type','default_amount')
-
-            wb = Workbook()
-            ws = wb.active
-            ws.title = self.TEMPLATE_SHEET
-            ws.append(self.TEMPLATE_HEADERS)
-            ws.append(self.TEMPLATE_DUMMY_ROW)
-
-            ws_employee = wb.create_sheet('Employees')
-            ws_employee.append(['Employee ID','First Name','Last Name'])
-            for employee in employees:
-                ws_employee.append([employee['employee_id'],employee['employee_first_name'],employee['employee_last_name']])
-
-            ws_allowance = wb.create_sheet('Allowance Types')
-            ws_allowance.append(['Allowance Code','Allowance Name','Calculation Type','Default Amount'])
-            for allowance_type in allowance_types:
-                ws_allowance.append([
-                    allowance_type['allowance_code'],
-                    allowance_type['allowance_name'],
-                    allowance_type['calculation_type'],
-                    allowance_type['default_amount']
-                ])
-
-            output = io.BytesIO()
-            wb.save(output)
-            output.seek(0)
-
-            filename = f"{company.name.replace(' ','_')}_bulk_allowance_add_template.xlsx"
-            response = HttpResponse(
-                output,
-                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            )
-            response['Content-Disposition'] = f'attachment; filename="{filename}"'
-            self.log_action(
-                request=self.request,
-                action='READ',
-                model_name='EmployeeAllowance',
-                record_id=f'template_download_{company.pk}'
-            )
-            return response
-        except Exception:
-            raise
-
-    @staticmethod
-    def _parse_is_active(value):
-        if value is None or value == '':
-            return True
-        if isinstance(value,bool):
-            return value
-        if isinstance(value,(int,float)):
-            return bool(value)
-        return str(value).strip().lower() in ['true','yes','1','active']
-
-    @transaction.atomic
-    def bulk_create_from_excel(self):
-        """
-        Create allowances from the uploaded template. Valid rows are created,
-        invalid rows are skipped and reported in `errors`.
-        """
-        try:
-            company = self._get_company(self.request.data.get('company_id'))
-            file_obj = self.request.FILES.get('file')
-            if not file_obj:
-                raise ValidationError("Excel file is required")
-
-            wb = load_workbook(filename=io.BytesIO(file_obj.read()),data_only=True)
-            if self.TEMPLATE_SHEET not in wb.sheetnames:
-                raise ValidationError("Template sheet not found in the uploaded file!")
-            ws = wb[self.TEMPLATE_SHEET]
-
-            employees = {
-                str(employee.employee_id):employee
-                for employee in EmployeeBasicInformation.objects.filter(
-                    employee_company=company,
-                    employee_working_location__in=self.locations
-                )
-            }
-            allowance_types = {
-                allowance_type.allowance_code:allowance_type
-                for allowance_type in AllowanceType.objects.filter(company=company)
-            }
-
-            serializers_ = []
-            errors = []
-            seen = set()
-            for index,row in enumerate(ws.iter_rows(min_row=2,values_only=True),start=2):
-                if not row or all(cell in (None,'') for cell in row):
-                    continue
-                row = (tuple(row) + (None,)*len(self.TEMPLATE_HEADERS))[:len(self.TEMPLATE_HEADERS)]
-                (
-                    employee_id,allowance_type_code,amount,
-                    effective_from,effective_to,is_active,remarks
-                ) = row
-
-                if not employee_id or not allowance_type_code or not effective_from:
-                    errors.append(f"Row {index}: Employee ID, Allowance Type Code and Effective From Date are required.")
-                    continue
-
-                employee = employees.get(str(employee_id).strip())
-                if not employee:
-                    errors.append(f"Row {index}: Employee ID '{employee_id}' not found")
-                    continue
-                allowance_type = allowance_types.get(str(allowance_type_code).strip())
-                if not allowance_type:
-                    errors.append(f"Row {index}: Allowance type code '{allowance_type_code}' not found")
-                    continue
-
-                try:
-                    effective_from = DateConversion.convert_to_date(effective_from)
-                    effective_to = DateConversion.convert_to_date(effective_to) if effective_to else None
-                except (ValueError,AttributeError,TypeError):
-                    errors.append(f"Row {index}: Invalid date format, the correct format is YYYY-MM-DD")
-                    continue
-
-                key = (employee.pk,allowance_type.pk,effective_from)
-                if key in seen or EmployeeAllowance.objects.filter(
-                    employee=employee,
-                    allowance_type=allowance_type,
-                    effective_from=effective_from
-                ).exists():
-                    errors.append(f"Row {index}: Allowance already exists for employee '{employee_id}' with type '{allowance_type_code}' and same effective date")
-                    continue
-
-                serializer = EmployeeAllowanceCreateSerializer(data={
-                    'employee':employee.pk,
-                    'allowance_type':allowance_type.pk,
-                    'amount':amount if amount not in (None,'') else None,
-                    'effective_from':effective_from,
-                    'effective_to':effective_to,
-                    'is_active':self._parse_is_active(is_active),
-                    'remarks':remarks or '',
-                })
-                if not serializer.is_valid():
-                    errors.append(f"Row {index}: {flatten_error(serializer.errors)}")
-                    continue
-                seen.add(key)
-                serializers_.append(serializer)
-
-            created = [serializer.save() for serializer in serializers_]
-            self.log_action(
-                request=self.request,
-                action='CREATE',
-                model_name='EmployeeAllowance',
-                record_id='bulk_upload',
-                changes={
-                    'action':'bulk_create_allowances_from_excel',
-                    'count':len(created),
-                    'allowances':[
-                        {
-                            'id':allowance.pk,
-                            'employee_id':allowance.employee.employee_id,
-                            'allowance_type':allowance.allowance_type.allowance_code,
-                            'amount':str(allowance.amount) if allowance.amount is not None else None
-                        }
-                        for allowance in created
-                    ]
-                }
-            )
-            return {
-                'message':f"Successfully created {len(created)} allowances.",
-                'created_count':len(created),
-                'errors':errors
             }
         except Exception:
             raise

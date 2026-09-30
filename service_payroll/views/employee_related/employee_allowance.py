@@ -4,6 +4,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
+from bulk_operations.constants import UploadFormat
+from bulk_operations.viewsets import BulkJobActionsMixin
+from service_payroll.bulk_upload.specs.employee_allowance import SCOPE_USERNAME_CACHE_KEY, employee_allowance_bulk_spec
 from system_manager.utils.audit_history_utils import (
     get_instance_history,
     get_model_history,
@@ -11,12 +14,14 @@ from system_manager.utils.audit_history_utils import (
 from service_payroll.utils.utils_employee_benefits_and_deductions.utils_employee_benefits import EmployeeBenefitsUtils
 
 
-class EmployeeAllowanceViewSet(viewsets.ViewSet):
+class EmployeeAllowanceViewSet(BulkJobActionsMixin, viewsets.ViewSet):
     """
     ViewSet for managing employee allowances.
     """
     permission_classes = [IsAuthenticated]
     permission_name = "employee-allowances"
+    bulk_feature = "employee-allowances"
+    bulk_specs = (employee_allowance_bulk_spec,)
 
     @property
     def _employee_benefits_utils(self):
@@ -113,29 +118,79 @@ class EmployeeAllowanceViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['bulk_upload'])
-    @action(detail=False, methods=["GET"], url_path="download-template")
-    def download_template_file(self, request):
-        try:
-            return self._employee_benefits_utils.download_template()
-        except Exception as e:
-            return Response(
-                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
-            )
+    # ── Bulk upload (bulk_operations engine) ─────────────────────────────────
 
-    @require_permission([permission_name],['bulk_upload'])
-    @action(detail=False, methods=["POST"], url_path="bulk-create-from-excel")
-    def bulk_add_allowances(self, request):
-        try:
-            data = self._employee_benefits_utils.bulk_create_from_excel()
-            return Response(
-                data,
-                status=status.HTTP_207_MULTI_STATUS if data['errors'] else status.HTTP_201_CREATED,
-            )
-        except Exception as e:
-            return Response(
-                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
-            )
+    def _context(self, company, params=None):
+        # Template references are scoped to the requester's locations; a job
+        # body reads the same username from the job instead.
+        ctx = super()._context(company, params)
+        ctx.cache[SCOPE_USERNAME_CACHE_KEY] = str(getattr(self.request.user, 'username', '') or '')
+        return ctx
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json'])
+    @action(detail=False, methods=['GET'], url_path='bulk/options')
+    def bulk_options(self, request):
+        return self._options(request)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-excel'])
+    @action(detail=False, methods=['GET'], url_path='bulk/template/excel')
+    def bulk_template_excel(self, request):
+        return self._template(request, UploadFormat.XLSX)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-csv'])
+    @action(detail=False, methods=['GET'], url_path='bulk/template/csv')
+    def bulk_template_csv(self, request):
+        return self._template(request, UploadFormat.CSV)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-json'])
+    @action(detail=False, methods=['GET'], url_path='bulk/template/json')
+    def bulk_template_json(self, request):
+        return self._template(request, UploadFormat.JSON)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-excel'])
+    @action(detail=False, methods=['POST'], url_path='bulk/upload/excel')
+    def bulk_upload_excel(self, request):
+        return self._upload(request, UploadFormat.XLSX)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-csv'])
+    @action(detail=False, methods=['POST'], url_path='bulk/upload/csv')
+    def bulk_upload_csv(self, request):
+        return self._upload(request, UploadFormat.CSV)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-json'])
+    @action(detail=False, methods=['POST'], url_path='bulk/upload/json')
+    def bulk_upload_json(self, request):
+        return self._upload(request, UploadFormat.JSON)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json'])
+    @action(detail=True, methods=['GET'], url_path='bulk/status')
+    def bulk_job_status(self, request, pk=None):
+        return self._status(request, pk)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json'])
+    @action(detail=True, methods=['GET'], url_path='bulk/rows')
+    def bulk_job_rows(self, request, pk=None):
+        return self._rows(request, pk)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json'])
+    @action(detail=True, methods=['GET'], url_path='bulk/error-report')
+    def bulk_job_error_report(self, request, pk=None):
+        return self._error_report(request, pk)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json'])
+    @action(detail=False, methods=['GET'], url_path='bulk/history')
+    def bulk_history(self, request):
+        return self._history(request)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json'])
+    @action(detail=True, methods=['POST'], url_path='bulk/commit')
+    def bulk_job_commit(self, request, pk=None):
+        return self._commit(request, pk)
+
+    @require_permission([permission_name], ['bulk_upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json'])
+    @action(detail=True, methods=['POST'], url_path='bulk/cancel')
+    def bulk_job_cancel(self, request, pk=None):
+        return self._cancel(request, pk)
 
     @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=["get"], url_path="history")
