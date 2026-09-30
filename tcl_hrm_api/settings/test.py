@@ -72,9 +72,13 @@ STATICFILES_DIRS = [
 MEDIA_ROOT = os.path.join(BASE_DIR, 'Media_Files/')
 MEDIA_URL = "/media_files/"
 
+# Non-prod Redis is local: the VPS Redis is reached over a lossy internet link and stalls requests.
+_redis_host = '127.0.0.1'
+_redis_port = os.environ.get('REDIS_SERVER_PORT', '6379')
+
 # Celery Configuration
-CELERY_BROKER_URL = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/{os.environ.get('REDIS_DB_TEST')}"
-CELERY_RESULT_BACKEND = f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/{os.environ.get('REDIS_DB_TEST')}"
+CELERY_BROKER_URL = f"redis://{_redis_host}:{_redis_port}/{os.environ.get('REDIS_DB_TEST')}"
+CELERY_RESULT_BACKEND = f"redis://{_redis_host}:{_redis_port}/{os.environ.get('REDIS_DB_TEST')}"
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
@@ -85,9 +89,11 @@ CELERY_TASK_DEFAULT_QUEUE = f"{os.environ.get('PROJECT_ENVIRONMENT')}_hrm_queue"
 CACHES = {
         "default": {
             "BACKEND": "django_redis.cache.RedisCache",
-            "LOCATION": f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/{os.environ.get('REDIS_DB_TEST')}",
+            "LOCATION": f"redis://{_redis_host}:{_redis_port}/{os.environ.get('REDIS_DB_TEST')}",
             "OPTIONS": {
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "SOCKET_CONNECT_TIMEOUT": 2,
+                "SOCKET_TIMEOUT": 2,
             }
         }
     }
@@ -96,7 +102,7 @@ CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [f"redis://:{os.environ.get('REDIS_SERVER_PASSWORD')}@{os.environ.get('VPS_SERVER_IP')}:{os.environ.get('REDIS_SERVER_PORT')}/{os.environ.get('CHANNEL_LAYERS_REDIS_DB_TEST')}"],
+            "hosts": [f"redis://{_redis_host}:{_redis_port}/{os.environ.get('CHANNEL_LAYERS_REDIS_DB_TEST')}"],
         },
     },
 }
