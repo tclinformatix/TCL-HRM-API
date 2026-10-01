@@ -244,7 +244,18 @@ class LeaveManagement(AuditLogMixin):
             service_leave_management = ServiceLeaveManagementUtils()
             serializer = LeaveRequestSerializer(data=data,context={'request': self.request})
 
-            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            employee = EmployeeBasicInformation.objects.select_related(
+                'employee_company', 'employee_working_location'
+            ).get(employee_id=employee_id)
+            # The same scope rule the breakdown and preview endpoints already
+            # apply. Without it, anyone holding the create permission could file
+            # leave for an employee in a company or location they cannot see.
+            PrivateUserData.can_action(
+                self.request,
+                employee.employee_company.pk,
+                employee.employee_working_location.pk if employee.employee_working_location else None,
+                message="You do not have access to this employee, so leave cannot be applied on their behalf.",
+            )
             company_leave_policy = CompanyLeavePolicy.objects.get(id=company_leave_policy_id)
 
             if not company_leave_policy.is_active:
