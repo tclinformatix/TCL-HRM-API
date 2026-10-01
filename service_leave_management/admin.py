@@ -89,19 +89,5 @@ class EmployeeLeaveBalanceAdmin(admin.ModelAdmin):
 @admin.register(EncashmentRequest)
 class EncashmentRequestAdmin(admin.ModelAdmin):
 
-    list_display = ('id','employee','number_of_days_requested','status')
+    list_display = ('id','employee','number_of_days_requested','status','created_by_hr')
 
-@admin.register(EncashmentSignatoryLayer)
-class EncashmentSignatoryLayerAdmin(admin.ModelAdmin):
-    list_display = ['id', 'company', 'signatory_layer', 'get_signatories']
-    list_filter = ['company', 'signatory_layer']
-    search_fields = ['company__name', 'signatory__first_name', 'signatory__last_name']
-    
-    def get_signatories(self, obj):
-        return ", ".join([str(employee) for employee in obj.signatory.all()])
-    
-    get_signatories.short_description = 'Signatories'
-
-@admin.register(EncashmentSignatoryApprovalLayer)
-class EncashmentSignatoryApprovalLayerAdmin(admin.ModelAdmin):
-    list_display = ['id','encashment_request','signatory','status','action_by']

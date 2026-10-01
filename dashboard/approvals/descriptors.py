@@ -1,13 +1,13 @@
 """
 The registered HRM approval workflows.
 
-Three, not eleven. The eight missing ones are deliberate and are the most
+Two, not eleven. The nine missing ones are deliberate and are the most
 important thing in this file.
 
 `payroll_run`, `salary_advance`, `employee_loan`,
 `attendance_regularization_request`, `employee_resignation`,
-`employee_termination`, `employee_working_location_transfer` and
-`employee_investment` are all
+`employee_termination`, `employee_working_location_transfer`,
+`employee_investment` and `leave_encashment` are all
 registered ERP-bridge task types -- each has a
 `register_task_handler` call, and their approvals live in ERP's
 `ERPSignatoryApproval` against an `HRMTaskSnapshot`. They reach the Approval
@@ -24,10 +24,7 @@ does that, and the service imports the package.
 """
 from dashboard.core import features as F
 from salary_appraisal.models import SalaryIncrementSignatoryApprovalLayer
-from service_leave_management.models import (
-    EncashmentSignatoryApprovalLayer,
-    LeaveRequestApproval,
-)
+from service_leave_management.models import LeaveRequestApproval
 
 from .registry import (
     WorkflowActions,
@@ -41,7 +38,6 @@ from .registry import (
 # inline so the widening is auditable in one place: every slug below is a real
 # `Feature` row today, granted to the people who approve that kind of request.
 LEAVE_APPROVAL = 'leave-approval'
-ENCASHMENT_APPROVAL = 'encashment-approval'
 INCREMENT_APPROVAL = 'salary-increment-approval'
 
 
@@ -90,30 +86,6 @@ register(WorkflowDescriptor(
     ),
     subtitle=lambda row: (
         f"{row.leave_request.leave_start_date} to {row.leave_request.leave_end_date}"
-    ),
-))
-
-register(WorkflowDescriptor(
-    key='leave_encashment',
-    label='Leave Encashment',
-    module='Leave Management',
-    model=EncashmentSignatoryApprovalLayer,
-    parent_path='encashment_request',
-    subject_path='encashment_request__employee',
-    approver_paths=('signatory__signatory',),
-    is_current_approver=layer_people_gate(
-        EncashmentSignatoryApprovalLayer, 'encashment_request',
-    ),
-    deep_link='/leave-management/encashment-approval?id={parent_pk}',
-    requires=_seen_by(ENCASHMENT_APPROVAL),
-    actions=WorkflowActions(
-        approve='/api/service_leave_management/encashment-approve/{approval_pk}/approve/',
-        reject='/api/service_leave_management/encashment-approve/{approval_pk}/reject/',
-    ),
-    select_related=('encashment_request', 'encashment_request__employee', 'signatory'),
-    title=lambda row: f"{_name(row.encashment_request.employee)} - Encashment",
-    subtitle=lambda row: (
-        f"{row.encashment_request.number_of_days_requested} day(s)"
     ),
 ))
 

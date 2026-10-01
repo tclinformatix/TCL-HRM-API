@@ -21,7 +21,7 @@ ViewSet for managing employee basic information. Handles CRUD operations for emp
   - `employee-deductions`, `employee-hierarchy`, `employee-investment`, `employee-loans`
   - `employee-salary-management`, `employee-salary-structures`, `termination-signatory`
   - `payment-method-management`, `payroll-record-management`, `payroll-run-management`
-  - `payroll-signatory`, `generate-documents`, `encashment-signatory-layers`
+  - `payroll-signatory`, `generate-documents`
 
 **Query Parameters:**
 - `company_id` (optional): Filter employees by specific company ID
