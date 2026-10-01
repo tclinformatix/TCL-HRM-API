@@ -1317,8 +1317,20 @@ class EmployeeLeaveBalance(models.Model):
         return self.carry_forward_balance
 
     def save(self, *args, **kwargs):
-        # Calculate leave balance properly including carry forward
-        self.leave_balance = self.get_available_balance()
+        if self.leave_policy.include_earned_leave:
+            # Earned leave_balance is only recomputed by the monthly accrual task, so
+            # days charged or released in between (approval, cancellation, manual
+            # attendance, regularization) must move it here. Without this a used day
+            # leaves the balance untouched and the employee can exceed what they earned.
+            if self.pk:
+                previous_used = EmployeeLeaveBalance.objects.filter(pk=self.pk).values_list(
+                    'total_used_days', flat=True
+                ).first()
+                if previous_used is not None:
+                    self.leave_balance -= self.total_used_days - previous_used
+        else:
+            # Calculate leave balance properly including carry forward
+            self.leave_balance = self.get_available_balance()
         super().save(*args, **kwargs)
     
     def carry_forward_to_next_year(self):
