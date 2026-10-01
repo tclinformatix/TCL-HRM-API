@@ -1,0 +1,506 @@
+"""
+Manual attendance (attendance/utils/utils_manual_attendance) through its API.
+
+Pins the rules the HR screen relies on: a manual entry is always regularized and
+manual-method; an 'on_leave' day is always backed by a one-day Approved leave request
+charged to the balance -- and refused when the balance, pending requests or an
+existing leave say it cannot be taken; moving a day off 'on_leave' gives the day back;
+holidays always win over the requested status in the bulk flows; locked days are never
+touched; and the Excel upload is all-or-nothing.
+"""
+import datetime as dt
+import io
+from decimal import Decimal
+
+from openpyxl import Workbook
+
+from attendance.models import AttendanceRecord, AttendanceSettings
+from business_company.models import Holiday
+from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance, LeaveRequest
+
+from ..dashboard_test_cases.test_workspace_foundation import WorkspaceTestBase
+
+BASE = '/api/service_attendance/manual-attendance/'
+MONDAY = dt.date(2026, 7, 6)
+FRIDAY = MONDAY + dt.timedelta(days=4)
+
+
+class ManualAttendanceTestBase(WorkspaceTestBase):
+
+    def setUp(self):
+        super().setUp()
+        AttendanceSettings.objects.create(
+            company=self.alpha,
+            tracking_methods=['biometric'],
+            working_days=['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
+            standard_work_hours=Decimal('8.00'),
+            time_zone='Asia/Dhaka',
+        )
+        Holiday.objects.create(
+            company=self.alpha, location=self.alpha_hq, name='Weekend',
+            is_recurring_weekly=True, non_working_days='friday,saturday',
+        )
+
+        self.casual = CompanyLeavePolicy.objects.create(
+            company=self.alpha, leave_type='Casual Leave', leave_days_per_year=10,
+        )
+        self.subject = self.employee(self.alpha, self.alpha_hq)
+        self.hr = self.user('hr', superuser=True)
+        self.client = self.api(self.hr)
+
+    # ---------------------------------------------------------------- helpers
+    def create(self, day=MONDAY, status='present', **extra):
+        payload = {
+            'company_id': self.alpha.pk,
+            'employee_id': self.subject.employee_id,
+            'date': day.isoformat(),
+            'status': status,
+            **extra,
+        }
+        return self.client.post(f'{BASE}create/', payload, format='json')
+
+    def update(self, day=MONDAY, **payload):
+        payload = {'employee_id': self.subject.employee_id, 'date': day.isoformat(), **payload}
+        return self.client.patch(f'{BASE}update/', payload, format='json')
+
+    def bulk_update(self, start, end, status=None, **extra):
+        payload = {
+            'employee_ids': [self.subject.employee_id],
+            'start_date': start.isoformat(),
+            'end_date': end.isoformat(),
+            **({'status': status} if status else {}),
+            **extra,
+        }
+        return self.client.patch(f'{BASE}bulk-update/', payload, format='json')
+
+    def balance(self, policy=None, year=MONDAY.year):
+        return EmployeeLeaveBalance.objects.filter(
+            employee=self.subject, leave_policy=policy or self.casual, year=year,
+        ).first()
+
+    def seed_balance(self, used, policy=None, **fields):
+        return EmployeeLeaveBalance.objects.create(
+            employee=self.subject, leave_policy=policy or self.casual, year=MONDAY.year,
+            total_used_days=used, **fields,
+        )
+
+    def record(self, day=MONDAY):
+        return AttendanceRecord.objects.filter(employee=self.subject, date=day).first()
+
+    def leave_on(self, day=MONDAY):
+        return LeaveRequest.objects.filter(
+            employee=self.subject, leave_start_date=day, leave_end_date=day,
+        ).first()
+
+
+class CreateManualAttendanceTest(ManualAttendanceTestBase):
+
+    def test_creates_a_regularized_manual_record_with_worked_hours(self):
+        response = self.create(check_in_time='09:00:00', check_out_time='18:00:00')
+
+        self.assertEqual(response.status_code, 200, response.data)
+        record = self.record()
+        self.assertEqual(record.status, 'present')
+        self.assertTrue(record.is_regularized)
+        self.assertEqual((record.check_in_method, record.check_out_method), ('manual', 'manual'))
+        # 9h on the clock less the 60 minute fallback break, against an 8h standard day.
+        self.assertEqual(float(record.workhours), 8.0)
+        self.assertEqual(float(record.overtime_hours), 0.0)
+
+    def test_a_second_record_for_the_same_day_is_refused(self):
+        self.create()
+        response = self.create()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(AttendanceRecord.objects.filter(employee=self.subject).count(), 1)
+
+    def test_check_out_must_be_after_check_in(self):
+        response = self.create(check_in_time='18:00:00', check_out_time='09:00:00')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(self.record())
+
+    def test_company_without_attendance_settings_is_refused(self):
+        AttendanceSettings.objects.filter(company=self.alpha).delete()
+
+        self.assertEqual(self.create().status_code, 400)
+
+    def test_company_is_required(self):
+        response = self.client.post(f'{BASE}create/', {
+            'employee_id': self.subject.employee_id, 'date': MONDAY.isoformat(),
+        }, format='json')
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_cannot_create_for_a_company_outside_the_users_scope(self):
+        clerk = self.user('clerk', self.employee(self.alpha, self.alpha_hq))
+        self.grant(clerk, ('manual-attendance', 'create'))
+        outsider = self.employee(self.beta, self.beta_hq)
+
+        response = self.api(clerk).post(f'{BASE}create/', {
+            'company_id': self.beta.pk, 'employee_id': outsider.employee_id,
+            'date': MONDAY.isoformat(), 'status': 'present',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(AttendanceRecord.objects.filter(employee=outsider).exists())
+
+    def test_without_the_create_permission_the_request_is_forbidden(self):
+        clerk = self.user('clerk', self.employee(self.alpha, self.alpha_hq))
+        self.grant(clerk, ('manual-attendance', 'view'))
+
+        response = self.api(clerk).post(f'{BASE}create/', {
+            'company_id': self.alpha.pk, 'employee_id': self.subject.employee_id,
+            'date': MONDAY.isoformat(),
+        }, format='json')
+
+        self.assertEqual(response.status_code, 403)
+
+
+class CreateManualLeaveTest(ManualAttendanceTestBase):
+
+    def test_on_leave_is_backed_by_an_approved_one_day_request_and_charged(self):
+        response = self.create(status='on_leave', leave_id=self.casual.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.record().status, 'on_leave')
+        leave = self.leave_on()
+        self.assertEqual((leave.status, leave.leave_days, leave.leave_policy), ('Approved', 1, self.casual))
+        self.assertEqual(self.balance().total_used_days, 1)
+        self.assertEqual(self.balance().get_available_balance(), 9)
+
+    def test_leave_type_is_required(self):
+        response = self.create(status='on_leave')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(self.record())
+
+    def test_refused_once_the_balance_is_used_up_and_nothing_is_written(self):
+        self.seed_balance(used=10)
+
+        response = self.create(status='on_leave', leave_id=self.casual.pk)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Insufficient leave balance', str(response.data))
+        self.assertIsNone(self.record())
+        self.assertIsNone(self.leave_on())
+        self.assertEqual(self.balance().total_used_days, 10)
+
+    def test_pending_requests_reserve_the_remaining_balance(self):
+        self.seed_balance(used=8)
+        pending = LeaveRequest(
+            employee=self.subject, leave_policy=self.casual, status='Pending',
+            leave_start_date=MONDAY + dt.timedelta(days=14),
+            leave_end_date=MONDAY + dt.timedelta(days=15), leave_days=2,
+        )
+        pending.save(skip_custom_logic=True)
+
+        response = self.create(status='on_leave', leave_id=self.casual.pk)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('pending', str(response.data).lower())
+        self.assertEqual(self.balance().total_used_days, 8)
+
+    def test_refused_on_a_day_already_covered_by_a_leave_request(self):
+        existing = LeaveRequest(
+            employee=self.subject, leave_policy=self.casual, status='Pending',
+            leave_start_date=MONDAY, leave_end_date=MONDAY + dt.timedelta(days=1), leave_days=2,
+        )
+        existing.save(skip_custom_logic=True)
+
+        response = self.create(status='on_leave', leave_id=self.casual.pk)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(LeaveRequest.objects.filter(employee=self.subject).count(), 1)
+
+    def test_inactive_policy_is_refused(self):
+        self.casual.is_active = False
+        self.casual.save()
+
+        self.assertEqual(self.create(status='on_leave', leave_id=self.casual.pk).status_code, 400)
+
+    def test_special_leave_is_refused_while_regular_leave_is_still_usable(self):
+        special = CompanyLeavePolicy.objects.create(
+            company=self.alpha, leave_type='Special Leave', leave_days_per_year=5, is_special_leave=True,
+        )
+        self.seed_balance(used=3)
+
+        response = self.create(status='on_leave', leave_id=special.pk)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('special leave', str(response.data).lower())
+
+    def test_special_leave_is_allowed_once_regular_leave_is_exhausted(self):
+        special = CompanyLeavePolicy.objects.create(
+            company=self.alpha, leave_type='Special Leave', leave_days_per_year=5, is_special_leave=True,
+        )
+        self.seed_balance(used=10)
+
+        response = self.create(status='on_leave', leave_id=special.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.balance(special).total_used_days, 1)
+
+
+class ManualEarnedLeaveTest(ManualAttendanceTestBase):
+    """Earned leave keeps its balance in leave_balance (set by the monthly accrual), so
+    every manual day must come off that figure as it is charged."""
+
+    def setUp(self):
+        super().setUp()
+        self.earned = CompanyLeavePolicy.objects.create(
+            company=self.alpha, leave_type='Earned Leave', include_earned_leave=True,
+            employee_eligibilty=6,
+        )
+
+    def test_each_manual_day_reduces_the_earned_balance(self):
+        self.seed_balance(used=0, policy=self.earned, leave_balance=2)
+
+        response = self.create(status='on_leave', leave_id=self.earned.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        balance = self.balance(self.earned)
+        self.assertEqual(balance.total_used_days, 1)
+        self.assertEqual(balance.get_available_balance(), 1)
+
+    def test_cannot_take_more_earned_leave_than_was_earned(self):
+        self.seed_balance(used=0, policy=self.earned, leave_balance=1)
+        self.assertEqual(self.create(status='on_leave', leave_id=self.earned.pk).status_code, 200)
+
+        response = self.create(day=MONDAY + dt.timedelta(days=1), status='on_leave', leave_id=self.earned.pk)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Insufficient leave balance', str(response.data))
+        self.assertEqual(self.balance(self.earned).total_used_days, 1)
+
+    def test_employee_inside_the_eligibility_period_is_refused(self):
+        self.subject.employee_joining_date = dt.date.today() - dt.timedelta(days=30)
+        self.subject.save()
+        self.seed_balance(used=0, policy=self.earned, leave_balance=5)
+
+        response = self.create(status='on_leave', leave_id=self.earned.pk)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Not eligible', str(response.data))
+
+
+class UpdateManualAttendanceTest(ManualAttendanceTestBase):
+
+    def test_moving_off_leave_releases_the_day(self):
+        self.create(status='on_leave', leave_id=self.casual.pk)
+
+        response = self.update(status='present', old_leave_id=self.casual.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.record().status, 'present')
+        self.assertIsNone(self.leave_on())
+        self.assertEqual(self.balance().total_used_days, 0)
+
+    def test_moving_onto_leave_charges_the_day(self):
+        self.create()
+
+        response = self.update(status='on_leave', new_leave_id=self.casual.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.record().status, 'on_leave')
+        self.assertEqual(self.leave_on().status, 'Approved')
+        self.assertEqual(self.balance().total_used_days, 1)
+
+    def test_switching_leave_type_moves_the_charge(self):
+        sick = CompanyLeavePolicy.objects.create(company=self.alpha, leave_type='Sick Leave', leave_days_per_year=14)
+        self.create(status='on_leave', leave_id=self.casual.pk)
+
+        response = self.update(status='on_leave', old_leave_id=self.casual.pk, new_leave_id=sick.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.balance().total_used_days, 0)
+        self.assertEqual(self.balance(sick).total_used_days, 1)
+        self.assertEqual(self.leave_on().leave_policy, sick)
+
+    def test_refused_moving_onto_leave_without_balance(self):
+        self.create()
+        self.seed_balance(used=10)
+
+        response = self.update(status='on_leave', new_leave_id=self.casual.pk)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.record().status, 'present')
+        self.assertEqual(self.balance().total_used_days, 10)
+
+    def test_check_times_recompute_worked_hours(self):
+        self.create(check_in_time='09:00:00', check_out_time='18:00:00')
+
+        response = self.update(check_out_time='20:00:00')
+
+        self.assertEqual(response.status_code, 200, response.data)
+        record = self.record()
+        self.assertEqual(float(record.workhours), 10.0)
+        self.assertEqual(float(record.overtime_hours), 2.0)
+
+    def test_locked_record_cannot_be_edited(self):
+        self.create()
+        AttendanceRecord.objects.filter(employee=self.subject, date=MONDAY).update(is_locked=True)
+
+        response = self.update(status='absent')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.record().status, 'present')
+
+    def test_invalid_status_is_refused(self):
+        self.create()
+
+        self.assertEqual(self.update(status='sleeping').status_code, 400)
+
+    def test_notes_are_appended_not_replaced(self):
+        self.create()
+        self.update(notes='first')
+        self.update(notes='second')
+
+        notes = self.record().notes
+        self.assertIn('Manual edit: first', notes)
+        self.assertIn('Manual edit: second', notes)
+
+
+class BulkUpdateManualAttendanceTest(ManualAttendanceTestBase):
+
+    def test_creates_every_day_and_holidays_win_over_the_requested_status(self):
+        response = self.bulk_update(MONDAY, MONDAY + dt.timedelta(days=6), status='present')
+
+        self.assertEqual(response.status_code, 200, response.data)
+        summary = response.data['summary']
+        self.assertEqual((summary['total_created'], summary['errors_count']), (7, 0))
+        self.assertEqual(summary['holiday_overrides_count'], 2)
+        self.assertEqual(self.record(FRIDAY).status, 'holiday')
+        self.assertEqual(self.record(FRIDAY + dt.timedelta(days=1)).status, 'holiday')
+        self.assertEqual(self.record(MONDAY).status, 'present')
+        self.assertTrue(all(r.is_regularized for r in AttendanceRecord.objects.filter(employee=self.subject)))
+
+    def test_end_date_in_the_future_is_refused(self):
+        tomorrow = dt.date.today() + dt.timedelta(days=1)
+
+        self.assertEqual(self.bulk_update(MONDAY, tomorrow, status='present').status_code, 400)
+
+    def test_start_after_end_is_refused(self):
+        self.assertEqual(self.bulk_update(FRIDAY, MONDAY, status='present').status_code, 400)
+
+    def test_leave_charges_working_days_only(self):
+        response = self.bulk_update(MONDAY, MONDAY + dt.timedelta(days=6), status='on_leave', leave_id=self.casual.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        # Mon-Thu and Sun are working days; Fri/Sat are written as holidays and cost nothing.
+        self.assertEqual(self.balance().total_used_days, 5)
+        self.assertEqual(LeaveRequest.objects.filter(employee=self.subject, status='Approved').count(), 5)
+
+    def test_a_day_without_balance_is_reported_and_the_rest_are_kept(self):
+        self.seed_balance(used=9)
+
+        response = self.bulk_update(MONDAY, MONDAY + dt.timedelta(days=1), status='on_leave', leave_id=self.casual.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['summary']['errors_count'], 1)
+        self.assertEqual(response.data['errors'][0]['date'], str(MONDAY + dt.timedelta(days=1)))
+        self.assertEqual(self.record(MONDAY).status, 'on_leave')
+        self.assertIsNone(self.record(MONDAY + dt.timedelta(days=1)))
+        self.assertEqual(self.balance().total_used_days, 10)
+
+    def test_moving_days_off_leave_releases_them(self):
+        self.bulk_update(MONDAY, MONDAY + dt.timedelta(days=1), status='on_leave', leave_id=self.casual.pk)
+
+        response = self.bulk_update(MONDAY, MONDAY + dt.timedelta(days=1), status='present')
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.balance().total_used_days, 0)
+        self.assertFalse(LeaveRequest.objects.filter(employee=self.subject).exists())
+
+    def test_locked_days_are_reported_and_left_alone(self):
+        self.create(status='absent')
+        AttendanceRecord.objects.filter(employee=self.subject, date=MONDAY).update(is_locked=True)
+
+        response = self.bulk_update(MONDAY, MONDAY + dt.timedelta(days=1), status='present')
+
+        self.assertEqual(response.data['summary']['errors_count'], 1)
+        self.assertEqual(self.record(MONDAY).status, 'absent')
+        self.assertEqual(self.record(MONDAY + dt.timedelta(days=1)).status, 'present')
+
+    def test_leave_type_from_another_company_is_refused_per_employee(self):
+        foreign = CompanyLeavePolicy.objects.create(company=self.beta, leave_type='Casual Leave', leave_days_per_year=10)
+
+        response = self.bulk_update(MONDAY, MONDAY, status='on_leave', leave_id=foreign.pk)
+
+        self.assertEqual(response.data['summary']['errors_count'], 1)
+        self.assertIsNone(self.record())
+
+    def test_unknown_employee_is_reported(self):
+        response = self.client.patch(f'{BASE}bulk-update/', {
+            'employee_ids': ['NOPE'], 'start_date': MONDAY.isoformat(),
+            'end_date': MONDAY.isoformat(), 'status': 'present',
+        }, format='json')
+
+        self.assertEqual(response.data['errors'], [{'employee_id': 'NOPE', 'error': 'Employee not found'}])
+
+
+class BulkUploadManualAttendanceTest(ManualAttendanceTestBase):
+
+    def upload(self, *rows):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = 'Bulk Attendance Upload'
+        sheet.append(['S/N', 'Employee ID*', 'Date (DD/MM/YYYY)*', 'Check In', 'Check Out', 'Status*', 'Leave Type', 'Remarks'])
+        for row in rows:
+            sheet.append([None, *row])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        buffer.seek(0)
+        buffer.name = 'attendance.xlsx'
+        return self.client.post(
+            f'{BASE}bulk-upload/', {'company_id': self.alpha.pk, 'file': buffer}, format='multipart',
+        )
+
+    def row(self, day=MONDAY, status='Present', leave='', check_in='09:00:00', check_out='18:00:00'):
+        return [self.subject.employee_id, day.strftime('%d/%m/%Y'), check_in, check_out, status, leave, '']
+
+    def test_valid_rows_are_saved(self):
+        response = self.upload(self.row(), self.row(MONDAY + dt.timedelta(days=1), status='Absent', check_in='', check_out=''))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['summary']['total_created'], 2)
+        self.assertEqual(self.record().status, 'present')
+        self.assertEqual(self.record(MONDAY + dt.timedelta(days=1)).status, 'absent')
+
+    def test_one_bad_row_fails_the_whole_upload(self):
+        response = self.upload(self.row(), self.row(MONDAY + dt.timedelta(days=1), status='Sleeping'))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Row 3', str(response.data))
+        self.assertFalse(AttendanceRecord.objects.filter(employee=self.subject).exists())
+
+    def test_on_leave_row_needs_a_leave_type(self):
+        response = self.upload(self.row(status='On Leave'))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Leave Type is required', str(response.data))
+
+    def test_on_leave_row_is_charged_to_the_named_leave_type(self):
+        response = self.upload(self.row(status='On Leave', leave='casual leave', check_in='', check_out=''))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.leave_on().status, 'Approved')
+        self.assertEqual(self.balance().total_used_days, 1)
+
+    def test_a_holiday_row_is_saved_as_holiday_without_charging_leave(self):
+        response = self.upload(self.row(day=FRIDAY, status='On Leave', leave='Casual Leave'))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['summary']['holiday_overrides_count'], 1)
+        self.assertEqual(self.record(FRIDAY).status, 'holiday')
+        self.assertIsNone(self.leave_on(FRIDAY))
+
+    def test_employee_from_another_company_fails_the_upload(self):
+        outsider = self.employee(self.beta, self.beta_hq)
+        row = self.row()
+        row[0] = outsider.employee_id
+
+        response = self.upload(row)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('not found in this company', str(response.data))

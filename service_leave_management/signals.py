@@ -16,10 +16,14 @@ def update_earned_leave_changes(sender, instance, **kwargs):
 
     task_name = f"earned_leave_company_{instance.company.id}"
 
+    # Daily at the end of the day. Celery's crontab has no 'last' day-of-month (beat
+    # refused the old value, so the accrual never ran), and each run recomputes the
+    # whole year from attendance, so running daily keeps balances current and still
+    # performs the 31 December carry-forward.
     schedule, _ = CrontabSchedule.objects.get_or_create(
         minute='59',
         hour='23',
-        day_of_month='last',
+        day_of_month='*',
         month_of_year='*',
         day_of_week='*'
     )
@@ -32,7 +36,7 @@ def update_earned_leave_changes(sender, instance, **kwargs):
             'task': 'service_leave_management.tasks.process_monthly_earned_leave_accrual',
             'args': json.dumps([str(instance.company.id)]),
             'enabled': True,
-            'description': f'Monthly earned leave accrual for {instance.company.name}'
+            'description': f'Daily earned leave accrual for {instance.company.name}'
         }
     )
 

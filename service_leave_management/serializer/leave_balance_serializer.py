@@ -55,6 +55,10 @@ class EmployeeLeaveBalanceListSerializer(serializers.ModelSerializer):
         ]
 
     def get_leave_balance(self,obj):
+        if obj.leave_policy.include_earned_leave:
+            # Earned leave has no yearly allowance (leave_days_per_year is 0); its
+            # total is what has been accrued so far, i.e. what is left plus what was used.
+            return obj.get_available_balance() + obj.total_used_days
         return obj.leave_policy.leave_days_per_year
 
     def get_employee(self, obj):

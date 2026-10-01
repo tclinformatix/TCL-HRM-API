@@ -3,7 +3,7 @@ from celery.utils.log import get_task_logger
 from django.utils import timezone
 from django.db import transaction
 from attendance.models import AttendanceRecord
-from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
+from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance, EncashmentRequest
 from employee.models import EmployeeBasicInformation
 from business_company.models import Company
 from datetime import date
@@ -26,7 +26,8 @@ def process_monthly_earned_leave_accrual(company_id):
             logger.info(f"No earned leave policy found for company {company_id}")
             return {'success': True, 'message': 'No earned leave policy found', 'processed': 0}
 
-        current_date = timezone.now().date()
+        # The company's calendar day (Asia/Dhaka), which is the day the 23:59 run closes.
+        current_date = timezone.localdate()
         current_year = current_date.year
         is_year_end = current_date.month == 12 and current_date.day == 31
 
@@ -74,7 +75,12 @@ def process_monthly_earned_leave_accrual(company_id):
                         leave_policy=earned_leave_policy,
                         year=current_year - 1
                     ).first()
-                    carry_forward = prev_year_balance.carry_forward_balance if prev_year_balance else 0
+                    # What was LEFT at the end of last year, not what had been carried
+                    # into it: reading carry_forward_balance here overwrote the amount the
+                    # 31 December run carried over with the year before's, every January.
+                    carry_forward = max(0, prev_year_balance.leave_balance) if prev_year_balance else 0
+                    if earned_leave_policy.max_earned_leave_balance:
+                        carry_forward = min(carry_forward, earned_leave_policy.max_earned_leave_balance)
 
                     # Get or create this year's leave balance
                     balance, _ = EmployeeLeaveBalance.objects.get_or_create(
@@ -88,8 +94,15 @@ def process_monthly_earned_leave_accrual(company_id):
                         }
                     )
 
-                    # Compute available balance (replace each month)
-                    available_balance = carry_forward + total_earned_this_year - balance.total_used_days
+                    # Days already paid out this year. The encashment approval deducts them
+                    # from leave_balance, and this run rebuilds leave_balance from scratch,
+                    # so without them every run handed the encashed days back.
+                    encashed_days = sum(EncashmentRequest.objects.filter(
+                        employee=employee, status='Approved', created_at__year=current_year,
+                    ).values_list('number_of_days_requested', flat=True))
+
+                    # Recomputed from scratch on every run
+                    available_balance = carry_forward + total_earned_this_year - balance.total_used_days - encashed_days
 
                     if earned_leave_policy.max_earned_leave_balance and earned_leave_policy.max_earned_leave_balance > 0:
                         available_balance = min(available_balance, earned_leave_policy.max_earned_leave_balance)

@@ -1138,14 +1138,9 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         else:
             short = [row for row in charged_rows if not row['fits']]
             if short:
-                row = short[0]
-                label = f" for {row['year']}" if len(charged_rows) > 1 else ""
-                blocking_reason = (
-                    f"Insufficient leave balance{label}."
-                    f"Available: {max(0,row['current_leave_balance']-row['pending_leave_days'])}, "
-                    f"Already Pending: {row['pending_leave_days']}, "
-                    f"Requested: {row['days_in_year']}"
-                )
+                # clean() names the year whenever the range touches more than one,
+                # so the same test is used here to keep the two messages identical.
+                blocking_reason = LeaveRequest.balance_shortfall_message(short[0], len(year_rows) > 1)
 
         return {
             'leave_days': leave_days,

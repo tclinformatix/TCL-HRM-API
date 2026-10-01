@@ -444,3 +444,26 @@ class SignatoryHandlerTest(LeaveEncashmentTestBase):
 
         self.assertEqual(self.refreshed().status, 'Approved')
         self.assertEqual(self.balance_days(), 15)
+
+
+class EarnedLeaveUsageTest(LeaveEncashmentTestBase):
+    """leave_balance on an earned leave row is only recomputed by the monthly accrual, so
+    days used in between must come off it as they are charged -- otherwise an employee
+    who used all 20 earned days still shows 20 available and can take a 21st."""
+
+    def test_charging_used_days_reduces_the_earned_balance(self):
+        self.balance.total_used_days += 3
+        self.balance.save()
+        self.assertEqual(self.balance_days(), 17)
+
+    def test_releasing_used_days_gives_the_earned_balance_back(self):
+        self.balance.total_used_days += 3
+        self.balance.save()
+        self.balance.total_used_days -= 1
+        self.balance.save()
+        self.assertEqual(self.balance_days(), 18)
+
+    def test_saving_without_a_usage_change_keeps_the_accrued_balance(self):
+        self.balance.leave_balance = 25
+        self.balance.save()
+        self.assertEqual(self.balance_days(), 25)
