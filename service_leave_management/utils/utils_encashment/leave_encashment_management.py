@@ -41,7 +41,7 @@ class LeaveEncashmentManagementUtils(AuditLogMixin):
             builder.add_employee(status=['Active'])
         data = builder.build()
         if encashable == "true":
-            data["encashable"] = self.encashable_balance()
+            data["encashable"] = self._encashable_balance()
         return data
 
     def _get_encashment(self,pk,lock=False):
@@ -70,7 +70,7 @@ class LeaveEncashmentManagementUtils(AuditLogMixin):
         PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location_id)
         return employee
 
-    def encashable_balance(self):
+    def _encashable_balance(self):
         """How many earned leave days the selected employee can encash, and why not if none."""
         employee = self._get_employee(self.request.query_params.get("employee_id"))
         return encashment_breakdown(

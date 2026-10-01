@@ -30,19 +30,6 @@ class LeaveEncashmentRequestViewSet(viewsets.ViewSet):
             )
 
     @require_permission([permission_name],['view'])
-    @action(detail=False, methods=["GET"], url_path="encashable-balance")
-    def encashable_balance(self, request):
-        try:
-            return Response(
-                self._leave_encashment_request_utils.encashable_balance(),
-                status=status.HTTP_200_OK,
-            )
-        except Exception as e:
-            return Response(
-                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
-            )
-
-    @require_permission([permission_name],['view'])
     @action(detail=False, methods=["GET"], url_path="fetch")
     def fetch_all(self, request):
         try:

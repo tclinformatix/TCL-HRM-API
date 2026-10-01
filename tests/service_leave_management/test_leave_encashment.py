@@ -268,17 +268,27 @@ class SelfServiceFlowTest(LeaveEncashmentTestBase):
         response = self.client_for(other_user).get(f'{REQUESTS}{encashment.pk}/details/')
         self.assertEqual(response.status_code, 400)
 
-    def test_encashable_balance_endpoint(self):
+    def test_utils_reports_what_can_be_encashed(self):
         client = self.client_for(self.subject_user)
 
-        response = client.get(f'{REQUESTS}encashable-balance/')
+        response = client.get(f'{REQUESTS}utils/', {'static': 'true', 'encashable': 'true'})
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data['max_encashable_days'], 10)
-        self.assertTrue(response.data['can_encash'])
+        self.assertIn('status', response.data)
+        self.assertEqual(response.data['encashable']['max_encashable_days'], 10)
+        self.assertTrue(response.data['encashable']['can_encash'])
 
-        utils = client.get(f'{REQUESTS}utils/', {'static': 'true', 'encashable': 'true'}).data
-        self.assertIn('status', utils)
-        self.assertEqual(utils['encashable']['max_encashable_days'], 10)
+        self.assertNotIn('encashable', client.get(f'{REQUESTS}utils/', {'static': 'true'}).data)
+
+    def test_utils_excludes_the_draft_being_edited(self):
+        draft = self.create_own()
+        client = self.client_for(self.subject_user)
+
+        blocked = client.get(f'{REQUESTS}utils/', {'encashable': 'true'}).data['encashable']
+        self.assertFalse(blocked['can_encash'])
+        self.assertEqual(blocked['open_request_id'], draft.pk)
+
+        editing = client.get(f'{REQUESTS}utils/', {'encashable': 'true', 'encashment_id': draft.pk}).data['encashable']
+        self.assertTrue(editing['can_encash'])
 
 
 class ManagementFlowTest(LeaveEncashmentTestBase):
@@ -330,14 +340,15 @@ class ManagementFlowTest(LeaveEncashmentTestBase):
         encashment.refresh_from_db()
         self.assertEqual(encashment.status, 'Cancelled')
 
-    def test_hr_encashable_balance_for_an_employee(self):
-        response = self.client_for(self.hr_user).get(
-            f'{MANAGEMENT}encashable-balance/', {'employee_id': self.subject.employee_id},
+    def test_hr_utils_reports_what_an_employee_can_encash(self):
+        client = self.client_for(self.hr_user)
+        response = client.get(
+            f'{MANAGEMENT}utils/', {'encashable': 'true', 'employee_id': self.subject.employee_id},
         )
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data['max_encashable_days'], 10)
+        self.assertEqual(response.data['encashable']['max_encashable_days'], 10)
 
-        missing = self.client_for(self.hr_user).get(f'{MANAGEMENT}encashable-balance/')
+        missing = client.get(f'{MANAGEMENT}utils/', {'encashable': 'true'})
         self.assertEqual(missing.status_code, 400)
 
     def test_fetch_requires_a_company(self):
