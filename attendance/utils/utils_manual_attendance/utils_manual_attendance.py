@@ -726,6 +726,15 @@ class ManualAttendanceUtils(AuditLogMixin):
             if status_ and status_ not in valid_statuses:
                 raise ValidationError(f"Invalid status. Choose from: {valid_statuses}")
 
+            leave_policy = None
+            if status_ == 'on_leave':
+                leave_type_id = self.request.data.get('leave_id')
+                if not leave_type_id:
+                    raise ValidationError("No leave type provided")
+                leave_policy = CompanyLeavePolicy.objects.filter(id=leave_type_id).first()
+                if not leave_policy:
+                    raise ValidationError("Invalid leave type")
+
             created_records = []
             updated_records = []
             errors = []
@@ -750,6 +759,10 @@ class ManualAttendanceUtils(AuditLogMixin):
                 attendance_settings = attendance_settings_cache[company_id]
                 if not attendance_settings:
                     errors.append({"employee_id": employee_id, "error": "No Attendance Settings Configured"})
+                    continue
+
+                if leave_policy and leave_policy.company_id != company_id:
+                    errors.append({"employee_id": employee_id, "error": "Leave type does not belong to the employee's company"})
                     continue
 
                 # Fetch existing attendance records and work schedules for the whole
@@ -870,19 +883,60 @@ class ManualAttendanceUtils(AuditLogMixin):
                         # bulk edit replaced, not just what it produced.
                         previous_values = None if created else attendance_snapshot(existing_record)
 
-                        attendance_record.check_in_time = check_in_time
-                        attendance_record.check_out_time = check_out_time
-                        attendance_record.status = record_status
-                        attendance_record.check_in_method = 'manual'
-                        attendance_record.check_out_method = 'manual'
-                        attendance_record.check_in_location = check_in_location
-                        attendance_record.check_out_location = check_out_location
-                        attendance_record.workhours = work_hours
-                        attendance_record.overtime_hours = overtime_hours
-                        attendance_record.manually_attendance_notes = remarks
-                        attendance_record.created_by = self.request.user
-                        attendance_record.is_regularized = True
-                        attendance_record.save()
+                        # Savepoint per date: a leave validation failure is reported for
+                        # this date only, without leaving a half-written leave request.
+                        with transaction.atomic():
+                            was_on_leave = existing_record is not None and existing_record.status == 'on_leave'
+
+                            # Release the same-day approved leave request when the
+                            # employee is moved off 'on_leave' status.
+                            if was_on_leave and record_status != 'on_leave':
+                                released_leave_request = LeaveRequest.objects.filter(
+                                    employee=employee, leave_start_date=current_date, leave_end_date=current_date, status='Approved'
+                                ).first()
+                                if released_leave_request:
+                                    released_balance, _created = EmployeeLeaveBalance.objects.get_or_create(
+                                        employee=employee, leave_policy=released_leave_request.leave_policy, year=current_date.year
+                                    )
+                                    released_balance.total_used_days = max(0, released_balance.total_used_days - released_leave_request.leave_days)
+                                    released_balance.save()
+                                    released_leave_request.delete()
+
+                            # Every manual 'on_leave' day is backed by an approved leave
+                            # request and charged to the balance, as in single create.
+                            if record_status == 'on_leave' and not was_on_leave:
+                                employee_leave_balance = self._validate_manual_leave_balance(
+                                    employee=employee,
+                                    leave_policy=leave_policy,
+                                    target_date=current_date,
+                                    requested_days=1
+                                )
+                                leave_request = LeaveRequest(
+                                    employee=employee,
+                                    leave_policy=leave_policy,
+                                    leave_start_date=current_date,
+                                    leave_end_date=current_date,
+                                    leave_days=1,
+                                    status='Approved',
+                                    balance_already_updated=True
+                                )
+                                leave_request.save(skip_custom_logic=True)
+                                employee_leave_balance.total_used_days += 1
+                                employee_leave_balance.save()
+
+                            attendance_record.check_in_time = check_in_time
+                            attendance_record.check_out_time = check_out_time
+                            attendance_record.status = record_status
+                            attendance_record.check_in_method = 'manual'
+                            attendance_record.check_out_method = 'manual'
+                            attendance_record.check_in_location = check_in_location
+                            attendance_record.check_out_location = check_out_location
+                            attendance_record.workhours = work_hours
+                            attendance_record.overtime_hours = overtime_hours
+                            attendance_record.manually_attendance_notes = remarks
+                            attendance_record.created_by = self.request.user
+                            attendance_record.is_regularized = True
+                            attendance_record.save()
 
                         existing_records[current_date] = attendance_record
 
@@ -1172,7 +1226,6 @@ class ManualAttendanceUtils(AuditLogMixin):
             errors = []
             pending_logs = []
             holiday_overrides = []
-            current_year = timezone.now().year
 
             for index, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
                 if not row or all(cell in (None, '') for cell in row[1:6]):
@@ -1286,7 +1339,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                         ).first()
                         if released_leave_request:
                             released_balance, _created = EmployeeLeaveBalance.objects.get_or_create(
-                                employee=employee, leave_policy=released_leave_request.leave_policy, year=current_year
+                                employee=employee, leave_policy=released_leave_request.leave_policy, year=target_date.year
                             )
                             released_balance.total_used_days = max(0, released_balance.total_used_days - released_leave_request.leave_days)
                             released_balance.save()

@@ -11,7 +11,7 @@ from system_manager.utils.name_search import NameSearch
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer
 
-from ..models import EmployeeLeaveBalance
+from ..models import EmployeeLeaveBalance, LeaveRequest
 from ..serializer.leave_balance_serializer import (
     EmployeeLeaveBalanceListSerializer,
     EmployeeLeaveBalanceDetailSerializer,
@@ -100,7 +100,51 @@ class LeaveBalanceUtils(AuditLogMixin):
         self.log_action(
             request=self.request, action='READ', model_name=MODEL_NAME, record_id=str(pk)
         )
-        return EmployeeLeaveBalanceDetailSerializer(balance).data
+        data = EmployeeLeaveBalanceDetailSerializer(balance).data
+        data['leave_requests'] = self._balance_leave_requests(balance)
+        return data
+
+    def _balance_leave_requests(self, balance):
+        """Approved and pending leave requests that draw on this balance.
+
+        Approved days make up total_used_days and pending days are reserved against
+        the available balance. A leave spanning a year boundary is listed under each
+        year it touches, with days_in_year holding only that year's share.
+        """
+        leave_requests = LeaveRequest.objects.select_related(
+            'leave_policy', 'replacement_employee',
+            'employee__employee_company', 'employee__employee_working_location',
+        ).filter(
+            employee=balance.employee,
+            leave_policy=balance.leave_policy,
+            status__in=['Approved', 'Pending'],
+            leave_start_date__year__lte=balance.year,
+            leave_end_date__year__gte=balance.year,
+        ).order_by('-leave_start_date')
+
+        rows = []
+        for leave_request in leave_requests:
+            if leave_request.leave_start_date.year == leave_request.leave_end_date.year:
+                days_in_year = leave_request.leave_days
+            else:
+                days_in_year = leave_request.get_days_breakdown_for_year_interval().get(balance.year, 0)
+            replacement = leave_request.replacement_employee
+            rows.append({
+                'id': leave_request.id,
+                'leave_start_date': leave_request.leave_start_date,
+                'leave_end_date': leave_request.leave_end_date,
+                'leave_days': leave_request.leave_days,
+                'days_in_year': days_in_year,
+                'status': leave_request.status,
+                'leave_reason': leave_request.leave_reason,
+                'return_date': leave_request.return_date,
+                'replacement_employee': (
+                    f"{replacement.employee_full_name()} ({replacement.employee_id})" if replacement else None
+                ),
+                'created_by_hr': leave_request.created_by_hr,
+                'created_at': leave_request.created_at,
+            })
+        return rows
 
     # ------------------------------------------------------------------ write
     @transaction.atomic
