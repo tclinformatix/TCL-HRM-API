@@ -3303,6 +3303,17 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 .select_related('reviewed_by')
             }
 
+            def _status_code(raw_status):
+                # 'on_leave' → 'L' (Leave), 'late' → 'Late', others → first letter
+                if not raw_status:
+                    return '-'
+                code = raw_status[0].upper()
+                if code == 'O':
+                    return 'L'
+                if code == 'L':
+                    return 'Late'
+                return code
+
             result = []
             for i, employee in enumerate(filtered_employees):
                 record = {}
@@ -3319,18 +3330,14 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     daily_attendance['day'] = attendance.date.strftime("%a")
                     daily_attendance['check-in-time'] = localtime(attendance.check_in_time).strftime("%I:%M %p") if attendance.check_in_time else '-'
                     daily_attendance['check-out-time'] = localtime(attendance.check_out_time).strftime("%I:%M %p") if attendance.check_out_time else '-'
-                    daily_attendance['status'] = attendance.status[0].upper()
-                    if daily_attendance['status'] == 'O':
-                        daily_attendance['status'] = 'L' # Leave
-                    elif daily_attendance['status'] == 'L':
-                        daily_attendance['status'] = 'Late'
+                    daily_attendance['status'] = _status_code(attendance.status)
                     daily_attendance['is_regularized'] = attendance.is_regularized
                     regularized_data = {}
                     if attendance.is_regularized:
                         regularized_record = regularizations_by_record.get(attendance.pk)
                         regularized_data['dd/mm/yyyy'] = attendance.date.strftime("%d/%m/%Y")
                         regularized_data['day'] = attendance.date.strftime("%a")
-                        regularized_data['current_status'] = attendance.status[0].upper() if attendance.status else '-'
+                        regularized_data['current_status'] = _status_code(attendance.status)
                         regularized_data['current-check-in-time'] = localtime(attendance.check_in_time).strftime("%I:%M %p") if attendance.check_in_time else '-'
                         regularized_data['current-check-out-time'] = localtime(attendance.check_out_time).strftime("%I:%M %p") if attendance.check_out_time else '-'
                         if regularized_record:
@@ -3338,7 +3345,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             regularized_data['requested_check_out_time'] = localtime(regularized_record.requested_check_out_time).strftime("%I:%M %p") if regularized_record.requested_check_out_time else '-'
                             regularized_data['approved_check_in_time'] = localtime(regularized_record.approved_check_in_time).strftime("%I:%M %p") if regularized_record.approved_check_in_time else '-'
                             regularized_data['approved_check_out_time'] = localtime(regularized_record.approved_check_out_time).strftime("%I:%M %p") if regularized_record.approved_check_out_time else '-'
-                            regularized_data['approved_status'] = regularized_record.approved_requested_status[0].upper() if regularized_record.approved_requested_status else '-'
+                            regularized_data['approved_status'] = _status_code(
+                                regularized_record.approved_requested_status or regularized_record.requested_status
+                            )
                             regularized_data['reason'] = regularized_record.reason
                             regularized_data['reviewed_by'] = f"Employee ID: {regularized_record.reviewed_by.username}" if regularized_record.reviewed_by else "-"
                             regularized_data['reviewer_comments'] = regularized_record.reviewer_comments
@@ -3646,7 +3655,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     # ── REGULARISED ───────────────────────────────────────────────
                     if is_reg:
                         reg_data  = att.get('regularized_data', {})
-                        disp_st   = reg_data.get('approved_status', st) or st
+                        # The record already holds the approved outcome; the request's
+                        # approved status can be blank when only times were regularized.
+                        disp_st   = st
                         check_in  = att.get('check-in-time',  '-')
                         check_out = att.get('check-out-time', '-')
 
@@ -4104,64 +4115,41 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         continue
 
                     st     = att.get('status', '')           # e.g. 'P', 'A', 'L', 'H' …
-                    is_reg = att.get('is_regularized', False)
 
-                    # ── regularised record → single status initial, coloured ─────
-                    if is_reg:
-                        reg_info = att.get('regularized_data', {})
-                        disp_st  = reg_info.get('approved_status', st)
+                    # Regularized records render like any other: the record already
+                    # holds the approved status and check-in/check-out times.
+                    check_in  = att.get('check-in-time',  '-')
+                    check_out = att.get('check-out-time', '-')
 
-                        if disp_st == 'L':                  # Leave → 'L', no special colour
-                            cell_color = row_bg
-                            row.append(Paragraph('L', reg_s))
-                        elif disp_st == 'Late':             # Late → yellow empty box
-                            cell_color = C_YELLOW
-                            row.append('')
-                        elif disp_st == 'A':                # Absent → red with 'A'
-                            cell_color = C_RED
-                            row.append(Paragraph('A', reg_s))
-                        else:                               # Present / other → row colour
-                            cell_color = row_bg
-                            row.append(Paragraph(disp_st, reg_s))
-
+                    if st == 'L':                               # On Leave → just show "L"
+                        row.append(Paragraph('L', reg_s))
                         cmd.append(('BACKGROUND',
                                     (col_num, data_row_num),
-                                    (col_num, data_row_num), cell_color))
+                                    (col_num, data_row_num), C_LIGHT_GREY))
 
-                    # ── normal record → split cell (check-in / check-out) ────────
-                    else:
-                        check_in  = att.get('check-in-time',  '-')
-                        check_out = att.get('check-out-time', '-')
-
-                        if st == 'L':                               # On Leave → just show "L"
-                            row.append(Paragraph('L', reg_s))
+                    elif check_in == '-' and check_out == '-':  # No times → status-coloured box
+                        if st == 'Late':                        # Late → yellow empty box
+                            row.append('')
                             cmd.append(('BACKGROUND',
                                         (col_num, data_row_num),
-                                        (col_num, data_row_num), C_LIGHT_GREY))
-
-                        elif check_in == '-' and check_out == '-':  # No times → status-coloured box
-                            if st == 'Late':                        # Late → yellow empty box
-                                row.append('')
-                                cmd.append(('BACKGROUND',
-                                            (col_num, data_row_num),
-                                            (col_num, data_row_num), C_YELLOW))
-                            else:                                   # Absent or other → show status initial
-                                cell_color = C_RED if st == 'A' else row_bg
-                                row.append(Paragraph(st, reg_s))
-                                cmd.append(('BACKGROUND',
-                                            (col_num, data_row_num),
-                                            (col_num, data_row_num), cell_color))
-
-                        else:                                       # Has times → split cell
-                            row.append(_split_cell(check_in, check_out))
-                            cell_color = (
-                                C_YELLOW if st == 'Late' else
-                                C_RED    if st == 'A'    else
-                                C_WHITE
-                            )
+                                        (col_num, data_row_num), C_YELLOW))
+                        else:                                   # Absent or other → show status initial
+                            cell_color = C_RED if st == 'A' else row_bg
+                            row.append(Paragraph(st, reg_s))
                             cmd.append(('BACKGROUND',
                                         (col_num, data_row_num),
                                         (col_num, data_row_num), cell_color))
+
+                    else:                                       # Has times → split cell
+                        row.append(_split_cell(check_in, check_out))
+                        cell_color = (
+                            C_YELLOW if st == 'Late' else
+                            C_RED    if st == 'A'    else
+                            C_WHITE
+                        )
+                        cmd.append(('BACKGROUND',
+                                    (col_num, data_row_num),
+                                    (col_num, data_row_num), cell_color))
 
                 table_data.append(row)
 
