@@ -661,7 +661,9 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = LeaveRequest
         fields = '__all__'
-        read_only_fields = ('created_at', 'updated_at', 'leave_days')
+        # status only moves through approve/reject/cancel; accepting it here let a
+        # request be created already Approved, skipping every signatory.
+        read_only_fields = ('created_at', 'updated_at', 'leave_days', 'status', 'created_by')
 
     def get_employee_working_location(self,obj):
         if obj.employee:

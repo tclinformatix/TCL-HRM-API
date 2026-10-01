@@ -354,25 +354,32 @@ class LeaveRequest(models.Model):
                 exclude_pk=self.pk, create_missing=True,
             )
             if self._needs_balance_check():
-                # Only name the year when the request actually spans more than one,
-                # so single-year messages read exactly as they did before.
                 spans_years = len(year_rows) > 1
                 for row in year_rows:
-                    if row['fits']:
-                        continue
-                    year_label = f" for {row['year']}" if spans_years else ""
-                    if row['reason'] == 'balance':
-                        raise ValidationError(
-                            f"Insufficient leave balance{year_label}. "
-                            f"Available: {row['current_leave_balance']}, "
-                            f"Requested: {row['days_in_year']}"
-                        )
-                    raise ValidationError(
-                        f"Insufficient leave balance{year_label} considering other pending requests for this leave type. "
-                        f"Available: {max(0,row['current_leave_balance']-row['pending_leave_days'])}, "
-                        f"Already Pending: {row['pending_leave_days']}, "
-                        f"Requested: {row['days_in_year']}"
-                    )
+                    if not row['fits']:
+                        raise ValidationError(self.balance_shortfall_message(row, spans_years))
+
+    @staticmethod
+    def balance_shortfall_message(row, spans_years):
+        """Why an evaluate_year_balances() row does not fit. Shared by clean() and the
+        request preview, so what the employee is shown is exactly what submit raises.
+
+        The year is only named when the request spans more than one, so single-year
+        messages read as they always have.
+        """
+        year_label = f" for {row['year']}" if spans_years else ""
+        if row['reason'] == 'balance':
+            return (
+                f"Insufficient leave balance{year_label}. "
+                f"Available: {row['current_leave_balance']}, "
+                f"Requested: {row['days_in_year']}"
+            )
+        return (
+            f"Insufficient leave balance{year_label} considering other pending requests for this leave type. "
+            f"Available: {max(0,row['current_leave_balance']-row['pending_leave_days'])}, "
+            f"Already Pending: {row['pending_leave_days']}, "
+            f"Requested: {row['days_in_year']}"
+        )
 
     # In your LeaveRequest model's save method:
     @transaction.atomic
