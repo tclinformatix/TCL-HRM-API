@@ -24,7 +24,7 @@ jobs:
           script: |
             set -e
 
-            cd /root/hrm-api.tclinformatix
+            cd /root/app/nexora/backend/hrm-api.tclinformatix
 
             # Retry only the network steps. Everything after them runs under
             # set -e: a step that fails stops the deploy before the services

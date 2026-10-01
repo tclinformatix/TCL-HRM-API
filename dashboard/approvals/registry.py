@@ -43,8 +43,7 @@ class WorkflowActions:
     Each path takes the APPROVAL ROW's pk, which is what the queue already emits
     as `approval_id`. Verified per workflow: leave's
     `approve_leave` does `get_object_or_404(LeaveRequestApproval, pk=pk)`,
-    encashment's `approve_encashment_request` does
-    `EncashmentSignatoryApprovalLayer.objects.get(pk=approve_id)`, and so on.
+    and so on.
 
     `requires_form` marks a workflow whose approve endpoint takes decisions this
     panel does not collect. Salary increment is the case: it accepts a

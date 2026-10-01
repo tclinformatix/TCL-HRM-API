@@ -193,8 +193,8 @@ class RoleAPITest(TestCase):
         url = f'{self.base_url}{role.pk}/delete/'
         response = self.client.delete(url)
         
-        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertEqual(response.data['message'], 'Role deleted successfully')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data['success'])
         self.assertFalse(Role.objects.filter(pk=role.pk).exists())
     
     def test_delete_system_role_forbidden(self):

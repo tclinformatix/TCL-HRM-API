@@ -55,9 +55,8 @@ DOMAIN_MODELS = {
     ),
     'service_leave_management.employeeleavebalance': (analytics_cache.DOMAIN_LEAVE,),
     'service_leave_management.companyleavepolicy': (analytics_cache.DOMAIN_LEAVE,),
-    'service_leave_management.encashmentrequest': (analytics_cache.DOMAIN_LEAVE,),
-    'service_leave_management.encashmentsignatoryapprovallayer': (
-        analytics_cache.DOMAIN_APPROVAL,
+    'service_leave_management.encashmentrequest': (
+        analytics_cache.DOMAIN_LEAVE, analytics_cache.DOMAIN_APPROVAL,
     ),
 
     # --- payroll ----------------------------------------------------------

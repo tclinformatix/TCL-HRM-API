@@ -31,6 +31,9 @@ KIND_LOOKUP = 'lookup'
 TRUTHY = {'1', 'true', 't', 'yes', 'y', 'on'}
 FALSY = {'0', 'false', 'f', 'no', 'n', 'off'}
 
+#: The date format a typed-in date cell must use; shown in date column headers.
+DATE_INPUT_FORMAT = 'YYYY-MM-DD'
+
 #: What separates a code from its name in a dropdown value — `1201 — Inventory`.
 #:
 #: A dropdown of bare codes is unusable, and Excel's type-ahead can only match
@@ -84,6 +87,17 @@ class ColumnSpec:
         """Columns the parser should read back from an uploaded file."""
         return not self.computed
 
+    @property
+    def template_header(self):
+        """
+        Header text as written into a template's header row. Date columns
+        carry the expected format so it is visible without opening the help.
+        The parser matches either this or the bare `header`.
+        """
+        if self.kind == KIND_DATE:
+            return f'{self.header} ({DATE_INPUT_FORMAT})'
+        return self.header
+
     def coerce(self, value):
         """
         Raw cell value → typed Python value.
@@ -126,7 +140,7 @@ class ColumnSpec:
                 return value
             parsed = parse_date(str(value).strip()[:10])
             if parsed is None:
-                raise ValueError(f'"{value}" is not a valid date. Use YYYY-MM-DD.')
+                raise ValueError(f'"{value}" is not a valid date. Use {DATE_INPUT_FORMAT}.')
             return parsed
 
         if self.kind == KIND_BOOL:

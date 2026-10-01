@@ -7,3 +7,5 @@ class ServiceLeaveManagementConfig(AppConfig):
 
     def ready(self):
         import service_leave_management.signals
+        from service_leave_management.utils.utils_encashment.utils_signatory_handler import register as _register_leave_encashment_signatory_handler
+        _register_leave_encashment_signatory_handler()

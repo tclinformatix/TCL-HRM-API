@@ -6,8 +6,8 @@ worked before moving on. Background and the full list of rotated secrets:
 `SECRETS_ROTATION_RUNBOOK.md`; server hardening: `HOSTING_SECURITY.md`.
 
 `<hrm-api>`, `<erp-api>` and `<frontend>` stand for the production host names.
-App folders on the servers (from the deploy workflows): `/root/hrm-api.tclinformatix`,
-`/root/erp-api.tclinformatix`, `/root/hrm.tclinformatix`.
+App folders on the servers (from the deploy workflows): `root/app/nexora/backend/hrm-api.tclinformatix`,
+`root/app/nexora/backend/erp-api.tclinformatix`, `root/app/nexora/frontend/hrm.tclinformatix`.
 
 **What users notice:** everyone is signed out once and signs in again; anyone
 still on the default password must choose a new one at that sign-in.

@@ -70,7 +70,7 @@ def _row_values(row, columns):
 def _build_csv(spec, columns, rows):
     buffer = io.StringIO(newline='')
     writer = csv.writer(buffer, lineterminator='\r\n')
-    writer.writerow(['Row', ERROR_HEADER, *[c.header for c in columns]])
+    writer.writerow(['Row', ERROR_HEADER, *[c.template_header for c in columns]])
     for row in rows:
         writer.writerow([
             row.row_number, row.error_text, *_row_values(row, columns),
@@ -93,7 +93,7 @@ def _build_csv_sectioned(spec, rows):
     }
     headers = ['Row', 'Sheet', ERROR_HEADER]
     for section in spec.sections:
-        headers.extend(f'{section.title}: {c.header}' for c in section_columns[section.key])
+        headers.extend(f'{section.title}: {c.template_header}' for c in section_columns[section.key])
     writer.writerow(headers)
 
     for row in rows:
@@ -112,7 +112,7 @@ def _build_csv_sectioned(spec, rows):
 
 
 def _write_error_sheet(sheet, title_text, subtitle_text, columns, rows):
-    headers = ['Row', ERROR_HEADER, *[c.header for c in columns]]
+    headers = ['Row', ERROR_HEADER, *[c.template_header for c in columns]]
     widths = [8, 70, *[c.width for c in columns]]
 
     sheet['A1'] = title_text

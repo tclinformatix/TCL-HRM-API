@@ -227,7 +227,7 @@ def _build_csv_template_sectioned(spec, ctx):
     section_files = []
     for section in spec.sections:
         input_columns = [c for c in section.columns if c.is_input]
-        headers = [c.header for c in input_columns]
+        headers = [c.template_header for c in input_columns]
         data_rows = [headers]
         for row in prepopulated.get(section.key) or []:
             data_rows.append([row.get(column.key) for column in input_columns])
@@ -256,7 +256,7 @@ def build_csv_template(spec, ctx):
         return _build_csv_template_sectioned(spec, ctx)
 
     input_columns = [c for c in spec.columns if c.is_input]
-    headers = [c.header for c in input_columns]
+    headers = [c.template_header for c in input_columns]
 
     data_rows = [headers]
     for row in spec.prepopulate(ctx) or []:

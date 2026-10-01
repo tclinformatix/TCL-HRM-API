@@ -3,7 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.response import Response
 from django.db import transaction, IntegrityError
-from django.db.models import Q, Count
+from django.db.models import Q, Count, ProtectedError
 from django.utils import timezone
 from datetime import datetime
 from authentication.models import HRMUser
@@ -24,6 +24,8 @@ from manage_permissions.manage_permission_decorators import require_permission
 from .utils.util_hierarchical_permissions import HierarchicalPermissionMixin
 from .utils.util_audit_log import AuditLogMixin
 from .utils.util_permission_audit import PermissionAuditService
+from .utils.util_permission_directory import user_scope_q
+from .utils.util_role_management import list_roles, role_delete_impact
 from .constants import humanise_action
 from .utils.util_manage_permission import FeatureUtils,PermissionCheckUtils
 from .matrix_actions import (
@@ -379,10 +381,14 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
                          'role-permissions'],['view'])
     @action(detail=False, methods=['GET'], url_path='fetch-all', url_name='fetch-all')
     def fetch_all_roles(self, request):
-        """Retrieves all roles."""
-        roles = with_role_counts(Role.objects.filter(is_active=True)).order_by('-pk','name')
-        serializer = RoleSerializer(roles, many=True)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        """
+        Roles, alphabetically.
+
+        A plain array of active roles by default (what the role pickers read);
+        pass `page`/`page_size` for one page of every role with totals. `search`
+        matches name and description in both forms. See `list_roles`.
+        """
+        return Response(list_roles(request.query_params), status=status.HTTP_200_OK)
 
     @require_permission(['restricted'],['view'])
     @action(detail=True, methods=['GET'], url_path='fetch-role', url_name='fetch-role')
@@ -431,21 +437,56 @@ class RoleViewSet(HistoryActionsMixin, AuditLogMixin, viewsets.ViewSet):
             return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
 
     @require_permission(['role-management'],['delete'])
+    @action(detail=True, methods=['GET'], url_path='delete-impact', url_name='delete-impact')
+    def delete_impact(self, request, pk=None):
+        """Who would lose which permissions if this role were deleted. Writes nothing."""
+        role = Role.objects.filter(pk=pk).first()
+        if role is None:
+            return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(
+            role_delete_impact(role, scope=user_scope_q(request)), status=status.HTTP_200_OK,
+        )
+
+    @require_permission(['role-management'],['delete'])
     @action(detail=True, methods=['DELETE'], url_path='delete', url_name='delete')
     def delete_role(self, request, pk=None):
-        """Deletes a role."""
-        try:
-            role = Role.objects.get(pk=pk)
-            if role.is_system_role:
-                return Response({'error': 'System roles cannot be deleted'}, status=status.HTTP_403_FORBIDDEN)
+        """
+        Deletes a role.
 
-            role_data = RoleSerializer(role).data
+        Answers 200 with a body: this used to be a 204 carrying JSON, and a 204
+        has no body on the wire, so the browser's `response.json()` threw and a
+        delete that had worked was reported as a failure.
+        """
+        role = Role.objects.filter(pk=pk).first()
+        if role is None:
+            return Response({'error': 'Role not found', 'code': 'not_found'},
+                            status=status.HTTP_404_NOT_FOUND)
+        if role.is_system_role:
+            return Response({'error': 'System roles cannot be deleted', 'code': 'system_role'},
+                            status=status.HTTP_403_FORBIDDEN)
+
+        impact = role_delete_impact(role, member_limit=0)
+        role_data = RoleSerializer(role).data
+        summary = {
+            'members_unassigned': impact['members_count'] + impact['dormant_members_count'],
+            'members_affected': impact['affected_count'],
+            'permissions_removed': impact['permissions_count'],
+        }
+        try:
             with transaction.atomic():
-                self.log_action('DELETE', role, role_data)
+                self.log_action('DELETE', role, {**role_data, **summary})
                 role.delete()
-            return Response({'message': 'Role deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
-        except Role.DoesNotExist:
-            return Response({'error': 'Role not found'}, status=status.HTTP_404_NOT_FOUND)
+        except (ProtectedError, IntegrityError):
+            return Response({
+                'error': 'This role is still referenced by other records and cannot be deleted.',
+                'code': 'in_use',
+            }, status=status.HTTP_409_CONFLICT)
+
+        return Response({
+            'success': True,
+            'message': f'Role "{role_data["name"]}" deleted successfully',
+            'data': {'role': {'id': role_data['id'], 'name': role_data['name']}, **summary},
+        }, status=status.HTTP_200_OK)
 
     @require_permission(['role-permissions'],['view'])
     @action(detail=True, methods=['GET'], url_path='permissions', url_name='permissions')
@@ -1776,6 +1817,38 @@ class PermissionCheckViewSet(EffectiveAccessMixin, AuditLogMixin, HierarchicalPe
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
+def _scope_ids(request):
+    """
+    `(company_ids, location_ids, error_response)` from a data-scope request.
+
+    Ids arrive as strings from the browser and were compared against integer
+    primary keys, so the "not found" list named every id that was sent — the
+    valid ones included. A repeated id also failed the length check and was
+    reported as a company that does not exist. Both lists are returned as
+    ordered, de-duplicated integers; anything else is a 400 that says which
+    value was wrong.
+    """
+    cleaned = []
+    for key in ('company_ids', 'location_ids'):
+        raw = request.data.get(key) or []
+        if not isinstance(raw, (list, tuple)):
+            return None, None, Response({'error': f'{key} must be a list'},
+                                        status=status.HTTP_400_BAD_REQUEST)
+        ids = []
+        for value in raw:
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                return None, None, Response(
+                    {'error': f'{key} contains a value that is not an id: {value!r}'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if number not in ids:
+                ids.append(number)
+        cleaned.append(ids)
+    return cleaned[0], cleaned[1], None
+
+
 class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for RoleExtentededPermission model providing CRUD operations.
@@ -1899,8 +1972,9 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         """Assigns companies and locations to a role with optimized handling."""
         # Input validation
         role_id = request.data.get('role_id')
-        company_ids = request.data.get('company_ids', [])
-        location_ids = request.data.get('location_ids', [])
+        company_ids, location_ids, invalid = _scope_ids(request)
+        if invalid:
+            return invalid
 
         # Validate required fields
         if not role_id:
@@ -1966,10 +2040,18 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
 
             with transaction.atomic():
                 # Create or get role extended permission
-                role_extended_permission, created = RoleExtentededPermission.objects.get_or_create(
-                    role=role,
-                    defaults={'is_active': True}
-                )
+                # Nothing makes (role) unique, so `get_or_create` raises on a
+                # duplicate row. Take the oldest, and switch it back on: the
+                # read endpoint only returns active rows, so writing into an
+                # inactive one looked like the save had been lost.
+                role_extended_permission = RoleExtentededPermission.objects.filter(
+                    role=role).order_by('-is_active', 'pk').first()
+                created = role_extended_permission is None
+                if created:
+                    role_extended_permission = RoleExtentededPermission.objects.create(role=role, is_active=True)
+                elif not role_extended_permission.is_active:
+                    role_extended_permission.is_active = True
+                    role_extended_permission.save(update_fields=['is_active', 'updated_at'])
 
                 # Add companies and locations using bulk operations
                 if companies:
@@ -2034,8 +2116,9 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         """Removes companies and locations from a role with optimized handling."""
         # Input validation
         role_id = request.data.get('role_id')
-        company_ids = request.data.get('company_ids', [])
-        location_ids = request.data.get('location_ids', [])
+        company_ids, location_ids, invalid = _scope_ids(request)
+        if invalid:
+            return invalid
 
         if not role_id:
             return Response({
@@ -2065,9 +2148,9 @@ class RoleExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                 }, status=status.HTTP_403_FORBIDDEN)
 
             # Get role extended permission with validation
-            try:
-                role_extended_permission = RoleExtentededPermission.objects.get(role=role, is_active=True)
-            except RoleExtentededPermission.DoesNotExist:
+            role_extended_permission = RoleExtentededPermission.objects.filter(
+                role=role, is_active=True).order_by('pk').first()
+            if role_extended_permission is None:
                 return Response({
                     'error': 'Role extended permission not found',
                     'details': f'No extended permissions found for role: {role.name}'
@@ -2308,8 +2391,9 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         """Assigns companies and locations to a user with optimized handling."""
         # Input validation
         user_id = request.data.get('user_id')
-        company_ids = request.data.get('company_ids', [])
-        location_ids = request.data.get('location_ids', [])
+        company_ids, location_ids, invalid = _scope_ids(request)
+        if invalid:
+            return invalid
 
         # Validate required fields
         if not user_id:
@@ -2376,10 +2460,16 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
 
             with transaction.atomic():
                 # Create or get user extended permission
-                user_extended_permission, created = UserExtentededPermission.objects.get_or_create(
-                    user=user,
-                    defaults={'is_active': True}
-                )
+                # See the role endpoint: (user) is not unique and the read
+                # endpoint hides inactive rows.
+                user_extended_permission = UserExtentededPermission.objects.filter(
+                    user=user).order_by('-is_active', 'pk').first()
+                created = user_extended_permission is None
+                if created:
+                    user_extended_permission = UserExtentededPermission.objects.create(user=user, is_active=True)
+                elif not user_extended_permission.is_active:
+                    user_extended_permission.is_active = True
+                    user_extended_permission.save(update_fields=['is_active', 'updated_at'])
 
                 # Add companies and locations using bulk operations
                 if companies:
@@ -2444,8 +2534,9 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
         """Removes companies and locations from a user with optimized handling."""
         # Input validation
         user_id = request.data.get('user_id')
-        company_ids = request.data.get('company_ids', [])
-        location_ids = request.data.get('location_ids', [])
+        company_ids, location_ids, invalid = _scope_ids(request)
+        if invalid:
+            return invalid
 
         if not user_id:
             return Response({
@@ -2476,9 +2567,9 @@ class UserExtentededPermissionViewSet(AuditLogMixin, viewsets.ViewSet):
                 }, status=status.HTTP_404_NOT_FOUND)
 
             # Get user extended permission with validation
-            try:
-                user_extended_permission = UserExtentededPermission.objects.get(user=user, is_active=True)
-            except UserExtentededPermission.DoesNotExist:
+            user_extended_permission = UserExtentededPermission.objects.filter(
+                user=user, is_active=True).order_by('pk').first()
+            if user_extended_permission is None:
                 return Response({
                     'error': 'User extended permission not found',
                     'details': f'No extended permissions found for user: {user.username}'

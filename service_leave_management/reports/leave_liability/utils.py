@@ -12,7 +12,7 @@ leave balance is not "small" or "unmodelled": it is zero, and the report says so
 rather than quietly valuing every leave type and inflating the number.
 
 **The per-day rate is the company's own.** It comes from
-``EncashmentUtils.fetch_employee_salary_per_day`` — the same helper that decides
+``utils_encashment_calculations.salary_per_day_for`` — the same helper that decides
 what an approved encashment actually pays. Its rule is the employee's salary
 amount divided by 30 where ``PayrollSettings.use_fixed_30_days`` is set (Bangladesh
 labour practice), otherwise by the number of days in the *current calendar
@@ -40,7 +40,7 @@ from hr_reports import (
     cards_section, chart, column, info_section, note_section, table_section,
 )
 from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
-from service_leave_management.utils.utils_encashment_funcs import EncashmentUtils
+from service_leave_management.utils.utils_encashment.utils_encashment_calculations import salary_per_day_for
 
 ZERO = Decimal('0')
 
@@ -72,8 +72,7 @@ class LeaveLiabilityReport(BaseWorkforceReport):
                             'employee__employee_working_location', 'leave_policy')
         )
 
-        encashment = EncashmentUtils(self.ctx.request)
-        rows = [self._row(balance, encashment) for balance in balances]
+        rows = [self._row(balance) for balance in balances]
         rows = [row for row in rows if row['days'] > 0]
         rows.sort(key=lambda row: -(row['value'] or ZERO))
 
@@ -138,11 +137,11 @@ class LeaveLiabilityReport(BaseWorkforceReport):
             column('note', 'Note', FMT_TEXT, width=1.8),
         ]
 
-    def _row(self, balance, encashment):
+    def _row(self, balance):
         employee = balance.employee
         policy = balance.leave_policy
         days = balance.leave_balance or 0
-        rate = self._rate(encashment, employee)
+        rate = self._rate(employee)
 
         # `encashment_policy` is a percentage cap on how much of the balance one
         # request may encash, despite the field name. Floored to whole days,
@@ -167,26 +166,18 @@ class LeaveLiabilityReport(BaseWorkforceReport):
         }
 
     @staticmethod
-    def _rate(encashment, employee):
+    def _rate(employee):
         """
         The company's own per-day rate, or ``None``.
 
-        ``fetch_employee_salary_per_day`` swallows every failure into a bare
-        ``except`` and returns a DRF ``Response`` object from it — so an employee
-        with no salary structure, or one whose structure resolves to a null
-        amount, comes back as something that is not a number at all. Multiplying
-        that by a day count would raise; treating it as zero would report a real
-        liability as nil. It is reported as unvalued instead.
+        An employee with no salary structure (or payroll settings) has no rate, and is
+        reported as unvalued rather than valued at zero.
         """
         try:
-            rate = encashment.fetch_employee_salary_per_day(employee)
+            rate = salary_per_day_for(employee)
         except Exception:
             return None
-        if isinstance(rate, Decimal):
-            return rate if rate > 0 else None
-        if isinstance(rate, (int, float)) and not isinstance(rate, bool):
-            return Decimal(str(rate)) if rate > 0 else None
-        return None
+        return rate if rate is not None and rate > 0 else None
 
     @staticmethod
     def _by_department(rows):

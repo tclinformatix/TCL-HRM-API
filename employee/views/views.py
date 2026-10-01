@@ -65,7 +65,7 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
                          'employee-list','employee-allowances','employee-deductions',
                          'employee-hierarchy','employee-investment','employee-salary-management',
                          'employee-salary-structures','payment-method-management','payroll-record-management',
-                         'payroll-run-management','payroll-signatory','generate-documents','encashment-signatory-layers'],['view'])
+                         'payroll-run-management','payroll-signatory','generate-documents'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""

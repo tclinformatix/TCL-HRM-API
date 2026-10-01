@@ -210,6 +210,36 @@ class PermissionDirectoryMixin:
             'default_role_id': data['default_role_id'],
         }, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=['GET'], url_path='scope-options', url_name='scope-options')
+    @require_permission(['employee-permissions', 'role-permissions', 'default-permissions'], ['view'])
+    def scope_options(self, request):
+        """
+        Every company and location a data scope can name, in two queries.
+
+        The Data Scope tab used to read `company/fetch-all` and
+        `company-location/fetch-all`. Both are paginated list screens — so only
+        the first page of companies was ever offered — and the location one
+        refuses to answer without a `company_id`, which failed the whole tab
+        with "Company ID is required". They also need `company-location:view`,
+        which someone managing access does not necessarily hold.
+        """
+        from business_company.models import Company, CompanyLocation
+
+        companies = list(Company.objects.order_by('name').values('id', 'name'))
+        locations = [
+            {
+                'id': row['id'],
+                'name': row['name'],
+                'location_type': row['location_type'],
+                'company_id': row['company_id'],
+                'company_name': row['company__name'],
+            }
+            for row in CompanyLocation.objects.order_by('company__name', 'name').values(
+                'id', 'name', 'location_type', 'company_id', 'company__name',
+            )
+        ]
+        return Response({'companies': companies, 'locations': locations}, status=status.HTTP_200_OK)
+
 
 class RoleMatrixMixin:
     """`POST role-permission/set-matrix/` — apply a staged diff in one call."""
