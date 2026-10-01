@@ -113,7 +113,17 @@ def encashment_breakdown(employee, year=None, exclude_pk=None):
         if open_request:
             errors.append(f"An encashment request is already in {open_request.status} status.")
         if max_encashable_days < 1:
-            errors.append("Not enough earned leave balance to encash under the company policy.")
+            if encashment_percentage <= 0:
+                errors.append("The company policy does not allow earned leave encashment (encashment percentage is 0%).")
+            else:
+                # Smallest usable balance whose policy share floors to a whole day.
+                required_balance = math.ceil(Decimal(100) / encashment_percentage)
+                errors.append(
+                    f"Not enough earned leave balance to encash under the company policy. "
+                    f"The policy allows encashing {encashment_percentage:g}% of the usable balance, "
+                    f"so at least {required_balance} days are required to encash 1 day; "
+                    f"usable balance is {usable_balance} days."
+                )
 
     salary_per_day = salary_per_day_for(employee)
     return {
