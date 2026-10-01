@@ -455,7 +455,7 @@ def _write_column_headers(sheet, columns):
     for index, column in enumerate(columns, start=1):
         letter = get_column_letter(index)
         cell = sheet[f'{letter}{HEADER_ROW}']
-        cell.value = f'{column.header} *' if column.required else column.header
+        cell.value = f'{column.template_header} *' if column.required else column.template_header
         cell.font = BOLD
         cell.border = BORDER
         cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)

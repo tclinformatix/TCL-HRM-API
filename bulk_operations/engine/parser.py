@@ -65,6 +65,7 @@ def _header_lookup(spec):
         if not column.is_input:
             continue
         lookup[_normalise_header(column.header)] = column.key
+        lookup[_normalise_header(column.template_header)] = column.key
         lookup[_normalise_header(column.key)] = column.key
     return lookup
 
@@ -158,7 +159,7 @@ def _detect_header(candidates, spec, lookup):
 def _no_header_error(candidates, spec, our_score):
     """The message for a file whose header row we could not use."""
     expected = ', '.join(
-        column.header for column in spec.columns if column.is_input
+        column.template_header for column in spec.columns if column.is_input
     )
 
     found = []
@@ -206,7 +207,7 @@ def _build_mapping(header_row, spec, lookup, computed, candidates=()):
         )
 
     missing = [
-        column.header
+        column.template_header
         for column in spec.columns
         if column.is_input and column.required and column.key not in mapping.values()
     ]
@@ -316,7 +317,7 @@ def _detect_header_for_section(candidates, spec, section, lookup):
     if row is not None and score > 0:
         return _index, row
     expected = ', '.join(
-        column.header for column in section.columns if column.is_input
+        column.template_header for column in section.columns if column.is_input
     )
     found = []
     for _i, candidate in candidates:
@@ -351,7 +352,7 @@ def _build_mapping_for_section(header_row, spec, section, lookup, computed):
         )
 
     missing = [
-        column.header
+        column.template_header
         for column in section.columns
         if column.is_input and column.required and column.key not in mapping.values()
     ]
