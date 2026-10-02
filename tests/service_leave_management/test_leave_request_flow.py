@@ -580,6 +580,59 @@ class LeaveBalanceRulesTest(LeaveFlowTestBase):
 
         self.assertEqual(response.status_code, 400)
 
+    # Earned leave has no yearly allowance or carry-forward maximum (both 0 on the
+    # policy), so the rules above would refuse nearly every edit to its rows.
+    def earned_balance(self, carry=8, earned_left=7, used=3):
+        earned = CompanyLeavePolicy.objects.create(
+            company=self.alpha, leave_type='Earned Leave', include_earned_leave=True, employee_eligibilty=6,
+        )
+        return self.seed_balance(used=used, policy=earned, carry_forward_balance=carry, leave_balance=earned_left)
+
+    def test_earned_leave_used_days_can_be_corrected_and_the_balance_follows(self):
+        balance = self.earned_balance()
+
+        response = self.patch_balance(balance, total_used_days=5)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        balance.refresh_from_db()
+        self.assertEqual((balance.total_used_days, balance.leave_balance), (5, 5))
+
+    def test_earned_leave_used_days_can_be_lowered(self):
+        balance = self.earned_balance()
+
+        self.assertEqual(self.patch_balance(balance, total_used_days=1).status_code, 200)
+        balance.refresh_from_db()
+        self.assertEqual(balance.leave_balance, 9)
+
+    def test_earned_leave_used_days_cannot_exceed_what_is_left(self):
+        balance = self.earned_balance()
+
+        self.assertEqual(self.patch_balance(balance, total_used_days=10).status_code, 200)
+        self.assertEqual(self.patch_balance(balance, total_used_days=11).status_code, 400)
+
+    def test_earned_leave_carry_forward_is_not_edited_by_hand(self):
+        balance = self.earned_balance()
+
+        self.assertEqual(self.patch_balance(balance, carry_forward_balance=8).status_code, 200)
+        response = self.patch_balance(balance, carry_forward_balance=9)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('last year', str(response.data))
+
+    def test_a_new_earned_leave_row_starts_empty(self):
+        earned = CompanyLeavePolicy.objects.create(
+            company=self.alpha, leave_type='Earned Leave', include_earned_leave=True, employee_eligibilty=6,
+        )
+
+        def create(**fields):
+            return self.api(self.hr_user).post(f'{BALANCES}create/', {
+                'employee': self.subject.pk, 'leave_policy': earned.pk, 'year': self.year, **fields,
+            }, format='json')
+
+        self.assertEqual(create(carry_forward_balance=3).status_code, 400)
+        self.assertEqual(create(total_used_days=1).status_code, 400)
+        self.assertEqual(create().status_code, 201)
+
     def test_earned_leave_total_is_what_was_accrued(self):
         earned = CompanyLeavePolicy.objects.create(
             company=self.alpha, leave_type='Earned Leave', include_earned_leave=True, employee_eligibilty=6,
