@@ -3,10 +3,12 @@ Earned leave accrual (service_leave_management.tasks.process_monthly_earned_leav
 and the periodic task that runs it.
 
 The policy grants `leave_earned_for_number_of_days` days for every `number_of_days`
-days the employee was present or late this year. Each run recomputes this year's
-balance from scratch -- carry forward + earned - used, capped at
-`max_earned_leave_balance` -- and the run on 31 December carries the result into
-next year. Saving an active earned leave policy schedules the run for the company.
+days the employee was present or late this year (half days do not count).
+leave_balance is a running balance: each run adds only what was earned since the
+last one, and stops at `max_earned_leave_balance` -- days earned while at the cap
+are lost. Whatever is left at year end carries into next year; the 31 December run
+opens next year with it, and every later run keeps the carry in step with
+corrections to last year. Saving an active earned leave policy schedules the run.
 """
 import datetime as dt
 from unittest import mock
@@ -30,7 +32,7 @@ def at(day):
     )
 
 
-class EarnedLeaveAccrualTest(WorkspaceTestBase):
+class EarnedLeaveTestBase(WorkspaceTestBase):
 
     def setUp(self):
         super().setUp()
@@ -58,6 +60,10 @@ class EarnedLeaveAccrualTest(WorkspaceTestBase):
             employee=employee or self.subject, leave_policy=self.policy, year=year,
         ).first()
 
+
+
+class EarnedLeaveAccrualTest(EarnedLeaveTestBase):
+
     # ---------------------------------------------------------------- earning
     def test_one_day_is_earned_for_every_eighteen_days_present(self):
         self.attend(37)
@@ -67,13 +73,14 @@ class EarnedLeaveAccrualTest(WorkspaceTestBase):
         self.assertTrue(result['success'], result)
         self.assertEqual(self.balance().get_available_balance(), 2)
 
-    def test_late_days_count_and_absences_and_leave_do_not(self):
+    def test_late_days_count_and_absences_leave_and_half_days_do_not(self):
         self.attend(10, 'late')
         self.attend(8, 'present', start=dt.date(YEAR, 2, 1))
         self.attend(30, 'absent', start=dt.date(YEAR, 3, 1))
         self.attend(10, 'on_leave', start=dt.date(YEAR, 4, 1))
+        self.attend(10, 'half_day', start=dt.date(YEAR, 5, 1))
 
-        self.run_on(dt.date(YEAR, 4, 30))
+        self.run_on(dt.date(YEAR, 5, 31))
 
         self.assertEqual(self.balance().get_available_balance(), 1)
 
@@ -86,7 +93,10 @@ class EarnedLeaveAccrualTest(WorkspaceTestBase):
 
     def test_days_already_used_come_off_the_earned_total(self):
         self.attend(72)
-        EmployeeLeaveBalance.objects.create(employee=self.subject, leave_policy=self.policy, year=YEAR, total_used_days=3)
+        # As a leave approval opens the row: nothing earned yet, 3 days used.
+        EmployeeLeaveBalance.objects.create(
+            employee=self.subject, leave_policy=self.policy, year=YEAR, total_used_days=3, leave_balance=-3,
+        )
 
         self.run_on(dt.date(YEAR, 4, 30))
 
@@ -202,6 +212,167 @@ class EarnedLeaveAccrualTest(WorkspaceTestBase):
         self.run_on(dt.date(YEAR, 12, 31))
 
         self.assertEqual(self.balance(YEAR + 1).carry_forward_balance, 4)
+
+    # ---------------------------------------------------------------- the cap
+    def use(self, days, year=YEAR):
+        balance = self.balance(year)
+        balance.total_used_days += days
+        balance.save()
+
+    def test_days_earned_at_the_cap_are_lost_not_handed_back_after_leave(self):
+        self.policy.max_earned_leave_balance = 5
+        self.policy.save()
+        self.attend(18 * 7)                             # 7 earned, 2 of them over the cap
+        self.run_on(dt.date(YEAR, 6, 30))
+        self.use(3)
+
+        self.run_on(dt.date(YEAR, 6, 30))
+
+        self.assertEqual(self.balance().get_available_balance(), 2)
+
+    def test_earning_resumes_once_leave_takes_the_balance_below_the_cap(self):
+        self.policy.max_earned_leave_balance = 5
+        self.policy.save()
+        self.attend(18 * 5)
+        self.run_on(dt.date(YEAR, 5, 31))
+        self.use(3)
+        self.attend(18, start=dt.date(YEAR, 6, 1))
+
+        self.run_on(dt.date(YEAR, 6, 30))
+
+        self.assertEqual(self.balance().get_available_balance(), 3)
+
+    def test_carried_days_and_this_years_earnings_together_stop_at_the_cap(self):
+        self.policy.max_earned_leave_balance = 5
+        self.policy.save()
+        self.attend(18 * 4)
+        self.run_on(dt.date(YEAR, 12, 31))
+        self.attend(18 * 3, start=dt.date(YEAR + 1, 1, 1))
+
+        self.run_on(dt.date(YEAR + 1, 3, 31))
+
+        self.assertEqual(self.balance(YEAR + 1).get_available_balance(), 5)
+
+    def test_attendance_corrected_downward_takes_the_days_back(self):
+        self.attend(36)
+        self.run_on(dt.date(YEAR, 3, 31))
+        AttendanceRecord.objects.filter(employee=self.subject, date__gte=dt.date(YEAR, 1, 19)).update(status='absent')
+
+        self.run_on(dt.date(YEAR, 3, 31))
+
+        self.assertEqual(self.balance().get_available_balance(), 1)
+
+    # ------------------------------------------------------- year end, continued
+    def test_december_attendance_corrected_in_january_reaches_the_carry_forward(self):
+        self.attend(36)
+        self.run_on(dt.date(YEAR, 12, 31))
+        self.attend(18, start=dt.date(YEAR, 12, 1))     # regularized after the year closed
+
+        self.run_on(dt.date(YEAR + 1, 1, 10))
+
+        self.assertEqual(self.balance(YEAR).get_available_balance(), 3)
+        next_year = self.balance(YEAR + 1)
+        self.assertEqual((next_year.carry_forward_balance, next_year.get_available_balance()), (3, 3))
+
+    def test_a_missed_year_end_run_still_carries_on_the_first_run_of_january(self):
+        self.attend(36)
+        self.run_on(dt.date(YEAR, 12, 30))
+
+        self.run_on(dt.date(YEAR + 1, 1, 1))
+
+        next_year = self.balance(YEAR + 1)
+        self.assertEqual((next_year.carry_forward_balance, next_year.get_available_balance()), (2, 2))
+
+    def test_leave_already_booked_in_next_year_comes_off_the_carried_days(self):
+        self.attend(18 * 4)
+        # A January leave approved in December opens next year's row like this.
+        EmployeeLeaveBalance.objects.create(
+            employee=self.subject, leave_policy=self.policy, year=YEAR + 1, total_used_days=1, leave_balance=-1,
+        )
+
+        self.run_on(dt.date(YEAR, 12, 31))
+        self.run_on(dt.date(YEAR + 1, 1, 1))
+
+        next_year = self.balance(YEAR + 1)
+        self.assertEqual((next_year.carry_forward_balance, next_year.get_available_balance()), (4, 3))
+
+    def test_last_years_leave_cancelled_after_year_end_is_carried(self):
+        self.attend(18 * 4)
+        self.run_on(dt.date(YEAR, 6, 30))
+        self.use(2)
+        self.run_on(dt.date(YEAR, 12, 31))
+        self.use(-2)                                    # cancelled in January
+
+        self.run_on(dt.date(YEAR + 1, 1, 5))
+
+        self.assertEqual(self.balance(YEAR + 1).get_available_balance(), 4)
+
+    def test_rerunning_across_year_end_carries_once(self):
+        self.attend(36)
+
+        self.run_on(dt.date(YEAR, 12, 31))
+        self.run_on(dt.date(YEAR, 12, 31))
+        self.run_on(dt.date(YEAR + 1, 1, 1))
+        self.run_on(dt.date(YEAR + 1, 1, 1))
+
+        self.assertEqual(self.balance(YEAR + 1).get_available_balance(), 2)
+
+
+class EarnedLeaveBalanceMigrationTest(EarnedLeaveTestBase):
+    """0035: fills earned_days and repairs last year's carry forward."""
+
+    def migrate_on(self, day):
+        import importlib
+        from django.apps import apps
+
+        module = importlib.import_module('service_leave_management.migrations.0035_earned_leave_running_balance')
+        with mock.patch('django.utils.timezone.localdate', return_value=day):
+            return module.fix_earned_leave_balances(apps, None)
+
+    def row(self, year, **fields):
+        return EmployeeLeaveBalance.objects.create(employee=self.subject, leave_policy=self.policy, year=year, **fields)
+
+    def test_a_short_carry_forward_is_rebuilt_from_last_years_attendance(self):
+        self.attend(18 * 3, start=dt.date(YEAR - 1, 1, 1))
+        self.attend(18 * 2)
+        self.row(YEAR - 1, leave_balance=1, total_used_days=1)          # stopped updating before year end
+        self.row(YEAR, carry_forward_balance=1, leave_balance=2, total_used_days=1)
+
+        self.migrate_on(dt.date(YEAR, 6, 30))
+
+        self.assertEqual(self.balance(YEAR - 1).leave_balance, 2)
+        current = self.balance(YEAR)
+        self.assertEqual((current.carry_forward_balance, current.earned_days, current.leave_balance), (2, 2, 3))
+
+    def test_the_accrual_after_the_migration_adds_nothing_twice(self):
+        self.attend(18 * 3, start=dt.date(YEAR - 1, 1, 1))
+        self.attend(18 * 2)
+        self.row(YEAR - 1, leave_balance=1)
+        self.row(YEAR, carry_forward_balance=1, leave_balance=3)
+
+        self.migrate_on(dt.date(YEAR, 6, 30))
+        self.run_on(dt.date(YEAR, 6, 30))
+
+        self.assertEqual(self.balance(YEAR).leave_balance, 5)
+
+    def test_a_missing_last_year_row_is_opened_so_its_leftover_carries(self):
+        self.attend(18 * 2, start=dt.date(YEAR - 1, 1, 1))
+        self.row(YEAR, leave_balance=0)
+
+        self.migrate_on(dt.date(YEAR, 6, 30))
+
+        self.assertEqual(self.balance(YEAR).carry_forward_balance, 2)
+
+    def test_inactive_employees_keep_their_balance(self):
+        self.subject.employee_status = 'Resigned'
+        self.subject.save()
+        self.attend(18 * 5)
+        self.row(YEAR, carry_forward_balance=1, leave_balance=3, total_used_days=1)
+
+        self.migrate_on(dt.date(YEAR, 6, 30))
+
+        current = self.balance(YEAR)
+        self.assertEqual((current.leave_balance, current.earned_days), (3, 3))
 
 
 class EarnedLeaveScheduleTest(WorkspaceTestBase):
