@@ -36,6 +36,7 @@ class MessFoodingCreditedUtil(AuditLogMixin):
         location = self.request.query_params.get('location','false')
 
         if static == "true":
+            builder.add_choices("status",MessFoodingHeader.STATUS_CHOICES)
             builder.add_serializer("companies",self.companies,CompanyListSerializer)
         if pay_period == "true":
             builder.add_pay_period()
@@ -54,6 +55,7 @@ class MessFoodingCreditedUtil(AuditLogMixin):
             start_date = self.request.query_params.get('start_date')
             end_date = self.request.query_params.get('end_date')
             search = self.request.query_params.get('search')
+            status = self.request.query_params.get('status')
 
             if not company_id:
                 raise ValidationError("Company ID is required")
@@ -78,6 +80,8 @@ class MessFoodingCreditedUtil(AuditLogMixin):
                 qs = qs.filter(date__lte=end_date)
             if pay_period_id:
                 qs = qs.filter(mess_fooding_header__pay_period__id=pay_period_id)
+            if status:
+                qs = qs.filter(mess_fooding_header__status=status)
             if search:
                 qs = qs.filter(
                     Q(mess_fooding_header__mess_fooding__company__name__icontains=search) |
