@@ -3,22 +3,13 @@ import os
 
 from tcl_hrm_api.settings_module import setup_settings_module
 
-# Also loads .env, so the REDIS_*/PROJECT_ENVIRONMENT reads below see it.
+# Also loads .env, so the settings module sees the REDIS_*/PROJECT_ENVIRONMENT values.
 setup_settings_module()
 
 app = Celery('tcl_hrm_api')
 
-redis_password = os.environ.get('REDIS_SERVER_PASSWORD')
-vps_ip = os.environ.get('VPS_SERVER_IP')
-redis_port = os.environ.get('REDIS_SERVER_PORT')
-
-if os.environ.get('PROJECT_ENVIRONMENT')=='production':
-    broker_url = f"redis://:{redis_password}@localhost:{redis_port}/0"
-else:
-    broker_url = f"redis://:{redis_password}@{vps_ip}:{redis_port}/0"
-app.conf.broker_url = broker_url
-app.conf.result_backend = broker_url
-
+# Broker and result backend come from CELERY_BROKER_URL / CELERY_RESULT_BACKEND
+# in the settings module, so the worker and the web app always agree.
 app.config_from_object('django.conf:settings', namespace='CELERY')
 
 # Attendance ingestion runs every 60 seconds and must not queue behind a multi-day
