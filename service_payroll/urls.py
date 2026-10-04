@@ -119,32 +119,16 @@ salary_structure_routes = [
     path('create/', SalaryStructureViewSet.as_view({'post': 'create_salary_structure'}), name='salary-structure-create'),
     path('<int:pk>/update/', SalaryStructureViewSet.as_view({'patch': 'update_salary_structure'}), name='salary-structure-update'),
     path('<int:pk>/delete/', SalaryStructureViewSet.as_view({'delete': 'delete_salary_structure'}), name='salary-structure-delete'),
+    path('<int:pk>/clone/', SalaryStructureViewSet.as_view({'post': 'clone_salary_structure'}), name='salary-structure-clone'),
+    path('<int:pk>/breakdown/', SalaryStructureViewSet.as_view({'get': 'breakdown'}), name='salary-structure-breakdown'),
+    path('<int:pk>/validate/', SalaryStructureViewSet.as_view({'get': 'validate_salary_structure'}), name='salary-structure-validate'),
+    path('compare/', SalaryStructureViewSet.as_view({'post': 'compare'}), name='salary-structure-compare'),
+    path('summary/', SalaryStructureViewSet.as_view({'get': 'summary'}), name='salary-structure-summary'),
     path('<int:pk>/employees/', SalaryStructureViewSet.as_view({'get': 'fetch_employees'}), name='salary-structure-employees'),
     path('<int:pk>/assign-employees/', SalaryStructureViewSet.as_view({'post': 'assign_employees'}), name='salary-structure-assign-employees'),
     path('<int:pk>/remove-employees/', SalaryStructureViewSet.as_view({'post': 'remove_employees'}), name='salary-structure-remove-employees'),
     path('<int:pk>/history/', SalaryStructureViewSet.as_view({'get': 'get_history'}), name='salary-structure-history'),
     path('model-history/', SalaryStructureViewSet.as_view({'get': 'get_model_history'}), name='salary-structure-model-history'),
-]
-
-# Advanced Salary Structure Management URLs
-from service_payroll.views.salary.salary_structure_advanced import SalaryStructureAdvancedViewSet
-salary_structure_advanced_routes = [
-    # Structure Operations (Detail actions - require structure ID)
-    path('salary-structures/<int:pk>/copy/',SalaryStructureAdvancedViewSet.as_view({'post': 'copy_structure'}), name='salary-structure-copy'),
-    path('salary-structures/<int:pk>/calculate-breakdown/',SalaryStructureAdvancedViewSet.as_view({'get': 'calculate_salary_breakdown'}),name='salary-structure-calculate-breakdown'),
-    path('salary-structures/<int:pk>/validate/',SalaryStructureAdvancedViewSet.as_view({'get': 'validate_structure'}), name='salary-structure-validate'),
-    path('salary-structures/<int:pk>/bulk-update-allowances/',SalaryStructureAdvancedViewSet.as_view({'put': 'bulk_update_allowances'}),name='salary-structure-bulk-update-allowances'),
-    path('salary-structures/<int:pk>/bulk-update-deductions/',SalaryStructureAdvancedViewSet.as_view({'put': 'bulk_update_deductions'}),name='salary-structure-bulk-update-deductions'),
-    path('salary-structures/<int:pk>/payslip-preview/',SalaryStructureAdvancedViewSet.as_view({'post': 'generate_payslip_preview'}),name='salary-structure-payslip-preview'),
-
-    # List Operations (No structure ID required)
-    path('salary-structures/compare/', 
-         SalaryStructureAdvancedViewSet.as_view({'post': 'compare_structures'}), 
-         name='salary-structures-compare'),
-    
-    path('salary-structures/company-summary/', 
-         SalaryStructureAdvancedViewSet.as_view({'get': 'get_company_structures_summary'}), 
-         name='salary-structures-company-summary'),
 ]
 
 # Employee Salary Structure routes
@@ -742,7 +726,6 @@ urlpatterns = [
     path('allowance-types/', include(allowance_type_routes)),
     path('deduction-types/', include(deduction_type_routes)),
     path('salary-structures/', include(salary_structure_routes)),
-    path('salary-structures-advanced/', include(salary_structure_advanced_routes)),
     path('employee-salary-structures/', include(employee_salary_structure_routes)),
     path('employee-allowances/', include(employee_allowance_routes)),
     path('employee-deductions/', include(employee_deduction_routes)),
@@ -802,4 +785,4 @@ urlpatterns = [
     path('salary-advances/', include(advance_application_routes)),
     path('salary-advances/employee/', include(employee_advance_application_routes)),
 
-]+salary_structure_advanced_routes
+]

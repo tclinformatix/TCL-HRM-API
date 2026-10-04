@@ -1,3 +1,4 @@
+from decimal import Decimal, InvalidOperation
 from rest_framework.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from django.db import transaction
@@ -11,9 +12,13 @@ from system_manager.utils.error_handler import flatten_error
 from business_company.serializers import CompanyListSerializer
 from employee.models import EmployeeBasicInformation
 from ...models import SalaryStructure, SalaryGrade, EmployeeSalaryStructure
+from ...utils.utils_workhours import get_working_hours_per_month
 from ...serializers import (
+    _money,
+    payroll_total,
+    structure_type_payroll_amount,
     SalaryStructureListSerializer,
-    SalaryStructureFullDetailSerializer,
+    SalaryStructureDetailSerializer,
     SalaryStructureCreateSerializer,
     SalaryStructureUpdateSerializer,
     SalaryStructureAssignEmployeesSerializer,
@@ -22,6 +27,80 @@ from ...serializers import (
     EmployeeSalaryStructureCreateSerializer,
     EmployeeSalaryStructureUpdateSerializer,
 )
+
+
+def _positive_decimal(value, field):
+    if value in (None, ''):
+        return None
+    try:
+        value = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValidationError({field: "A valid number is required."})
+    if value <= 0:
+        raise ValidationError({field: "Must be greater than zero."})
+    return value
+
+
+def salary_structure_breakdown(structure, base_salary=None, hourly_rate=None, working_hours=None):
+    """Monthly salary of a structure with its active allowances and deductions.
+
+    Priced exactly as the payroll run prices a structure's own types (see
+    ``structure_type_payroll_amount``), with totals rounded like payroll's.
+    ``base_salary`` or ``hourly_rate`` replaces the structure's own pay to preview
+    a custom salary.
+    """
+    if base_salary is None and hourly_rate is None:
+        base_salary, hourly_rate = structure.base_salary, structure.hourly_rate
+    if base_salary:
+        salary_type, monthly_salary = 'BASE_SALARY', Decimal(base_salary)
+    else:
+        if working_hours is None:
+            working_hours = get_working_hours_per_month(structure.company)
+        salary_type, monthly_salary = 'HOURLY_RATE', Decimal(working_hours) * Decimal(hourly_rate or 0)
+
+    allowances = [
+        {
+            'type_id': allowance.id,
+            'name': allowance.allowance_name,
+            'code': allowance.allowance_code,
+            'calculation_type': allowance.calculation_type,
+            'rate': _money(allowance.default_amount),
+            'is_taxable': allowance.is_taxable,
+            'amount': _money(structure_type_payroll_amount(allowance, monthly_salary)),
+        }
+        # Filtered in Python so a prefetched queryset is reused rather than re-queried.
+        for allowance in structure.allowances.all() if allowance.is_active
+    ]
+    deductions = [
+        {
+            'type_id': deduction.id,
+            'name': deduction.deduction_name,
+            'code': deduction.deduction_code,
+            'category': deduction.category,
+            'calculation_type': deduction.calculation_type,
+            'rate': _money(deduction.default_amount),
+            'amount': _money(structure_type_payroll_amount(deduction, monthly_salary)),
+        }
+        for deduction in structure.deductions.all() if deduction.is_active
+    ]
+
+    total_allowances = payroll_total(allowances)
+    total_deductions = payroll_total(deductions)
+    gross_salary = monthly_salary + total_allowances
+    return {
+        'salary_type': salary_type,
+        'base_salary': _money(base_salary) if base_salary else None,
+        'hourly_rate': _money(hourly_rate) if not base_salary and hourly_rate else None,
+        'monthly_salary': _money(monthly_salary),
+        'allowances': allowances,
+        'deductions': deductions,
+        'totals': {
+            'total_allowances': _money(total_allowances),
+            'total_deductions': _money(total_deductions),
+            'gross_salary': _money(gross_salary),
+            'net_salary': _money(gross_salary - total_deductions),
+        },
+    }
 
 
 class SalaryStructureUtils(AuditLogMixin):
@@ -122,7 +201,7 @@ class SalaryStructureUtils(AuditLogMixin):
 
     def details(self, pk):
         try:
-            return SalaryStructureFullDetailSerializer(self._get_salary_structure(pk)).data
+            return SalaryStructureDetailSerializer(self._get_salary_structure(pk)).data
         except Exception:
             raise
 
@@ -136,7 +215,7 @@ class SalaryStructureUtils(AuditLogMixin):
             serializer = SalaryStructureCreateSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
             salary_structure = serializer.save()
-            data = SalaryStructureFullDetailSerializer(salary_structure).data
+            data = SalaryStructureDetailSerializer(salary_structure).data
             self.log_action(
                 request=self.request,
                 action='CREATE',
@@ -152,13 +231,13 @@ class SalaryStructureUtils(AuditLogMixin):
     def update(self, pk):
         try:
             salary_structure = self._get_salary_structure(pk, lock=True)
-            old_data = SalaryStructureFullDetailSerializer(salary_structure).data
+            old_data = SalaryStructureDetailSerializer(salary_structure).data
             serializer = SalaryStructureUpdateSerializer(salary_structure, data=self.request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             if not serializer.validated_data:
                 raise ValidationError("No valid fields provided for update.")
             salary_structure = serializer.save()
-            new_data = SalaryStructureFullDetailSerializer(salary_structure).data
+            new_data = SalaryStructureDetailSerializer(salary_structure).data
             self.log_action(
                 request=self.request,
                 action='UPDATE',
@@ -180,7 +259,7 @@ class SalaryStructureUtils(AuditLogMixin):
                 raise ValidationError(
                     f"Salary structure is assigned to {assigned} employee(s). Remove them from it before deleting."
                 )
-            salary_structure_data = SalaryStructureFullDetailSerializer(salary_structure).data
+            salary_structure_data = SalaryStructureDetailSerializer(salary_structure).data
             salary_structure.delete()
             self.log_action(
                 request=self.request,
@@ -190,6 +269,232 @@ class SalaryStructureUtils(AuditLogMixin):
                 changes=salary_structure_data
             )
             return {"detail": "Salary structure deleted successfully."}
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def clone(self, pk):
+        """Copy a structure, optionally into another company; any field in the body overrides the source.
+
+        Grades, allowances and deductions are company-scoped, so a copy into another
+        company starts without them unless the body supplies that company's own.
+        """
+        try:
+            source = self._get_salary_structure(pk)
+            max_name_length = SalaryStructure._meta.get_field('structure_name').max_length
+            data = {
+                'company': source.company_id,
+                'structure_name': f"{source.structure_name} (Copy)"[:max_name_length],
+                'salary_grade': source.salary_grade_id,
+                'base_salary': source.base_salary,
+                'hourly_rate': source.hourly_rate,
+                'allowances': list(source.allowances.values_list('id', flat=True)),
+                'deductions': list(source.deductions.values_list('id', flat=True)),
+                'is_active': source.is_active,
+                'description': source.description,
+            }
+            if str(self.request.data.get('company', source.company_id)) != str(source.company_id):
+                data.update({'salary_grade': None, 'allowances': [], 'deductions': []})
+            data.update(self.request.data.items())
+            if str(data['company']) != str(source.company_id):
+                PrivateUserData.can_action(self.request, data['company'])
+
+            serializer = SalaryStructureCreateSerializer(data=data)
+            serializer.is_valid(raise_exception=True)
+            salary_structure = serializer.save()
+            result = SalaryStructureDetailSerializer(salary_structure).data
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='SalaryStructure',
+                record_id=salary_structure.pk,
+                changes={'cloned_from': source.pk, **result}
+            )
+            return result
+        except Exception:
+            raise
+
+    def breakdown(self, pk):
+        """Salary breakdown; `?base_salary=` or `?hourly_rate=` previews a custom salary."""
+        try:
+            structure = self._get_salary_structure(pk)
+            base_salary = _positive_decimal(self.request.query_params.get('base_salary'), 'base_salary')
+            hourly_rate = _positive_decimal(self.request.query_params.get('hourly_rate'), 'hourly_rate')
+            if base_salary and hourly_rate:
+                raise ValidationError("Provide either base_salary or hourly_rate, not both.")
+            return {
+                'structure_id': structure.id,
+                'structure_name': structure.structure_name,
+                'company_name': structure.company.name,
+                'calculation_base': 'custom' if base_salary or hourly_rate else 'structure',
+                'breakdown': salary_structure_breakdown(structure, base_salary, hourly_rate),
+            }
+        except Exception:
+            raise
+
+    def validate(self, pk):
+        """Readiness check: errors block use of the structure, warnings are worth a look."""
+        try:
+            structure = self._get_salary_structure(pk)
+            errors, warnings = [], []
+            breakdown = salary_structure_breakdown(structure)
+            monthly_salary = Decimal(breakdown['monthly_salary'])
+
+            if monthly_salary <= 0:
+                errors.append("Monthly salary is zero. Set a base salary, or working hours for an hourly rate.")
+            if Decimal(breakdown['totals']['net_salary']) <= 0:
+                errors.append("Net salary is zero or negative. Check the deductions.")
+            if not structure.is_active:
+                warnings.append("Structure is inactive and cannot be assigned to employees.")
+
+            grade = structure.salary_grade
+            if grade is not None:
+                if not grade.is_active:
+                    warnings.append(f"Salary grade '{grade.grade_name}' is inactive.")
+                if not (grade.min_salary <= monthly_salary <= grade.max_salary):
+                    errors.append(
+                        f"Monthly salary {monthly_salary:.2f} is outside the grade range "
+                        f"{grade.min_salary} - {grade.max_salary}."
+                    )
+
+            allowances = list(structure.allowances.all())
+            deductions = list(structure.deductions.all())
+            if not allowances:
+                warnings.append("No allowances are defined for this structure.")
+            if not deductions:
+                warnings.append("No deductions are defined for this structure.")
+            for label, items, name_attr in (('Allowance', allowances, 'allowance_name'),
+                                            ('Deduction', deductions, 'deduction_name')):
+                for item in items:
+                    if not item.is_active:
+                        warnings.append(f"{label} '{getattr(item, name_attr)}' is inactive and is left out of payroll.")
+
+            missing_allowances = structure.company.allowance_types.filter(
+                is_mandatory=True, is_active=True
+            ).exclude(id__in=[a.id for a in allowances]).values_list('allowance_name', flat=True)
+            missing_deductions = structure.company.deduction_types.filter(
+                is_mandatory=True, is_active=True
+            ).exclude(id__in=[d.id for d in deductions]).values_list('deduction_name', flat=True)
+            if missing_allowances:
+                warnings.append(f"Missing mandatory allowances: {', '.join(missing_allowances)}.")
+            if missing_deductions:
+                warnings.append(f"Missing mandatory deductions: {', '.join(missing_deductions)}.")
+
+            return {
+                'structure_id': structure.id,
+                'structure_name': structure.structure_name,
+                'is_valid': not errors,
+                'errors': errors,
+                'warnings': warnings,
+            }
+        except Exception:
+            raise
+
+    def _structures_with_types(self):
+        from django.db.models import Prefetch
+        from ...models import AllowanceType, DeductionType
+        return SalaryStructure.objects.select_related('company', 'salary_grade').prefetch_related(
+            Prefetch('allowances', queryset=AllowanceType.objects.all()),
+            Prefetch('deductions', queryset=DeductionType.objects.all()),
+        )
+
+    def compare(self):
+        """Breakdowns of two or more structures side by side; `base_salary` prices them all on one salary."""
+        try:
+            structure_ids = self.request.data.get('structures')
+            if not isinstance(structure_ids, list):
+                raise ValidationError({'structures': "A list of salary structure IDs is required."})
+            if not all(str(i).isdigit() for i in structure_ids):
+                raise ValidationError({'structures': "Salary structure IDs must be integers."})
+            structure_ids = list(dict.fromkeys(int(i) for i in structure_ids))
+            if len(structure_ids) < 2:
+                raise ValidationError({'structures': "At least 2 salary structures are required for comparison."})
+            base_salary = _positive_decimal(self.request.data.get('base_salary'), 'base_salary')
+
+            structures = {s.id: s for s in self._structures_with_types().filter(id__in=structure_ids)}
+            missing = [str(i) for i in structure_ids if i not in structures]
+            if missing:
+                raise ValidationError({'structures': f"Salary structures not found: {', '.join(missing)}."})
+
+            comparison = []
+            for structure_id in structure_ids:
+                structure = structures[structure_id]
+                PrivateUserData.can_action(self.request, structure.company_id)
+                comparison.append({
+                    'structure_id': structure.id,
+                    'structure_name': structure.structure_name,
+                    'company_name': structure.company.name,
+                    'is_active': structure.is_active,
+                    'breakdown': salary_structure_breakdown(structure, base_salary),
+                })
+
+            net = {item['structure_id']: Decimal(item['breakdown']['totals']['net_salary']) for item in comparison}
+            highest = max(net, key=net.get)
+            lowest = min(net, key=net.get)
+            return {
+                'base_salary_used': _money(base_salary) if base_salary else 'structure',
+                'comparison': comparison,
+                'summary': {
+                    'highest_net_salary': {'structure_id': highest, 'net_salary': _money(net[highest])},
+                    'lowest_net_salary': {'structure_id': lowest, 'net_salary': _money(net[lowest])},
+                    'average_net_salary': _money(sum(net.values()) / len(net)),
+                    'difference_highest_lowest': _money(net[highest] - net[lowest]),
+                },
+            }
+        except Exception:
+            raise
+
+    def summary(self):
+        """Every structure of a company with its gross/net pay, plus company-wide averages."""
+        try:
+            company_id = self.request.query_params.get("company_id")
+            include_inactive = self.request.query_params.get("include_inactive", "false") == "true"
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request, company_id)
+
+            queryset = self._structures_with_types().filter(company_id=company_id).annotate(
+                employees_count=Count('employeesalarystructure', distinct=True),
+            ).order_by('structure_name')
+            if not include_inactive:
+                queryset = queryset.filter(is_active=True)
+
+            structures, active_gross, active_net = [], [], []
+            working_hours = None
+            for structure in queryset:
+                if structure.hourly_rate and working_hours is None:
+                    working_hours = get_working_hours_per_month(structure.company)
+                breakdown = salary_structure_breakdown(structure, working_hours=working_hours)
+                totals = breakdown['totals']
+                structures.append({
+                    'id': structure.id,
+                    'structure_name': structure.structure_name,
+                    'salary_grade_name': structure.salary_grade.grade_name if structure.salary_grade else None,
+                    'salary_type': breakdown['salary_type'],
+                    'monthly_salary': breakdown['monthly_salary'],
+                    'gross_salary': totals['gross_salary'],
+                    'net_salary': totals['net_salary'],
+                    'allowances_count': len(breakdown['allowances']),
+                    'deductions_count': len(breakdown['deductions']),
+                    'employees_count': structure.employees_count,
+                    'is_active': structure.is_active,
+                })
+                if structure.is_active:
+                    active_gross.append(Decimal(totals['gross_salary']))
+                    active_net.append(Decimal(totals['net_salary']))
+
+            active_count = len(active_net)
+            return {
+                'company_id': int(company_id),
+                'structures': structures,
+                'statistics': {
+                    'total_structures': len(structures),
+                    'active_structures': active_count,
+                    'inactive_structures': len(structures) - active_count,
+                    'average_gross_salary': _money(sum(active_gross) / active_count if active_count else 0),
+                    'average_net_salary': _money(sum(active_net) / active_count if active_count else 0),
+                },
+            }
         except Exception:
             raise
 

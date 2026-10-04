@@ -4013,10 +4013,12 @@ class PayrollUtils(AuditLogMixin):
             is_active=True
         )
         try:
+            # Inactive allowance types are switched off and are not paid.
+            structure_allowances = EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(is_active=True)
             if annual:
-                salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(is_taxable=True).all())
+                salary_structure_allowances = list(structure_allowances.filter(is_taxable=True))
             else:
-                salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(tax_filter_2).all())
+                salary_structure_allowances = list(structure_allowances.filter(tax_filter_2))
         except:
             return {
             'total_allowances': Decimal('0.00'),
@@ -4042,7 +4044,9 @@ class PayrollUtils(AuditLogMixin):
                     })
 
             for allowance in salary_structure_allowances:
-                amount = Decimal(allowance.default_amount * months_in_fiscal_year)
+                amount = PayrollCalculationUtils.calculate_annual_structure_allowance_amount(
+                    allowance, monthly_salary, months_in_fiscal_year
+                )
                 if amount > Decimal('0.00'):
                     total_allowances += amount
                     line_items.append({
@@ -4071,7 +4075,7 @@ class PayrollUtils(AuditLogMixin):
                     })
 
             for allowance in salary_structure_allowances:
-                amount = allowance.default_amount
+                amount = PayrollCalculationUtils.calculate_structure_type_amount(allowance, monthly_salary)
                 if amount > Decimal('0.00'):
                     total_allowances += amount
                     line_items.append({
@@ -4115,11 +4119,12 @@ class PayrollUtils(AuditLogMixin):
         # unresolvable structure only means there are no structure-level
         # deductions - the employee's own deductions and mess fooding below
         # must still be applied, so this must not short-circuit the function.
+        # Inactive deduction types are switched off and are not charged.
         salary_structure_assignment = get_salary_structure_for_period(employee, pay_period)
         salary_structure_deduction = []
         if salary_structure_assignment and salary_structure_assignment.salary_structure:
             salary_structure_deduction = list(
-                salary_structure_assignment.salary_structure.deductions.all()
+                salary_structure_assignment.salary_structure.deductions.filter(is_active=True)
             )
 
         if annual:
@@ -4135,7 +4140,9 @@ class PayrollUtils(AuditLogMixin):
                 )
 
             def structure_deduction_amount(deduction):
-                return Decimal(deduction.default_amount * months_in_fiscal_year)
+                return PayrollCalculationUtils.calculate_annual_structure_deduction_amount(
+                    deduction, monthly_salary, months_in_fiscal_year
+                )
         else:
             line_item_type = f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}'
             window_start, window_end = pay_period.start_date, pay_period.end_date
@@ -4149,7 +4156,7 @@ class PayrollUtils(AuditLogMixin):
                 )
 
             def structure_deduction_amount(deduction):
-                return Decimal(deduction.default_amount)
+                return PayrollCalculationUtils.calculate_structure_type_amount(deduction, monthly_salary)
 
         has_mess_fooding = mess_fooding_amount > Decimal('0.00')
 

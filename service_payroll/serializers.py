@@ -7,7 +7,7 @@ from business_company.serializers import CompanySerializer
 from .models import *
 from business_company.models import Company
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.db.models import Count, Q, Sum
 from django.core.exceptions import ObjectDoesNotExist
 
@@ -868,25 +868,6 @@ class SalaryStructureSerializer(serializers.ModelSerializer):
         return value
 
 
-class SalaryStructureDetailSerializer(SalaryStructureSerializer):
-    """Detailed serializer for SalaryStructure with allowances and deductions"""
-    
-    allowances = serializers.SerializerMethodField()
-    deductions = serializers.SerializerMethodField()
-    
-    class Meta(SalaryStructureSerializer.Meta):
-        fields = SalaryStructureSerializer.Meta.fields + ['allowances', 'deductions']
-    
-    def get_allowances(self, obj):
-        """Get all allowances for this structure"""
-        allowances = obj.allowances.all()
-        return AllowanceTypeBasicSerializer(allowances, many=True).data
-    
-    def get_deductions(self, obj):
-        """Get all deductions for this structure"""
-        deductions = obj.deductions.all()
-        return DeductionTypeBasicSerializer(deductions, many=True).data
-
 # Additional serializers for related models (for dropdown/selection purposes)
 class SalaryGradeListSerializer(serializers.ModelSerializer):
     """Simple serializer for salary grade selection"""
@@ -1371,6 +1352,22 @@ def _money(value):
     return str(Decimal(value or 0).quantize(TWO_PLACES))
 
 
+def structure_type_payroll_amount(type_obj, monthly_salary):
+    """What the payroll run charges for an allowance/deduction type on a salary structure.
+
+    Delegates to the function ``PayrollUtils`` prices with, so previews match the
+    payslip. Payroll skips inactive types; callers pass active ones only.
+    """
+    from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
+    return PayrollCalculationUtils.calculate_structure_type_amount(type_obj, monthly_salary)
+
+
+def payroll_total(lines):
+    """Payroll rounds the allowance and deduction totals to whole units, not the lines."""
+    total = sum((Decimal(line['amount']) for line in lines), Decimal('0'))
+    return total.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
+
 def effective_salary_values(assignment):
     """(salary_type, base_salary, hourly_rate) actually used for an assignment.
 
@@ -1472,8 +1469,8 @@ class EmployeeSalaryStructureAssignmentDetailSerializer(EffectiveSalaryMixin, se
         Follows the monthly payroll run: an employee's own allowance/deduction
         (EmployeeAllowance / EmployeeDeduction active on the date) is priced by
         PayrollCalculationUtils and replaces the structure's line of the same
-        type; the structure's remaining allowance/deduction types use their
-        default amount, or that percentage of the monthly salary.
+        type; the structure's remaining types are priced by
+        ``structure_type_payroll_amount``, and the totals are rounded like payroll's.
         """
         from django.utils import timezone
         from service_payroll.utils.utils_salary_structure import PayrollCalculationUtils
@@ -1488,11 +1485,6 @@ class EmployeeSalaryStructureAssignmentDetailSerializer(EffectiveSalaryMixin, se
                 is_active=True,
                 effective_from__lte=calculation_date,
             ).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=calculation_date))
-
-        def structure_amount(type_obj):
-            if type_obj.calculation_type == 'PERCENTAGE':
-                return monthly_salary * type_obj.default_amount / 100
-            return Decimal(type_obj.default_amount)
 
         def line(source, record_id, type_obj, name, code, amount, rate, is_overridden):
             return {
@@ -1521,7 +1513,7 @@ class EmployeeSalaryStructureAssignmentDetailSerializer(EffectiveSalaryMixin, se
             allowances.append(line(
                 'STRUCTURE', None, allowance_type,
                 allowance_type.allowance_name, allowance_type.allowance_code,
-                structure_amount(allowance_type), allowance_type.default_amount, False,
+                structure_type_payroll_amount(allowance_type, monthly_salary), allowance_type.default_amount, False,
             ))
 
         deductions, covered = [], set()
@@ -1538,11 +1530,11 @@ class EmployeeSalaryStructureAssignmentDetailSerializer(EffectiveSalaryMixin, se
             deductions.append(line(
                 'STRUCTURE', None, deduction_type,
                 deduction_type.deduction_name, deduction_type.deduction_code,
-                structure_amount(deduction_type), deduction_type.default_amount, False,
+                structure_type_payroll_amount(deduction_type, monthly_salary), deduction_type.default_amount, False,
             ))
 
-        total_allowances = sum((Decimal(a['amount']) for a in allowances), Decimal('0'))
-        total_deductions = sum((Decimal(d['amount']) for d in deductions), Decimal('0'))
+        total_allowances = payroll_total(allowances)
+        total_deductions = payroll_total(deductions)
         gross_salary = monthly_salary + total_allowances
         return {
             'calculation_date': calculation_date.isoformat(),
@@ -1674,12 +1666,8 @@ class SalaryStructureListSerializer(serializers.ModelSerializer):
         ]
 
 
-class SalaryStructureFullDetailSerializer(serializers.ModelSerializer):
-    """One salary structure with its grade, allowances and deductions.
-
-    Named "Full" because ``SalaryStructureDetailSerializer`` above is still used
-    by the advanced salary structure views.
-    """
+class SalaryStructureDetailSerializer(serializers.ModelSerializer):
+    """One salary structure with its grade, allowances and deductions."""
     company_details = serializers.SerializerMethodField()
     salary_grade_details = serializers.SerializerMethodField()
     salary_type = serializers.CharField(read_only=True)

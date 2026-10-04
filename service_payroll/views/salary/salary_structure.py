@@ -80,6 +80,56 @@ class SalaryStructureViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission([permission_name],['create'])
+    @action(detail=True, methods=["POST"], url_path="clone")
+    def clone_salary_structure(self, request, pk=None):
+        try:
+            return Response(self.salary_structure_utils.clone(pk),status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name,'salary-allowance-deduction'],['view','analysis'])
+    @action(detail=True, methods=["GET"], url_path="breakdown")
+    def breakdown(self, request, pk=None):
+        try:
+            return Response(self.salary_structure_utils.breakdown(pk),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['analysis'])
+    @action(detail=True, methods=["GET"], url_path="validate")
+    def validate_salary_structure(self, request, pk=None):
+        try:
+            return Response(self.salary_structure_utils.validate(pk),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['analysis'])
+    @action(detail=False, methods=["POST"], url_path="compare")
+    def compare(self, request):
+        try:
+            return Response(self.salary_structure_utils.compare(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['analysis'])
+    @action(detail=False, methods=["GET"], url_path="summary")
+    def summary(self, request):
+        try:
+            return Response(self.salary_structure_utils.summary(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
     @require_permission([permission_name],['view'])
     @action(detail=True, methods=["GET"], url_path="employees")
     def fetch_employees(self, request, pk=None):
