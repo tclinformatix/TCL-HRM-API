@@ -10,23 +10,14 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     pay_period_name = serializers.CharField(source='mess_fooding_header.pay_period.period_name', read_only=True)
-    can_edit = serializers.SerializerMethodField()
-    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingDebited
-        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount',
-                  'can_edit','can_delete']
+        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount']
 
     def _header_status(self, obj):
         # The header FK is nullable on this model.
         return getattr(obj.mess_fooding_header, 'status', None)
-
-    def get_can_edit(self, obj):
-        return self._header_status(obj) == 'DRAFT'
-
-    def get_can_delete(self, obj):
-        return self._header_status(obj) == 'DRAFT'
 
 class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
     employee_information = serializers.SerializerMethodField()
