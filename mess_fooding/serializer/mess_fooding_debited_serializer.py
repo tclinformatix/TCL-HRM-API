@@ -25,8 +25,7 @@ class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MessFoodingDebited
-        fields = ['pk', 'employee_information', 'mess_fooding_header_information', 'date', 'amount',
-                  'can_submit', 'can_edit', 'can_delete', 'can_finalize']
+        fields = ['pk', 'employee_information', 'mess_fooding_header_information', 'date', 'amount']
 
     def get_employee_information(self, obj):
         return EmployeeBasicInformationListSerializer(obj.employee).data
