@@ -98,6 +98,7 @@ class MessFoodingCreditedUtil(AuditLogMixin):
             serializer = MessFoodingCreditedListSerializer(page, many=True)
             data = paginator.get_paginated_response(serializer.data)
             data['grand_total_credited'] = total_credited
+            data['mess_fooding_header_status'] = qs.first().mess_fooding_header.status.capitalize()
 
             self.log_action(
                 request=self.request,
