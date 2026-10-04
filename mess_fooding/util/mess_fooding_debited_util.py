@@ -168,7 +168,7 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             data['total_debited_current_page'] = total_debited_page
             data['can_submit_header'] = qs.first().mess_fooding_header.status == 'DRAFT'
             data['can_finalize_header'] = qs.first().mess_fooding_header.status == 'SUBMITTED'
-            data['mess_fooding_header_status'] = qs.first().mess_fooding_header.status.capitalize()
+            data['mess_fooding_header_status'] = qs.first().mess_fooding_header.status.capitalize() if qs.first() else None
 
             self.log_action(
                 request=self.request,
