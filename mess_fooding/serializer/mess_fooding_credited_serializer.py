@@ -23,7 +23,7 @@ class MessFoodingCreditedListSerializer(serializers.ModelSerializer):
     def get_can_edit(self,obj):
         return obj.mess_fooding_header.status == 'DRAFT'
 
-    def get_can_delete(self.obj):
+    def get_can_delete(self,obj):
         return obj.mess_fooding_header.status == 'DRAFT'
 
 
