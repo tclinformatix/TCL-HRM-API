@@ -9,8 +9,6 @@ class MessFoodingCreditedListSerializer(serializers.ModelSerializer):
     mess_fooding_location = serializers.CharField(source='mess_fooding_header.mess_fooding.location.name', read_only=True)
     pay_period_name = serializers.CharField(source='mess_fooding_header.pay_period.period_name', read_only=True)
     header_status = serializers.SerializerMethodField()
-    can_edit =  serializers.SerializerMethodField()
-    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingCredited
