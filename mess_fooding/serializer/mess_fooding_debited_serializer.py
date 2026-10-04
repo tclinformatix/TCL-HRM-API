@@ -10,24 +10,13 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     pay_period_name = serializers.CharField(source='mess_fooding_header.pay_period.period_name', read_only=True)
+    can_submit_header = serializers.SerializerMethodField()
+    can_finalize_header = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingDebited
-        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount']
-    
-
-class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
-    employee_information = serializers.SerializerMethodField()
-    mess_fooding_header_information = serializers.SerializerMethodField()
-    can_submit = serializers.SerializerMethodField()
-    can_edit = serializers.SerializerMethodField()
-    can_delete = serializers.SerializerMethodField()
-    can_finalize = serializers.SerializerMethodField()
-
-    class Meta:
-        model = MessFoodingDebited
-        fields = ['pk', 'employee_information', 'mess_fooding_header_information', 'date', 'amount',
-                  'can_submit', 'can_edit', 'can_delete', 'can_finalize']
+        fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount',
+                  'can_submit_header','can_finalize_header =']
 
     def _header_status(self, obj):
         # The header FK is nullable on this model.
@@ -36,14 +25,17 @@ class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
     def get_can_submit(self, obj):
         return self._header_status(obj) == 'DRAFT'
 
-    def get_can_edit(self, obj):
-        return self._header_status(obj) == 'DRAFT'
-
-    def get_can_delete(self, obj):
-        return self._header_status(obj) == 'DRAFT'
-
     def get_can_finalize(self, obj):
         return self._header_status(obj) == 'SUBMITTED'
+
+class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
+    employee_information = serializers.SerializerMethodField()
+    mess_fooding_header_information = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MessFoodingDebited
+        fields = ['pk', 'employee_information', 'mess_fooding_header_information', 'date', 'amount',
+                  'can_submit', 'can_edit', 'can_delete', 'can_finalize']
 
     def get_employee_information(self, obj):
         return EmployeeBasicInformationListSerializer(obj.employee).data
