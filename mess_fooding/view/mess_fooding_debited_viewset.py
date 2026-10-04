@@ -4,16 +4,25 @@ from rest_framework import viewsets, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from ..util.mess_fooding_debited_util import MessFoodingDebitedUtil
 from ..util.mess_fooding_debited_excel_util import MessFoodingDebitedExcelUtil
 from ..util.mess_fooding_header_util import MessFoodingHeaderUtil
 from system_manager.utils.error_handler import flatten_error
+from system_manager.utils.audit_history_utils import (
+    get_instance_history,
+    get_model_history,
+)
 from manage_permissions.manage_permission_decorators import require_permission
 from django.http import HttpResponse
 from django.utils.timezone import now
 
 logger = logging.getLogger(__name__)
+
+# The utils raise DRF's ValidationError (directly, via PrivateUserData.can_action and via
+# serializer.is_valid) and occasionally Django's; both are the caller's mistake.
+VALIDATION_ERRORS = (DjangoValidationError, DRFValidationError)
 
 
 class MessFoodingDebitedViewSet(viewsets.ViewSet):
@@ -30,8 +39,10 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         try:
             data = self._util(request).fetch_mess_fooding_debited()
             return Response(data, status=status.HTTP_200_OK)
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error listing mess fooding debited: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -42,8 +53,10 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         try:
             data = self._util(request).summary()
             return Response(data, status=status.HTTP_200_OK)
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error listing summary for mess fooding debited: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -54,8 +67,10 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         try:
             data = self._util(request).get_mess_fooding_debited(pk)
             return Response(data, status=status.HTTP_200_OK)
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error getting mess fooding debited with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -66,8 +81,10 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         try:
             data = self._util(request).create_mess_fooding_debited()
             return Response(data, status=status.HTTP_200_OK)
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error creating mess fooding debited: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -78,8 +95,10 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         try:
             data = self._util(request).update_mess_fooding_debited(pk)
             return Response(data, status=status.HTTP_200_OK)
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error updating mess fooding debited with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -90,8 +109,10 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         try:
             self._util(request).delete_mess_fooding_debited(pk)
             return Response({'success': True, 'message': f'Mess Fooding Debited with pk: {pk} Deleted Successfully'}, status=status.HTTP_200_OK)
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error deleting mess fooding debited with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -108,8 +129,10 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         try:
             data = self._util(request).bulk_upload_debited()
             return Response(data, status=status.HTTP_200_OK)
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error bulk uploading mess fooding debited: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -137,8 +160,10 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         try:
             data = self._mess_fooding_header_util(request).submit_mess_fooding_header(pk)
             return Response(data, status=status.HTTP_200_OK)
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error submitting mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -149,8 +174,10 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
         try:
             data = self._mess_fooding_header_util(request).finalize_mess_fooding_header(pk)
             return Response(data, status=status.HTTP_200_OK)
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error finalizing mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -178,9 +205,35 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             return response
 
-        except ValidationError as e:
+        except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error exporting mess fooding header PDF: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @require_permission(['mess-fooding-collection'],['audit-view'])
+    @action(detail=True, methods=["GET"], url_path="history", permission_classes=[IsAuthenticated])
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="MessFoodingDebited",
+                record_id=pk,
+                label="Mess Fooding Collection",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.error(f"Error fetching mess fooding collection history with pk {pk}: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['mess-fooding-collection'],['audit-view-model'])
+    @action(detail=False, methods=["GET"], url_path="model-history", permission_classes=[IsAuthenticated])
+    def get_model_history(self, request):
+        try:
+            from ..models import MessFoodingDebited
+            history = get_model_history(MessFoodingDebited, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.error(f"Error fetching mess fooding collection model history: {flatten_error(e)}", exc_info=True)
+            return Response({"error": f"Error fetching mess fooding collection model history: {flatten_error(e)}"}, status=status.HTTP_400_BAD_REQUEST)

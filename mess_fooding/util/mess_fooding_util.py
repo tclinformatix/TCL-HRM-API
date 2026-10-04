@@ -116,6 +116,9 @@ class MessFoodingUtil(AuditLogMixin):
             old_data = MessFoodingDetailSerializer(instance).data
             serializer = MessFoodingUpdateSerializer(instance,data=data,partial=True)
             serializer.is_valid(raise_exception=True)
+            target_company = serializer.validated_data.get('company', instance.company)
+            target_location = serializer.validated_data.get('location', instance.location)
+            PrivateUserData.can_action(self.request,target_company.id,target_location.id)
             updated = serializer.save()
             new_data = MessFoodingDetailSerializer(instance).data
             changes = self._get_changes(old_data, new_data)

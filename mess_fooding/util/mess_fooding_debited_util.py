@@ -204,6 +204,8 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             data = self.request.data.copy()
             serializer = MessFoodingDebitedCreateSerializer(data=data)
             serializer.is_valid(raise_exception=True)
+            mess_fooding = serializer.validated_data['mess_fooding_header'].mess_fooding
+            PrivateUserData.can_action(self.request, mess_fooding.company_id, mess_fooding.location_id)
             instance = serializer.save()
 
             self.log_action(
@@ -227,7 +229,7 @@ class MessFoodingDebitedUtil(AuditLogMixin):
                 pk=pk,
             )
             PrivateUserData.can_action(self.request, instance.mess_fooding_header.mess_fooding.company.id, instance.mess_fooding_header.mess_fooding.location.id)
-            if instance.mess_fooding_header.status not in ('DRAFT'):
+            if instance.mess_fooding_header.status != 'DRAFT':
                 raise ValidationError(f"Mess Fooding Header is '{instance.mess_fooding_header.status}' and cannot be edited.")
             data = self.request.data.copy()
             old_data = MessFoodingDebitedDetailSerializer(instance).data
@@ -261,6 +263,12 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             PrivateUserData.can_action(self.request, instance.mess_fooding_header.mess_fooding.company.id, instance.mess_fooding_header.mess_fooding.location.id)
             if instance.mess_fooding_header.status != 'DRAFT':
                 raise ValidationError(f"Cannot delete Collection as current status: {instance.mess_fooding_header.get_status_display()}")
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='MessFoodingDebited',
+                record_id=str(instance.pk)
+            )
             instance.delete()
         except Exception:
             raise
@@ -383,6 +391,7 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             # ── Upsert within transaction ─────────────────────────────────
             # Update (amount only) if employee+date+header already exists,
             # otherwise create a new record.
+            created = updated = 0
             for row_label, data in rows_to_create:
                 try:
                     instance = MessFoodingDebited.objects.get(
@@ -393,12 +402,18 @@ class MessFoodingDebitedUtil(AuditLogMixin):
                     serializer = MessFoodingDebitedUpdateSerializer(
                         instance, data={'amount': data['amount']}, partial=True
                     )
+                    is_update = True
                 except MessFoodingDebited.DoesNotExist:
                     serializer = MessFoodingDebitedCreateSerializer(data=data)
+                    is_update = False
 
                 if not serializer.is_valid():
                     raise ValueError({row_label: serializer.errors})
                 serializer.save()
+                if is_update:
+                    updated += 1
+                else:
+                    created += 1
 
             self.log_action(
                 request=self.request,
@@ -407,7 +422,11 @@ class MessFoodingDebitedUtil(AuditLogMixin):
                 record_id='bulk_upload',
             )
 
-            return {'created': len(rows_to_create), 'message': f'{len(rows_to_create)} records created successfully'}
+            return {
+                'created': created,
+                'updated': updated,
+                'message': f'{created} records created, {updated} records updated successfully',
+            }
 
         except Exception:
             raise

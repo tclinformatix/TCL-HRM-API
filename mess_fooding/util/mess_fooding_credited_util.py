@@ -3,6 +3,7 @@ from ..models import MessFoodingCredited,MessFoodingHeader
 from ..serializer.mess_fooding_credited_serializer import (
     MessFoodingCreditedListSerializer, MessFoodingCreditedDetailSerializer,
     MessFoodingCreditedCreateSerializer, MessFoodingCreditedUpdateSerializer,
+    disbursement_shortfall,
 )
 from service_payroll.models import PayPeriod
 from service_payroll.serializers import PayPeriodListSerializer
@@ -127,6 +128,8 @@ class MessFoodingCreditedUtil(AuditLogMixin):
             data = self.request.data.copy()
             serializer = MessFoodingCreditedCreateSerializer(data=data)
             serializer.is_valid(raise_exception=True)
+            mess_fooding = serializer.validated_data['mess_fooding_header'].mess_fooding
+            PrivateUserData.can_action(self.request, mess_fooding.company_id, mess_fooding.location_id)
             instance = serializer.save()
 
             self.log_action(
@@ -184,6 +187,12 @@ class MessFoodingCreditedUtil(AuditLogMixin):
             PrivateUserData.can_action(self.request, instance.mess_fooding_header.mess_fooding.company.id, instance.mess_fooding_header.mess_fooding.location.id)
             if instance.mess_fooding_header.status != 'DRAFT':
                 raise ValidationError(f"Cannot delete Disbursement as current status: {instance.mess_fooding_header.get_status_display()}")
+            shortfall = disbursement_shortfall(instance.mess_fooding_header, instance)
+            if shortfall > 0:
+                raise ValidationError(
+                    f"Deleting this disbursement would leave it {shortfall} below what has already "
+                    f"been collected under this header. Reduce the collections first."
+                )
             self.log_action(
                 request=self.request,
                 action='DELETE',

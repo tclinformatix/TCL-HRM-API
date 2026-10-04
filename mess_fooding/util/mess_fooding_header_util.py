@@ -135,6 +135,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             data = self.request.data.copy()
             serializer = MessFoodingHeaderCreateSerializer(data=data)
             serializer.is_valid(raise_exception=True)
+            mess_fooding = serializer.validated_data['mess_fooding']
+            PrivateUserData.can_action(self.request, mess_fooding.company_id, mess_fooding.location_id)
             instance = serializer.save()
 
             self.log_action(
@@ -158,12 +160,14 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 pk=pk,
             )
             PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
-            if instance.status not in ('DRAFT'):
+            if instance.status != 'DRAFT':
                 raise ValidationError(f"Mess Fooding Header is '{instance.status}' and cannot be edited.")
             data = self.request.data.copy()
             old_data = MessFoodingHeaderDetailSerializer(instance).data
             serializer = MessFoodingHeaderUpdateSerializer(instance, data=data, partial=True)
             serializer.is_valid(raise_exception=True)
+            mess_fooding = serializer.validated_data.get('mess_fooding', instance.mess_fooding)
+            PrivateUserData.can_action(self.request, mess_fooding.company_id, mess_fooding.location_id)
             updated = serializer.save()
             new_data = MessFoodingHeaderDetailSerializer(instance).data
             changes = self._get_changes(old_data, new_data)
@@ -189,11 +193,15 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 mess_fooding__location__in=self.locations,
                 pk=pk,
             )
-            if instance.status not in ('DRAFT'):
-                raise ValidationError(f"Mess Fooding Header is '{instance.status}' and cannot be deleted.")
             PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
             if instance.status != 'DRAFT':
-                raise ValidationError(f"Cannot delete Disbursement as current status: {instance.mess_fooding_header.get_status_display()}")
+                raise ValidationError(f"Mess Fooding Header is '{instance.status}' and cannot be deleted.")
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='MessFoodingHeader',
+                record_id=str(instance.pk)
+            )
             instance.delete()
         except Exception:
             raise
@@ -204,13 +212,19 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 'employee', 'employee__employee_working_location'
             )
 
+            # Scoped to the caller's companies and locations like every other read here: a pay
+            # period spans every location of its company, and the export used to include them
+            # all, checking access against whichever header happened to come first.
             headers = MessFoodingHeader.objects.select_related(
                 'mess_fooding', 'mess_fooding__location', 'mess_fooding__company', 'pay_period'
             ).prefetch_related(
                 'mess_fooding_credited',
                 Prefetch('mess_fooding_debited', queryset=debited_qs),
-            ).filter(pay_period__id=pay_period_pk)
-            PrivateUserData.can_action(self.request, headers.first().mess_fooding.company.id, headers.first().mess_fooding.location.id)
+            ).filter(
+                pay_period__id=pay_period_pk,
+                mess_fooding__company__in=self.companies,
+                mess_fooding__location__in=self.locations,
+            )
 
             if mess_fooding_header_pk:
                 headers = headers.filter(pk=mess_fooding_header_pk)
@@ -248,7 +262,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                         'employee_id': debit.employee.employee_id,
                         'employee_name': debit.employee.employee_full_name(),
                         'location': emp_loc,
-                        'working_location':debit.employee.employee_working_location.name,
+                        'working_location': emp_loc,
                         'amount': debit.amount,
                     })
                     total_debited += debit.amount

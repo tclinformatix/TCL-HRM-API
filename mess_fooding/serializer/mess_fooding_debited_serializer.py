@@ -19,10 +19,31 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
 class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
     employee_information = serializers.SerializerMethodField()
     mess_fooding_header_information = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_finalize = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingDebited
-        fields = ['pk', 'employee_information', 'mess_fooding_header_information', 'date', 'amount']
+        fields = ['pk', 'employee_information', 'mess_fooding_header_information', 'date', 'amount',
+                  'can_submit', 'can_edit', 'can_delete', 'can_finalize']
+
+    def _header_status(self, obj):
+        # The header FK is nullable on this model.
+        return getattr(obj.mess_fooding_header, 'status', None)
+
+    def get_can_submit(self, obj):
+        return self._header_status(obj) == 'DRAFT'
+
+    def get_can_edit(self, obj):
+        return self._header_status(obj) == 'DRAFT'
+
+    def get_can_delete(self, obj):
+        return self._header_status(obj) == 'DRAFT'
+
+    def get_can_finalize(self, obj):
+        return self._header_status(obj) == 'SUBMITTED'
 
     def get_employee_information(self, obj):
         return EmployeeBasicInformationListSerializer(obj.employee).data
@@ -65,14 +86,17 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
         date = attrs['date']
         pay_period = mess_fooding_header.pay_period
 
-        if mess_fooding_header.status not in ('DRAFT'):
+        if mess_fooding_header.status != 'DRAFT':
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )
 
+        if employee.employee_company_id != mess_fooding_header.mess_fooding.company_id:
+            raise serializers.ValidationError("Employee does not belong to the mess fooding's company")
+
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
-                f"Pay period '{pay_period.period_name}' is not OPEN. Disbursement entries can only be added to an OPEN pay period."
+                f"Pay period '{pay_period.period_name}' is not OPEN. Collection entries can only be added to an OPEN pay period."
             )
 
         if not (pay_period.start_date <= date <= pay_period.end_date):
@@ -132,7 +156,7 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
         date = attrs.get('date', self.instance.date)
         pay_period = mess_fooding_header.pay_period
 
-        if mess_fooding_header.status not in ('DRAFT'):
+        if mess_fooding_header.status != 'DRAFT':
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )
