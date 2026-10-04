@@ -638,8 +638,27 @@ class MetadataBuilder:
         self.add_queryset(
             key=key,
             queryset=MessFooding.objects.filter(company__id=self.company_id,location__in=self.user_locations).order_by('-created_at'),
-            values=["id","company__name","location__name","mess_fooding_date"],
+            values=["id","company__name","location__name"],
             search=self.request.query_params.get("mess_fooding_search"),
             search_fields=["company__name","location__name"],
+            limit=20
+        )
+
+    def add_mess_fooding_header(self,key="mess_fooding_header"):
+        from mess_fooding.models import MessFoodingHeader
+        self.require_company()
+        mess_fooding_header_id = self.request.query_params.get("mess_fooding_header_id")
+        pay_period_id = self.request.query_params.get("pay_period_id")
+        queryset = MessFoodingHeader.objects.filter(mess_fooding__company__id=self.company_id,mess_fooding__location__in=self.user_locations).order_by('-created_at')
+        if pay_period_id:
+            queryset = queryset.filter(pay_period__id=pay_period_id)
+        if mess_fooding_header_id:
+            queryset = queryset.filter(id=mess_fooding_header_id)
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=["id","mess_fooding__company__name","mess_fooding__location__name","status","pay_period__period_name"],
+            search=self.request.query_params.get("mess_fooding_header_search"),
+            search_fields=["mess_fooding__company__name","mess_fooding__location__name"],
             limit=20
         )
