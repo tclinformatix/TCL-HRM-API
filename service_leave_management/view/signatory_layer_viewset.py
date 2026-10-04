@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_history_utils import get_model_history, get_instance_history
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 from ..utils.signatory_layers import LeaveSignatoryLayerUtils
 
 
@@ -102,12 +103,15 @@ class LeaveSignatoryLayerViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['GET'], url_path='history')
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'service_leave_management.CompanyLeaveSignatoryLayer', company='company_leave_policy__company', location='signatory_location',
                 model_name='CompanyLeaveSignatoryLayer',
                 record_id=pk,
                 label='Company Leave Signatory Layer',
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 

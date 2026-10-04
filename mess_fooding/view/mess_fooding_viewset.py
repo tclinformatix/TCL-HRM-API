@@ -9,8 +9,9 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError as Django
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_history_utils import (
-    get_instance_history,
+    HistoryNotFound,
     get_model_history,
+    scoped_instance_history,
 )
 import logging
 
@@ -99,17 +100,15 @@ class MessFoodingViewSet(viewsets.ViewSet):
     @action(detail=True, methods=["GET"], url_path="history", permission_classes=[IsAuthenticated])
     def get_history(self, request, pk=None):
         try:
-            self._util(request).ensure_accessible(pk)
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'mess_fooding.MessFooding', company='company', location='location',
                 model_name="MessFooding",
                 record_id=pk,
                 label="Mess Fooding",
             )
             return Response(history, status=status.HTTP_200_OK)
-        except VALIDATION_ERRORS as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except ObjectDoesNotExist as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error fetching mess fooding history with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
