@@ -22,10 +22,10 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
         # The header FK is nullable on this model.
         return getattr(obj.mess_fooding_header, 'status', None)
 
-    def get_can_submit(self, obj):
+    def get_can_submit_header(self, obj):
         return self._header_status(obj) == 'DRAFT'
 
-    def get_can_finalize(self, obj):
+    def get_can_finalize_header(self, obj):
         return self._header_status(obj) == 'SUBMITTED'
 
 class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
