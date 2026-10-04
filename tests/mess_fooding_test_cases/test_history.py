@@ -48,18 +48,48 @@ class HistoryTest(MessFoodingTestBase):
                 response = self.api(self.root).get(f'{url}model-history/')
                 self.assertEqual(response.status_code, 200, response.data)
 
+    def records(self, header):
+        """One record per endpoint, all under ``header``'s mess."""
+        credit = self.credit(header, '1000')
+        debit = self.debit(header, self.cook, '100')
+        return {CONFIG: header.mess_fooding, HEADERS: header, CREDITED: credit, DEBITED: debit}
+
+    def grant_audit(self, user):
+        self.grant(user, *[(feature, action) for feature, _ in ENDPOINTS
+                           for action in ('audit-view', 'audit-view-model')])
+
     def test_history_needs_the_audit_actions(self):
+        records = self.records(self.header)
         client = self.api(self.alice)
 
-        for feature, url in ENDPOINTS:
+        for _feature, url in ENDPOINTS:
             with self.subTest(url=url):
-                self.assertEqual(client.get(f'{url}1/history/').status_code, 403)
+                self.assertEqual(client.get(f'{url}{records[url].pk}/history/').status_code, 403)
                 self.assertEqual(client.get(f'{url}model-history/').status_code, 403)
 
-        self.grant(self.alice, *[(feature, action) for feature, _ in ENDPOINTS
-                                 for action in ('audit-view', 'audit-view-model')])
+        self.grant_audit(self.alice)
 
         for _feature, url in ENDPOINTS:
             with self.subTest(url=url, granted=True):
-                self.assertEqual(client.get(f'{url}1/history/').status_code, 200)
+                self.assertEqual(client.get(f'{url}{records[url].pk}/history/').status_code, 200)
                 self.assertEqual(client.get(f'{url}model-history/').status_code, 200)
+
+    def test_record_history_outside_the_callers_scope_is_not_served(self):
+        """Alice is granted Alpha HQ; the Annex records are someone else's."""
+        records = self.records(self.annex_header)
+        self.grant_audit(self.alice)
+        client = self.api(self.alice)
+
+        for _feature, url in ENDPOINTS:
+            with self.subTest(url=url):
+                response = client.get(f'{url}{records[url].pk}/history/')
+                self.assertEqual(response.status_code, 404, response.data)
+                self.assertNotIn('history', response.data)
+
+    def test_history_of_a_deleted_record_is_not_served_by_id(self):
+        """Nothing is left to check scope against; model history still lists the delete."""
+        entry = self.debit(self.header, self.cook, '100')
+        client = self.api(self.root)
+        client.delete(f'{DEBITED}{entry.pk}/delete/')
+
+        self.assertEqual(client.get(f'{DEBITED}{entry.pk}/history/').status_code, 404)

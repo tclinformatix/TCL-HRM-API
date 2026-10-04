@@ -71,6 +71,14 @@ class MessFoodingUtil(AuditLogMixin):
         except Exception:
             raise
 
+    def ensure_accessible(self, pk):
+        """Raise unless the caller's companies and locations cover record ``pk``.
+
+        Used by the history endpoint, which reads the audit log by record id alone.
+        """
+        instance = MessFooding.objects.get(company__in=self.companies,location__in=self.locations,pk=pk)
+        PrivateUserData.can_action(self.request,instance.company.id,instance.location.id)
+
     def get_mess_fooding(self,pk):
         try:
             instance = MessFooding.objects.get(company__in=self.companies,location__in=self.locations,pk=pk)

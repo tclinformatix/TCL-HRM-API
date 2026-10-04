@@ -179,6 +179,19 @@ class MessFoodingDebitedUtil(AuditLogMixin):
         except Exception:
             raise
 
+    def ensure_accessible(self, pk):
+        """Raise unless the caller's companies and locations cover record ``pk``.
+
+        Used by the history endpoint, which reads the audit log by record id alone.
+        """
+        instance = MessFoodingDebited.objects.select_related('mess_fooding_header__mess_fooding').get(
+            mess_fooding_header__mess_fooding__company__in=self.companies,
+            mess_fooding_header__mess_fooding__location__in=self.locations,
+            pk=pk,
+        )
+        mess_fooding = instance.mess_fooding_header.mess_fooding
+        PrivateUserData.can_action(self.request, mess_fooding.company_id, mess_fooding.location_id)
+
     def get_mess_fooding_debited(self, pk):
         try:
             instance = MessFoodingDebited.objects.select_related('mess_fooding_header', 'mess_fooding_header__mess_fooding').get(
