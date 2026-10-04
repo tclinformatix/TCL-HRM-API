@@ -16,7 +16,7 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
     class Meta:
         model = MessFoodingDebited
         fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount',
-                  'can_submit_header','can_finalize_header =']
+                  'can_submit_header','can_finalize_header']
 
     def _header_status(self, obj):
         # The header FK is nullable on this model.
