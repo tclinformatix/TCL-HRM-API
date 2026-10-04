@@ -113,16 +113,17 @@ deduction_type_routes = [
 # Salary Structure routes
 from service_payroll.views.salary.salary_structure import SalaryStructureViewSet
 salary_structure_routes = [
-    path('fetch-employees/',SalaryStructureViewSet.as_view({'get':'fetch_all_employees'}),name='fetch-all-employee'),
+    path('utils/', SalaryStructureViewSet.as_view({'get': 'utils'}), name='salary-structure-utils'),
     path('fetch-all/', SalaryStructureViewSet.as_view({'get': 'fetch_all'}), name='salary-structure-fetch-all'),
-    path('<int:pk>/fetch-salary-structure/', SalaryStructureViewSet.as_view({'get': 'fetch_salary_structure'}), name='salary-structure-fetch'),
+    path('<int:pk>/details/', SalaryStructureViewSet.as_view({'get': 'fetch_details'}), name='salary-structure-details'),
     path('create/', SalaryStructureViewSet.as_view({'post': 'create_salary_structure'}), name='salary-structure-create'),
-    path('<int:pk>/update/', SalaryStructureViewSet.as_view({'put': 'update_salary_structure'}), name='salary-structure-update'),
+    path('<int:pk>/update/', SalaryStructureViewSet.as_view({'patch': 'update_salary_structure'}), name='salary-structure-update'),
     path('<int:pk>/delete/', SalaryStructureViewSet.as_view({'delete': 'delete_salary_structure'}), name='salary-structure-delete'),
-    path('get-related-data/', SalaryStructureViewSet.as_view({'get': 'get_related_data'}), name='salary-structure-related-data'),
-    path('<int:pk>/get-employees/',SalaryStructureViewSet.as_view({'get':'get_salary_structure_employees'}),name='get_salary-structure-employees'),
-    path('bulk-assign-employees/',SalaryStructureViewSet.as_view({'post':'bulk_assign_employees_to_structure'}),name='bulk-assign-employees-to-structure'),
-    path('bulk-remove-employees/',SalaryStructureViewSet.as_view({'post':'bulk_remove_employees_from_structure'},name='bulk-remove-employees-from-structure'))
+    path('<int:pk>/employees/', SalaryStructureViewSet.as_view({'get': 'fetch_employees'}), name='salary-structure-employees'),
+    path('<int:pk>/assign-employees/', SalaryStructureViewSet.as_view({'post': 'assign_employees'}), name='salary-structure-assign-employees'),
+    path('<int:pk>/remove-employees/', SalaryStructureViewSet.as_view({'post': 'remove_employees'}), name='salary-structure-remove-employees'),
+    path('<int:pk>/history/', SalaryStructureViewSet.as_view({'get': 'get_history'}), name='salary-structure-history'),
+    path('model-history/', SalaryStructureViewSet.as_view({'get': 'get_model_history'}), name='salary-structure-model-history'),
 ]
 
 # Advanced Salary Structure Management URLs
