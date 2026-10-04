@@ -35,11 +35,28 @@ class MessFoodingHeaderDetailSerializer(serializers.ModelSerializer):
     pay_period_information = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     payroll_collections = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_finalize = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingHeader
         fields = ['pk', 'mess_fooding_information', 'pay_period_information','status',
-                  'payroll_collections']
+                  'payroll_collections',
+                  'can_submit', 'can_edit', 'can_delete', 'can_finalize']
+
+    def get_can_submit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_edit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_delete(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_finalize(self, obj):
+        return obj.status == 'SUBMITTED'
 
     def get_mess_fooding_information(self, obj):
         return MessFoodingListSerializer(obj.mess_fooding).data

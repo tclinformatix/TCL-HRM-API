@@ -26,6 +26,7 @@ from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from notification.utils.service import notification_service
 from rest_framework.exceptions import ValidationError
+from system_manager.utils.metadata_builder import MetadataBuilder
 
 logger = logging.getLogger(__name__)
 
@@ -39,50 +40,44 @@ class MessFoodingHeaderUtil(AuditLogMixin):
         self.locations = locations
 
     def utility_information(self):
-        try:
-            informations = {}
-            company_id = self.request.query_params.get('company_id')
-            informations['companies'] = CompanyListSerializer(self.companies,many=True).data
+        builder = MetadataBuilder(self.request)
+        static = self.request.query_params.get('static', 'false')
+        pay_period = self.request.query_params.get('pay_period', 'false')
+        mess_fooding = self.request.query_params.get('mess_fooding', 'false')
 
-            if company_id:
-                informations['pay_periods'] = self._get_pay_periods(company_id)
-                informations['mess_fooding'] = self._get_mess_fooding(company_id)
-            return informations
-        except Exception:
-            raise
+        if static == "true":
+            builder.add_choices("status",MessFoodingHeader.STATUS_CHOICES)
+            builder.add_serializer("companies", self.companies, CompanyListSerializer)
+        if pay_period == "true":
+            builder.add_pay_period()
+        if mess_fooding == "true":
+            builder.add_mess_fooding()
 
-    def _get_mess_fooding(self,company_id):
-        try:
-            mess_fooding = MessFooding.objects.filter(company__id=company_id,location__in=self.locations).order_by('-created_at')
-            return MessFoodingListSerializer(mess_fooding,many=True).data
-        except Exception:
-            raise
-
-    def _get_pay_periods(self,company_id):
-        try:
-            pay_periods = PayPeriod.objects.filter(company__id=company_id).order_by('-created_at')
-            return PayPeriodListSerializer(pay_periods,many=True).data
-        except Exception:
-            raise
+        return builder.build()
 
     def fetch_mess_fooding_header(self):
         try:
             company_id = self.request.query_params.get('company_id')
             mess_fooding_id = self.request.query_params.get('mess_fooding_id')
             pay_period_id = self.request.query_params.get('pay_period_id')
+            status = self.request.query_params.get('status')
             search = self.request.query_params.get('search')
 
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request, company_id)
+            
             qs = MessFoodingHeader.objects.filter(
-                mess_fooding__company__in=self.companies,
+                mess_fooding__company__id=company_id,
                 mess_fooding__location__in=self.locations,
             ).order_by('-created_at')
 
-            if company_id:
-                qs = qs.filter(mess_fooding__company__id=company_id)
             if mess_fooding_id:
                 qs = qs.filter(mess_fooding__id=mess_fooding_id)
             if pay_period_id:
                 qs = qs.filter(pay_period__id=pay_period_id)
+            if status:
+                qs = qs.filter(status=status)
             if search:
                 qs = qs.filter(
                     Q(mess_fooding__company__name__icontains=search) |
@@ -118,11 +113,12 @@ class MessFoodingHeaderUtil(AuditLogMixin):
 
     def get_mess_fooding_header(self, pk):
         try:
-            instance = MessFoodingHeader.objects.get(
+            instance = MessFoodingHeader.objects.select_related('mess_fooding').get(
                 mess_fooding__company__in=self.companies,
                 mess_fooding__location__in=self.locations,
                 pk=pk
             )
+            PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
             self.log_action(
                 request=self.request,
                 action='READ',
@@ -156,12 +152,14 @@ class MessFoodingHeaderUtil(AuditLogMixin):
     @transaction.atomic
     def update_mess_fooding_header(self, pk):
         try:
-            instance = MessFoodingHeader.objects.get(
+            instance = MessFoodingHeader.objects.select_related('mess_fooding').get(
                 mess_fooding__company__in=self.companies,
                 mess_fooding__location__in=self.locations,
                 pk=pk,
             )
-
+            PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
+            if instance.status not in ('DRAFT'):
+                raise ValidationError(f"Mess Fooding Header is '{instance.status}' and cannot be edited.")
             data = self.request.data.copy()
             old_data = MessFoodingHeaderDetailSerializer(instance).data
             serializer = MessFoodingHeaderUpdateSerializer(instance, data=data, partial=True)
@@ -186,11 +184,14 @@ class MessFoodingHeaderUtil(AuditLogMixin):
     @transaction.atomic
     def delete_mess_fooding_header(self, pk):
         try:
-            instance = MessFoodingHeader.objects.get(
+            instance = MessFoodingHeader.objects.select_related('mess_fooding').get(
                 mess_fooding__company__in=self.companies,
                 mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+            if instance.status not in ('DRAFT'):
+                raise ValidationError(f"Mess Fooding Header is '{instance.status}' and cannot be deleted.")
+            PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
             if instance.status != 'DRAFT':
                 raise ValidationError(f"Cannot delete Disbursement as current status: {instance.mess_fooding_header.get_status_display()}")
             instance.delete()
@@ -209,6 +210,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 'mess_fooding_credited',
                 Prefetch('mess_fooding_debited', queryset=debited_qs),
             ).filter(pay_period__id=pay_period_pk)
+            PrivateUserData.can_action(self.request, headers.first().mess_fooding.company.id, headers.first().mess_fooding.location.id)
 
             if mess_fooding_header_pk:
                 headers = headers.filter(pk=mess_fooding_header_pk)
@@ -613,11 +615,12 @@ class MessFoodingHeaderUtil(AuditLogMixin):
     def submit_mess_fooding_header(self, pk):
         try:
             from rest_framework.serializers import ValidationError
-            instance = MessFoodingHeader.objects.get(
+            instance = MessFoodingHeader.objects.select_related('mess_fooding').get(
                 mess_fooding__company__in=self.companies,
                 mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+            PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
 
             if not MessFoodingDebited.objects.filter(mess_fooding_header=instance).exists():
                 raise ValidationError("No Employees added. Cannot submit")
@@ -664,11 +667,12 @@ class MessFoodingHeaderUtil(AuditLogMixin):
     @transaction.atomic
     def finalize_mess_fooding_header(self, pk):
         try:
-            instance = MessFoodingHeader.objects.get(
+            instance = MessFoodingHeader.objects.select_related('mess_fooding').get(
                 mess_fooding__company__in=self.companies,
                 mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+            PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
 
             if instance.status != 'SUBMITTED':
                 from django.core.exceptions import ValidationError

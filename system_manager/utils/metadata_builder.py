@@ -631,3 +631,15 @@ class MetadataBuilder:
             search_fields=["deduction_name","deduction_code"],
             limit=20
         )
+
+    def add_mess_fooding(self,key="mess_fooding"):
+        from mess_fooding.models import MessFooding
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=MessFooding.objects.filter(company__id=self.company_id,location__in=self.user_locations).order_by('-created_at'),
+            values=["id","company__name","location__name","mess_fooding_date"],
+            search=self.request.query_params.get("mess_fooding_search"),
+            search_fields=["company__name","location__name"],
+            limit=20
+        )
