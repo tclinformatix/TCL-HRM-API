@@ -75,12 +75,13 @@ pay_period_routes = [
 from service_payroll.views.salary.salary_grade import SalaryGradeViewset_
 salary_grade_routes = [
     path('utils/', SalaryGradeViewset_.as_view({'get': 'utils'}), name='utils'),
-    path('fetch-all/', SalaryGradeViewset_.as_view({'get': 'fetch_all'}), name='salary-grade-fetch-all'),
+    path('fetch-all/', SalaryGradeViewset_.as_view({'get': 'fetch_salary_grades'}), name='salary-grade-fetch-all'),
     path('create/', SalaryGradeViewset_.as_view({'post': 'create_salary_grade'}), name='create-salary-grade'),
-    path('<int:pk>/update/', SalaryGradeViewset_.as_view({'put': 'update_salary_grade'}), name='update-salary-grade'),
+    path('<int:pk>/update/', SalaryGradeViewset_.as_view({'patch': 'update_salary_grade'}), name='update-salary-grade'),
+    path('<int:pk>/clone/', SalaryGradeViewset_.as_view({'post': 'clone_salary_grade'}), name='clone-salary-grade'),
     path('<int:pk>/delete/', SalaryGradeViewset_.as_view({'delete': 'delete_salary_grade'}), name='delete-salary-grade'),
     path('<int:pk>/history/', SalaryGradeViewset_.as_view({'get': 'get_history'}), name='get-history'),
-    path('model-history/', SalaryGradeViewset_.as_view({'get': 'model_history'}), name='model-history'),
+    path('model-history/', SalaryGradeViewset_.as_view({'get': 'get_model_history'}), name='model-history'),
 ]
 
 # AllowanceType routes

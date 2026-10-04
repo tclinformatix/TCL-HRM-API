@@ -30,8 +30,8 @@ class SalaryGradeViewset_(viewsets.ViewSet):
             )
 
     @require_permission([permission_name],['view'])
-    @action(detail=True, methods=["GET"], url_path="fetch-all")
-    def fetch_salary_grades(self, request,pk=None):
+    @action(detail=False, methods=["GET"], url_path="fetch-all")
+    def fetch_salary_grades(self, request):
         try:
             return Response(self.salary_grade_utils.fetch_salary_grades(),status=status.HTTP_200_OK)
         except Exception as e:
@@ -54,6 +54,16 @@ class SalaryGradeViewset_(viewsets.ViewSet):
     def update_salary_grade(self, request,pk=None):
         try:
             return Response(self.salary_grade_utils.update_salary_grade(pk),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['create'])
+    @action(detail=True, methods=["POST"], url_path="clone")
+    def clone_salary_grade(self, request,pk=None):
+        try:
+            return Response(self.salary_grade_utils.clone_salary_grade(pk),status=status.HTTP_201_CREATED)
         except Exception as e:
             return Response(
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST

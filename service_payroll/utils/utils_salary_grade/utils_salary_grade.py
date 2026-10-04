@@ -66,7 +66,9 @@ class SalaryGradeUtils(AuditLogMixin):
     @transaction.atomic
     def create_salary_grade(self):
         try:
-            company_id = self.request.data.get("company_id")
+            company_id = self.request.data.get("company")
+            if not company_id:
+                raise ValidationError("Company ID is required")
             PrivateUserData.can_action(self.request, company_id)
             serializer = SalaryGradeCreateSerializer(data=self.request.data)
             serializer.is_valid(raise_exception=True)
@@ -98,6 +100,40 @@ class SalaryGradeUtils(AuditLogMixin):
                 changes=serializer.data
             )
             return SalaryGradeSerializer(updated_salary_grade).data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def clone_salary_grade(self, salary_grade_id):
+        """Copy a grade, optionally into another company; any field in the body overrides the source."""
+        try:
+            source = get_object_or_404(SalaryGrade, pk=salary_grade_id)
+            PrivateUserData.can_action(self.request, source.company_id)
+
+            max_name_length = SalaryGrade._meta.get_field('grade_name').max_length
+            data = {
+                'company': source.company_id,
+                'grade_name': f"{source.grade_name} (Copy)"[:max_name_length],
+                'min_salary': source.min_salary,
+                'max_salary': source.max_salary,
+                'description': source.description,
+                'is_active': source.is_active,
+            }
+            data.update(self.request.data.items())
+            if str(data['company']) != str(source.company_id):
+                PrivateUserData.can_action(self.request, data['company'])
+
+            serializer = SalaryGradeCreateSerializer(data=data)
+            serializer.is_valid(raise_exception=True)
+            salary_grade = serializer.save()
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='SalaryGrade',
+                record_id=salary_grade.pk,
+                changes={'cloned_from': source.pk, **serializer.data}
+            )
+            return SalaryGradeSerializer(salary_grade).data
         except Exception:
             raise
 
