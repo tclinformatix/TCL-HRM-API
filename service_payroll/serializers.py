@@ -470,6 +470,82 @@ class SalaryGradeSerializer(serializers.ModelSerializer):
             }
         return {}
 
+class BlankToNoneMixin:
+    """Treat '' as None for the fields in ``blank_to_none_fields``.
+
+    Form posts send an empty string for a cleared date or amount, which the
+    DateField / DecimalField would otherwise reject as invalid.
+    """
+    blank_to_none_fields = ()
+
+    def to_internal_value(self, data):
+        blanks = [f for f in self.blank_to_none_fields if f in data and data[f] == '']
+        if blanks:
+            data = data.copy()  # Don't modify original data
+            for field in blanks:
+                data[field] = None
+        return super().to_internal_value(data)
+
+
+def create_with_generated_code(serializer, validated_data, code_field, name_field, fallback):
+    """Create a company-scoped record with a ``<NAME>-<RANDOM>`` code.
+
+    The code columns are ``max_length=20`` and unique per company, so nine characters
+    are reserved for the separator and random suffix.
+    """
+    model = serializer.Meta.model
+    prefix = (slugify(validated_data[name_field]) or fallback).upper()[:11]
+    company = validated_data['company']
+    while True:
+        code = f"{prefix}-{uuid4().hex[:8].upper()}"
+        if model.objects.filter(company=company, **{code_field: code}).exists():
+            continue
+        validated_data[code_field] = code
+        try:
+            with transaction.atomic():
+                return serializers.ModelSerializer.create(serializer, validated_data)
+        except IntegrityError:
+            # Retry concurrent code collisions after rolling back the savepoint.
+            if model.objects.filter(company=company, **{code_field: code}).exists():
+                continue
+            raise
+
+
+def reject_supplied_code(serializer, code_field, label):
+    if code_field in serializer.initial_data:
+        raise serializers.ValidationError({
+            code_field: f'{label} code is generated automatically and cannot be supplied or updated.'
+        })
+
+
+def validate_type_amounts(serializer, attrs):
+    """Percentage types must stay within (0, 100), mirroring the model's clean()."""
+    instance = serializer.instance
+    calculation_type = attrs.get('calculation_type', getattr(instance, 'calculation_type', None))
+    default_amount = attrs.get('default_amount', getattr(instance, 'default_amount', None))
+    if calculation_type == 'PERCENTAGE' and default_amount is not None and not (0 < default_amount < 100):
+        raise serializers.ValidationError({
+            'default_amount': 'For percentage calculation type, default amount must be between 0 and 100.'
+        })
+
+
+def company_details(obj):
+    if obj.company:
+        return {
+            'id': obj.company.id,
+            'name': obj.company.name,
+            'short_name': obj.company.short_name
+        }
+    return {}
+
+
+def validate_non_blank_name(value, label):
+    value = value.strip()
+    if not value:
+        raise serializers.ValidationError(f'{label} cannot be empty.')
+    return value
+
+
 class SalaryGradeCreateSerializer(serializers.ModelSerializer):
     """Create a salary grade with an automatically generated code."""
 
@@ -480,16 +556,10 @@ class SalaryGradeCreateSerializer(serializers.ModelSerializer):
         validators = []  # Validate the generated code during creation.
 
     def validate_grade_name(self, value):
-        value = value.strip()
-        if not value:
-            raise serializers.ValidationError('Grade name cannot be empty.')
-        return value
+        return validate_non_blank_name(value, 'Grade name')
 
     def validate(self, attrs):
-        if 'grade_code' in self.initial_data:
-            raise serializers.ValidationError({
-                'grade_code': 'Grade code is generated automatically and cannot be supplied or updated.'
-            })
+        reject_supplied_code(self, 'grade_code', 'Grade')
         min_salary = attrs.get('min_salary', getattr(self.instance, 'min_salary', None))
         max_salary = attrs.get('max_salary', getattr(self.instance, 'max_salary', None))
         if min_salary is not None and max_salary is not None and max_salary < min_salary:
@@ -499,22 +569,7 @@ class SalaryGradeCreateSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        # Reserve nine characters for the separator and random suffix.
-        prefix = (slugify(validated_data['grade_name']) or 'GRADE').upper()[:11]
-        company = validated_data['company']
-        while True:
-            code = f"{prefix}-{uuid4().hex[:8].upper()}"
-            if SalaryGrade.objects.filter(company=company, grade_code=code).exists():
-                continue
-            validated_data['grade_code'] = code
-            try:
-                with transaction.atomic():
-                    return super().create(validated_data)
-            except IntegrityError:
-                # Retry concurrent code collisions after rolling back the savepoint.
-                if SalaryGrade.objects.filter(company=company, grade_code=code).exists():
-                    continue
-                raise
+        return create_with_generated_code(self, validated_data, 'grade_code', 'grade_name', 'GRADE')
 
 
 class SalaryGradeUpdateSerializer(SalaryGradeCreateSerializer):
@@ -525,17 +580,37 @@ class SalaryGradeUpdateSerializer(SalaryGradeCreateSerializer):
             raise serializers.ValidationError({'grade_code': 'Grade code cannot be updated.'})
         return super().update(instance, validated_data)
 
-class AllowanceTypeSerializer(serializers.ModelSerializer):
-    """Serializer for AllowanceType model"""
-    
-    company_details = CompanySerializer(source='company', read_only=True)
+
+# ---------------------------------------------------------------------------
+# Allowance type: list, detail, create, update
+# ---------------------------------------------------------------------------
+
+class AllowanceTypeListSerializer(serializers.ModelSerializer):
     calculation_type_display = serializers.CharField(source='get_calculation_type_display', read_only=True)
-    
+
     class Meta:
         model = AllowanceType
         fields = [
             'id',
-            'company',
+            'allowance_name',
+            'allowance_code',
+            'calculation_type',
+            'calculation_type_display',
+            'default_amount',
+            'is_taxable',
+            'is_mandatory',
+            'is_active',
+        ]
+
+
+class AllowanceTypeDetailSerializer(serializers.ModelSerializer):
+    company_details = serializers.SerializerMethodField()
+    calculation_type_display = serializers.CharField(source='get_calculation_type_display', read_only=True)
+
+    class Meta:
+        model = AllowanceType
+        fields = [
+            'id',
             'company_details',
             'allowance_name',
             'allowance_code',
@@ -549,51 +624,76 @@ class AllowanceTypeSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at'
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at', 'company_details', 'calculation_type_display']
-    
-    def validate_allowance_code(self, value):
-        """Validate that allowance_code is unique within the company"""
-        company = self.initial_data.get('company')
-        if company:
-            # Check for existing allowance_code in the same company
-            existing = AllowanceType.objects.filter(
-                company=company, 
-                allowance_code=value
-            ).exclude(id=getattr(self.instance, 'id', None))
-            
-            if existing.exists():
-                raise serializers.ValidationError(
-                    f"An allowance type with code '{value}' already exists for this company."
-                )
-        return value
-    
-    def validate_default_amount(self, value):
-        """Validate that default_amount is not negative"""
-        if value < 0:
-            raise serializers.ValidationError("Default amount cannot be negative.")
-        return value
-    
-    def validate(self, data):
-        """Cross-field validation"""
-        # Ensure percentage calculation type has reasonable default amount
-        if data.get('calculation_type') == 'PERCENTAGE' and data.get('default_amount', 0) > 100:
-            raise serializers.ValidationError({
-                'default_amount': 'For percentage calculation type, default amount should not exceed 100%.'
-            })
-        
-        return data
-class DeductionTypeSerializer(serializers.ModelSerializer):
-    """Serializer for DeductionType model"""
-    
-    company_details = CompanySerializer(source='company', read_only=True)
-    calculation_type_display = serializers.CharField(source='get_calculation_type_display', read_only=True)
+
+    def get_company_details(self, obj):
+        return company_details(obj)
+
+
+class AllowanceTypeCreateSerializer(serializers.ModelSerializer):
+    """Create an allowance type with an automatically generated code."""
+
+    class Meta:
+        model = AllowanceType
+        fields = [
+            'id', 'company', 'allowance_name', 'allowance_code', 'calculation_type', 'default_amount',
+            'is_taxable', 'is_mandatory', 'is_active', 'description'
+        ]
+        read_only_fields = ['id', 'allowance_code']
+        validators = []  # Validate the generated code during creation.
+
+    def validate_allowance_name(self, value):
+        return validate_non_blank_name(value, 'Allowance name')
+
+    def validate(self, attrs):
+        reject_supplied_code(self, 'allowance_code', 'Allowance')
+        validate_type_amounts(self, attrs)
+        return attrs
+
+    def create(self, validated_data):
+        return create_with_generated_code(self, validated_data, 'allowance_code', 'allowance_name', 'ALLOWANCE')
+
+
+class AllowanceTypeUpdateSerializer(AllowanceTypeCreateSerializer):
+    """Update an allowance type; its company and code are fixed once created."""
+
+    class Meta(AllowanceTypeCreateSerializer.Meta):
+        read_only_fields = ['id', 'company', 'allowance_code']
+
+
+# ---------------------------------------------------------------------------
+# Deduction type: list, detail, create, update
+# ---------------------------------------------------------------------------
+
+class DeductionTypeListSerializer(serializers.ModelSerializer):
     category_display = serializers.CharField(source='get_category_display', read_only=True)
-    
+    calculation_type_display = serializers.CharField(source='get_calculation_type_display', read_only=True)
+
     class Meta:
         model = DeductionType
         fields = [
             'id',
-            'company',
+            'deduction_name',
+            'deduction_code',
+            'category',
+            'category_display',
+            'calculation_type',
+            'calculation_type_display',
+            'default_amount',
+            'max_deduction_amount',
+            'is_mandatory',
+            'is_active',
+        ]
+
+
+class DeductionTypeDetailSerializer(serializers.ModelSerializer):
+    company_details = serializers.SerializerMethodField()
+    category_display = serializers.CharField(source='get_category_display', read_only=True)
+    calculation_type_display = serializers.CharField(source='get_calculation_type_display', read_only=True)
+
+    class Meta:
+        model = DeductionType
+        fields = [
+            'id',
             'company_details',
             'deduction_name',
             'deduction_code',
@@ -609,54 +709,57 @@ class DeductionTypeSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at'
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at', 'company_details', 'calculation_type_display', 'category_display']
-    
-    def validate_deduction_code(self, value):
-        """Validate that deduction_code is unique within the company"""
-        company = self.initial_data.get('company')
-        if company:
-            # Check for existing deduction_code in the same company
-            existing = DeductionType.objects.filter(
-                company=company, 
-                deduction_code=value
-            ).exclude(id=getattr(self.instance, 'id', None))
-            
-            if existing.exists():
-                raise serializers.ValidationError(
-                    f"A deduction type with code '{value}' already exists for this company."
-                )
-        return value
-    
-    def validate_default_amount(self, value):
-        """Validate that default_amount is not negative"""
-        if value < 0:
-            raise serializers.ValidationError("Default amount cannot be negative.")
-        return value
-    
+
+    def get_company_details(self, obj):
+        return company_details(obj)
+
+
+class DeductionTypeCreateSerializer(BlankToNoneMixin, serializers.ModelSerializer):
+    """Create a deduction type with an automatically generated code."""
+    blank_to_none_fields = ('max_deduction_amount',)
+
+    class Meta:
+        model = DeductionType
+        fields = [
+            'id', 'company', 'deduction_name', 'deduction_code', 'category', 'calculation_type',
+            'default_amount', 'max_deduction_amount', 'is_mandatory', 'is_active', 'description'
+        ]
+        read_only_fields = ['id', 'deduction_code']
+        validators = []  # Validate the generated code during creation.
+
+    def validate_deduction_name(self, value):
+        return validate_non_blank_name(value, 'Deduction name')
+
     def validate_max_deduction_amount(self, value):
-        """Validate that max_deduction_amount is not negative if provided"""
         if value is not None and value < 0:
-            raise serializers.ValidationError("Maximum deduction amount cannot be negative.")
+            raise serializers.ValidationError('Maximum deduction amount cannot be negative.')
         return value
-    
-    def validate(self, data):
-        """Cross-field validation"""
-        # Ensure percentage calculation type has reasonable default amount
-        if data.get('calculation_type') == 'PERCENTAGE' and data.get('default_amount', 0) > 100:
-            raise serializers.ValidationError({
-                'default_amount': 'For percentage calculation type, default amount should not exceed 100%.'
-            })
-        
-        # Ensure max_deduction_amount is greater than or equal to default_amount
-        default_amount = data.get('default_amount', 0)
-        max_deduction_amount = data.get('max_deduction_amount')
-        
-        if max_deduction_amount is not None and max_deduction_amount < default_amount:
+
+    def validate(self, attrs):
+        reject_supplied_code(self, 'deduction_code', 'Deduction')
+        validate_type_amounts(self, attrs)
+
+        # A percentage default is a rate, not an amount, so the cap only bounds fixed deductions.
+        calculation_type = attrs.get('calculation_type', getattr(self.instance, 'calculation_type', None))
+        default_amount = attrs.get('default_amount', getattr(self.instance, 'default_amount', None))
+        max_deduction_amount = attrs.get('max_deduction_amount', getattr(self.instance, 'max_deduction_amount', None))
+        if (calculation_type == 'FIXED' and default_amount is not None
+                and max_deduction_amount is not None and max_deduction_amount < default_amount):
             raise serializers.ValidationError({
                 'max_deduction_amount': 'Maximum deduction amount cannot be less than default amount.'
             })
-        
-        return data
+        return attrs
+
+    def create(self, validated_data):
+        return create_with_generated_code(self, validated_data, 'deduction_code', 'deduction_name', 'DEDUCTION')
+
+
+class DeductionTypeUpdateSerializer(DeductionTypeCreateSerializer):
+    """Update a deduction type; its company and code are fixed once created."""
+
+    class Meta(DeductionTypeCreateSerializer.Meta):
+        read_only_fields = ['id', 'company', 'deduction_code']
+
 
 class SalaryStructureSerializer(serializers.ModelSerializer):
     """Serializer for SalaryStructure model"""
@@ -790,20 +893,6 @@ class SalaryGradeListSerializer(serializers.ModelSerializer):
     class Meta:
         model = SalaryGrade
         fields = ['id', 'grade_name', 'grade_code', 'min_salary', 'max_salary']
-
-
-class AllowanceTypeListSerializer(serializers.ModelSerializer):
-    """Simple serializer for allowance type selection"""
-    class Meta:
-        model = AllowanceType
-        fields = ['id', 'allowance_name', 'allowance_code', 'calculation_type', 'default_amount']
-
-
-class DeductionTypeListSerializer(serializers.ModelSerializer):
-    """Simple serializer for deduction type selection"""
-    class Meta:
-        model = DeductionType
-        fields = ['id', 'deduction_name', 'deduction_code', 'calculation_type', 'default_amount']
 
 
 class CompanyListSerializer(serializers.ModelSerializer):
@@ -1007,23 +1096,6 @@ class EmployeeSalaryStructureDetailSerializer(EmployeeSalaryStructureSerializer)
 # ---------------------------------------------------------------------------
 # Employee allowance / deduction: list, detail, create, update
 # ---------------------------------------------------------------------------
-
-class BlankToNoneMixin:
-    """Treat '' as None for the fields in ``blank_to_none_fields``.
-
-    Form posts send an empty string for a cleared date or amount, which the
-    DateField / DecimalField would otherwise reject as invalid.
-    """
-    blank_to_none_fields = ()
-
-    def to_internal_value(self, data):
-        blanks = [f for f in self.blank_to_none_fields if f in data and data[f] == '']
-        if blanks:
-            data = data.copy()  # Don't modify original data
-            for field in blanks:
-                data[field] = None
-        return super().to_internal_value(data)
-
 
 def validate_effective_dates(serializer, data):
     """Check effective_to >= effective_from, falling back to the instance.
@@ -1599,26 +1671,6 @@ class SalaryStructureListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'structure_name', 'company', 'company_name', 
             'base_salary', 'min_salary', 'max_salary', 'is_active'
-        ]
-
-
-class AllowanceTypeListSerializer(serializers.ModelSerializer):
-    """Simple allowance type serializer for lists"""
-    class Meta:
-        model = AllowanceType
-        fields = [
-            'id', 'allowance_name', 'allowance_code', 'calculation_type',
-            'default_amount', 'is_taxable', 'is_active'
-        ]
-
-
-class DeductionTypeListSerializer(serializers.ModelSerializer):
-    """Simple deduction type serializer for lists"""
-    class Meta:
-        model = DeductionType
-        fields = [
-            'id', 'deduction_name', 'deduction_code', 'category',
-            'calculation_type', 'default_amount', 'is_active'
         ]
 
 

@@ -86,50 +86,27 @@ salary_grade_routes = [
 # AllowanceType routes
 from service_payroll.views.allowance.allowance_type import AllowanceTypeViewSet
 allowance_type_routes = [
-    # Fetch operations
+    path('utils/', AllowanceTypeViewSet.as_view({'get': 'utils'}), name='allowance-type-utils'),
     path('fetch-all/', AllowanceTypeViewSet.as_view({'get': 'fetch_all'}), name='allowance-type-fetch-all'),
-    path('<int:pk>/fetch-allowance-type/', AllowanceTypeViewSet.as_view({'get': 'fetch_allowance_type'}), name='allowance-type-fetch'),
-    path('fetch-by-company/', AllowanceTypeViewSet.as_view({'get': 'fetch_by_company'}), name='allowance-type-fetch-by-company'),
-    path('fetch-active/', AllowanceTypeViewSet.as_view({'get': 'fetch_active'}), name='allowance-type-fetch-active'),
-    
-    # Create operations
+    path('<int:pk>/details/', AllowanceTypeViewSet.as_view({'get': 'fetch_details'}), name='allowance-type-details'),
     path('create/', AllowanceTypeViewSet.as_view({'post': 'create_allowance_type'}), name='allowance-type-create'),
-    path('bulk-create/', AllowanceTypeViewSet.as_view({'post': 'bulk_create'}), name='allowance-type-bulk-create'),
-    
-    # Update operations
-    path('<int:pk>/update/', AllowanceTypeViewSet.as_view({'put': 'update_allowance_type'}), name='allowance-type-update'),
-    path('<int:pk>/partial-update/', AllowanceTypeViewSet.as_view({'patch': 'partial_update_allowance_type'}), name='allowance-type-partial-update'),
-    path('<int:pk>/toggle-status/', AllowanceTypeViewSet.as_view({'patch': 'toggle_active_status'}), name='allowance-type-toggle-status'),
-    path('bulk-update-status/', AllowanceTypeViewSet.as_view({'patch': 'bulk_update_status'}), name='allowance-type-bulk-update-status'),
-    
-    # Delete operations
+    path('<int:pk>/update/', AllowanceTypeViewSet.as_view({'patch': 'update_allowance_type'}), name='allowance-type-update'),
     path('<int:pk>/delete/', AllowanceTypeViewSet.as_view({'delete': 'delete_allowance_type'}), name='allowance-type-delete'),
+    path('<int:pk>/history/', AllowanceTypeViewSet.as_view({'get': 'get_history'}), name='allowance-type-history'),
+    path('model-history/', AllowanceTypeViewSet.as_view({'get': 'get_model_history'}), name='allowance-type-model-history'),
 ]
 
+# DeductionType routes
 from service_payroll.views.deduction.deduction_type import DeductionTypeViewSet
 deduction_type_routes = [
-    # Fetch operations
+    path('utils/', DeductionTypeViewSet.as_view({'get': 'utils'}), name='deduction-type-utils'),
     path('fetch-all/', DeductionTypeViewSet.as_view({'get': 'fetch_all'}), name='deduction-type-fetch-all'),
-    path('<int:pk>/fetch-deduction-type/', DeductionTypeViewSet.as_view({'get': 'fetch_deduction_type'}), name='deduction-type-fetch'),
-    path('fetch-by-company/', DeductionTypeViewSet.as_view({'get': 'fetch_by_company'}), name='deduction-type-fetch-by-company'),
-    path('fetch-active/', DeductionTypeViewSet.as_view({'get': 'fetch_active'}), name='deduction-type-fetch-active'),
-    path('fetch-by-category/', DeductionTypeViewSet.as_view({'get': 'fetch_by_category'}), name='deduction-type-fetch-by-category'),
-    path('fetch-mandatory/', DeductionTypeViewSet.as_view({'get': 'fetch_mandatory'}), name='deduction-type-fetch-mandatory'),
-    
-    # Create operations
+    path('<int:pk>/details/', DeductionTypeViewSet.as_view({'get': 'fetch_details'}), name='deduction-type-details'),
     path('create/', DeductionTypeViewSet.as_view({'post': 'create_deduction_type'}), name='deduction-type-create'),
-    path('bulk-create/', DeductionTypeViewSet.as_view({'post': 'bulk_create'}), name='deduction-type-bulk-create'),
-    
-    # Update operations
-    path('<int:pk>/update/', DeductionTypeViewSet.as_view({'put': 'update_deduction_type'}), name='deduction-type-update'),
-    path('<int:pk>/partial-update/', DeductionTypeViewSet.as_view({'patch': 'partial_update_deduction_type'}), name='deduction-type-partial-update'),
-    path('<int:pk>/toggle-status/', DeductionTypeViewSet.as_view({'patch': 'toggle_active_status'}), name='deduction-type-toggle-status'),
-    path('<int:pk>/toggle-mandatory-status/', DeductionTypeViewSet.as_view({'patch': 'toggle_mandatory_status'}), name='deduction-type-toggle-mandatory-status'),
-    path('bulk-update-status/', DeductionTypeViewSet.as_view({'patch': 'bulk_update_status'}), name='deduction-type-bulk-update-status'),
-    path('bulk-update-mandatory-status/', DeductionTypeViewSet.as_view({'patch': 'bulk_update_mandatory_status'}), name='deduction-type-bulk-update-mandatory-status'),
-    
-    # Delete operations
+    path('<int:pk>/update/', DeductionTypeViewSet.as_view({'patch': 'update_deduction_type'}), name='deduction-type-update'),
     path('<int:pk>/delete/', DeductionTypeViewSet.as_view({'delete': 'delete_deduction_type'}), name='deduction-type-delete'),
+    path('<int:pk>/history/', DeductionTypeViewSet.as_view({'get': 'get_history'}), name='deduction-type-history'),
+    path('model-history/', DeductionTypeViewSet.as_view({'get': 'get_model_history'}), name='deduction-type-model-history'),
 ]
 
 # Salary Structure routes
@@ -145,39 +122,6 @@ salary_structure_routes = [
     path('<int:pk>/get-employees/',SalaryStructureViewSet.as_view({'get':'get_salary_structure_employees'}),name='get_salary-structure-employees'),
     path('bulk-assign-employees/',SalaryStructureViewSet.as_view({'post':'bulk_assign_employees_to_structure'}),name='bulk-assign-employees-to-structure'),
     path('bulk-remove-employees/',SalaryStructureViewSet.as_view({'post':'bulk_remove_employees_from_structure'},name='bulk-remove-employees-from-structure'))
-]
-
-# Salary Structure Allowance and Deduction Management URLs
-from service_payroll.views.salary.salary_structure_allowance_deduction import SalaryStructureAllowanceDeductionViewSet
-salary_structure_management_routes = [
-    # Allowance Management
-    path('structure-allowances/fetch/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'fetch_structure_allowances'}),name='structure-allowances-fetch'),
-    path('structure-allowances/add/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'post': 'add_allowance_to_structure'}),name='structure-allowances-add'),
-    path('structure-allowances/remove/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'delete': 'remove_allowance_from_structure'}),name='structure-allowances-remove'),
-    path('structure-allowances/bulk-update/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'post': 'bulk_update_allowances'}),name='structure-allowances-bulk-update'), 
-    path('structure-allowances/available/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'get_available_allowances'}),name='structure-allowances-available'),
-    
-    # Deduction Management
-    path('structure-deductions/fetch/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'fetch_structure_deductions'}),name='structure-deductions-fetch'),
-    path('structure-deductions/add/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'post': 'add_deduction_to_structure'}),name='structure-deductions-add'),
-    path('structure-deductions/remove/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'delete': 'remove_deduction_from_structure'}),name='structure-deductions-remove'),
-
-    path('structure-deductions/bulk-update/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'post': 'bulk_update_deductions'}),name='structure-deductions-bulk-update'),
-    
-    path('structure-deductions/available/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'get_available_deductions'}),name='structure-deductions-available'),
-    # Summary and Utility
-    path('structure-summary/', 
-         SalaryStructureAllowanceDeductionViewSet.as_view({'get': 'get_structure_summary'}),name='structure-summary'),
 ]
 
 # Advanced Salary Structure Management URLs
@@ -856,4 +800,4 @@ urlpatterns = [
     path('salary-advances/', include(advance_application_routes)),
     path('salary-advances/employee/', include(employee_advance_application_routes)),
 
-]+salary_structure_management_routes+salary_structure_advanced_routes
+]+salary_structure_advanced_routes

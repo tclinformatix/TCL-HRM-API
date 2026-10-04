@@ -35,11 +35,13 @@ class MessFoodingHeaderDetailSerializer(serializers.ModelSerializer):
     pay_period_information = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     payroll_collections = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+    can_finalize = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingHeader
         fields = ['pk', 'mess_fooding_information', 'pay_period_information','status',
-                  'payroll_collections']
+                  'payroll_collections','can_submit','can_finalize']
 
     def get_mess_fooding_information(self, obj):
         return MessFoodingListSerializer(obj.mess_fooding).data
@@ -53,6 +55,12 @@ class MessFoodingHeaderDetailSerializer(serializers.ModelSerializer):
     def get_payroll_collections(self, obj):
         """One header, so this resolves it directly rather than through page context."""
         return collections_for_headers([obj.pk]).get(obj.pk, [])
+
+    def get_can_submit(self,obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_finalize(self,obj):
+        return obj.status == 'SUBMITTED'
 
 
 class MessFoodingHeaderCreateSerializer(serializers.ModelSerializer):
