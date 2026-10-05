@@ -13,6 +13,8 @@ from system_manager.utils.audit_history_utils import (
     scoped_instance_history,
 )
 from manage_permissions.manage_permission_decorators import require_permission
+from django.http import HttpResponse
+from django.utils.timezone import now
 
 logger = logging.getLogger(__name__)
 
