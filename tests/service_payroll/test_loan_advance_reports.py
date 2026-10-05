@@ -569,3 +569,191 @@ class TextSafetyTests(APITestCase):
     def test_substitutions_replace_unrenderable_symbols(self):
         from report_engine.text_safety import pdf_safe
         self.assertEqual(pdf_safe('A − B → C'), 'A - B -> C')
+
+
+class PostedPeriodTests(BaseBorrowingTestCase):
+    """Recoveries are posted at run approval; payroll_processed_date is admin-only."""
+
+    def _run(self, period, status='APPROVED', employees=()):
+        run = PayrollRun.objects.create(
+            company=self.company, pay_period=period,
+            run_name=f'Run {period.period_name}', status=status)
+        run.employees.add(*employees)
+        return run
+
+    def _repay(self, period, amount='10000.00'):
+        return LoanRepayment.objects.create(
+            loan=self.loan, pay_period=period, amount_paid=Decimal(amount),
+            principal_amount=Decimal(amount), interest_amount=Decimal('0.00'),
+            repayment_date=period.end_date)
+
+    def _sheet(self, period):
+        from django.test import RequestFactory
+        from service_payroll.reports.loan_pay_period.utils import LoanPayPeriodReport
+        request = RequestFactory().get('/')
+        request.user = self.user
+        result = LoanPayPeriodReport(request).build({
+            'company_id': str(self.company.pk), 'pay_period_id': str(period.pk)})
+        table = [s for s in result['sections'] if s['kind'] == 'table'][0]
+        return result, table['rows']
+
+    def test_approved_run_posts_the_period_without_a_processed_date(self):
+        self._run(self.periods[0], 'APPROVED')
+        self._run(self.periods[1], 'CALCULATED')
+        self.assertTrue(recovery.period_is_posted(self.periods[0]))
+        self.assertFalse(recovery.period_is_posted(self.periods[1]))
+
+    def test_sheet_reads_the_ledger_for_an_approved_period(self):
+        self._run(self.periods[0], 'PAID', [self.employee])
+        self._repay(self.periods[0])
+        result, rows = self._sheet(self.periods[0])
+        self.assertNotIn('projected', result['sub_title'])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['outcome'], 'Deducted')
+        self.assertEqual(rows[0]['deducted'], Decimal('10000.00'))
+
+    def test_historical_balances_step_down_period_by_period(self):
+        for period in self.periods[:3]:
+            self._run(period, 'APPROVED', [self.employee])
+            self._repay(period)
+        self.loan.remaining_balance = Decimal('30000.00')
+        self.loan.total_paid = Decimal('30000.00')
+        self.loan.save()
+
+        befores = [self._sheet(p)[1][0]['balance_before'] for p in self.periods[:3]]
+        self.assertEqual(befores, [Decimal('60000.00'), Decimal('50000.00'),
+                                   Decimal('40000.00')])
+
+    def test_installment_and_arrears_in_one_period_are_one_row(self):
+        self._run(self.periods[1], 'APPROVED', [self.employee])
+        self._repay(self.periods[1], '10000.00')
+        self._repay(self.periods[1], '10000.00')
+        self.loan.remaining_balance = Decimal('40000.00')
+        self.loan.save()
+        _, rows = self._sheet(self.periods[1])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['deducted'], Decimal('20000.00'))
+        self.assertEqual(rows[0]['outcome'], 'Deducted')
+        self.assertIn('arrears', rows[0]['remark'])
+
+    def test_unrecorded_rows_say_why(self):
+        self._run(self.periods[0], 'APPROVED')               # employee not in it
+        _, rows = self._sheet(self.periods[0])
+        self.assertEqual(rows[0]['outcome'], 'Not in Payroll')
+        self.assertEqual(rows[0]['not_deducted'], Decimal('0.00'))
+
+        self._run(self.periods[1], 'APPROVED', [self.employee])
+        _, rows = self._sheet(self.periods[1])
+        self.assertEqual(rows[0]['outcome'], 'Missed')
+        self.assertEqual(rows[0]['not_deducted'], Decimal('10000.00'))
+
+        self._run(self.periods[2], 'APPROVED')
+        self._run(self.periods[2], 'CALCULATED', [self.employee])
+        _, rows = self._sheet(self.periods[2])
+        self.assertEqual(rows[0]['outcome'], 'Awaiting Approval')
+
+    def test_undisbursed_loan_is_shown_but_not_owed(self):
+        self.loan.status = 'APPROVED'
+        self.loan.save()
+        self._run(self.periods[0], 'APPROVED', [self.employee])
+        _, rows = self._sheet(self.periods[0])
+        self.assertEqual(rows[0]['outcome'], 'Not Disbursed')
+        self.assertEqual(rows[0]['not_deducted'], Decimal('0.00'))
+
+    def test_future_periods_keep_the_unrun_current_period(self):
+        self._run(self.periods[1], 'APPROVED')
+        # Calendar well past March's start, but March has no approved run yet.
+        upcoming = recovery.future_periods(self.company, as_of=date(2025, 3, 20))
+        self.assertEqual(upcoming[0], self.periods[2])
+
+    def test_default_as_of_is_the_last_posted_period(self):
+        self._run(self.periods[2], 'PAID')
+        self.assertEqual(recovery.default_as_of(self.company, today=date(2025, 6, 1)),
+                         self.periods[2].start_date)
+
+
+class RegisterSettledFilterTests(BaseBorrowingTestCase):
+
+    def test_include_settled_never_adds_undisbursed_records(self):
+        from django.test import RequestFactory
+        from service_payroll.reports.loan_register.utils import LoanRegisterReport
+        EmployeeLoan.objects.create(
+            employee=self.employee, loan_type=self.loan_type,
+            loan_amount=Decimal('5000.00'), interest_rate=Decimal('0.00'),
+            loan_date=date(2025, 1, 1), repayment_start_date=date(2025, 1, 1),
+            total_installments=1, installment_amount=Decimal('5000.00'),
+            total_paid=Decimal('0.00'), remaining_balance=Decimal('5000.00'),
+            status='PENDING')
+        request = RequestFactory().get('/')
+        request.user = self.user
+        for flag in ('', 'true'):
+            result = LoanRegisterReport(request).build(
+                {'company_id': str(self.company.pk), 'include_settled': flag})
+            table = [s for s in result['sections'] if s['kind'] == 'table'][-1]
+            self.assertEqual(len(table['rows']), 1, flag)
+
+
+class RecoveryPreviewTests(BaseBorrowingTestCase):
+    """The Calculate dialog's preview must select exactly what the calculation would."""
+
+    def setUp(self):
+        super().setUp()
+        from service_payroll.models import PayrollSettings
+        PayrollSettings.objects.create(
+            company=self.company, payroll_frequency='MONTHLY', currency='BDT',
+            pay_period_start_day=1, pay_period_end_day=31, default_payment_date=5,
+            standard_working_hours_per_day=8, overtime_multiplier=Decimal('1.5'),
+            tax_calculation_enabled=False, fiscal_start=date(2024, 7, 1),
+            fiscal_end=date(2025, 6, 30))
+        self.loan.status = 'DISBURSED'
+        self.loan.save()
+        self.run = PayrollRun.objects.create(
+            company=self.company, pay_period=self.periods[0], run_name='Run January',
+            include_loans=True, include_advances=True)
+        self.run.employees.add(self.employee)
+
+    def test_preview_matches_the_calculation_selection(self):
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+        SalaryAdvance.objects.create(
+            employee=self.employee, advance_amount=Decimal('6000.00'),
+            advance_date=date(2025, 1, 1), recovery_start_period=self.periods[0],
+            recovery_installments=2, installment_amount=Decimal('3000.00'),
+            total_recovered=Decimal('0.00'), remaining_balance=Decimal('6000.00'),
+            status='DISBURSED')
+        response = self.client.get(
+            f'/api/service_payroll/payroll-runs/{self.run.pk}/recovery-preview/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        data = response.json()
+
+        loans = PayrollUtils._calculate_loan_deductions(
+            employee=self.employee, pay_period=self.periods[0], annual=False)
+        advances = PayrollUtils._calculate_advance_deductions(
+            employee=self.employee, pay_period=self.periods[0], annual=False)
+        self.assertEqual(
+            {(r['loan_id'], Decimal(r['installment'])) for r in data['loans']},
+            {(i['loan'].pk, Decimal(i['amount'])) for i in loans['line_items']})
+        self.assertEqual(
+            {(r['advance_id'], Decimal(r['installment'])) for r in data['advances']},
+            {(i['advance'].pk, Decimal(i['amount'])) for i in advances['line_items']})
+        self.assertEqual(Decimal(data['totals']['loans']), Decimal('10000.00'))
+        self.assertEqual(Decimal(data['totals']['advances']), Decimal('3000.00'))
+
+    def test_preview_explains_what_it_leaves_out(self):
+        SalaryAdvance.objects.create(
+            employee=self.employee, advance_amount=Decimal('6000.00'),
+            advance_date=date(2025, 1, 1), recovery_start_period=self.periods[0],
+            recovery_installments=2, installment_amount=Decimal('3000.00'),
+            total_recovered=Decimal('0.00'), remaining_balance=Decimal('6000.00'),
+            status='APPROVED')
+        SalaryAdvance.objects.create(
+            employee=self.employee, advance_amount=Decimal('2000.00'),
+            advance_date=date(2025, 1, 1), recovery_start_period=self.periods[2],
+            recovery_installments=1, installment_amount=Decimal('2000.00'),
+            total_recovered=Decimal('0.00'), remaining_balance=Decimal('2000.00'),
+            status='DISBURSED')
+        data = self.client.get(
+            f'/api/service_payroll/payroll-runs/{self.run.pk}/recovery-preview/').json()
+        reasons = sorted(row['reason'] for row in data['excluded'])
+        self.assertEqual(reasons, ['Approved but not disbursed yet',
+                                   f'Recovery starts {self.periods[2].period_name}'])
+        self.assertEqual(data['advances'], [])

@@ -16,7 +16,7 @@ here rather than to either module.
 from ..base import (
     FMT_DATE, FMT_INT, FMT_MONEY, FMT_NUMBER, FMT_PERCENT, BasePayrollReport,
     ZERO, breakdown_section, card, cards_section, chart, column, countif,
-    fmt_int, fmt_number, fmt_percent, group_row, info_section, note_section,
+    fmt_date, fmt_int, fmt_number, fmt_percent, group_row, info_section, note_section,
     subtotal_row, sumif, table_section, to_decimal,
 )
 from .filters import (
@@ -24,7 +24,8 @@ from .filters import (
 )
 from .recovery import (
     AGEING_BUCKETS, AGEING_OVERFLOW, EXPOSURE_MULTIPLE_THRESHOLD,
-    INSTALLMENT_BURDEN_THRESHOLD, affordability, future_periods, monthly_gross_map,
+    INSTALLMENT_BURDEN_THRESHOLD, affordability, default_as_of, future_periods,
+    monthly_gross_map,
     periods_for_company, skipped_employee_ids_by_period,
 )
 
@@ -141,11 +142,16 @@ class MirroredRegisterReport(MirroredReport):
             params, valid={value for value, _ in flavour.status_choices})
         if status:
             queryset = queryset.filter(status=status)
-        elif not self.ctx.resolve_flag(params, 'include_settled'):
-            # The default view is the live book. Including settled and rejected
-            # records makes every outstanding figure look like a rounding error
-            # against the lifetime total.
+        elif self.ctx.resolve_flag(params, 'include_settled'):
+            # Settled means paid out and fully recovered — never a draft, a rejection or
+            # an approval that was not disbursed, none of which is money on the book.
             queryset = queryset.filter(status__in=flavour.disbursed_statuses)
+        else:
+            # The default view is the live book. Including settled records makes every
+            # outstanding figure look like a rounding error against the lifetime total.
+            # This used to filter on the disbursed statuses — which already contain the
+            # settled ones — so the toggle could only ever add undisbursed records.
+            queryset = queryset.filter(status__in=flavour.open_statuses)
 
         queryset, labels = self._scoped(params, company, queryset)
 
@@ -187,7 +193,9 @@ class MirroredRegisterReport(MirroredReport):
             ]),
             info_section({
                 'company': self.ctx.company_label(company),
-                'status': status.title() if status else 'All disbursed statuses',
+                'status': (status.title() if status else
+                           'Open and settled' if self.ctx.resolve_flag(params, 'include_settled')
+                           else 'Open (being recovered)'),
                 **({'loan_type': self._type_label(params)} if flavour.has_type else {}),
                 'purpose': purpose.title() if purpose else 'All purposes',
                 'department': labels['department'],
@@ -325,7 +333,8 @@ class MirroredArrearsReport(MirroredReport):
         # per record, which on a 500-record book is 1000 round trips per render.
         periods = periods_for_company(company, upto=as_of)
         skips = skipped_employee_ids_by_period(company) if flavour.skippable else {}
-        effective_as_of = as_of or (periods[-1].start_date if periods else None)
+        # The last period payroll has posted, not the last one generated — see default_as_of.
+        effective_as_of = as_of or default_as_of(company)
 
         rows = []
         for record in queryset:
@@ -369,7 +378,7 @@ class MirroredArrearsReport(MirroredReport):
             ]),
             info_section({
                 'company': self.ctx.company_label(company),
-                'as_at': (str(effective_as_of) if effective_as_of
+                'as_at': (fmt_date(effective_as_of) if effective_as_of
                           else 'Latest pay period'),
                 **({'loan_type': self._type_label(params)} if flavour.has_type else {}),
                 'department': labels['department'],
@@ -407,7 +416,7 @@ class MirroredArrearsReport(MirroredReport):
 
         return {
             'company': company,
-            'sub_title': (f'As at {effective_as_of}' if effective_as_of
+            'sub_title': (f'As at {fmt_date(effective_as_of)}' if effective_as_of
                           else 'As at latest pay period'),
             'sections': sections,
         }

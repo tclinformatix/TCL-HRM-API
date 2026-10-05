@@ -97,6 +97,133 @@ def periods_for_company(company, upto=None, since=None):
 SETTLED_PERIOD_STATUSES = ('CLOSED', 'FINALIZED')
 
 
+#: Run states at which payroll has written its ``LoanRepayment`` / ``AdvanceRecovery`` rows.
+#: Recoveries are posted on **approval** (``PayrollApprovalUtil._process_financial_updates``),
+#: not when ``PayPeriod.payroll_processed_date`` is set — that field is only ever written from
+#: Django admin. Every report used to ask the period field "has payroll recovered this?", so
+#: each month approved through the normal flow read as "not processed yet" and was projected
+#: from today's balances instead of showing what was actually recovered.
+RECOVERY_POSTED_RUN_STATUSES = ('APPROVED', 'PAID')
+RECOVERY_PENDING_RUN_STATUSES = ('DRAFT', 'CALCULATED', 'FINALIZED')
+
+
+def posted_period_ids(company=None, periods=None):
+    """Ids of the pay periods whose recoveries payroll has posted.
+
+    A period counts when any of its (non-cancelled) runs is approved or paid, or when it was
+    closed the legacy way through admin (``payroll_processed_date``).
+    """
+    run_qs = PayrollRun.objects.filter(status__in=RECOVERY_POSTED_RUN_STATUSES)
+    period_qs = PayPeriod.objects.filter(payroll_processed_date__isnull=False)
+    if company is not None:
+        run_qs = run_qs.filter(company=company)
+        period_qs = period_qs.filter(company=company)
+    if periods is not None:
+        ids = [getattr(p, 'pk', p) for p in periods]
+        run_qs = run_qs.filter(pay_period_id__in=ids)
+        period_qs = period_qs.filter(pk__in=ids)
+    return (set(run_qs.values_list('pay_period_id', flat=True))
+            | set(period_qs.values_list('pk', flat=True)))
+
+
+def period_is_posted(period):
+    return period.pk in posted_period_ids(periods=[period])
+
+
+def period_run_summary(period):
+    """``(posted_runs, live_runs)`` — counts for the "payroll status" line of a sheet."""
+    runs = list(PayrollRun.objects.filter(pay_period=period)
+                .exclude(status='CANCELLED').values_list('status', flat=True))
+    return sum(1 for s in runs if s in RECOVERY_POSTED_RUN_STATUSES), len(runs)
+
+
+def run_employee_ids(period, statuses=None):
+    """Employees in any non-cancelled run of ``period`` (optionally only runs in ``statuses``)."""
+    runs = PayrollRun.objects.filter(pay_period=period).exclude(status='CANCELLED')
+    if statuses is not None:
+        runs = runs.filter(status__in=statuses)
+    return set(runs.values_list('employees__pk', flat=True)) - {None}
+
+
+def pending_run_employee_ids(period):
+    """Employees whose run for ``period`` exists but has not been approved yet."""
+    return run_employee_ids(period, RECOVERY_PENDING_RUN_STATUSES)
+
+
+def default_as_of(company, today=None):
+    """
+    The date a "to date" figure is measured at when the caller gives none.
+
+    The start of the latest period whose recoveries are posted — the last month whose
+    deductions can actually be on the ledger. Reports used to take the start of the last
+    *generated* period, and companies generate a year of periods ahead, so arrears were
+    measured months into the future and every borrower looked several periods behind.
+    """
+    today = today or date.today()
+    if company is None:
+        return None
+    posted = posted_period_ids(company)
+    latest = (PayPeriod.objects.filter(pk__in=posted).order_by('-start_date')
+              .values_list('start_date', flat=True).first())
+    if latest:
+        return latest
+    return (PayPeriod.objects.filter(company=company, start_date__lte=today)
+            .order_by('-start_date').values_list('start_date', flat=True).first())
+
+
+def _ledger_after(model, record_field, amount_field, date_field, record_ids, period):
+    """``{record_id: Decimal}`` posted against periods that start after ``period``."""
+    from django.db.models import Q
+    if not record_ids:
+        return {}
+    rows = (model.objects
+            .filter(**{f'{record_field}_id__in': record_ids})
+            .filter(Q(pay_period__start_date__gt=period.start_date)
+                    | Q(pay_period__isnull=True, **{f'{date_field}__gt': period.end_date}))
+            .values(f'{record_field}_id')
+            .annotate(total=Sum(amount_field)))
+    return {row[f'{record_field}_id']: to_decimal(row['total']) for row in rows}
+
+
+def loan_balances_after(loans, period):
+    """``{loan_id: balance at the end of period}``.
+
+    Worked back from today's ``remaining_balance`` by adding the principal of every
+    repayment posted later — not forward from the principal, which would break on loans
+    carried in with an opening balance. ``remaining_balance`` is principal-only, so it is
+    the principal portion that is added back.
+    """
+    later = _ledger_after(LoanRepayment, 'loan', 'principal_amount', 'repayment_date',
+                          [loan.pk for loan in loans], period)
+    return {loan.pk: to_decimal(loan.remaining_balance) + later.get(loan.pk, ZERO)
+            for loan in loans}
+
+
+def advance_balances_after(advances, period):
+    """``{advance_id: balance at the end of period}`` — see :func:`loan_balances_after`."""
+    from ...models import AdvanceRecovery
+    later = _ledger_after(AdvanceRecovery, 'advance', 'amount_recovered', 'recovery_date',
+                          [advance.pk for advance in advances], period)
+    return {advance.pk: to_decimal(advance.remaining_balance) + later.get(advance.pk, ZERO)
+            for advance in advances}
+
+
+def unposted_periods_through(period):
+    """Unposted periods from the first one money can still come back in, up to ``period``.
+
+    The projection of a later month has to account for the installments the months
+    before it will take first.
+    """
+    company = period.company
+    posted = posted_period_ids(company)
+    last_posted = (PayPeriod.objects.filter(pk__in=posted).order_by('-start_date')
+                   .values_list('start_date', flat=True).first())
+    queryset = PayPeriod.objects.filter(company=company, start_date__lte=period.start_date)
+    if last_posted:
+        queryset = queryset.filter(start_date__gt=last_posted)
+    return [p for p in queryset.order_by('start_date') if p.pk not in posted]
+
+
 def future_periods(company, count=None, as_of=None):
     """
     The next pay periods money can still be recovered in, earliest first.
@@ -113,23 +240,27 @@ def future_periods(company, count=None, as_of=None):
     OPEN periods in the past, and the "forward" schedule projected into months that had
     already happened. Confidently wrong, which is worse than empty.
 
-    The anchor is the later of ``as_of`` and the last period payroll actually processed, so a
-    period whose run is still open counts as future even once the calendar has passed it —
-    money can genuinely still come back in it.
+    The anchor is the last period whose recoveries payroll has **posted** (see
+    :data:`RECOVERY_POSTED_RUN_STATUSES`): every unposted period after it is one money can
+    still come back in, even once the calendar has passed it. It used to be ``start_date >=
+    today``, which dropped the current month — open and not yet run — on its fifth day.
+    With nothing posted yet, a period counts while it has not ended.
     """
     as_of = as_of or date.today()
+    posted = posted_period_ids(company)
 
-    last_processed = (PayPeriod.objects
-                      .filter(company=company, payroll_processed_date__isnull=False)
-                      .order_by('-start_date')
-                      .values_list('start_date', flat=True)
-                      .first())
-    anchor = max(as_of, last_processed) if last_processed else as_of
+    last_posted = (PayPeriod.objects.filter(pk__in=posted).order_by('-start_date')
+                   .values_list('start_date', flat=True).first())
 
     queryset = (PayPeriod.objects
-                .filter(company=company, start_date__gte=anchor)
+                .filter(company=company)
+                .exclude(pk__in=posted)
                 .exclude(status__in=SETTLED_PERIOD_STATUSES)
                 .order_by('start_date'))
+    if last_posted:
+        queryset = queryset.filter(start_date__gt=last_posted)
+    else:
+        queryset = queryset.filter(end_date__gte=as_of)
     return list(queryset[:count] if count else queryset)
 
 
@@ -460,6 +591,10 @@ __all__ = [
     'ADVANCE_DISBURSED_STATUSES', 'ADVANCE_OPEN_STATUSES',
     'INSTALLMENT_BURDEN_THRESHOLD', 'EXPOSURE_MULTIPLE_THRESHOLD',
     'periods_for_company', 'future_periods', 'SETTLED_PERIOD_STATUSES',
+    'RECOVERY_POSTED_RUN_STATUSES', 'RECOVERY_PENDING_RUN_STATUSES', 'posted_period_ids',
+    'period_is_posted', 'period_run_summary', 'run_employee_ids', 'pending_run_employee_ids',
+    'default_as_of', 'loan_balances_after', 'advance_balances_after',
+    'unposted_periods_through',
     'elapsed_periods', 'loan_anchor', 'advance_anchor',
     'skipped_employee_ids_by_period', 'ageing_bucket', 'expected_recovered_to_date',
     'arrears', 'loan_arrears', 'advance_arrears',

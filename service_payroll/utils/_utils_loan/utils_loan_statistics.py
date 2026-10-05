@@ -30,8 +30,10 @@ class EmployeeLoanStatistics:
         is paid, April is "current". Before any payroll has ever been paid,
         the earliest pay period is "current".
         """
+        # APPROVED counts too: that is when the run's recoveries are posted, so a period
+        # approved but not yet paid out is already behind us as far as balances go.
         latest_paid_run = PayrollRun.objects.filter(
-            company=company, status='PAID'
+            company=company, status__in=('APPROVED', 'PAID')
         ).select_related('pay_period').order_by('-pay_period__start_date').first()
 
         if latest_paid_run:
@@ -572,7 +574,10 @@ class EmployeeLoanStatistics:
 
     def _pay_period_stats(self, period):
         company = period.company
-        is_processed = period.payroll_processed_date is not None
+        # Repayments are posted when a run is approved; payroll_processed_date is only set
+        # from admin, so every period approved through the normal flow read as unprocessed.
+        from service_payroll.reports.base.recovery import loan_balances_after, period_is_posted
+        is_processed = period_is_posted(period)
         entries = []
         skipped_entries = []
 
@@ -588,13 +593,24 @@ class EmployeeLoanStatistics:
                 "loan__employee__employee_designation",
             )
 
+            # One entry per loan: a period can hold this month's installment and an
+            # arrears collection against the same loan. The balance is as at the end of
+            # this period, not today's.
+            by_loan = {}
             for repayment in repayments:
-                entries.append({
-                    "employee": self._employee_summary(repayment.loan.employee),
-                    "loan_id": repayment.loan_id,
-                    "amount_paid": repayment.amount_paid,
-                    "balance_after": repayment.loan.remaining_balance,
-                })
+                entry = by_loan.get(repayment.loan_id)
+                if entry is None:
+                    entry = by_loan[repayment.loan_id] = {
+                        "employee": self._employee_summary(repayment.loan.employee),
+                        "loan_id": repayment.loan_id,
+                        "amount_paid": Decimal("0.00"),
+                        "_loan": repayment.loan,
+                    }
+                entry["amount_paid"] += repayment.amount_paid
+            balances = loan_balances_after([e["_loan"] for e in by_loan.values()], period)
+            for entry in by_loan.values():
+                entry["balance_after"] = balances[entry.pop("_loan").pk]
+                entries.append(entry)
 
             total = sum(
                 (entry["amount_paid"] for entry in entries),

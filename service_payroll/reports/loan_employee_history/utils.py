@@ -18,7 +18,7 @@ from ..base import (
 )
 from ..base.recovery import (
     LOAN_DISBURSED_STATUSES, LOAN_OPEN_STATUSES, loan_arrears, loan_conduct,
-    monthly_gross_map, periods_for_company, skipped_employee_ids_by_period,
+    default_as_of, monthly_gross_map, periods_for_company, skipped_employee_ids_by_period,
 )
 
 DETAIL_COLUMNS = [
@@ -56,7 +56,7 @@ class LoanEmployeeHistoryReport(BaseLoanReport):
         loans = list(queryset)
         periods = periods_for_company(company) if company else []
         skips = skipped_employee_ids_by_period(company) if company else {}
-        as_of = periods[-1].start_date if periods else None
+        as_of = default_as_of(company)
 
         rows = []
         in_arrears = 0

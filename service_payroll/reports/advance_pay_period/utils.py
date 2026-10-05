@@ -9,16 +9,16 @@ case here. Forcing it through the shared mirror would mean carrying three
 columns that are structurally always empty.
 """
 
-from ...models import AdvanceRecovery, SalaryAdvance
 from ..base import (
     FMT_INT, FMT_MONEY, BaseAdvanceReport, ZERO, breakdown_section, card,
     cards_section, chart, column, countif, fmt_int, fmt_number, info_section,
-    note_section, sumif, table_section, to_decimal,
+    note_section, sumif, table_section,
 )
-from ..base.filters import (
-    EMPLOYEE_SELECT_RELATED, apply_workforce_filters, employee_facts,
+from ..base.flavour import ADVANCE
+from ..base.pay_period_sheet import (
+    NOT_DISBURSED, NOT_IN_PAYROLL, exception_rank, sheet_rows,
 )
-from ..base.recovery import ADVANCE_OPEN_STATUSES, advance_anchor
+from ..base.recovery import period_run_summary
 
 DETAIL_COLUMNS = [
     column('employee', 'Employee', width=1.8),
@@ -35,6 +35,8 @@ DETAIL_COLUMNS = [
     column('remark', 'Remark', width=1.4),
 ]
 
+LABELS = {'full': 'Recovered', 'part': 'Part Recovered', 'missed': 'Not Recovered'}
+
 
 class AdvancePayPeriodReport(BaseAdvanceReport):
     REPORT_NAME = 'Salary Advance Pay Period Recovery Sheet'
@@ -44,16 +46,21 @@ class AdvancePayPeriodReport(BaseAdvanceReport):
     def build(self, params):
         period = self.ctx.resolve_pay_period(params, required=True)
         company = period.company
-        processed = period.payroll_processed_date is not None
 
-        rows = (self._processed_rows(period, company, params) if processed
-                else self._projected_rows(period, company, params))
-        rows.sort(key=lambda row: (row['outcome'] != 'Not Recovered',
-                                   row['employee_code']))
+        raw, processed = sheet_rows(self.ctx, ADVANCE, period, company, params)
+        rows = [{
+            **row,
+            'advance_amount': row['principal'],
+            'recovered': row['amount'],
+            'not_recovered': row['shortfall'],
+        } for row in raw]
+        rows.sort(key=lambda row: exception_rank(row, LABELS))
 
         recovered = sum((row['recovered'] for row in rows), ZERO)
         not_recovered = sum((row['not_recovered'] for row in rows), ZERO)
-        missed = sum(1 for row in rows if row['outcome'] == 'Not Recovered')
+        not_in_payroll = sum(1 for row in rows if row['outcome'] == NOT_IN_PAYROLL)
+        undisbursed = [row for row in rows if row['outcome'] == NOT_DISBURSED]
+        posted_runs, live_runs = period_run_summary(period)
 
         sections = [
             cards_section([
@@ -64,17 +71,20 @@ class AdvancePayPeriodReport(BaseAdvanceReport):
                 card('Not Recovered', fmt_number(not_recovered),
                      'warning' if not_recovered else 'muted',
                      excel_sum='not_recovered', fmt=FMT_MONEY),
-                card('Nothing Recorded', fmt_int(missed),
-                     'danger' if missed else 'muted', fmt=FMT_INT),
+                card('Not in Payroll', fmt_int(not_in_payroll),
+                     'danger' if not_in_payroll else 'muted', fmt=FMT_INT),
+                card('Not Disbursed', fmt_int(len(undisbursed)),
+                     'info' if undisbursed else 'muted', fmt=FMT_INT),
             ]),
             info_section({
                 'company': self.ctx.company_label(company),
                 'pay_period': period.period_name,
                 'period_dates': self.ctx.period_label(period.start_date, period.end_date),
                 'payment_date': period.payment_date,
-                'payroll_status': (f'Processed on {period.payroll_processed_date:%d %b %Y}'
-                                   if processed else
-                                   'Not processed yet — figures below are projected'),
+                'payroll_status': (f'Approved ({posted_runs} of {live_runs} runs)'
+                                   if processed and live_runs else
+                                   'Processed' if processed else
+                                   'Not approved yet — figures below are projected'),
                 'generated_by': self.ctx.generated_by(),
             }),
         ]
@@ -90,11 +100,16 @@ class AdvancePayPeriodReport(BaseAdvanceReport):
             empty_text='No salary advance is scheduled for recovery in this pay period.'))
 
         sections.append(note_section(
-            'Payroll always recovers a salary advance — unlike a loan, there is no '
-            'per-run switch to suspend one — so a row showing nothing recovered '
-            'means the recovery did not happen, not that it was waived. '
+            'Payroll always recovers a disbursed salary advance — unlike a loan, there is '
+            'no per-run switch to suspend one. A recovery is recorded when the payroll run '
+            'is approved. Not Recovered means the employee was in an approved run and '
+            'nothing was taken; Not in Payroll means they were in no run for the period. '
+            'Awaiting Approval rows sit in a run that is not approved yet, and Not '
+            'Disbursed rows were approved but never paid out, so payroll cannot recover '
+            'them — none of these three is counted as Not Recovered. Balances are as at the end of '
+            'this pay period. '
             + ('' if processed else
-               'This pay period has not been processed, so every figure is the '
+               'No run for this pay period is approved yet, so every figure is the '
                'scheduled amount rather than a recorded recovery.'),
             header='Notes'))
 
@@ -103,91 +118,6 @@ class AdvancePayPeriodReport(BaseAdvanceReport):
             'sub_title': period.period_name + ('' if processed else ' (projected)'),
             'sections': sections,
         }
-
-    def _processed_rows(self, period, company, params):
-        recoveries = (AdvanceRecovery.objects
-                      .filter(pay_period=period)
-                      .select_related('advance',
-                                      *[f'advance__{rel}' for rel in EMPLOYEE_SELECT_RELATED]))
-        recoveries = self.ctx.scope(recoveries, company)
-        recoveries, _ = apply_workforce_filters(recoveries, params,
-                                                prefix='advance__employee')
-
-        rows, recorded = [], set()
-        for recovery in recoveries:
-            advance = recovery.advance
-            recorded.add(advance.pk)
-            amount = to_decimal(recovery.amount_recovered)
-            installment = to_decimal(advance.installment_amount)
-            shortfall = installment - amount
-            rows.append({
-                **employee_facts(advance.employee),
-                'advance_amount': to_decimal(advance.advance_amount),
-                'installment': installment,
-                'recovered': amount,
-                'not_recovered': shortfall if shortfall > ZERO else ZERO,
-                # The recovery already moved the balance, so "before" has to be
-                # reconstructed from the current balance plus this recovery.
-                'balance_before': to_decimal(advance.remaining_balance) + amount,
-                'balance_after': to_decimal(advance.remaining_balance),
-                'outcome': 'Recovered' if amount >= installment else 'Part Recovered',
-                'remark': recovery.remarks or '',
-            })
-
-        queryset = (SalaryAdvance.objects
-                    .filter(status__in=ADVANCE_OPEN_STATUSES, remaining_balance__gt=0)
-                    .exclude(pk__in=recorded)
-                    .select_related(*EMPLOYEE_SELECT_RELATED))
-        queryset = self.ctx.scope(queryset, company)
-        queryset, _ = apply_workforce_filters(queryset, params)
-        for advance in queryset:
-            # An advance whose recovery starts after this period was never due in it, so it
-            # is not an un-recovered one. Without this gate an advance approved today, with
-            # recovery starting three months out, was reported as due now.
-            if advance_anchor(advance) > period.end_date:
-                continue
-            installment = min(to_decimal(advance.installment_amount),
-                              to_decimal(advance.remaining_balance))
-            rows.append({
-                **employee_facts(advance.employee),
-                'advance_amount': to_decimal(advance.advance_amount),
-                'installment': installment,
-                'recovered': ZERO,
-                'not_recovered': installment,
-                'balance_before': to_decimal(advance.remaining_balance),
-                'balance_after': to_decimal(advance.remaining_balance),
-                'outcome': 'Not Recovered',
-                'remark': 'No recovery recorded against this pay period',
-            })
-        return rows
-
-    def _projected_rows(self, period, company, params):
-        queryset = (SalaryAdvance.objects
-                    .filter(status__in=ADVANCE_OPEN_STATUSES, remaining_balance__gt=0)
-                    .select_related(*EMPLOYEE_SELECT_RELATED))
-        queryset = self.ctx.scope(queryset, company)
-        queryset, _ = apply_workforce_filters(queryset, params)
-
-        rows = []
-        for advance in queryset:
-            # Nothing is scheduled before recovery_start_period. This is the gate the legacy
-            # builder had (via compute_advance_breakdown's due_amount) and this one dropped.
-            if advance_anchor(advance) > period.end_date:
-                continue
-            balance = to_decimal(advance.remaining_balance)
-            installment = min(to_decimal(advance.installment_amount), balance)
-            rows.append({
-                **employee_facts(advance.employee),
-                'advance_amount': to_decimal(advance.advance_amount),
-                'installment': installment,
-                'recovered': installment,
-                'not_recovered': ZERO,
-                'balance_before': balance,
-                'balance_after': balance - installment,
-                'outcome': 'Scheduled',
-                'remark': '',
-            })
-        return rows
 
     @staticmethod
     def _roll(rows, key):

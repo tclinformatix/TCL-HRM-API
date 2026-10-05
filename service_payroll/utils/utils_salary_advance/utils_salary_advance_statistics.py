@@ -32,8 +32,10 @@ class SalaryAdvanceStatistics:
         is paid, April is "current". Before any payroll has ever been paid,
         the earliest pay period is "current".
         """
+        # APPROVED counts too: that is when the run's recoveries are posted, so a period
+        # approved but not yet paid out is already behind us as far as balances go.
         latest_paid_run = PayrollRun.objects.filter(
-            company=company, status='PAID'
+            company=company, status__in=('APPROVED', 'PAID')
         ).select_related('pay_period').order_by('-pay_period__start_date').first()
 
         if latest_paid_run:
@@ -505,7 +507,10 @@ class SalaryAdvanceStatistics:
 
     def _pay_period_stats(self,period):
         company = period.company
-        is_processed = period.payroll_processed_date is not None
+        # Recoveries are posted when a run is approved; payroll_processed_date is only set
+        # from admin, so every period approved through the normal flow read as unprocessed.
+        from service_payroll.reports.base.recovery import advance_balances_after, period_is_posted
+        is_processed = period_is_posted(period)
         entries = []
 
         if is_processed:
@@ -517,13 +522,24 @@ class SalaryAdvanceStatistics:
                 "advance__employee__employee_designation",
             )
 
+            # One entry per advance (installment + arrears collected in the same period),
+            # with the balance as at the end of this period rather than today's.
+            by_advance = {}
             for recovery in recoveries:
-                entries.append({
-                    "employee": self._employee_summary(recovery.advance.employee),
-                    "advance_id": recovery.advance_id,
-                    "amount_recovered": recovery.amount_recovered,
-                    "balance_after": recovery.advance.remaining_balance,
-                })
+                entry = by_advance.get(recovery.advance_id)
+                if entry is None:
+                    entry = by_advance[recovery.advance_id] = {
+                        "employee": self._employee_summary(recovery.advance.employee),
+                        "advance_id": recovery.advance_id,
+                        "amount_recovered": Decimal("0.00"),
+                        "_advance": recovery.advance,
+                    }
+                entry["amount_recovered"] += recovery.amount_recovered
+            balances = advance_balances_after(
+                [e["_advance"] for e in by_advance.values()], period)
+            for entry in by_advance.values():
+                entry["balance_after"] = balances[entry.pop("_advance").pk]
+                entries.append(entry)
 
             total = sum(
                 (entry["amount_recovered"] for entry in entries),

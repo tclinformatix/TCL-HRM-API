@@ -14,18 +14,16 @@ Rebuilt from the legacy report with two things it was missing:
   it as a receipt.
 """
 
-from ...models import EmployeeLoan, LoanRepayment
 from ..base import (
     FMT_INT, FMT_MONEY, BaseLoanReport, ZERO, breakdown_section, card,
     cards_section, chart, column, countif, fmt_int, fmt_number, info_section,
-    note_section, sumif, table_section, to_decimal,
+    note_section, sumif, table_section,
 )
-from ..base.filters import (
-    EMPLOYEE_SELECT_RELATED, apply_workforce_filters, employee_facts,
+from ..base.flavour import LOAN
+from ..base.pay_period_sheet import (
+    NOT_DISBURSED, NOT_IN_PAYROLL, SKIPPED, exception_rank, sheet_rows,
 )
-from ..base.recovery import (
-    LOAN_OPEN_STATUSES, loan_anchor, skipped_employee_ids_by_period,
-)
+from ..base.recovery import period_run_summary
 
 DETAIL_COLUMNS = [
     column('employee', 'Employee', width=1.7),
@@ -37,11 +35,12 @@ DETAIL_COLUMNS = [
     column('deducted', 'Deducted', FMT_MONEY, width=0.9),
     column('not_deducted', 'Not Deducted', FMT_MONEY, width=0.95),
     column('balance_before', 'Balance Before', FMT_MONEY, width=1.0),
-    column('balance_after', 'Balance After', FMT_MONEY, width=1.0,
-           formula='={balance_before}-{deducted}'),
+    column('balance_after', 'Balance After', FMT_MONEY, width=1.0),
     column('outcome', 'Outcome', align='center', width=0.8),
     column('remark', 'Remark', width=1.4),
 ]
+
+LABELS = {'full': 'Deducted', 'part': 'Part Deducted', 'missed': 'Missed'}
 
 
 class LoanPayPeriodReport(BaseLoanReport):
@@ -52,15 +51,22 @@ class LoanPayPeriodReport(BaseLoanReport):
     def build(self, params):
         period = self.ctx.resolve_pay_period(params, required=True)
         company = period.company
-        processed = period.payroll_processed_date is not None
 
-        rows = (self._processed_rows(period, company, params) if processed
-                else self._projected_rows(period, company, params))
-        rows.sort(key=lambda row: (row['outcome'] != 'Skipped', row['employee_code']))
+        raw, processed = sheet_rows(self.ctx, LOAN, period, company, params)
+        rows = [{
+            **row,
+            'loan_type': row['record_type'],
+            'deducted': row['amount'],
+            'not_deducted': row['shortfall'],
+        } for row in raw]
+        rows.sort(key=lambda row: exception_rank(row, LABELS))
 
         deducted = sum((row['deducted'] for row in rows), ZERO)
         not_deducted = sum((row['not_deducted'] for row in rows), ZERO)
-        skipped = [row for row in rows if row['outcome'] == 'Skipped']
+        skipped = [row for row in rows if row['outcome'] == SKIPPED]
+        undisbursed = [row for row in rows if row['outcome'] == NOT_DISBURSED]
+        not_in_payroll = sum(1 for row in rows if row['outcome'] == NOT_IN_PAYROLL)
+        posted_runs, live_runs = period_run_summary(period)
 
         sections = [
             cards_section([
@@ -73,16 +79,20 @@ class LoanPayPeriodReport(BaseLoanReport):
                      excel_sum='not_deducted', fmt=FMT_MONEY),
                 card('Skipped by Payroll', fmt_int(len(skipped)),
                      'danger' if skipped else 'muted', fmt=FMT_INT),
+                card('Not in Payroll', fmt_int(not_in_payroll),
+                     'danger' if not_in_payroll else 'muted', fmt=FMT_INT),
+                card('Not Disbursed', fmt_int(len(undisbursed)),
+                     'info' if undisbursed else 'muted', fmt=FMT_INT),
             ]),
             info_section({
                 'company': self.ctx.company_label(company),
                 'pay_period': period.period_name,
                 'period_dates': self.ctx.period_label(period.start_date, period.end_date),
                 'payment_date': period.payment_date,
-                'payroll_status': ('Processed on '
-                                   f'{period.payroll_processed_date:%d %b %Y}'
-                                   if processed else
-                                   'Not processed yet — figures below are projected'),
+                'payroll_status': (f'Approved ({posted_runs} of {live_runs} runs)'
+                                   if processed and live_runs else
+                                   'Processed' if processed else
+                                   'Not approved yet — figures below are projected'),
                 'generated_by': self.ctx.generated_by(),
             }),
         ]
@@ -98,13 +108,18 @@ class LoanPayPeriodReport(BaseLoanReport):
             empty_text='No loan is scheduled for deduction in this pay period.'))
 
         sections.append(note_section(
-            'Skipped rows are loans whose deduction payroll deliberately '
-            'suspended for this run (PayrollRun.skip_loan_for_employees). The '
-            'installment still appears under Not Deducted so the sheet balances '
-            'against the schedule, and the loan is not treated as being in '
-            'arrears for this period. '
+            'A deduction is recorded when the payroll run is approved. Skipped rows are '
+            'loans whose deduction payroll deliberately suspended for this run '
+            '(PayrollRun.skip_loan_for_employees): the installment still appears under '
+            'Not Deducted so the sheet balances against the schedule, and the loan is not '
+            'treated as being in arrears for this period. Missed means the employee was in '
+            'an approved run and nothing was deducted; Not in Payroll means they were in no '
+            'run for the period. Awaiting Approval rows sit in a run that is not approved '
+            'yet, and Not Disbursed rows were approved but never paid out — none of these '
+            'three is counted as Not Deducted. Balances are principal outstanding as at the end of '
+            'this pay period, so interest deducted does not reduce them. '
             + ('' if processed else
-               'This pay period has not been processed, so every figure is the '
+               'No run for this pay period is approved yet, so every figure is the '
                'scheduled amount rather than a recorded deduction.'),
             header='Notes'))
 
@@ -114,118 +129,6 @@ class LoanPayPeriodReport(BaseLoanReport):
                          + ('' if processed else ' (projected)'),
             'sections': sections,
         }
-
-    # ── after the run: what was actually recorded ───────────────────────────
-    def _processed_rows(self, period, company, params):
-        repayments = (LoanRepayment.objects
-                      .filter(pay_period=period)
-                      .select_related('loan', 'loan__loan_type',
-                                      *[f'loan__{rel}' for rel in EMPLOYEE_SELECT_RELATED]))
-        repayments = self.ctx.scope(repayments, company)
-        repayments, _ = apply_workforce_filters(repayments, params, prefix='loan__employee')
-
-        rows = []
-        recorded_loan_ids = set()
-        for repayment in repayments:
-            loan = repayment.loan
-            recorded_loan_ids.add(loan.pk)
-            amount = to_decimal(repayment.amount_paid)
-            installment = to_decimal(loan.installment_amount)
-            shortfall = installment - amount
-            rows.append({
-                **employee_facts(loan.employee),
-                'loan_type': loan.loan_type.loan_name,
-                'principal': to_decimal(loan.loan_amount),
-                'installment': installment,
-                'deducted': amount,
-                'not_deducted': shortfall if shortfall > ZERO else ZERO,
-                # The repayment moved the loan's balance, so "before" has to be
-                # reconstructed from the current balance plus this deduction.
-                'balance_before': to_decimal(loan.remaining_balance) + amount,
-                'balance_after': to_decimal(loan.remaining_balance),
-                'outcome': 'Deducted' if amount >= installment else 'Part Deducted',
-                'remark': repayment.remarks or '',
-            })
-
-        rows += self._missing_rows(period, company, params, recorded_loan_ids)
-        return rows
-
-    def _missing_rows(self, period, company, params, recorded_loan_ids):
-        """Open loans that produced no repayment on a processed run.
-
-        These are the rows the legacy sheet dropped entirely, which is why a
-        skipped loan simply vanished from it rather than being explained.
-        """
-        skips = skipped_employee_ids_by_period(company, periods=[period])
-        skipped_ids = skips.get(period.pk, set())
-
-        queryset = (EmployeeLoan.objects
-                    .filter(status__in=LOAN_OPEN_STATUSES, remaining_balance__gt=0)
-                    .exclude(pk__in=recorded_loan_ids)
-                    .select_related(*EMPLOYEE_SELECT_RELATED, 'loan_type'))
-        queryset = self.ctx.scope(queryset, company)
-        queryset, _ = apply_workforce_filters(queryset, params)
-
-        rows = []
-        for loan in queryset:
-            # A loan whose recovery had not started by this period was never due, so it was
-            # not "missed". Without this gate a loan disbursed after the period closed was
-            # reported as a missed deduction against it.
-            if loan_anchor(loan) > period.end_date:
-                continue
-            was_skipped = loan.employee_id in skipped_ids
-            installment = min(to_decimal(loan.installment_amount),
-                              to_decimal(loan.remaining_balance))
-            rows.append({
-                **employee_facts(loan.employee),
-                'loan_type': loan.loan_type.loan_name,
-                'principal': to_decimal(loan.loan_amount),
-                'installment': installment,
-                'deducted': ZERO,
-                'not_deducted': installment,
-                'balance_before': to_decimal(loan.remaining_balance),
-                'balance_after': to_decimal(loan.remaining_balance),
-                'outcome': 'Skipped' if was_skipped else 'Missed',
-                'remark': ('Loan deduction skipped for this employee on this '
-                           'payroll run' if was_skipped else
-                           'No repayment recorded against this pay period'),
-            })
-        return rows
-
-    # ── before the run: what is scheduled ───────────────────────────────────
-    def _projected_rows(self, period, company, params):
-        skips = skipped_employee_ids_by_period(company, periods=[period])
-        skipped_ids = skips.get(period.pk, set())
-
-        queryset = (EmployeeLoan.objects
-                    .filter(status__in=LOAN_OPEN_STATUSES, remaining_balance__gt=0)
-                    .select_related(*EMPLOYEE_SELECT_RELATED, 'loan_type'))
-        queryset = self.ctx.scope(queryset, company)
-        queryset, _ = apply_workforce_filters(queryset, params)
-
-        rows = []
-        for loan in queryset:
-            # Nothing is scheduled before recovery is due to start. `loan_anchor` falls back
-            # to loan_date because repayment_start_date is nullable.
-            if loan_anchor(loan) > period.end_date:
-                continue
-            balance = to_decimal(loan.remaining_balance)
-            installment = min(to_decimal(loan.installment_amount), balance)
-            was_skipped = loan.employee_id in skipped_ids
-            rows.append({
-                **employee_facts(loan.employee),
-                'loan_type': loan.loan_type.loan_name,
-                'principal': to_decimal(loan.loan_amount),
-                'installment': installment,
-                'deducted': ZERO if was_skipped else installment,
-                'not_deducted': installment if was_skipped else ZERO,
-                'balance_before': balance,
-                'balance_after': balance if was_skipped else balance - installment,
-                'outcome': 'Skipped' if was_skipped else 'Scheduled',
-                'remark': ('Loan deduction is set to be skipped for this employee '
-                           'on this payroll run' if was_skipped else ''),
-            })
-        return rows
 
     # ── breakdowns ──────────────────────────────────────────────────────────
     @staticmethod

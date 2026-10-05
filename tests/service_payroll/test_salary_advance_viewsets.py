@@ -1,3 +1,5 @@
+import calendar
+
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
@@ -8,7 +10,7 @@ from datetime import date, timedelta
 from audit.models import CRUDLog
 from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
 from employee.models import EmployeeBasicInformation
-from service_payroll.models import SalaryAdvance, PayPeriod
+from service_payroll.models import SalaryAdvance, PayPeriod, PayrollRun, PayrollRecord
 
 User = get_user_model()
 
@@ -84,27 +86,29 @@ class BaseSalaryAdvanceTestCase(APITestCase):
             employee_joining_date=date.today() - timedelta(days=730)
         )
 
-        # Create pay periods
-        self.current_period = PayPeriod.objects.create(
-            company=self.company,
-            period_name='January 2025',
-            start_date=date(2025, 1, 1),
-            end_date=date(2025, 1, 31),
-            payment_date=date(2025, 2, 5),
-            status='OPEN'
-        )
-
-        self.next_period = PayPeriod.objects.create(
-            company=self.company,
-            period_name='February 2025',
-            start_date=date(2025, 2, 1),
-            end_date=date(2025, 2, 28),
-            payment_date=date(2025, 3, 5),
-            status='OPEN'
-        )
+        # Pay periods relative to today: recovery may not start in a month that has
+        # already ended unless a pending payroll run still covers it, so fixed dates
+        # would turn every create/update case into a rejection as the calendar moves on.
+        self.current_period = self._month_period(-1)
+        self.next_period = self._month_period(0)
 
         # Clear any existing audit logs from setup
         CRUDLog.objects.all().delete()
+
+    def _month_period(self, offset):
+        """The calendar month ``offset`` months from today, as an OPEN pay period."""
+        today = timezone.localdate()
+        month_index = today.year * 12 + today.month - 1 + offset
+        start = date(month_index // 12, month_index % 12 + 1, 1)
+        end = date(start.year, start.month, calendar.monthrange(start.year, start.month)[1])
+        return PayPeriod.objects.create(
+            company=self.company,
+            period_name=start.strftime('%B %Y'),
+            start_date=start,
+            end_date=end,
+            payment_date=end + timedelta(days=5),
+            status='OPEN',
+        )
 
 
 class SalaryAdvanceViewSetTestCase(BaseSalaryAdvanceTestCase):
@@ -314,6 +318,106 @@ class SalaryAdvanceViewSetTestCase(BaseSalaryAdvanceTestCase):
         response = self.client.get(f'{self.LIST_URL}?company_id={self.company.id}')
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class RecoveryStartPeriodScopeTestCase(BaseSalaryAdvanceTestCase):
+    """The recovery start period is closed by the employee's *own* posted payroll.
+
+    Runs are cut per location. A paid run at one site for a month used to close that
+    month for every employee in the company, so head office could not raise an advance
+    against a month whose head-office payroll was still a draft.
+    """
+
+    CREATE_URL = '/api/service_payroll/salary-advances/create/'
+    UTILS_URL = '/api/service_payroll/salary-advances/utils/'
+
+    def setUp(self):
+        super().setUp()
+        self.ended = self.current_period  # last month: over, but payroll still pending for HO
+        self.site = CompanyLocation.objects.create(
+            company=self.company, name='Site', location_type='SITE',
+            location_id_prefix=200, address_line1='1 Site Rd', city='Test City', country='US',
+        )
+        self.site_employee = EmployeeBasicInformation.objects.create(
+            employee_id='SITE001', employee_first_name='Sam', employee_last_name='Site',
+            employee_company=self.company, employee_working_location=self.site,
+            employee_department=self.department, employee_designation=self.designation,
+            employee_joining_date=date.today() - timedelta(days=365),
+        )
+        self.site_run = PayrollRun.objects.create(
+            company=self.company, pay_period=self.ended, run_name='Site run', status='PAID')
+        self.site_run.employees.add(self.site_employee)
+        self.ho_run = PayrollRun.objects.create(
+            company=self.company, pay_period=self.ended, run_name='HO run', status='DRAFT')
+        self.ho_run.employees.add(self.employee)
+
+    def _create(self, employee, period):
+        return self.client.post(self.CREATE_URL, {
+            'employee': employee.employee_id,
+            'advance_amount': '5000.00',
+            'advance_date': date.today().isoformat(),
+            'recovery_start_period': period.pk,
+            'recovery_installments': 2,
+            'reason': 'Medical',
+        }, format='json')
+
+    def _offered(self, employee_id=None):
+        params = {'company_id': self.company.pk, 'pay_period': 'true'}
+        if employee_id:
+            params['employee_id'] = employee_id
+        response = self.client.get(self.UTILS_URL, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, msg=response.data)
+        return {row['id'] for row in response.data['payperiods']['results']}
+
+    def test_another_sites_paid_run_does_not_close_the_period(self):
+        response = self._create(self.employee, self.ended)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, msg=response.data)
+
+    def test_employee_in_the_paid_run_is_rejected(self):
+        response = self._create(self.site_employee, self.ended)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('already processed', str(response.data))
+
+    def test_approved_unpaid_payroll_still_points_to_early_payout(self):
+        self.ho_run.status = 'APPROVED'
+        self.ho_run.save(update_fields=['status'])
+        PayrollRecord.objects.create(payroll_run=self.ho_run, employee=self.employee, is_paid=False)
+
+        response = self._create(self.employee, self.ended)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('early payout', str(response.data))
+
+        # The form steers to early payout off this flag: the period must still be
+        # listed, carrying the run id, even though the employee's own cutoff now
+        # excludes it.
+        response = self.client.get(self.UTILS_URL, {
+            'company_id': self.company.pk, 'pay_period': 'true',
+            'employee_id': self.employee.employee_id,
+        })
+        rows = {row['id']: row for row in response.data['payperiods']['results']}
+        self.assertIn(self.ended.pk, rows)
+        self.assertEqual(rows[self.ended.pk]['approved_payroll_run_id'], self.ho_run.pk)
+
+    def test_ended_period_with_no_pending_run_is_rejected(self):
+        self.ho_run.delete()
+        response = self._create(self.employee, self.ended)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertNotIn(self.ended.pk, self._offered(self.employee.employee_id))
+
+        response = self._create(self.employee, self.next_period)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, msg=response.data)
+
+    def test_dropdown_is_scoped_to_the_employee(self):
+        self.assertIn(self.ended.pk, self._offered(self.employee.employee_id))
+        self.assertNotIn(self.ended.pk, self._offered(self.site_employee.employee_id))
+        # Before an employee is picked the company-wide cutoff still applies.
+        self.assertNotIn(self.ended.pk, self._offered())
+
+    def test_every_offered_period_is_accepted(self):
+        for period_id in self._offered(self.employee.employee_id):
+            SalaryAdvance.objects.filter(employee=self.employee).delete()
+            response = self._create(self.employee, PayPeriod.objects.get(pk=period_id))
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED, msg=response.data)
 
 
 class SalaryAdvanceModelTestCase(TestCase):

@@ -314,19 +314,26 @@ class MetadataBuilder:
         queryset = PayPeriod.objects.filter(company__id=self.company_id)
         values = ["id","period_name","start_date","end_date"]
         if not all:
-            last_processed_end_date = (
-                PayrollRun.objects
-                .filter(company__id=self.company_id, status__in=["APPROVED","PAID"])
-                .order_by("-pay_period__end_date")
-                .values_list("pay_period__end_date", flat=True)
-                .first()
+            from employee.models import EmployeeBasicInformation
+            from service_payroll.utils.utils_salary_advance.utils_advance_recovery_period import (
+                company_recovery_cutoff, recovery_period_filter,
             )
-            if last_processed_end_date:
-                # fetch pay periods that start after the latest approved payroll run's period
-                period_filter = Q(start_date__gt=last_processed_end_date)
+            employee = (
+                EmployeeBasicInformation.objects
+                .filter(employee_id=employee_id, employee_company_id=self.company_id).first()
+                if employee_id else None
+            )
+            if employee is not None:
+                # The employee's own payroll decides, not the latest run anywhere in the
+                # company — runs are per location. Same rule the serializer enforces.
+                period_filter = recovery_period_filter(employee)
             else:
-                today = timezone.now().date()
-                period_filter = Q(end_date__gte=today)
+                last_processed_end_date = company_recovery_cutoff(self.company_id)
+                if last_processed_end_date:
+                    period_filter = Q(start_date__gt=last_processed_end_date)
+                else:
+                    today = timezone.now().date()
+                    period_filter = Q(end_date__gte=today)
             if employee_id:
                 # A period whose payroll is already approved (but not yet paid) for this
                 # employee is listed too, carrying the run id: salary for it is already

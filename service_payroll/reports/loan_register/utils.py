@@ -18,7 +18,7 @@ from ..base import (
     fmt_number, fmt_percent, info_section, note_section, sumif, table_section,
     to_decimal,
 )
-from ..base.recovery import LOAN_DISBURSED_STATUSES, recovered_between
+from ..base.recovery import LOAN_DISBURSED_STATUSES, LOAN_OPEN_STATUSES, recovered_between
 
 #: One row per loan. ``width`` is the relative share of the printable page.
 DETAIL_COLUMNS = [
@@ -69,11 +69,17 @@ class LoanRegisterReport(BaseLoanReport):
             params, valid={value for value, _ in EmployeeLoan.STATUS_CHOICES})
         if status:
             queryset = queryset.filter(status=status)
-        elif not self.ctx.resolve_flag(params, 'include_settled'):
-            # Default view is the live book. A completed or rejected loan is
-            # history, and including it by default makes every outstanding
-            # figure look like a rounding error against the lifetime total.
+        elif self.ctx.resolve_flag(params, 'include_settled'):
+            # Settled means paid out and repaid — never a draft, a rejection or an
+            # approval that was not disbursed, none of which is money on the book.
             queryset = queryset.filter(status__in=LOAN_DISBURSED_STATUSES)
+        else:
+            # Default view is the live book. A completed loan is history, and including
+            # it by default makes every outstanding figure look like a rounding error
+            # against the lifetime total. This used to filter on the disbursed statuses,
+            # which already contain COMPLETED, so the toggle only ever added undisbursed
+            # loans to "Total Disbursed".
+            queryset = queryset.filter(status__in=LOAN_OPEN_STATUSES)
 
         loan_type = self.ctx.resolve_loan_type(params)
         if loan_type:
@@ -214,7 +220,9 @@ class LoanRegisterReport(BaseLoanReport):
         principal = sum((row['principal'] for row in rows), ZERO)
         recovered = sum((row['recovered'] for row in rows), ZERO)
         outstanding = sum((row['outstanding'] for row in rows), ZERO)
-        active = sum(1 for row in rows if row['status_code'] in ('APPROVED', 'ACTIVE'))
+        # A loan being repaid stays DISBURSED until it completes; counting only ACTIVE
+        # (and APPROVED, which is never on the book) reported zero active loans.
+        active = sum(1 for row in rows if row['status_code'] in LOAN_OPEN_STATUSES)
         collection_rate = float(recovered / principal * 100) if principal else 0.0
 
         sections = [
@@ -236,7 +244,9 @@ class LoanRegisterReport(BaseLoanReport):
             ]),
             info_section({
                 'company': self.ctx.company_label(company),
-                'status': status.title() if status else 'All disbursed statuses',
+                'status': (status.title() if status else
+                           'Open and settled' if self.ctx.resolve_flag(params, 'include_settled')
+                           else 'Open (being recovered)'),
                 'loan_type': loan_type.loan_name if loan_type else 'All loan types',
                 'loan_period': self.ctx.period_label(date_from, date_to),
                 'generated_by': self.ctx.generated_by(),

@@ -15,7 +15,7 @@ from ..base import (
 )
 from ..base.recovery import (
     ADVANCE_DISBURSED_STATUSES, ADVANCE_OPEN_STATUSES, advance_arrears,
-    monthly_gross_map, periods_for_company,
+    default_as_of, monthly_gross_map, periods_for_company,
 )
 
 DETAIL_COLUMNS = [
@@ -52,7 +52,7 @@ class AdvanceEmployeeHistoryReport(BaseAdvanceReport):
 
         advances = list(queryset)
         periods = periods_for_company(company) if company else []
-        as_of = periods[-1].start_date if periods else None
+        as_of = default_as_of(company)
 
         rows, in_arrears = [], 0
         for advance in advances:
