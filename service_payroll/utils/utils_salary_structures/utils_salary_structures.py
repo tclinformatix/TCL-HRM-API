@@ -120,15 +120,7 @@ class SalaryStructureUtils(AuditLogMixin):
         if static == "true":
             builder.add_serializer("companies", self.companies, CompanyListSerializer)
         if salary_grade == "true":
-            builder.require_company()
-            builder.add_queryset(
-                key="salary_grade",
-                queryset=SalaryGrade.objects.filter(company__id=builder.company_id, is_active=True),
-                values=["id", "grade_name", "grade_code", "min_salary", "max_salary"],
-                search=self.request.query_params.get("salary_grade_search"),
-                search_fields=["grade_name", "grade_code"],
-                limit=20
-            )
+            builder.add_salary_grade()
         if allowance_type == "true":
             builder.add_allowance_type()
         if deduction_type == "true":

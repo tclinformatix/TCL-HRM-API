@@ -662,3 +662,15 @@ class MetadataBuilder:
             search_fields=["mess_fooding__company__name","mess_fooding__location__name"],
             limit=20
         )
+
+    def add_salary_grade(self,key="salary_grade"):
+        from service_payroll.models import SalaryGrade
+        self.require_company()
+        self.add_queryset(
+            key="salary_grade",
+            queryset=SalaryGrade.objects.filter(company__id=self.company_id, is_active=True),
+            values=["id", "grade_name", "grade_code", "min_salary", "max_salary"],
+            search=self.request.query_params.get("salary_grade_search"),
+            search_fields=["grade_name", "grade_code"],
+            limit=20
+        )
