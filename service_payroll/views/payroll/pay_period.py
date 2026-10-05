@@ -8,6 +8,7 @@ from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 from service_payroll.utils.utils_payroll.utils_payperiod import PayPeriodUtils
 from system_manager.utils.error_handler import flatten_error
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -156,8 +157,10 @@ class PayPeriodViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def get_history(self,request,pk=None):
         try:
-            history = get_instance_history(model_name='PayPeriod',record_id=pk,label='Pay Period')
+            history = scoped_instance_history(request, 'service_payroll.PayPeriod', company='company', model_name='PayPeriod',record_id=pk,label='Pay Period')
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 

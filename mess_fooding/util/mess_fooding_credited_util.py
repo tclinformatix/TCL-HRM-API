@@ -3,16 +3,18 @@ from ..models import MessFoodingCredited,MessFoodingHeader
 from ..serializer.mess_fooding_credited_serializer import (
     MessFoodingCreditedListSerializer, MessFoodingCreditedDetailSerializer,
     MessFoodingCreditedCreateSerializer, MessFoodingCreditedUpdateSerializer,
+    disbursement_shortfall,
 )
 from service_payroll.models import PayPeriod
 from service_payroll.serializers import PayPeriodListSerializer
 from ..serializer.mess_fooding_header_serializer import MessFoodingHeaderListSerializer
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
-from business_company.serializers import CompanyListSerializer,CompanyLocationListSerializer
+from business_company.serializers import CompanyListSerializer
 from system_manager.utils.audit_log import AuditLogMixin
 from rest_framework.exceptions import ValidationError
 from django.db import transaction
+from system_manager.utils.metadata_builder import MetadataBuilder
 import logging
 
 logger = logging.getLogger(__name__)
@@ -27,52 +29,47 @@ class MessFoodingCreditedUtil(AuditLogMixin):
         self.locations = locations
 
     def utility_information(self):
-        try:
-            informations = {}
-            company_id = self.request.query_params.get('company_id')
-            pay_period_id = self.request.query_params.get('pay_period_id')
+        builder = MetadataBuilder(self.request)
+        static = self.request.query_params.get('static','false')
+        pay_period = self.request.query_params.get('pay_period','false')
+        mess_fooding_header = self.request.query_params.get('mess_fooding_header','false')
+        location = self.request.query_params.get('location','false')
 
-            informations['companies'] = CompanyListSerializer(self.companies,many=True).data
-            if company_id:
-                informations['pay_periods'] = self._get_pay_periods(company_id)
-                if pay_period_id:
-                    informations['mess_fooding_header'] = self._get_mess_fooding_header(company_id,pay_period_id)
-            return informations
-        except Exception:
-            raise
-
-    def _get_pay_periods(self,company_id):
-        try:
-            pay_periods = PayPeriod.objects.filter(company__id=company_id)
-            return PayPeriodListSerializer(pay_periods,many=True).data
-        except Exception:
-            raise
-
-    def _get_mess_fooding_header(self,company_id,pay_period_id):
-        try:
-            mess_fooding_header = MessFoodingHeader.objects.filter(mess_fooding__company__id=company_id,pay_period__id=pay_period_id,
-                                                                   mess_fooding__location__in=self.locations).order_by('-created_at')
-            return MessFoodingHeaderListSerializer(mess_fooding_header,many=True).data
-        except Exception:
-            raise
+        if static == "true":
+            builder.add_choices("status",MessFoodingHeader.STATUS_CHOICES)
+            builder.add_serializer("companies",self.companies,CompanyListSerializer)
+        if pay_period == "true":
+            builder.add_pay_period()
+        if mess_fooding_header == "true":
+            builder.add_mess_fooding_header()
+        if location == "true":
+            builder.add_location()
+        return builder.build()
 
     def fetch_mess_fooding_credited(self):
         try:
-            mess_fooding_header_id = self.request.query_params.get('mess_fooding_header_id')
             company_id = self.request.query_params.get('company_id')
+            mess_fooding_header_id = self.request.query_params.get('mess_fooding_header_id')
             location_id = self.request.query_params.get('location_id')
             pay_period_id = self.request.query_params.get('pay_period_id')
             start_date = self.request.query_params.get('start_date')
             end_date = self.request.query_params.get('end_date')
             search = self.request.query_params.get('search')
+            status = self.request.query_params.get('status')
+
+            if not company_id:
+                raise ValidationError("Company ID is required")
+
+            if company_id and location_id:
+                PrivateUserData.can_action(self.request, company_id, location_id)
+            else:
+                PrivateUserData.can_action(self.request, company_id)
 
             qs = MessFoodingCredited.objects.select_related('mess_fooding_header').filter(
-                mess_fooding_header__mess_fooding__company__in=self.companies,
+                mess_fooding_header__mess_fooding__company_id=company_id,
                 mess_fooding_header__mess_fooding__location__in=self.locations,
             ).order_by('-created_at')
 
-            if company_id:
-                qs = qs.filter(mess_fooding_header__mess_fooding__company__id=company_id)
             if location_id:
                 qs = qs.filter(mess_fooding_header__mess_fooding__location__id=location_id)
             if mess_fooding_header_id:
@@ -83,6 +80,8 @@ class MessFoodingCreditedUtil(AuditLogMixin):
                 qs = qs.filter(date__lte=end_date)
             if pay_period_id:
                 qs = qs.filter(mess_fooding_header__pay_period__id=pay_period_id)
+            if status:
+                qs = qs.filter(mess_fooding_header__status=status)
             if search:
                 qs = qs.filter(
                     Q(mess_fooding_header__mess_fooding__company__name__icontains=search) |
@@ -99,6 +98,8 @@ class MessFoodingCreditedUtil(AuditLogMixin):
             serializer = MessFoodingCreditedListSerializer(page, many=True)
             data = paginator.get_paginated_response(serializer.data)
             data['grand_total_credited'] = total_credited
+            data['mess_fooding_header_status'] = qs.first().mess_fooding_header.status.capitalize() if qs.first() else None
+            data['can_update'] = qs.first().mess_fooding_header.status == 'DRAFT' if qs.first() else False
 
             self.log_action(
                 request=self.request,
@@ -114,11 +115,12 @@ class MessFoodingCreditedUtil(AuditLogMixin):
 
     def get_mess_fooding_credited(self, pk):
         try:
-            instance = MessFoodingCredited.objects.get(
+            instance = MessFoodingCredited.objects.select_related('mess_fooding_header','mess_fooding_header__mess_fooding').get(
                 mess_fooding_header__mess_fooding__company__in=self.companies,
                 mess_fooding_header__mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+            PrivateUserData.can_action(self.request, instance.mess_fooding_header.mess_fooding.company.id, instance.mess_fooding_header.mess_fooding.location.id)
             self.log_action(
                 request=self.request,
                 action='READ',
@@ -135,6 +137,8 @@ class MessFoodingCreditedUtil(AuditLogMixin):
             data = self.request.data.copy()
             serializer = MessFoodingCreditedCreateSerializer(data=data)
             serializer.is_valid(raise_exception=True)
+            mess_fooding = serializer.validated_data['mess_fooding_header'].mess_fooding
+            PrivateUserData.can_action(self.request, mess_fooding.company_id, mess_fooding.location_id)
             instance = serializer.save()
 
             self.log_action(
@@ -152,12 +156,14 @@ class MessFoodingCreditedUtil(AuditLogMixin):
     @transaction.atomic
     def update_mess_fooding_credited(self, pk):
         try:
-            instance = MessFoodingCredited.objects.get(
+            instance = MessFoodingCredited.objects.select_related('mess_fooding_header','mess_fooding_header__mess_fooding').get(
                 mess_fooding_header__mess_fooding__company__in=self.companies,
                 mess_fooding_header__mess_fooding__location__in=self.locations,
                 pk=pk,
             )
-
+            PrivateUserData.can_action(self.request, instance.mess_fooding_header.mess_fooding.company.id, instance.mess_fooding_header.mess_fooding.location.id)
+            if instance.mess_fooding_header.status != 'DRAFT':
+                raise ValidationError(f"Cannot update Disbursement as current status: {instance.mess_fooding_header.get_status_display()}")
             data = self.request.data.copy()
             old_data = MessFoodingCreditedDetailSerializer(instance).data
             serializer = MessFoodingCreditedUpdateSerializer(instance, data=data, partial=True)
@@ -182,13 +188,26 @@ class MessFoodingCreditedUtil(AuditLogMixin):
     @transaction.atomic
     def delete_mess_fooding_credited(self, pk):
         try:
-            instance = MessFoodingCredited.objects.get(
+            instance = MessFoodingCredited.objects.select_related('mess_fooding_header','mess_fooding_header__mess_fooding').get(
                 mess_fooding_header__mess_fooding__company__in=self.companies,
                 mess_fooding_header__mess_fooding__location__in=self.locations,
                 pk=pk,
             )
+            PrivateUserData.can_action(self.request, instance.mess_fooding_header.mess_fooding.company.id, instance.mess_fooding_header.mess_fooding.location.id)
             if instance.mess_fooding_header.status != 'DRAFT':
                 raise ValidationError(f"Cannot delete Disbursement as current status: {instance.mess_fooding_header.get_status_display()}")
+            shortfall = disbursement_shortfall(instance.mess_fooding_header, instance)
+            if shortfall > 0:
+                raise ValidationError(
+                    f"Deleting this disbursement would leave it {shortfall} below what has already "
+                    f"been collected under this header. Reduce the collections first."
+                )
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='MessFoodingCredited',
+                record_id=str(instance.pk)
+            )
             instance.delete()
         except Exception:
             raise

@@ -57,6 +57,7 @@ from ...utils.utils_payroll.utils_payroll_status_guard import unwind_if_regressi
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
 from ...utils.utils_payroll import summary
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
 # Deduction line items written by `PayrollWorkflowManager` carry these bare types
 # instead of the month-stamped ones the payroll utils use. They still count towards
@@ -305,8 +306,10 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     @action(detail=True, methods=['get'])
     def get_payroll_history(self, request, pk=None):
         try:
-            history = get_instance_history(model_name='PayrollRun',record_id=pk,label='Payroll Run')
+            history = scoped_instance_history(request, 'service_payroll.PayrollRun', company='company', model_name='PayrollRun',record_id=pk,label='Payroll Run')
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {'error': f"Error fetching payroll run history: {str(e)}"},

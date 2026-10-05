@@ -10,6 +10,7 @@ from system_manager.utils.audit_history_utils import (
     get_instance_history,
     get_model_history,
 )
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
 
 class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
@@ -147,12 +148,15 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeeBasicInformation",
                 record_id=pk,
                 label="Employee Basic Information",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -372,12 +376,15 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeePersonalInformation",
                 record_id=pk,
                 label="Employee Personal Information",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -466,12 +473,15 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeeContactInformation",
                 record_id=pk,
                 label="Employee Contact Information",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -573,12 +583,15 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeeEducationalInformation",
                 record_id=pk,
                 label="Employee Educational Information",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -667,12 +680,15 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeeWorkExperience",
                 record_id=pk,
                 label="Employee Work Experience",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -774,12 +790,15 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeeNationalityInformation",
                 record_id=pk,
                 label="Employee Nationality Information",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -868,12 +887,15 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeeMedicalHistory",
                 record_id=pk,
                 label="Employee Medical History",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -962,12 +984,15 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeePoliceCaseInformation",
                 record_id=pk,
                 label="Employee Police Case Information",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -1069,12 +1094,15 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeeBankInformation",
                 record_id=pk,
                 label="Employee Bank Information",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -1181,12 +1209,15 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeWorkSchedule', lookup=('pk', 'employee'), company='employee__employee_company', location='employee__employee_working_location',
                 model_name="EmployeeWorkSchedule",
                 record_id=pk,
                 label="Employee Work Schedule",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -1306,12 +1337,15 @@ class EmployeeEmergencyContactInformationViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeEmergencyContactInformation', lookup=('pk', 'employee_id'), company='employee_id__employee_company', location='employee_id__employee_working_location',
                 model_name="EmployeeEmergencyContactInformation",
                 record_id=pk,
                 label="Employee Emergency Contact Information",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},
@@ -1405,12 +1439,15 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeBasicInformation', company='employee_company', location='employee_working_location',
                 model_name="EmployeeSalaryStructure",
                 record_id=pk,
                 label="Employee Salary Structure",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},

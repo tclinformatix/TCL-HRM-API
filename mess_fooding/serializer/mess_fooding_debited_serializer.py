@@ -14,7 +14,10 @@ class MessFoodingDebitedListSerializer(serializers.ModelSerializer):
     class Meta:
         model = MessFoodingDebited
         fields = ['pk', 'employee_name', 'employee_id_display', 'pay_period_name', 'date', 'amount']
-    
+
+    def _header_status(self, obj):
+        # The header FK is nullable on this model.
+        return getattr(obj.mess_fooding_header, 'status', None)
 
 class MessFoodingDebitedDetailSerializer(serializers.ModelSerializer):
     employee_information = serializers.SerializerMethodField()
@@ -65,14 +68,17 @@ class MessFoodingDebitedCreateSerializer(serializers.ModelSerializer):
         date = attrs['date']
         pay_period = mess_fooding_header.pay_period
 
-        if mess_fooding_header.status not in ('DRAFT'):
+        if mess_fooding_header.status != 'DRAFT':
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )
 
+        if employee.employee_company_id != mess_fooding_header.mess_fooding.company_id:
+            raise serializers.ValidationError("Employee does not belong to the mess fooding's company")
+
         if pay_period.status != 'OPEN':
             raise serializers.ValidationError(
-                f"Pay period '{pay_period.period_name}' is not OPEN. Disbursement entries can only be added to an OPEN pay period."
+                f"Pay period '{pay_period.period_name}' is not OPEN. Collection entries can only be added to an OPEN pay period."
             )
 
         if not (pay_period.start_date <= date <= pay_period.end_date):
@@ -132,7 +138,7 @@ class MessFoodingDebitedUpdateSerializer(serializers.ModelSerializer):
         date = attrs.get('date', self.instance.date)
         pay_period = mess_fooding_header.pay_period
 
-        if mess_fooding_header.status not in ('DRAFT'):
+        if mess_fooding_header.status != 'DRAFT':
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )

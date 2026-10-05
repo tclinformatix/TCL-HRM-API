@@ -4,6 +4,10 @@ from django.db.models import ProtectedError
 from rest_framework.exceptions import APIException
 from typing import Any, Iterable
 
+# Keys DRF/Django use for errors that belong to no single field. Their name means
+# nothing to the reader, so the message is shown without a "key: " prefix.
+_NON_FIELD_KEYS = {"non_field_errors", "__all__"}
+
 def flatten_error(err: Any, field_sep: str = " | ", msg_sep: str = "; ") -> str:
     """
     Convert Django/DRF errors (ValidationError, serializer .errors, APIException, etc.)
@@ -79,13 +83,17 @@ def _flatten_dict(d: dict, field_sep: str, msg_sep: str, parent_key: str = "") -
     """
     parts = []
     for key, value in d.items():
-        dotted = f"{parent_key}.{key}" if parent_key else str(key)
+        if str(key) in _NON_FIELD_KEYS:
+            dotted = parent_key
+        else:
+            dotted = f"{parent_key}.{key}" if parent_key else str(key)
+        prefix = f"{dotted}: " if dotted else ""
         if isinstance(value, dict):
             parts.append(_flatten_dict(value, field_sep, msg_sep, dotted))
         elif isinstance(value, (list, tuple)):
-            parts.append(f"{dotted}: {msg_sep.join(_stringify_list(value))}")
+            parts.append(f"{prefix}{msg_sep.join(_stringify_list(value))}")
         else:
-            parts.append(f"{dotted}: {str(value)}")
+            parts.append(f"{prefix}{str(value)}")
     return field_sep.join([p for p in parts if p])
 
 

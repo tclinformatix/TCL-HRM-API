@@ -41,6 +41,8 @@ class MessFoodingCreateSerializer(serializers.ModelSerializer):
         return value
     
     def validate(self, attrs):
+        if attrs['location'].company_id != attrs['company'].pk:
+            raise serializers.ValidationError("Location does not belong to the selected company")
         if MessFooding.objects.filter(company=attrs['company'],location=attrs['location']).exists():
             raise serializers.ValidationError("Mess Fooding for this company and location already exists")
         return attrs
@@ -62,8 +64,12 @@ class MessFoodingUpdateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        company = attrs.get('company')
-        location = attrs.get('location')
+        # A partial update sends one of the two; the other is the instance's own.
+        company = attrs.get('company', self.instance.company if self.instance else None)
+        location = attrs.get('location', self.instance.location if self.instance else None)
+
+        if company and location and location.company_id != company.pk:
+            raise serializers.ValidationError("Location does not belong to the selected company")
 
         queryset = MessFooding.objects.filter(
             company=company,

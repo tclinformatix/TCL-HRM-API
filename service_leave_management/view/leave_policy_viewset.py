@@ -6,6 +6,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
 from ..utils.leave_policy import CompanyLeavePolicyUtils
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
 
 class LeavePolicyViewSet(viewsets.ViewSet):
@@ -70,8 +71,10 @@ class LeavePolicyViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['GET'],url_path='history')
     def get_history(self,request,pk=None):
         try:
-            history = get_instance_history(model_name='CompanyLeavePolicy',record_id=pk,label='Company Leave Policy')
+            history = scoped_instance_history(request, 'service_leave_management.CompanyLeavePolicy', company='company', model_name='CompanyLeavePolicy',record_id=pk,label='Company Leave Policy')
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 

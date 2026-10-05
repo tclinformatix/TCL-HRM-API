@@ -35,11 +35,16 @@ class MessFoodingHeaderDetailSerializer(serializers.ModelSerializer):
     pay_period_information = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     payroll_collections = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+    can_finalize = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = MessFoodingHeader
         fields = ['pk', 'mess_fooding_information', 'pay_period_information','status',
-                  'payroll_collections']
+                  'payroll_collections','can_submit','can_finalize',
+                  'can_edit','can_delete']
 
     def get_mess_fooding_information(self, obj):
         return MessFoodingListSerializer(obj.mess_fooding).data
@@ -53,6 +58,18 @@ class MessFoodingHeaderDetailSerializer(serializers.ModelSerializer):
     def get_payroll_collections(self, obj):
         """One header, so this resolves it directly rather than through page context."""
         return collections_for_headers([obj.pk]).get(obj.pk, [])
+
+    def get_can_submit(self,obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_edit(self,obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_delete(self,obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_finalize(self,obj):
+        return obj.status == 'SUBMITTED'
 
 
 class MessFoodingHeaderCreateSerializer(serializers.ModelSerializer):
@@ -72,6 +89,8 @@ class MessFoodingHeaderCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        if attrs['pay_period'].company_id != attrs['mess_fooding'].company_id:
+            raise serializers.ValidationError("Pay period does not belong to the mess fooding's company")
         if MessFoodingHeader.objects.filter(
             mess_fooding=attrs['mess_fooding'],
             pay_period=attrs['pay_period']
@@ -99,13 +118,17 @@ class MessFoodingHeaderUpdateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        if self.instance and self.instance.status not in ('DRAFT'):
+        if self.instance and self.instance.status != 'DRAFT':
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{self.instance.status}' and cannot be edited."
             )
 
-        mess_fooding = attrs.get('mess_fooding')
-        pay_period = attrs.get('pay_period')
+        # A partial update sends one of the two; the other is the instance's own.
+        mess_fooding = attrs.get('mess_fooding', self.instance.mess_fooding if self.instance else None)
+        pay_period = attrs.get('pay_period', self.instance.pay_period if self.instance else None)
+
+        if mess_fooding and pay_period and pay_period.company_id != mess_fooding.company_id:
+            raise serializers.ValidationError("Pay period does not belong to the mess fooding's company")
 
         queryset = MessFoodingHeader.objects.filter(
             mess_fooding=mess_fooding,

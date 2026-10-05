@@ -1,5 +1,6 @@
+from django.db.models import Sum
 from rest_framework import serializers
-from ..models import MessFoodingCredited
+from ..models import MessFoodingCredited, MessFoodingDebited
 from .mess_fooding_header_serializer import MessFoodingHeaderListSerializer
 
 
@@ -56,7 +57,7 @@ class MessFoodingCreditedCreateSerializer(serializers.ModelSerializer):
         date = attrs['date']
         pay_period = mess_fooding_header.pay_period
 
-        if mess_fooding_header.status not in ('DRAFT'):
+        if mess_fooding_header.status != 'DRAFT':
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )
@@ -105,7 +106,7 @@ class MessFoodingCreditedUpdateSerializer(serializers.ModelSerializer):
         mess_fooding_header = self.instance.mess_fooding_header
         date = attrs.get('date', self.instance.date if self.instance else None)
 
-        if mess_fooding_header.status not in ('DRAFT'):
+        if mess_fooding_header.status != 'DRAFT':
             raise serializers.ValidationError(
                 f"Mess Fooding Header is '{mess_fooding_header.status}' and cannot be edited."
             )
@@ -137,4 +138,28 @@ class MessFoodingCreditedUpdateSerializer(serializers.ModelSerializer):
                 "A disbursement entry for this header and date already exists"
             )
 
+        new_amount = attrs.get('amount', self.instance.amount)
+        shortfall = disbursement_shortfall(mess_fooding_header, self.instance, new_amount)
+        if shortfall > 0:
+            raise serializers.ValidationError(
+                f"Updating to {new_amount} would leave the disbursement {shortfall} below what has "
+                f"already been collected under this header. Reduce the collections first."
+            )
+
         return attrs
+
+
+def disbursement_shortfall(mess_fooding_header, entry, new_amount=0):
+    """How far collections would exceed disbursements if ``entry`` were set to ``new_amount``.
+
+    Collection entries are capped by the disbursement total when they are written, so cutting
+    or deleting a disbursement afterwards is the one way left to break that invariant.
+    Passing ``new_amount=0`` asks the question for a delete.
+    """
+    other_credited = MessFoodingCredited.objects.filter(
+        mess_fooding_header=mess_fooding_header
+    ).exclude(pk=entry.pk).aggregate(total=Sum('amount'))['total'] or 0
+    total_debited = MessFoodingDebited.objects.filter(
+        mess_fooding_header=mess_fooding_header
+    ).aggregate(total=Sum('amount'))['total'] or 0
+    return total_debited - (other_credited + new_amount)

@@ -33,6 +33,9 @@ HISTORY_COLUMNS_NO_STATUS = ['S/L', 'Type', 'Date', 'Amount', 'Installments',
                              'Paid', 'Outstanding']
 HISTORY_WEIGHTS_NO_STATUS = [26, 104, 72, 78, 66, 78, 82]
 
+#: Approval boxes per line before the strip wraps.
+SIGNATORIES_PER_ROW = 5
+
 
 class ApplicationRenderer:
     """Resolves blocks against one application's context."""
@@ -458,17 +461,35 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         return [Spacer(1, 0.1 * inch), wrapper, Spacer(1, 0.06 * inch)]
 
     def _draw_signatories(self, block):
-        """The approvals strip, with the spacing the shared helper leaves out.
+        """The approvals strip, ``SIGNATORIES_PER_ROW`` boxes to a line.
 
-        ``_build_signature_boxes`` is used by every document the report engine
-        prints and pads for a page it does not have to share; an application has
-        a letter, a request table and a full breakdown above it, and those
-        0.1 inch gaps are the difference between one sheet and two. Only the
-        spacers are changed — the boxes themselves are the shared ones.
+        Laid out here rather than through ``_build_signature_boxes``, which fits
+        as many 1.6 inch boxes as the page allows and pads for a page it does not
+        have to share; an application has a letter, a request table and a full
+        breakdown above it, and those 0.1 inch gaps are the difference between
+        one sheet and two. The boxes themselves are still the shared ones.
         """
-        elements = self._build_signature_boxes(block['boxes'], 'Approvals')
-        return [Spacer(1, 0.05 * inch) if isinstance(element, Spacer) else element
-                for element in elements]
+        boxes = block['boxes']
+        if not boxes:
+            return []
+
+        # A fixed number per row rather than "as many 1.6 inch boxes as fit",
+        # so the strip wraps at the same place on every application.
+        box_width = self._get_available_width() / SIGNATORIES_PER_ROW
+        elements = [self._build_section_header_table('Approvals'),
+                    Spacer(1, 0.05 * inch)]
+        for i in range(0, len(boxes), SIGNATORIES_PER_ROW):
+            chunk = boxes[i:i + SIGNATORIES_PER_ROW]
+            row = Table([[self._build_signatory_box(box, box_width) for box in chunk]],
+                        colWidths=[box_width] * len(chunk), hAlign='LEFT')
+            row.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 2),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 2),
+            ]))
+            elements += [row, Spacer(1, 0.05 * inch)]
+        return elements
 
     # ── output ──────────────────────────────────────────────────────────────
     def render_response(self, file_name=None):

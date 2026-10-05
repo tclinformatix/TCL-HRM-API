@@ -16,7 +16,6 @@ _ROW_DEBITED     = 3
 _ROW_HEADER      = 5
 _ROW_DATA_START  = 6
 _ROW_DATA_END    = _ROW_DATA_START + _TEMPLATE_ROWS - 1   # 105
-_ROW_REMAINING   = _ROW_DATA_END + 2                       # 107
 
 _COL_SN     = 1   # A
 _COL_EMP    = 2   # B
@@ -110,7 +109,7 @@ class MessFoodingDebitedExcelUtil:
         cv.number_format = '#,##0.00'
         cv.alignment     = left
 
-        # ── Row 2: Total Collected (live: existing + entered amounts) ────
+        # ── Row 3: Total Collected (live: existing + entered amounts) ────
         ws.merge_cells(f"A{_ROW_DEBITED}:C{_ROW_DEBITED}")
         ws.cell(_ROW_DEBITED, 1, "Total Collected Amount:").font      = info_label_font
         ws.cell(_ROW_DEBITED, 1).alignment = left
@@ -122,7 +121,7 @@ class MessFoodingDebitedExcelUtil:
         dv_cell.number_format = '#,##0.00'
         dv_cell.alignment     = left
 
-        # ── Row 3: Net Balance (live: Disbursed − Collected) ─────────────
+        # ── Row 2: Net Balance (live: Disbursed − Collected) ─────────────
         ws.merge_cells(f"A{_ROW_NET_BALANCE}:C{_ROW_NET_BALANCE}")
         ws.cell(_ROW_NET_BALANCE, 1, "Net Balance:").font      = info_label_font
         ws.cell(_ROW_NET_BALANCE, 1).alignment = left
@@ -168,13 +167,13 @@ class MessFoodingDebitedExcelUtil:
         # ── Data validation: prevent exceeding remaining balance ──────────
         dv = DataValidation(
             type="custom",
-            formula1=f"=AND({al}{_ROW_DATA_START}>=0,${al}${_ROW_REMAINING}>=0)",
+            formula1=f"=AND({al}{_ROW_DATA_START}>=0,${al}${_ROW_NET_BALANCE}>=0)",
             allow_blank=True,
             showErrorMessage=True,
             errorTitle="Budget Exceeded",
             error=(
                 "The amount entered exceeds the remaining mess fooding budget. "
-                "Check the Remaining Balance cell before adding more entries."
+                "Check the Net Balance cell before adding more entries."
             ),
         )
         dv.add(f"{al}{_ROW_DATA_START}:{al}{_ROW_DATA_END}")
