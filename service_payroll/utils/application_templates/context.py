@@ -15,7 +15,7 @@ from signatory_bridge.client import ERPSignatoryClient
 from ...models import ApplicationTemplate, EmployeeLoan, SalaryAdvance
 from ...reports.base.recovery import (
     ADVANCE_OPEN_STATUSES, LOAN_OPEN_STATUSES, loan_arrears, loan_conduct,
-    monthly_gross_map, periods_for_company, skipped_employee_ids_by_period,
+    default_as_of, monthly_gross_map, periods_for_company, skipped_employee_ids_by_period,
 )
 from . import blocks as block_schema
 from . import placeholders as placeholder_lib
@@ -328,7 +328,7 @@ class ApplicationContextBuilder:
             records = list(queryset[:limit])
             periods = periods_for_company(self.company) if self.company else []
             skips = skipped_employee_ids_by_period(self.company) if self.company else {}
-            as_of = periods[-1].start_date if periods else None
+            as_of = default_as_of(self.company)
             rows = []
             for loan in records:
                 position = loan_arrears(loan, periods, as_of, skips)

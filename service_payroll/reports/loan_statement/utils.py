@@ -19,7 +19,7 @@ from ..base import (
     table_section, to_decimal,
 )
 from ..base.recovery import (
-    LOAN_OPEN_STATUSES, future_periods, loan_anchor, loan_arrears, periods_for_company,
+    LOAN_OPEN_STATUSES, default_as_of, future_periods, loan_anchor, loan_arrears, periods_for_company,
     skipped_employee_ids_by_period,
 )
 
@@ -59,7 +59,7 @@ class LoanStatementReport(BaseLoanReport):
         periods = periods_for_company(company)
         skips = skipped_employee_ids_by_period(company)
         position = loan_arrears(loan, periods,
-                                periods[-1].start_date if periods else None, skips)
+                                default_as_of(company), skips)
         schedule, schedule_total = self._schedule(loan, company)
 
         installments_paid = len(ledger)

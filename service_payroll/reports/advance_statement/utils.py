@@ -21,7 +21,8 @@ from ..base import (
     table_section, to_decimal,
 )
 from ..base.recovery import (
-    ADVANCE_OPEN_STATUSES, advance_anchor, advance_arrears, future_periods, periods_for_company,
+    ADVANCE_OPEN_STATUSES, advance_anchor, advance_arrears, default_as_of, future_periods,
+    periods_for_company,
 )
 
 LEDGER_COLUMNS = [
@@ -57,7 +58,7 @@ class AdvanceStatementReport(BaseAdvanceReport):
         ledger, ledger_total = self._ledger(advance)
         periods = periods_for_company(company) if company else []
         position = advance_arrears(advance, periods,
-                                   periods[-1].start_date if periods else None)
+                                   default_as_of(company))
         schedule, schedule_total = self._schedule(advance, company)
 
         sections = [

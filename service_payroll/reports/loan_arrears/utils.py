@@ -20,13 +20,13 @@ from ...models import EmployeeLoan
 from ..base import (
     FMT_DATE, FMT_INT, FMT_MONEY, FMT_PERCENT, BaseLoanReport, ZERO,
     breakdown_section, card, cards_section, chart, column, countif, fmt_int,
-    fmt_number, info_section, note_section, sumif, table_section, to_decimal,
+    fmt_date, fmt_number, info_section, note_section, sumif, table_section, to_decimal,
 )
 from ..base.filters import (
     EMPLOYEE_SELECT_RELATED, apply_workforce_filters, employee_facts,
 )
 from ..base.recovery import (
-    AGEING_BUCKETS, AGEING_OVERFLOW, LOAN_OPEN_STATUSES, loan_anchor,
+    AGEING_BUCKETS, AGEING_OVERFLOW, LOAN_OPEN_STATUSES, default_as_of, loan_anchor,
     loan_arrears, periods_for_company, skipped_employee_ids_by_period,
 )
 
@@ -81,7 +81,9 @@ class LoanArrearsReport(BaseLoanReport):
         as_of_date = as_of or None
         periods = periods_for_company(company, upto=as_of_date)
         skips = skipped_employee_ids_by_period(company)
-        effective_as_of = as_of_date or (periods[-1].start_date if periods else None)
+        # Measured at the last period payroll has posted, not the last one generated —
+        # periods are created a year ahead, and counting those made everyone look behind.
+        effective_as_of = as_of_date or default_as_of(company)
 
         rows = []
         for loan in queryset:
@@ -130,8 +132,8 @@ class LoanArrearsReport(BaseLoanReport):
             ]),
             info_section({
                 'company': self.ctx.company_label(company),
-                'as_at': self.ctx.period_label(effective_as_of, None).replace('From ', '')
-                         or 'Latest pay period',
+                'as_at': (fmt_date(effective_as_of) if effective_as_of
+                          else 'Latest pay period'),
                 'loan_type': loan_type.loan_name if loan_type else 'All loan types',
                 'department': labels['department'],
                 'designation': labels['designation'],
@@ -165,8 +167,8 @@ class LoanArrearsReport(BaseLoanReport):
 
         return {
             'company': company,
-            'sub_title': f'As at {self.ctx.period_label(effective_as_of, None)}'
-                         if effective_as_of else 'As at latest pay period',
+            'sub_title': (f'As at {fmt_date(effective_as_of)}' if effective_as_of
+                          else 'As at latest pay period'),
             'sections': sections,
         }
 
