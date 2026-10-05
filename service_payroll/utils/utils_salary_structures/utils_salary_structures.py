@@ -281,10 +281,9 @@ class SalaryStructureUtils(AuditLogMixin):
         """
         try:
             source = self._get_salary_structure(pk)
-            max_name_length = SalaryStructure._meta.get_field('structure_name').max_length
             data = {
                 'company': source.company_id,
-                'structure_name': f"{source.structure_name} (Copy)"[:max_name_length],
+                'structure_name': source.structure_name,
                 'salary_grade': source.salary_grade_id,
                 'base_salary': source.base_salary,
                 'hourly_rate': source.hourly_rate,

@@ -110,10 +110,9 @@ class SalaryGradeUtils(AuditLogMixin):
             source = get_object_or_404(SalaryGrade, pk=salary_grade_id)
             PrivateUserData.can_action(self.request, source.company_id)
 
-            max_name_length = SalaryGrade._meta.get_field('grade_name').max_length
             data = {
                 'company': source.company_id,
-                'grade_name': f"{source.grade_name} (Copy)"[:max_name_length],
+                'grade_name': source.grade_name,
                 'min_salary': source.min_salary,
                 'max_salary': source.max_salary,
                 'description': source.description,

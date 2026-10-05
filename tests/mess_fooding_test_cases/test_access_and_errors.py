@@ -139,7 +139,7 @@ class ValidationStatusCodeTest(MessFoodingTestBase):
         self.assertEqual(response.status_code, 400)
 
     def test_submitting_an_empty_header_is_a_400(self):
-        self.assertEqual(self.api(self.root).patch(f'{DEBITED}{self.header.pk}/submit/').status_code, 400)
+        self.assertEqual(self.api(self.root).post(f'{HEADERS}{self.header.pk}/submit/').status_code, 400)
 
     def test_unknown_record_is_a_404(self):
         self.assertEqual(self.api(self.root).get(f'{HEADERS}999999/details/').status_code, 404)

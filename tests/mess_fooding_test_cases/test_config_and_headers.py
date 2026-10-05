@@ -182,10 +182,10 @@ class MessFoodingHeaderTest(MessFoodingTestBase):
 class HeaderLifecycleTest(MessFoodingTestBase):
 
     def submit(self, header, user=None):
-        return self.api(user or self.root).patch(f'{DEBITED}{header.pk}/submit/')
+        return self.api(user or self.root).post(f'{HEADERS}{header.pk}/submit/')
 
     def finalize(self, header, user=None):
-        return self.api(user or self.root).patch(f'{DEBITED}{header.pk}/finalize/')
+        return self.api(user or self.root).post(f'{HEADERS}{header.pk}/finalize/')
 
     def test_draft_to_submitted_to_finalized(self):
         self.credit(self.header, '1000')

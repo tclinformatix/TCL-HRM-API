@@ -19,7 +19,7 @@ from mess_fooding.util.mess_fooding_debited_excel_util import (
 )
 from mess_fooding.util.mess_fooding_header_util import MessFoodingHeaderUtil
 
-from .base import DEBITED, MessFoodingTestBase
+from .base import DEBITED, HEADERS, MessFoodingTestBase
 
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
@@ -182,7 +182,7 @@ class TemplateTest(MessFoodingTestBase):
 class PdfExportTest(MessFoodingTestBase):
 
     def export(self, user=None, **params):
-        return self.api(user or self.root).get(f'{DEBITED}export-pdf/', params)
+        return self.api(user or self.root).get(f'{HEADERS}export-pdf/', params)
 
     def context_for(self, user, pay_period_pk, header_pk=None):
         request = RequestFactory().get('/')

@@ -8,7 +8,6 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError as Django
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from ..util.mess_fooding_debited_util import MessFoodingDebitedUtil
 from ..util.mess_fooding_debited_excel_util import MessFoodingDebitedExcelUtil
-from ..util.mess_fooding_header_util import MessFoodingHeaderUtil
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_history_utils import (
     HistoryNotFound,
@@ -30,8 +29,6 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
     def _util(self, request):
         return MessFoodingDebitedUtil(request)
     
-    def _mess_fooding_header_util(self,request):
-        return MessFoodingHeaderUtil(request)
 
     @require_permission(['mess-fooding-collection'],['view'])
     @action(detail=False, methods=["GET"], url_path="list", permission_classes=[IsAuthenticated])

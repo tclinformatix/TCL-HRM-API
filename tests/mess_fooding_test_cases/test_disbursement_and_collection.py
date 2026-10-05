@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from mess_fooding.models import MessFoodingCredited, MessFoodingDebited
 
-from .base import CREDITED, DEBITED, MessFoodingTestBase
+from .base import CREDITED, DEBITED, HEADERS, MessFoodingTestBase
 
 
 class DisbursementTest(MessFoodingTestBase):
@@ -174,19 +174,18 @@ class CollectionTest(MessFoodingTestBase):
                             'cannot be edited')
         self.assertRejected(client.delete(f'{DEBITED}{entry.pk}/delete/'), 'Cannot delete')
 
-    def test_details_expose_what_the_header_status_allows(self):
-        entry = self.debit(self.header, self.cook, '100')
-        flags = ('can_submit', 'can_edit', 'can_delete', 'can_finalize')
+    def test_header_details_expose_what_the_status_allows(self):
+        flags = ('can_submit', 'can_finalize')
         expected = {
-            'DRAFT': (True, True, True, False),
-            'SUBMITTED': (False, False, False, True),
-            'FINALIZED': (False, False, False, False),
+            'DRAFT': (True, False),
+            'SUBMITTED': (False, True),
+            'FINALIZED': (False, False),
         }
 
         for status, values in expected.items():
             with self.subTest(status=status):
                 self.set_status(self.header, status)
-                response = self.api(self.root).get(f'{DEBITED}{entry.pk}/details/')
+                response = self.api(self.root).get(f'{HEADERS}{self.header.pk}/details/')
                 self.assertEqual(response.status_code, 200, response.data)
                 self.assertEqual(tuple(response.data[flag] for flag in flags), values)
 

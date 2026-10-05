@@ -102,7 +102,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
     @action(detail=True, methods=["POST"], url_path="submit", permission_classes=[IsAuthenticated])
     def submit_mess_fooding_header(self, request, pk=None):
         try:
-            data = self._mess_fooding_header_util(request).submit_mess_fooding_header(pk)
+            data = self._util(request).submit_mess_fooding_header(pk)
             return Response(data, status=status.HTTP_200_OK)
         except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -116,7 +116,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
     @action(detail=True, methods=["POST"], url_path="finalize", permission_classes=[IsAuthenticated])
     def finalize_mess_fooding_header(self, request, pk=None):
         try:
-            data = self._mess_fooding_header_util(request).finalize_mess_fooding_header(pk)
+            data = self._util(request).finalize_mess_fooding_header(pk)
             return Response(data, status=status.HTTP_200_OK)
         except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -136,7 +136,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             if not pay_period_id:
                 return Response({"error": "Pay Period ID is required."}, status=status.HTTP_400_BAD_REQUEST)
 
-            buffer = self._mess_fooding_header_util(request).export_pdf(
+            buffer = self._util(request).export_pdf(
                 pay_period_pk=pay_period_id,
                 mess_fooding_header_pk=mess_fooding_header_id,
             )
