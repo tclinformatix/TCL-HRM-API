@@ -30,10 +30,16 @@ class CompanyLocationUtils(AuditLogMixin):
 
     def fetch_all_company_locations(self):
         try:
-            company_id = self.request.query_params.get("company_id")
-            if not company_id:
+            # Accepts one or more companies: ?company_id=1&company_id=2 or ?company_id=1,2
+            company_ids = [
+                cid.strip()
+                for value in self.request.query_params.getlist("company_id")
+                for cid in value.split(",")
+                if cid.strip()
+            ]
+            if not company_ids:
                 raise ValidationError("Company ID is required")
-            queryset = CompanyLocation.objects.select_related('company').filter(company__id=company_id).order_by('-created_at')
+            queryset = CompanyLocation.objects.select_related('company').filter(company__id__in=company_ids).order_by('-created_at')
             location_type = self.request.query_params.get("location_type")
             search = self.request.query_params.get("search")
 
