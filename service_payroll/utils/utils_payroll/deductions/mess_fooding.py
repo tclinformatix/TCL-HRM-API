@@ -7,7 +7,7 @@ into a single deduction that replaces whatever fixed "Mess Fooding" amount their
 structure or employee-deduction record configures — the real charge is what they actually
 ate, not the standing figure.
 
-Three things used to make the deduction silently vanish, which is what "in some cases it
+Four things used to make the deduction silently vanish, which is what "in some cases it
 doesn't fetch mess fooding" meant:
 
 * **The header status moves underneath payroll.** Approving a run flips every FINALIZED
@@ -15,8 +15,15 @@ doesn't fetch mess fooding" meant:
   run in the same pay period, or a recalculation of the same run after approval, found
   nothing. COLLECTED means "already carried into payroll" — exactly the state a re-run has
   to reproduce — so both are accepted here.
-* **No company or location scoping.** The join matched on employee and pay period alone, so
-  an employee appearing under two ``MessFooding`` rows had both amounts summed.
+* **No company scoping.** The join matched on employee and pay period alone, so a charge
+  from another company's sheet could land on the employee.
+* **Location scoping on the sheet, not the employee.** Charges were then limited to sheets
+  at the run's own locations. People eat at messes other than their own site's, so a Head
+  Office employee fed at Ashulia was charged by no run at all: the Head Office run skipped
+  the Ashulia sheet, and the Ashulia run does not hold the employee. An employee is charged
+  for every chargeable sheet in the run's company and pay period, whichever location it
+  belongs to. That cannot double-charge: an employee sits in only one run per pay period
+  (``_validate_no_duplicate_employees_in_pay_period``), and each debited row is one meal.
 * **A silent zero.** A header still in DRAFT at calculation time produced no deduction and
   no message anywhere. :func:`collect` reports that as a warning the run surfaces.
 
@@ -46,11 +53,13 @@ def is_mess_fooding_deduction(name):
 
 
 def _base_queryset(employee, payroll_run):
-    """Debited rows for this employee, scoped to the run's own company and locations.
+    """Debited rows for this employee, scoped to the run's company.
 
-    ``payroll_run`` may be ``None`` on the paths that only know a pay period; the scoping is
-    then limited to the employee's own company, which is still narrower than no scoping at
-    all.
+    Not scoped to the run's locations: the sheet's location is where the employee ate, not
+    where they work, and the charge is theirs either way. See the module docstring.
+
+    ``payroll_run`` may be ``None`` on the paths that only know a pay period; the employee's
+    own company is used instead.
     """
     from mess_fooding.models import MessFoodingDebited
 
@@ -62,14 +71,26 @@ def _base_queryset(employee, payroll_run):
     company = getattr(payroll_run, 'company', None) or employee.employee_company
     if company is not None:
         queryset = queryset.filter(mess_fooding_header__mess_fooding__company=company)
-
-    if payroll_run is not None:
-        locations = list(payroll_run.location.all())
-        if locations:
-            queryset = queryset.filter(
-                mess_fooding_header__mess_fooding__location__in=locations
-            )
     return queryset
+
+
+def headers_charged_by_run(payroll_run, statuses=CHARGEABLE_HEADER_STATUSES):
+    """Ids of the headers this run's employees are charged under, in its company and period.
+
+    The one definition of "which sheets does this run collect" — approval, reversal and the
+    collection backfill all ask it, so none of them can drift back to the run's locations
+    while the calculation charges across them.
+    """
+    from mess_fooding.models import MessFoodingHeader
+
+    return set(
+        MessFoodingHeader.objects.filter(
+            status__in=statuses,
+            pay_period=payroll_run.pay_period,
+            mess_fooding__company=payroll_run.company,
+            mess_fooding_debited__employee__in=payroll_run.employees.all(),
+        ).values_list('pk', flat=True)
+    )
 
 
 def amount_for_period(employee, pay_period, payroll_run=None):
@@ -97,18 +118,19 @@ def unready_header_warning(payroll_run):
     location is charged for their meals, and the run gives no sign of it. The run puts this
     in its calculation errors so the shortfall is visible before anyone approves it.
     """
+    from django.db.models import Q
     from mess_fooding.models import MessFoodingHeader
 
-    locations = list(payroll_run.location.all())
-    if not locations:
-        return None
-
+    # The run's own sites, and any other site whose sheet charges one of its employees —
+    # the second is where a cross-site charge would otherwise go missing without a word.
     unready = (MessFoodingHeader.objects
                .filter(pay_period=payroll_run.pay_period,
-                       mess_fooding__company=payroll_run.company,
-                       mess_fooding__location__in=locations)
+                       mess_fooding__company=payroll_run.company)
+               .filter(Q(mess_fooding__location__in=payroll_run.location.all())
+                       | Q(mess_fooding_debited__employee__in=payroll_run.employees.all()))
                .exclude(status__in=CHARGEABLE_HEADER_STATUSES)
-               .select_related('mess_fooding__location'))
+               .select_related('mess_fooding__location')
+               .distinct())
 
     names = sorted({header.mess_fooding.location.name for header in unready})
     if not names:
