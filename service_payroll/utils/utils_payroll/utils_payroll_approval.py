@@ -7,6 +7,7 @@ from service_payroll.models import (PayrollSignatoryApprovalLayer,
                                     AdvanceRecovery)
 from mess_fooding.models import MessFoodingHeader
 from mess_fooding.util.mess_fooding_payroll_collection_util import record_collections
+from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll.utils._utils_loan.utils_loan_schedule import settle_installment
 from decimal import Decimal
 from django.utils import timezone
@@ -184,23 +185,20 @@ class PayrollApprovalUtil:
         # calculated no mess fooding at all. Restricting it to headers carrying a debited row
         # for an employee in this run keeps the other runs' headers alone.
         #
-        # (The calculation side now also accepts COLLECTED, so a recalculation after approval
+        # Not limited to the run's locations, because the calculation is not: an employee is
+        # charged for a sheet at whichever site fed them. That also means one sheet can be
+        # charged by several runs — the Ashulia sheet by the Ashulia run and by the Head
+        # Office run for a Head Office employee who ate there. So a header another run has
+        # already marked COLLECTED still gets this run's collection row; only the status flip
+        # is limited to the ones still FINALIZED.
+        #
+        # (The calculation side also accepts COLLECTED, so a recalculation after approval
         # still finds the charge — see deductions.mess_fooding.CHARGEABLE_HEADER_STATUSES.)
-        # Resolved to ids first: the employee join multiplies rows, and Django refuses an
-        # update() on a distinct() queryset.
-        collected_header_ids = set(
-            MessFoodingHeader.objects.filter(
-                status='FINALIZED',
-                pay_period=payroll_run.pay_period,
-                mess_fooding__company=payroll_run.company,
-                mess_fooding__location__in=payroll_run.location.all(),
-                mess_fooding_debited__employee__in=payroll_run.employees.all(),
-            ).values_list('pk', flat=True)
-        )
+        collected_header_ids = mess_fooding.headers_charged_by_run(payroll_run)
         if collected_header_ids:
-            MessFoodingHeader.objects.filter(pk__in=collected_header_ids).update(
-                status='COLLECTED'
-            )
+            MessFoodingHeader.objects.filter(
+                pk__in=collected_header_ids, status='FINALIZED',
+            ).update(status='COLLECTED')
             # Record what was actually collected, per header — which is per location, and so
             # per ERP cost centre. Flipping the status was the only trace payroll used to
             # leave, and it says nothing about how much, from how many people, or on which

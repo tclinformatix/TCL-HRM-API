@@ -29,8 +29,8 @@ approval wrote. ``--rewrite-existing`` overrides that, for the case where a run 
 backfilled and its records have since been corrected.
 
 **Which headers count.** The same query approval and reversal both use: headers this run's
-own employees have a debited row under, at this run's own locations, in this run's own pay
-period — and still COLLECTED. A period can hold several runs, and that scoping is what keeps
+own employees have a debited row under, at any location, in this run's own pay period — and
+still COLLECTED. A period can hold several runs, and that scoping is what keeps
 one run's backfill from claiming another's headers. A header put back to FINALIZED by a
 reversal is correctly left out: the run no longer collected it.
 
@@ -43,9 +43,10 @@ from decimal import Decimal
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from mess_fooding.models import MessFoodingHeader, MessFoodingPayrollCollection
+from mess_fooding.models import MessFoodingPayrollCollection
 from mess_fooding.util.mess_fooding_payroll_collection_util import record_collections
 from service_payroll.models import PayrollRun
+from service_payroll.utils.utils_payroll.deductions import mess_fooding
 
 # A run in any other state never reached the point of withholding anything.
 COLLECTING_STATUSES = ('APPROVED', 'PAID')
@@ -109,15 +110,7 @@ class Command(BaseCommand):
                 )
                 continue
 
-            header_ids = set(
-                MessFoodingHeader.objects.filter(
-                    status='COLLECTED',
-                    pay_period=run.pay_period,
-                    mess_fooding__company=run.company,
-                    mess_fooding__location__in=run.location.all(),
-                    mess_fooding_debited__employee__in=run.employees.all(),
-                ).values_list('pk', flat=True)
-            )
+            header_ids = mess_fooding.headers_charged_by_run(run, statuses=('COLLECTED',))
             if not header_ids:
                 nothing += 1
                 continue
