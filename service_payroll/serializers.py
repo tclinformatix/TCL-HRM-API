@@ -3405,20 +3405,27 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
                 "A salary advance cannot be raised against it — request an early payout instead."
             )
 
-        # Recovery can only start in a pay period that comes strictly after the
-        # latest approved/paid payroll run's period. Anything on or before an
-        # already-processed period cannot be recovered.
-        last_processed_end_date = (
-            PayrollRun.objects
-            .filter(company_id=value.company_id, status__in=['APPROVED', 'PAID'])
-            .order_by('-pay_period__end_date')
-            .values_list('pay_period__end_date', flat=True)
-            .first()
+        # Recovery can only start after the employee's *own* latest approved/paid
+        # payroll. Runs are cut per location, so another site's paid run for the
+        # same period says nothing about this employee's salary for it.
+        from .utils.utils_salary_advance.utils_advance_recovery_period import (
+            company_recovery_cutoff, is_valid_recovery_start,
         )
-        if last_processed_end_date and value.start_date <= last_processed_end_date:
-            raise serializers.ValidationError(
-                "Recovery start period must be after the latest approved payroll run's pay period."
-            )
+        employee = (EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+                    if employee_id else None)
+        if employee is not None:
+            if not is_valid_recovery_start(value, employee):
+                raise serializers.ValidationError(
+                    f"Recovery cannot start in {value.period_name} for this employee: their "
+                    "payroll for it is already processed, or the period has ended without a "
+                    "pending payroll run that would recover it. Choose a later period."
+                )
+        else:
+            cutoff = company_recovery_cutoff(value.company_id)
+            if cutoff and value.start_date <= cutoff:
+                raise serializers.ValidationError(
+                    "Recovery start period must be after the latest approved payroll run's pay period."
+                )
 
         return value
     
