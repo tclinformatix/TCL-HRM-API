@@ -157,6 +157,11 @@ class CompanyDepartmentUtils(AuditLogMixin):
     def delete_company_department(self, pk):
         try:
             company_department = get_object_or_404(CompanyDepartment, pk=pk)
+            if company_department.employeebasicinformation_set.exists():
+                raise ValidationError(
+                    "This department cannot be deleted because employees are assigned to it. "
+                    "Reassign or remove them first."
+                )
             self.log_action(
                 request=self.request,
                 action='DELETE',

@@ -341,6 +341,25 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['create'])
+    @action(detail=True, methods=['get'])
+    def recovery_preview(self, request, pk=None):
+        """The loans and advances this run will deduct, computed by the calculation's own
+        selection — what the Calculate dialog shows under Include Loans / Advances."""
+        from service_payroll.utils.utils_payroll.utils_recovery_preview import recovery_preview
+        try:
+            return Response(recovery_preview(request, pk), status=status.HTTP_200_OK)
+        except PayrollRun.DoesNotExist:
+            return Response({"error": "Payroll run not found."},
+                            status=status.HTTP_404_NOT_FOUND)
+        except (DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to build the recovery preview: {flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     @require_permission(DISBURSEMENT_FEATURES, ['mark-as-pay'])
     @action(detail=True, methods=['get'])
     def fetch_employees_in_payroll_run(self,request):

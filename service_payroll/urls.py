@@ -409,6 +409,7 @@ payroll_run_routes = [
     path('<int:pk>/history/', PayrollRunViewSet.as_view({'get': 'get_payroll_history'}), name='get-payroll-history'),
     path('model-history/', PayrollRunViewSet.as_view({'get': 'get_payroll_model_history'}), name='get-payroll-model-history'),
     path('employees-loans/',PayrollRunViewSet.as_view({'get':'fetch_employees_due_loan'}),name='fetch-employees-due-loan'),
+    path('<int:pk>/recovery-preview/', PayrollRunViewSet.as_view({'get': 'recovery_preview'}), name='payroll-run-recovery-preview'),
     path('payroll-employees/',PayrollRunViewSet.as_view({'get':'fetch_employees_in_payroll_run'}),name='fetch-employees-in-payroll-run'),
     path('<int:pk>/add-employees/', PayrollRunViewSet.as_view({'post': 'add_employees'}), name='payroll-run-add-employees'),
     path('<int:pk>/addable-employees/', PayrollRunViewSet.as_view({'get': 'addable_employees'}), name='payroll-run-addable-employees'),

@@ -154,6 +154,11 @@ class CompanyDesignationUtils(AuditLogMixin):
     def delete_company_designation(self, pk):
         try:
             designation = get_object_or_404(Designation, pk=pk)
+            if designation.employeebasicinformation_set.exists():
+                raise ValidationError(
+                    "This designation cannot be deleted because employees are assigned to it. "
+                    "Reassign or remove them first."
+                )
             self.log_action(
                 request=self.request,
                 action='DELETE',
