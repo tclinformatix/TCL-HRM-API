@@ -29,7 +29,7 @@ class SalaryGradeUtils(AuditLogMixin):
     def fetch_salary_grades(self):
         try:
             company_id = self.request.query_params.get("company_id")
-            is_active = self.request.query_params.get("is_active",False)
+            is_active = self.request.query_params.get("is_active")
             min_salary = self.request.query_params.get("min_salary")
             max_salary = self.request.query_params.get("max_salary")
             search = self.request.query_params.get("search")
@@ -39,8 +39,8 @@ class SalaryGradeUtils(AuditLogMixin):
             PrivateUserData.can_action(self.request, company_id)
             queryset = SalaryGrade.objects.filter(company_id=company_id).order_by("-created_at")
 
-            if is_active:
-                queryset = queryset.filter(is_active=is_active)
+            if is_active in ("true", "false"):
+                queryset = queryset.filter(is_active=is_active == "true")
             if min_salary:
                 queryset = queryset.filter(min_salary__gte=min_salary)
             if max_salary:
