@@ -563,17 +563,40 @@ class PayrollUtils(AuditLogMixin):
             # itself uses. It listed APPROVED loans too, which since disbursement gating
             # means loans that are not being recovered: the skip-loan picker would offer a
             # deduction that was never going to happen.
-            employees_with_loans_remaining = EmployeeLoan.objects.filter(employee__employee_company__id=company_id,
-                                                                         remaining_balance__gt=0,status__in=EmployeeLoan.RECOVERABLE_STATUSES).select_related('employee','employee__employee_company','employee__employee_designation').distinct()
+            # One row per employee, not per loan: skipping is decided per employee (the
+            # calculation checks employee_id against skip_loans_for_employees), and querying
+            # the loans listed anyone with two recoverable loans twice in the picker.
+            employees_with_loans_remaining = (
+                EmployeeBasicInformation.objects
+                .filter(
+                    employee_company__id=company_id,
+                    loans__remaining_balance__gt=0,
+                    loans__status__in=EmployeeLoan.RECOVERABLE_STATUSES,
+                )
+                .select_related(
+                    'employee_company', 'employee_designation',
+                    'employee_department', 'employee_working_location',
+                )
+                .distinct()
+                .order_by('employee_id')
+            )
+            # The Calculate modal passes its run, so the skip-loan picker only offers
+            # people that run will actually pay; skipping anyone else changes nothing.
+            payroll_run_id = self.request.query_params.get('payroll_run_id')
+            if payroll_run_id:
+                employees_with_loans_remaining = employees_with_loans_remaining.filter(
+                    payroll_runs__id=payroll_run_id,
+                    payroll_runs__company__id=company_id,
+                )
             employee_with_loans = {}
-            for i,v in enumerate(employees_with_loans_remaining):
+            for i,employee in enumerate(employees_with_loans_remaining):
                 employee_with_loans[i] = {
-                    'emloyee_id':v.employee.employee_id,
-                    'employee_full_name':v.employee.employee_full_name(),
-                    'employee_company_name':v.employee.employee_company.name,
-                    'employee_designation_name':v.employee.employee_designation.title,
-                    'employee_department_name':v.employee.employee_department.name,
-                    'employee_working_location_name':v.employee.employee_working_location.name,
+                    'emloyee_id':employee.employee_id,
+                    'employee_full_name':employee.employee_full_name(),
+                    'employee_company_name':employee.employee_company.name,
+                    'employee_designation_name':employee.employee_designation.title if employee.employee_designation else '',
+                    'employee_department_name':employee.employee_department.name if employee.employee_department else '',
+                    'employee_working_location_name':employee.employee_working_location.name if employee.employee_working_location else '',
                 }
             return employee_with_loans
         except Exception:
