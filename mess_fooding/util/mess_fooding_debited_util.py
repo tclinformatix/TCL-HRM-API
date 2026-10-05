@@ -166,8 +166,8 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             data['grand_total_debited'] = total_debited_all
             data['grand_total_collected_by_payroll'] = collections
             data['total_debited_current_page'] = total_debited_page
-            data['can_submit_header'] = qs.first().mess_fooding_header.status == 'DRAFT'
-            data['can_finalize_header'] = qs.first().mess_fooding_header.status == 'SUBMITTED'
+            data['can_submit_header'] = qs.first().mess_fooding_header.status == 'DRAFT' if qs.first() else None
+            data['can_finalize_header'] = qs.first().mess_fooding_header.status == 'SUBMITTED' if qs.first() else None
             data['mess_fooding_header_status'] = qs.first().mess_fooding_header.status.capitalize() if qs.first() else None
             data['can_update'] = qs.first().mess_fooding_header.status == 'DRAFT' if qs.first() else False
             
