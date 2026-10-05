@@ -565,6 +565,22 @@ class PayrollUtils(AuditLogMixin):
             # deduction that was never going to happen.
             employees_with_loans_remaining = EmployeeLoan.objects.filter(employee__employee_company__id=company_id,
                                                                          remaining_balance__gt=0,status__in=EmployeeLoan.RECOVERABLE_STATUSES).select_related('employee','employee__employee_company','employee__employee_designation').distinct()
+            # Given a run, only the people that run will actually deduct a loan from: its
+            # own employees, with repayment already started by the end of its period.
+            payroll_run_id = self.request.query_params.get('payroll_run_id')
+            if payroll_run_id:
+                payroll_run = PayrollRun.objects.select_related('pay_period').get(
+                    pk=payroll_run_id, company_id=company_id)
+                employees_with_loans_remaining = employees_with_loans_remaining.filter(
+                    employee__in=payroll_run.employees.all(),
+                    repayment_start_date__lte=payroll_run.pay_period.end_date,
+                )
+            # One entry per employee, not per loan: the picker selects people.
+            seen = set()
+            employees_with_loans_remaining = [
+                loan for loan in employees_with_loans_remaining
+                if not (loan.employee_id in seen or seen.add(loan.employee_id))
+            ]
             employee_with_loans = {}
             for i,v in enumerate(employees_with_loans_remaining):
                 employee_with_loans[i] = {
