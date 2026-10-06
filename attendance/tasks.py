@@ -667,7 +667,8 @@ def process_company_attendance(self,company_id: str, date: str = None, periodic_
 
         # Prepare final result
         final_result = {
-            'success': True,
+            # A location that errored is not a success, however many others worked.
+            'success': not any(r.get('status') == 'error' for r in location_results),
             'company_id': company_id,
             'company_name': company.name,
             'date': date,

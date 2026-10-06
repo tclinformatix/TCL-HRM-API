@@ -330,6 +330,20 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
         created_records = AttendanceRecord.objects.bulk_create(
             to_create, batch_size=500, ignore_conflicts=True,
         )
+        if any(r.pk is None for r in created_records):
+            # ignore_conflicts returns instances without primary keys, and the revisions
+            # written below are keyed on them. Look the rows up again by employee and date.
+            fresh = {
+                (r.employee_id, r.date): r
+                for r in AttendanceRecord.objects.filter(
+                    employee_id__in={r.employee_id for r in created_records},
+                    date__in={r.date for r in created_records},
+                )
+            }
+            created_records = [
+                fresh[(r.employee_id, r.date)] for r in created_records
+                if (r.employee_id, r.date) in fresh
+            ]
 
     safe: list[AttendanceRecord] = []
     if to_update:

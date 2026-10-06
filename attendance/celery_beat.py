@@ -32,6 +32,7 @@ def setup_company_attendance_schedule(attendance_settings,workshift):
     if start_minute >= 60:
         start_hour += start_minute // 60
         start_minute = start_minute % 60
+    start_hour %= 24
     
     # Create crontab schedules for each working day
     for day_name in attendance_settings.working_days:
@@ -135,9 +136,13 @@ def setup_late_check_for_shift(company, workshift, working_days):
         late_check_hour += late_check_minute // 60
         late_check_minute = late_check_minute % 60
     
-    # Handle hour overflow
-    if late_check_hour >= 24:
-        late_check_hour = late_check_hour % 24
+    # A shift that ends at or before its start crosses midnight; its hours run past 24
+    # and the cron day rolls over with them. Without this the loop below never ran for
+    # a night shift (end hour < start hour), so night shifts got no intra-day checks.
+    end_hour = workshift.end_time.hour
+    if end_hour <= workshift.start_time.hour:
+        end_hour += 24
+    step = max(1, workshift.repeat_late_schedule or 1)  # 0 would loop forever
     
     for day_name in working_days:
         day_number = get_weekday_number(day_name)
@@ -146,11 +151,11 @@ def setup_late_check_for_shift(company, workshift, working_days):
             # Create late check schedule
             count = 0
             late_check_hours = late_check_hour
-            while (late_check_hours < workshift.end_time.hour):
+            while (late_check_hours < end_hour):
                 late_schedule, created = CrontabSchedule.objects.get_or_create(
                     minute=late_check_minute,
-                    hour=late_check_hours,
-                    day_of_week=day_number,
+                    hour=late_check_hours % 24,
+                    day_of_week=(day_number + late_check_hours // 24) % 7,
                     day_of_month='*',
                     month_of_year='*'
                 )
@@ -171,7 +176,7 @@ def setup_late_check_for_shift(company, workshift, working_days):
                 )
                 
                 logger.info(f"Created/updated late check task for {company.name} - {workshift.name} on {day_name}")
-                late_check_hours += workshift.repeat_late_schedule
+                late_check_hours += step
                 count += 1
 
 def update_company_attendance_schedule(company_id,workshift_id):
@@ -187,13 +192,21 @@ def update_company_attendance_schedule(company_id,workshift_id):
         old_late_tasks = PeriodicTask.objects.filter(
             name__startswith=f"{workshift_id}_late_check_{company_id}_"
         )
+        # Left behind by an update they would run on forever with workshift=None.
+        old_end_of_day_tasks = PeriodicTask.objects.filter(
+            name__startswith=f"{workshift_id}_end_of_the_day_attendance_{company_id}_"
+        ) | PeriodicTask.objects.filter(
+            name__startswith=f"{workshift_id}_end_of_the_day_attendance_night_shift_{company_id}_"
+        )
         
         # Count for logging
-        total_old_tasks = old_attendance_tasks.count() + old_late_tasks.count()
+        total_old_tasks = (old_attendance_tasks.count() + old_late_tasks.count()
+                           + old_end_of_day_tasks.count())
         
         # Delete old tasks
         old_attendance_tasks.delete()
         old_late_tasks.delete()
+        old_end_of_day_tasks.delete()
         
         logger.info(f"Deleted {total_old_tasks} old tasks for company {company_id}")
         
@@ -232,8 +245,12 @@ def disable_company_attendance_schedule(company_id,workshift_id):
         late_check_tasks = PeriodicTask.objects.filter(
             name__startswith=f"{workshift_id}_late_check_{company_id}_"
         )
+        # The night-shift variant has "night_shift_" before the company id, so the plain
+        # prefix misses it and its task kept running after the shift was removed.
         end_of_the_day_tasks = PeriodicTask.objects.filter(
             name__startswith=f"{workshift_id}_end_of_the_day_attendance_{company_id}_"
+        ) | PeriodicTask.objects.filter(
+            name__startswith=f"{workshift_id}_end_of_the_day_attendance_night_shift_{company_id}_"
         )
         total_tasks = attendance_tasks.count() + late_check_tasks.count() + end_of_the_day_tasks.count()
         attendance_tasks.delete()
