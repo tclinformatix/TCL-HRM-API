@@ -234,7 +234,7 @@ class MyRegularizationUtils(AuditLogMixin):
             except AttendanceRecord.DoesNotExist:
                 raise ValidationError( f"Attendance record not found for employee with ID: {employee_id} on {date_str}.")
             
-            if hasattr(attendance_record, 'attendance_regularization_request'):
+            if attendance_record.attendance_regularization_request.exclude(status='rejected').exists():
                 raise ValidationError("A regularization request already exists for this attendance record.")
             
             if attendance_record.is_regularized:

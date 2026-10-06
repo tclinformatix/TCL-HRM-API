@@ -164,6 +164,18 @@ class RegularizationTestBase(TestCase):
         )
 
 
+class RegularizationReRequestTest(RegularizationTestBase):
+    """A rejected day can be requested again (R7): the record may hold several requests."""
+
+    def test_a_record_can_hold_a_new_request_after_a_rejection(self):
+        self.draft(status='rejected')
+        again = self.draft(status='draft')
+        self.assertEqual(self.record.attendance_regularization_request.count(), 2)
+        self.assertEqual(
+            self.record.attendance_regularization_request.exclude(status='rejected').get(), again
+        )
+
+
 class MyRegularizationRequestTest(RegularizationTestBase):
     """The employee's own draft -> submit path."""
 

@@ -495,7 +495,12 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     # Check if regularized
                     if attendance_record.is_regularized:
                         try:
-                            regularization_request = attendance_record.attendance_regularization_request
+                            # Prefetched; the latest approved request is the one that regularized it.
+                            regularization_request = max(
+                                (r for r in attendance_record.attendance_regularization_request.all()
+                                 if r.status == 'approved'),
+                                key=lambda r: r.created_at, default=None,
+                            )
                             if regularization_request and regularization_request.reviewed_by:
                                 approver_name = regularization_request.reviewed_by.username
                                 reason = regularization_request.reason or ""
@@ -1102,7 +1107,12 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     # Check if regularized
                     if attendance_record.is_regularized:
                         try:
-                            regularization_request = attendance_record.attendance_regularization_request
+                            # Prefetched; the latest approved request is the one that regularized it.
+                            regularization_request = max(
+                                (r for r in attendance_record.attendance_regularization_request.all()
+                                 if r.status == 'approved'),
+                                key=lambda r: r.created_at, default=None,
+                            )
                             if regularization_request and regularization_request.reviewed_by:
                                 approver_name = regularization_request.reviewed_by.username
                                 reason = regularization_request.reason or ""
