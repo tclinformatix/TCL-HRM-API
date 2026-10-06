@@ -675,6 +675,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             attendance_record.is_regularized = True
             # Save the record
             attendance_record.save()
+            attendance_record.recompute_late_minutes()
             
             # Prepare changes for logging
             changes = {
@@ -946,6 +947,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                             attendance_record.created_by = self.request.user
                             attendance_record.is_regularized = True
                             attendance_record.save()
+                            attendance_record.recompute_late_minutes()
 
                         existing_records[current_date] = attendance_record
 
@@ -1413,6 +1415,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                         attendance_record.updated_by = self.request.user
                     attendance_record.is_regularized = True
                     attendance_record.save()
+                    attendance_record.recompute_late_minutes()
 
                     serializer = AttendanceRecordSerializer(attendance_record)
                     if created:

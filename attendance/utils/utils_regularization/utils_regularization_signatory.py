@@ -154,6 +154,7 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         reversal_note = f"Regularization approval reversed on {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
         attendance_record.notes = f"{existing_notes}\n{reversal_note}".strip()
         attendance_record.save()
+        attendance_record.recompute_late_minutes()
 
         # This is the one legitimate path that clears is_regularized, so it needs a
         # trail: the repair tooling treats an unregularized manual record as damage
@@ -380,6 +381,7 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
 
         attendance_record.notes = f"{existing_notes}\n{regularization_note}".strip()
         attendance_record.save()
+        attendance_record.recompute_late_minutes()
 
         log_system_action(
             action='UPDATE',
