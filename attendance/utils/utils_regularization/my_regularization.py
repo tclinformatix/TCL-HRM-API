@@ -398,7 +398,9 @@ class MyRegularizationUtils(AuditLogMixin):
                 requested_check_out = _parse_local(
                     requested_check_out_str, 'requested_check_out_time',
                 )
-                if timezone.localtime(requested_check_out).date() != regularization_request.date:
+                from attendance.shift_resolver import allowed_checkout_dates
+                if timezone.localtime(requested_check_out).date() not in allowed_checkout_dates(
+                        regularization_request.employee, regularization_request.date):
                     raise ValidationError("Requested check-out time must be on the same date as the original request.")
                 regularization_request.requested_check_out_time = requested_check_out
                 updated_fields['requested_check_out_time'] = requested_check_out_str

@@ -165,7 +165,9 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                     if final_approved_check_out.tzinfo is None:
                         final_approved_check_out = timezone.make_aware(final_approved_check_out)
                     # Validate date matches the original request date
-                    if final_approved_check_out.date() != regularization_request.date:
+                    from attendance.shift_resolver import allowed_checkout_dates
+                    if timezone.localtime(final_approved_check_out).date() not in allowed_checkout_dates(
+                            regularization_request.employee, regularization_request.date):
                         raise ValidationError("Approved check-out time must be on the same date as the original request.")
                 except ValueError:
                     raise ValidationError("Invalid approved_check_out_time format. Use YYYY-MM-DD HH:MM:SS or ISO format.")

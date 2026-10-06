@@ -269,6 +269,23 @@ class ManualAttendanceUtils(AuditLogMixin):
         except Exception:
             raise
 
+    @staticmethod
+    def _roll_night_checkout(employee, target_date, check_in_time, check_out_time):
+        """
+        Times arrive as HH:MM:SS on the record's date. On a shift that crosses
+        midnight a check-out earlier than the check-in belongs to the next day.
+        """
+        if not (check_in_time and check_out_time) or check_out_time > check_in_time:
+            return check_out_time
+        from attendance.shift_resolver import resolve_window
+        try:
+            window = resolve_window(employee, target_date)
+        except Exception:
+            return check_out_time
+        if window.workshift is not None and window.end_dt.date() > target_date:
+            return check_out_time + timedelta(days=1)
+        return check_out_time
+
     @transaction.atomic
     def create_attendance_record(self):
         try:
@@ -336,6 +353,8 @@ class ManualAttendanceUtils(AuditLogMixin):
                     )
                 except ValueError:
                     raise ValidationError("Invalid check-out time format. Use HH:MM:SS")
+
+            check_out_time = self._roll_night_checkout(employee, target_date, check_in_time, check_out_time)
 
             # Validate check-in is before check-out
             if check_in_time and check_out_time and check_in_time >= check_out_time:
@@ -508,6 +527,10 @@ class ManualAttendanceUtils(AuditLogMixin):
             
             # Validate times
             if attendance_record.check_in_time and attendance_record.check_out_time:
+                attendance_record.check_out_time = self._roll_night_checkout(
+                    attendance_record.employee, attendance_record.date,
+                    attendance_record.check_in_time, attendance_record.check_out_time,
+                )
                 if attendance_record.check_in_time >= attendance_record.check_out_time:
                     raise ValidationError("Check-out time must be after check-in time")
             
@@ -831,6 +854,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                                 current_date += timedelta(days=1)
                                 continue
 
+                        check_out_time = self._roll_night_checkout(employee, current_date, check_in_time, check_out_time)
                         if check_in_time and check_out_time and check_in_time >= check_out_time:
                             errors.append({
                                 "employee_id": employee_id,
@@ -1333,6 +1357,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                             pytz.timezone(attendance_settings.time_zone)
                         )
 
+                    check_out_time = self._roll_night_checkout(employee, target_date, check_in_time, check_out_time)
                     if check_in_time and check_out_time and check_in_time >= check_out_time:
                         errors.append(self._row_error(index, "Check-out time must be after check-in time", employee_id))
                         continue
