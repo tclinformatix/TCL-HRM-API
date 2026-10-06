@@ -514,6 +514,19 @@ class CompanySettingsTest(SalaryAppraisalTestBase):
         self.assertEqual(self.settings.company, self.alpha)
         self.assertEqual(client.get(f'{SETTINGS}{self.settings.pk}/details/').status_code, 200)
 
+    def test_skip_list_refuses_a_repeated_employee(self):
+        client = self.client_for(self.hr_user)
+        url = f'{SETTINGS}{self.settings.pk}/update/'
+        self.assertEqual(
+            client.patch(url, {'skip_employees': [self.subject.employee_id]}, format='json').status_code, 200,
+        )
+        response = client.patch(
+            url, {'skip_employees': [self.subject.employee_id, self.subject.employee_id]}, format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(self.subject.employee_id, str(response.data))
+        self.assertEqual(self.settings.skip_employees.count(), 1)
+
     def test_a_policy_schedules_the_yearly_task(self):
         self.client_for(self.hr_user).patch(
             f'{SETTINGS}{self.settings.pk}/update/', {'policy': '5', 'date': 1, 'month': 7}, format='json',

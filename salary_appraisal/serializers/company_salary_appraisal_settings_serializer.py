@@ -56,6 +56,20 @@ class CompanySalaryAppraisalSettingsCreateSerializer(serializers.ModelSerializer
             raise serializers.ValidationError("Policy value cannot be negative.")
         return value
 
+    def validate_skip_employees(self, value):
+        # The list replaces the stored one, and the M2M write drops repeats
+        # silently — so a repeated employee would otherwise "succeed".
+        seen, repeated = set(), []
+        for employee in value:
+            if employee.pk in seen and employee.employee_id not in repeated:
+                repeated.append(employee.employee_id)
+            seen.add(employee.pk)
+        if repeated:
+            raise serializers.ValidationError(
+                f"Employees {', '.join(repeated)} are already in the exempted list."
+            )
+        return value
+
     def validate_company(self, value):
         if CompanySalaryAppraisalSettings.objects.filter(company=value).exclude(
             pk=getattr(self.instance, 'pk', None)
