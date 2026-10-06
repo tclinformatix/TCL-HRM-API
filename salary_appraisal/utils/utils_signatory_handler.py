@@ -135,17 +135,4 @@ class SalaryIncrementRequestSignatoryHandler(SignatoryTaskHandler):
 
 
 def register():
-    from ..models import SalaryIncrementRequest
-
     register_task_handler(TASK_TYPE, SalaryIncrementRequestSignatoryHandler())
-    register_status_sync(
-        TASK_TYPE, SalaryIncrementRequest,
-        {
-            'draft': 'draft',
-            'pending': 'pending',
-            'approved': 'approved',
-            'rejected': 'rejected',
-            'cancelled': ERP_CANCELLED,
-        },
-        company_getter=lambda salary_increment_request: salary_increment_request.company_id,
-    )
