@@ -254,32 +254,45 @@ overtime_record_routes = [
 # Bonus Type routes
 from service_payroll.views.bonus.bonus_type import BonusTypeViewSet
 bonus_type_routes = [
+    path('utils/', BonusTypeViewSet.as_view({'get': 'utils'}), name='bonus-type-utils'),
     path('fetch-all/', BonusTypeViewSet.as_view({'get': 'fetch_all'}), name='bonus-type-fetch-all'),
-    path('<int:pk>/fetch-bonus-type/', BonusTypeViewSet.as_view({'get': 'fetch_bonus_type'}), name='bonus-type-fetch'),
-    path('fetch-by-company/', BonusTypeViewSet.as_view({'get': 'fetch_by_company'}), name='bonus-type-fetch-by-company'),
+    path('<int:pk>/details/', BonusTypeViewSet.as_view({'get': 'fetch_details'}), name='bonus-type-details'),
     path('create/', BonusTypeViewSet.as_view({'post': 'create_bonus_type'}), name='bonus-type-create'),
-    path('<int:pk>/update/', BonusTypeViewSet.as_view({'put': 'update_bonus_type'}), name='bonus-type-update'),
+    path('<int:pk>/update/', BonusTypeViewSet.as_view({'patch': 'update_bonus_type'}), name='bonus-type-update'),
     path('<int:pk>/delete/', BonusTypeViewSet.as_view({'delete': 'delete_bonus_type'}), name='bonus-type-delete'),
-    path('<int:pk>/toggle-active/', BonusTypeViewSet.as_view({'patch': 'toggle_active_status'}), name='bonus-type-toggle-active'),
+    path('<int:pk>/history/', BonusTypeViewSet.as_view({'get': 'get_history'}), name='bonus-type-history'),
+    path('model-history/', BonusTypeViewSet.as_view({'get': 'get_model_history'}), name='bonus-type-model-history'),
 ]
 
 # Bonus Record routes
 from service_payroll.views.bonus.bonus_record import BonusRecordViewSet
 bonus_record_routes = [
+    path('utils/', BonusRecordViewSet.as_view({'get': 'utils'}), name='bonus-record-utils'),
     path('fetch-all/', BonusRecordViewSet.as_view({'get': 'fetch_all'}), name='bonus-record-fetch-all'),
-    path('fetch-bonus-amount/', BonusRecordViewSet.as_view({'get': 'fetch_bonus_amount'}), name='bonus-record-fetch-bonus-amount'),
-    path('<int:pk>/fetch-bonus-record/', BonusRecordViewSet.as_view({'get': 'fetch_bonus_record'}), name='bonus-record-fetch'),
-    path('fetch-by-employee/', BonusRecordViewSet.as_view({'get': 'fetch_by_employee'}), name='bonus-record-fetch-by-employee'),
-    path('fetch-by-status/', BonusRecordViewSet.as_view({'get': 'fetch_by_status'}), name='bonus-record-fetch-by-status'),
-    path('fetch-pending-approvals/', BonusRecordViewSet.as_view({'get': 'fetch_pending_approvals'}), name='bonus-record-pending-approvals'),
+    path('<int:pk>/details/', BonusRecordViewSet.as_view({'get': 'fetch_details'}), name='bonus-record-details'),
+    path('calculate-amount/', BonusRecordViewSet.as_view({'get': 'calculate_amount'}), name='bonus-record-calculate-amount'),
     path('create/', BonusRecordViewSet.as_view({'post': 'create_bonus_record'}), name='bonus-record-create'),
-    path('<int:pk>/update/', BonusRecordViewSet.as_view({'put': 'update_bonus_record'}), name='bonus-record-update'),
+    path('<int:pk>/update/', BonusRecordViewSet.as_view({'patch': 'update_bonus_record'}), name='bonus-record-update'),
+    path('<int:pk>/delete/', BonusRecordViewSet.as_view({'delete': 'delete_bonus_record'}), name='bonus-record-delete'),
     path('<int:pk>/approve/', BonusRecordViewSet.as_view({'patch': 'approve_bonus'}), name='bonus-record-approve'),
     path('<int:pk>/reject/', BonusRecordViewSet.as_view({'patch': 'reject_bonus'}), name='bonus-record-reject'),
     path('<int:pk>/mark-as-paid/', BonusRecordViewSet.as_view({'patch': 'mark_as_paid'}), name='bonus-record-mark-paid'),
-    path('<int:pk>/delete/', BonusRecordViewSet.as_view({'delete': 'delete_bonus_record'}), name='bonus-record-delete'),
-    path('download-template/', BonusRecordViewSet.as_view({'get': 'download_template_file'}), name='bonus-record-download-template'),
-    path('bulk-add-bonus-records/', BonusRecordViewSet.as_view({'post': 'bulk_add_bonus_records'}), name='bonus-record-bulk-add'),
+    # Bulk upload (bulk_operations engine)
+    path('bulk/options/', BonusRecordViewSet.as_view({'get': 'bulk_options'}), name='bonus-record-bulk-options'),
+    path('bulk/template/excel/', BonusRecordViewSet.as_view({'get': 'bulk_template_excel'}), name='bonus-record-bulk-template-excel'),
+    path('bulk/template/csv/', BonusRecordViewSet.as_view({'get': 'bulk_template_csv'}), name='bonus-record-bulk-template-csv'),
+    path('bulk/template/json/', BonusRecordViewSet.as_view({'get': 'bulk_template_json'}), name='bonus-record-bulk-template-json'),
+    path('bulk/upload/excel/', BonusRecordViewSet.as_view({'post': 'bulk_upload_excel'}), name='bonus-record-bulk-upload-excel'),
+    path('bulk/upload/csv/', BonusRecordViewSet.as_view({'post': 'bulk_upload_csv'}), name='bonus-record-bulk-upload-csv'),
+    path('bulk/upload/json/', BonusRecordViewSet.as_view({'post': 'bulk_upload_json'}), name='bonus-record-bulk-upload-json'),
+    path('bulk/history/', BonusRecordViewSet.as_view({'get': 'bulk_history'}), name='bonus-record-bulk-history'),
+    path('bulk/<uuid:pk>/status/', BonusRecordViewSet.as_view({'get': 'bulk_job_status'}), name='bonus-record-bulk-status'),
+    path('bulk/<uuid:pk>/rows/', BonusRecordViewSet.as_view({'get': 'bulk_job_rows'}), name='bonus-record-bulk-rows'),
+    path('bulk/<uuid:pk>/error-report/', BonusRecordViewSet.as_view({'get': 'bulk_job_error_report'}), name='bonus-record-bulk-error-report'),
+    path('bulk/<uuid:pk>/commit/', BonusRecordViewSet.as_view({'post': 'bulk_job_commit'}), name='bonus-record-bulk-commit'),
+    path('bulk/<uuid:pk>/cancel/', BonusRecordViewSet.as_view({'post': 'bulk_job_cancel'}), name='bonus-record-bulk-cancel'),
+    path('<int:pk>/history/', BonusRecordViewSet.as_view({'get': 'get_history'}), name='bonus-record-history'),
+    path('model-history/', BonusRecordViewSet.as_view({'get': 'get_model_history'}), name='bonus-record-model-history'),
 ]
 
 # Loan Type routes

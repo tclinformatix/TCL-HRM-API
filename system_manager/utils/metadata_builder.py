@@ -639,6 +639,18 @@ class MetadataBuilder:
             limit=20
         )
 
+    def add_bonus_type(self,key="bonus_type"):
+        from service_payroll.models import BonusType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=BonusType.objects.filter(company__id=self.company_id,is_active=True).order_by('-created_at'),
+            values=["id","bonus_name","bonus_code","calculation_type","default_amount","percentage"],
+            search=self.request.query_params.get("bonus_type_search"),
+            search_fields=["bonus_name","bonus_code"],
+            limit=20
+        )
+
     def add_mess_fooding(self,key="mess_fooding"):
         from mess_fooding.models import MessFooding
         self.require_company()
