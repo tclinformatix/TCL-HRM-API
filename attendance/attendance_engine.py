@@ -53,7 +53,7 @@ from .models import (
     AttendanceStatus,
     BiotimePunch,
 )
-from .shift_resolver import company_tz, ownership_window, resolve_windows
+from .shift_resolver import company_tz, ownership_window, owning_dates_for, resolve_windows
 
 logger = logging.getLogger(__name__)
 
@@ -267,6 +267,10 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
 
         window = windows[(employee_id, date)]
         punches = punches_by_pair.get((employee_id, date), ())
+
+        if not punches and window.start_dt > now:
+            # The shift has not started (a future day, or later today): nobody is absent yet.
+            continue
 
         if not punches and not mark_absent:
             # ``mark_absent=False`` means "only rewrite days we can actually see punches
@@ -505,17 +509,16 @@ def _load_punches(company, employees, dates, windows) -> dict:
 
     by_pair = defaultdict(list)
     for employee_id, punch_time, punch_state, area, terminal, biotime_id in rows:
-        for window in windows_by_employee.get(employee_id, ()):
-            lower, upper = ownership_window(window)
-            if lower <= punch_time < upper:
-                by_pair[(employee_id, window.date)].append(Punch(
-                    punch_time=punch_time,
-                    punch_state=punch_state,
-                    area_alias=area or '',
-                    terminal_alias=terminal or '',
-                    biotime_id=biotime_id,
-                ))
-                break
+        # Normally one window owns the punch; where adjacent windows overlap the
+        # resolver picks the shift the person is most plausibly working.
+        for window in owning_dates_for(punch_time, windows_by_employee.get(employee_id, ())):
+            by_pair[(employee_id, window.date)].append(Punch(
+                punch_time=punch_time,
+                punch_state=punch_state,
+                area_alias=area or '',
+                terminal_alias=terminal or '',
+                biotime_id=biotime_id,
+            ))
 
     return by_pair
 
