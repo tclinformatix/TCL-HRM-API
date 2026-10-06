@@ -1,3 +1,4 @@
+import logging
 from django.utils import timezone
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
@@ -10,6 +11,9 @@ from employee.models import EmployeeBasicInformation
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from manage_permissions.models import Permission
+from manage_permissions.utils.util_manage_permission import ManagePermission
+from notification.utils.service import notification_service
 from ...models import BonusRecord, BonusType
 from ...serializers import (
     BonusRecordListSerializer,
@@ -20,6 +24,42 @@ from ...serializers import (
     BONUS_RECORD_EDITABLE_STATUSES,
     BONUS_RECORD_DELETABLE_STATUSES,
 )
+
+logger = logging.getLogger(__name__)
+
+BONUS_RECORD_LIST_URL = 'salary/bonus-records'
+
+
+def notify_bonus_deciders(company, title, description, url=BONUS_RECORD_LIST_URL, exclude_username=None):
+    """
+    Tell everyone who can approve or reject bonus records in `company` that one is waiting.
+
+    Sent after the surrounding transaction commits, so a rolled-back create
+    notifies nobody, and a notification failure is logged rather than raised:
+    the bonus is already saved and must not turn into an error for the creator.
+    """
+    def send():
+        try:
+            permissions = Permission.objects.filter(
+                feature__name='bonus-records',
+                action__name__in=['approve', 'reject'],
+            )
+            users = ManagePermission.get_users_with_permission(permissions, company_id=company.pk)
+            if exclude_username:
+                users = {user for user in users if user.username != exclude_username}
+            if not users:
+                return
+            notification = notification_service.create_notification(
+                title=title,
+                description=description,
+                link=notification_service.generate_link(url),
+                company=company,
+            )
+            notification_service.send_to_multiple_users(notification=notification, users=users)
+        except Exception:
+            logger.exception("Could not notify bonus record approvers (%s).", title)
+
+    transaction.on_commit(send)
 
 
 class BonusRecordUtils(AuditLogMixin):
@@ -189,6 +229,17 @@ class BonusRecordUtils(AuditLogMixin):
                 model_name='BonusRecord',
                 record_id=bonus_record.pk,
                 changes=data
+            )
+            employee = bonus_record.employee
+            notify_bonus_deciders(
+                company=employee.employee_company,
+                title=f"Bonus approval required - {employee.employee_id}",
+                description=(
+                    f"A {bonus_record.bonus_type.bonus_name} bonus for {employee.employee_full_name()} "
+                    f"({bonus_record.pay_period.period_name}) is pending your approval."
+                ),
+                url=f'{BONUS_RECORD_LIST_URL}/{bonus_record.pk}',
+                exclude_username=self.request.user.username,
             )
             return data
         except Exception:

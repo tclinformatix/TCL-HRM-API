@@ -2556,6 +2556,42 @@ class BonusRecordWriteMixin(BlankToNoneMixin):
                 'pay_period': "Selected pay period does not belong to the bonus type's company."
             })
 
+    def validate_pay_period_required(self, data):
+        # The model keeps pay_period nullable (SET_NULL), but every bonus raised
+        # or edited here must name one. Checked on the resolved value so a
+        # partial update cannot clear it, nor leave an old record without one.
+        pay_period = data.get('pay_period', getattr(self.instance, 'pay_period', None))
+        if pay_period is None:
+            raise serializers.ValidationError({'pay_period': "Pay period is required."})
+
+    def validate_one_per_period(self, data):
+        """An employee gets at most one bonus of a type per pay period. A rejected one does not count."""
+        instance = self.instance
+        employee = data.get('employee', getattr(instance, 'employee', None))
+        bonus_type = data.get('bonus_type', getattr(instance, 'bonus_type', None))
+        pay_period = data.get('pay_period', getattr(instance, 'pay_period', None))
+        if not (employee and bonus_type and pay_period):
+            return
+
+        existing = BonusRecord.objects.filter(
+            employee=employee, bonus_type=bonus_type, pay_period=pay_period,
+        ).exclude(status='REJECTED')
+        if instance is not None:
+            existing = existing.exclude(pk=instance.pk)
+        if existing.exists():
+            raise serializers.ValidationError({
+                'bonus_type': (
+                    f"{employee.employee_id} already has a {bonus_type.bonus_name} bonus "
+                    f"for pay period {pay_period.period_name}."
+                )
+            })
+
+    def validate(self, data):
+        self.validate_pay_period_required(data)
+        self.validate_company_links(data)
+        self.validate_one_per_period(data)
+        return data
+
 
 class BonusRecordCreateSerializer(BonusRecordWriteMixin, serializers.ModelSerializer):
     """Raise a bonus for an employee; it starts out pending approval."""
@@ -2564,10 +2600,7 @@ class BonusRecordCreateSerializer(BonusRecordWriteMixin, serializers.ModelSerial
         model = BonusRecord
         fields = ['id', 'employee', 'bonus_type', 'pay_period', 'bonus_amount', 'bonus_date', 'remarks']
         read_only_fields = ['id']
-
-    def validate(self, data):
-        self.validate_company_links(data)
-        return data
+        extra_kwargs = {'pay_period': {'required': True}}
 
 
 class BonusRecordUpdateSerializer(BonusRecordWriteMixin, serializers.ModelSerializer):
@@ -2577,10 +2610,6 @@ class BonusRecordUpdateSerializer(BonusRecordWriteMixin, serializers.ModelSerial
         model = BonusRecord
         fields = ['id', 'employee', 'bonus_type', 'pay_period', 'bonus_amount', 'bonus_date', 'remarks']
         read_only_fields = ['id', 'employee']
-
-    def validate(self, data):
-        self.validate_company_links(data)
-        return data
 
 
 class BonusRecordDecisionSerializer(serializers.Serializer):

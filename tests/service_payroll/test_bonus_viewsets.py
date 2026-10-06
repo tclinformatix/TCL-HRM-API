@@ -78,6 +78,7 @@ class BonusFixtureMixin:
         data = {
             'employee': self.employee,
             'bonus_type': self.bonus_type,
+            'pay_period': self.pay_period,
             'bonus_date': date(2025, 1, 15),
         }
         data.update(overrides)
@@ -375,7 +376,7 @@ class BonusRecordViewSetTests(BonusAPITestCase):
 
     def test_create_with_blank_amount_uses_bonus_type(self):
         response = self.client.post(
-            f'{BONUS_RECORDS}create/', self.create_payload(bonus_amount='', pay_period=''), format='json'
+            f'{BONUS_RECORDS}create/', self.create_payload(bonus_amount=''), format='json'
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertIsNone(response.data['bonus_amount'])
@@ -386,7 +387,12 @@ class BonusRecordViewSetTests(BonusAPITestCase):
             'non-positive amount': self.create_payload(bonus_amount='0'),
             'cross-company bonus type': self.create_payload(bonus_type=self.other_company_bonus_type.id),
             'missing date': self.create_payload(bonus_date=None),
+            'blank pay period': self.create_payload(pay_period=''),
+            'null pay period': self.create_payload(pay_period=None),
         }
+        no_period = self.create_payload()
+        del no_period['pay_period']
+        cases['missing pay period'] = no_period
         other_period = PayPeriod.objects.create(
             company=self.company2, period_name='Other Jan', start_date=date(2025, 1, 1),
             end_date=date(2025, 1, 31), payment_date=date(2025, 2, 5), status='OPEN'
@@ -414,6 +420,79 @@ class BonusRecordViewSetTests(BonusAPITestCase):
 
         log = CRUDLog.objects.last()
         self.assertEqual((log.action, log.model_name), ('UPDATE', 'BonusRecord'))
+
+    def test_update_cannot_clear_or_omit_pay_period(self):
+        record = self.create_record()
+        response = self.client.patch(
+            f'{BONUS_RECORDS}{record.id}/update/', {'pay_period': ''}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        legacy = self.create_record(pay_period=None, bonus_type=BonusType.objects.create(
+            company=self.company, bonus_name='Legacy', bonus_code='LEGACY',
+            calculation_type='FIXED', default_amount=Decimal('10')
+        ))
+        response = self.client.patch(
+            f'{BONUS_RECORDS}{legacy.id}/update/', {'bonus_amount': '20'}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Pay period is required', str(response.data))
+
+    def test_one_bonus_of_a_type_per_employee_per_period(self):
+        self.create_record()
+        duplicate = self.client.post(f'{BONUS_RECORDS}create/', self.create_payload(), format='json')
+        self.assertEqual(duplicate.status_code, status.HTTP_400_BAD_REQUEST)
+
+        other_type = BonusType.objects.create(
+            company=self.company, bonus_name='Eid Bonus', bonus_code='EID',
+            calculation_type='FIXED', default_amount=Decimal('100')
+        )
+        response = self.client.post(
+            f'{BONUS_RECORDS}create/', self.create_payload(bonus_type=other_type.id), format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+        other_period = PayPeriod.objects.create(
+            company=self.company, period_name='February 2025', start_date=date(2025, 2, 1),
+            end_date=date(2025, 2, 28), payment_date=date(2025, 3, 5), status='OPEN'
+        )
+        response = self.client.post(
+            f'{BONUS_RECORDS}create/', self.create_payload(pay_period=other_period.id), format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+        # Moving the EID bonus onto the ANNUAL type collides with the existing ANNUAL one.
+        eid = BonusRecord.objects.get(bonus_type=other_type)
+        response = self.client.patch(
+            f'{BONUS_RECORDS}{eid.id}/update/', {'bonus_type': self.bonus_type.id}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_rejected_bonus_does_not_block_a_new_one(self):
+        self.create_record(status='REJECTED')
+        response = self.client.post(f'{BONUS_RECORDS}create/', self.create_payload(), format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.ManagePermission.get_users_with_permission')
+    def test_create_notifies_approvers_except_creator(self, get_users, notifications):
+        decider = User.objects.create_user(username='decider', password='x')
+        get_users.return_value = {decider, self.user}
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f'{BONUS_RECORDS}create/', self.create_payload(), format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(get_users.call_args.kwargs['company_id'], self.company.id)
+        sent_to = notifications.send_to_multiple_users.call_args.kwargs['users']
+        self.assertEqual(sent_to, {decider})
+
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
+    def test_failed_create_notifies_nobody(self, notifications):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f'{BONUS_RECORDS}create/', self.create_payload(bonus_amount='0'), format='json'
+            )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        notifications.create_notification.assert_not_called()
 
     def test_update_refuses_cross_company_bonus_type(self):
         record = self.create_record()
@@ -591,7 +670,28 @@ class BonusRecordBulkSpecTests(BonusFixtureMixin, TestCase):
         self.assertEqual(row['pay_period'], 'January 2025')
 
     def test_optional_columns_may_be_blank(self):
-        self.assertEqual(self.validate(self.row(bonus_amount=None, pay_period=None, remarks=None)), [])
+        self.assertEqual(self.validate(self.row(bonus_amount=None, remarks=None)), [])
+
+    def test_pay_period_is_required(self):
+        self.assertIn('pay_period', self.validate(self.row(pay_period=None)))
+
+    def test_duplicate_of_existing_record_is_rejected(self):
+        self.create_record()
+        self.assertIn('bonus_type', self.validate(self.row()))
+
+    def test_in_file_duplicates_are_keyed_on_pay_period(self):
+        self.assertIn(('employee_id', 'bonus_type', 'pay_period'), bonus_record_bulk_spec.unique_within_file)
+
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.ManagePermission.get_users_with_permission')
+    def test_after_commit_sends_one_notification_excluding_uploader(self, get_users, notifications):
+        decider = User.objects.create_user(username='decider', password='x')
+        get_users.return_value = {decider, self.user}
+        with self.captureOnCommitCallbacks(execute=True):
+            bonus_record_bulk_spec.after_commit(self.ctx, [{'id': '1'}, {'id': '2'}])
+        notifications.create_notification.assert_called_once()
+        self.assertIn('2 bonus records', notifications.create_notification.call_args.kwargs['title'])
+        self.assertEqual(notifications.send_to_multiple_users.call_args.kwargs['users'], {decider})
 
     def test_unknown_lookups_are_rejected(self):
         self.assertIn('employee_id', self.validate(self.row(employee_id='NOPE')))
