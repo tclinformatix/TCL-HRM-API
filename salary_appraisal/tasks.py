@@ -12,6 +12,7 @@ from business_company.models import Designation,Company
 from notification.utils.service import notification_service
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
+from .utils.utils_schedule import appraisal_task_name, cancel as cancel_schedule, increment_task_name
 
 @shared_task(bind=True,max_retries=3)
 def apply_company_salary_increment_policy(self,company_id=None,policy=None):
@@ -19,10 +20,11 @@ def apply_company_salary_increment_policy(self,company_id=None,policy=None):
         company = Company.objects.get(id=company_id)
         company_policy = CompanySalaryAppraisalSettings.objects.get(company=company)
         policy = company_policy.policy
-        employee_salary_structures = EmployeeSalaryStructure.objects.select_related('employee','employee__employee_designation','employee__employee_working_location','employee__employee_department').filter(employee__employee_working_company=company)
+        employee_salary_structures = EmployeeSalaryStructure.objects.select_related('employee','employee__employee_designation','employee__employee_working_location','employee__employee_department').filter(employee__employee_company=company,employee__employee_status='Active',is_active=True)
+        skipped_employee_ids = set(company_policy.skip_employees.values_list('pk', flat=True))
 
         for _ in employee_salary_structures:
-            if _.employee not in company_policy.skip_employees:
+            if _.employee_id not in skipped_employee_ids:
                 salary_appraisal = SalaryAppraisal.objects.create(
                     company = company,
                     employee = _.employee,
@@ -41,7 +43,7 @@ def apply_company_salary_increment_policy(self,company_id=None,policy=None):
         company_policy.save()
 
         permissions = Permission.objects.filter(
-            feature__name='company-salary-appraisal-request',
+            feature__name='auto-created-appraisals',
             action__name__in=['approve', 'reject']
         )
         users = ManagePermission.get_users_with_permission(permissions)
@@ -89,21 +91,17 @@ def apply_salary_increment(self, salary_increment_request_id):
                 pk=salary_increment_request_id
             )
             
-            # Validate that request is approved and HR approved
-            if salary_request.status != 'Approved':
+            cancel_schedule(increment_task_name(salary_request))
+
+            # Only a request the signatory chain approved is applied
+            if salary_request.status != 'approved':
                 return {
                     'success': False,
                     'error': f'Salary increment request is not approved. Status: {salary_request.status}'
                 }
             
-            if not salary_request.hr_approved:
-                return {
-                    'success': False,
-                    'error': 'HR has not approved this request yet'
-                }
-            
             # Check if already applied
-            if hasattr(salary_request, 'is_applied') and salary_request.is_applied:
+            if salary_request.is_applied:
                 return {
                     'success': False,
                     'error': 'Salary increment has already been applied'
@@ -128,6 +126,12 @@ def apply_salary_increment(self, salary_increment_request_id):
                 current_salary_structure = current_emp_salary.salary_structure
                 current_salary = current_emp_salary.salary_amount
             
+            if not current_emp_salary:
+                return {
+                    'success': False,
+                    'error': f'No active salary structure found for employee {employee.employee_id}'
+                }
+
             # 1. Update Employee Designation (if provided)
             if salary_request.final_designation:
                 employee.employee_designation = salary_request.final_designation
@@ -142,14 +146,8 @@ def apply_salary_increment(self, salary_increment_request_id):
                 employee.save(update_fields=['employee_working_location'])
             
             # 2. Update Employee Salary Structure
-            effective_from = salary_request.effective_from 
+            effective_from = salary_request.effective_from or timezone.localdate()
             effective_to = salary_request.effective_to or None
-            
-            if not current_emp_salary:
-                return {
-                    'success': False,
-                    'error': f'No active salary structure found for employee {employee.employee_id}'
-                }
             
             # Determine final salary structure
             final_salary_structure = (
@@ -185,10 +183,9 @@ def apply_salary_increment(self, salary_increment_request_id):
             salary_history.save()
             
             # 4. Mark salary increment request as applied
-            if hasattr(salary_request, 'is_applied'):
-                salary_request.is_applied = True
-                salary_request.applied_at = timezone.now()
-                salary_request.save()
+            salary_request.is_applied = True
+            salary_request.applied_at = timezone.now()
+            salary_request.save(update_fields=['is_applied', 'applied_at'])
             
             # 5. Send notification to employee
             _notify_employee_increment_applied(salary_request, employee)
@@ -256,120 +253,121 @@ def _notify_employee_increment_applied(salary_request, employee):
     except Exception as e:
         print(f"Notification error: {str(e)}")
 
+def apply_appraisal(salary_appraisal):
+    """
+    Apply ``salary_appraisal`` to its employee: designation, department, location, salary
+    structure and salary, plus a salary change history row. The caller holds the row lock
+    and the transaction. Returns the task-style result dict.
+    """
+    if salary_appraisal.is_applied:
+        return {
+            'success': False,
+            'error': 'Salary appraisal has already been applied'
+        }
+
+    employee = salary_appraisal.employee
+
+    # Store current state for history
+    current_designation = employee.employee_designation
+    current_salary = salary_appraisal.current_salary
+    current_department = employee.employee_department
+    current_working_location  = employee.employee_working_location
+
+    # Get current active salary structure
+    current_emp_salary = EmployeeSalaryStructure.objects.filter(
+        employee=employee,
+        is_active=True
+    ).first()
+
+    if not current_emp_salary:
+        return {
+            'success': False,
+            'error': f'No active salary structure found for employee {employee.employee_id}'
+        }
+
+    current_salary_structure = current_emp_salary.salary_structure
+    current_salary = current_emp_salary.salary_amount
+
+    # 1. Update Employee Designation, Department, Location (if provided)
+    if salary_appraisal.final_designation:
+        employee.employee_designation = salary_appraisal.final_designation
+        employee.save(update_fields=['employee_designation'])
+
+    if salary_appraisal.final_department:
+        employee.employee_department = salary_appraisal.final_department
+        employee.save(update_fields=['employee_department'])
+
+    if salary_appraisal.final_working_location:
+        employee.employee_working_location = salary_appraisal.final_working_location
+        employee.save(update_fields=['employee_working_location'])
+
+    # 2. Update Employee Salary Structure
+    effective_from = salary_appraisal.effective_from or timezone.localdate()
+    effective_to = salary_appraisal.effective_to or None
+
+    final_salary_structure = (
+        salary_appraisal.final_salary_structure 
+        if salary_appraisal.final_salary_structure 
+        else current_emp_salary.salary_structure
+    )
+
+    current_emp_salary.salary_structure = final_salary_structure
+    current_emp_salary.custom_base_salary = salary_appraisal.final_salary
+    current_emp_salary.effective_from = effective_from
+    current_emp_salary.effective_to = effective_to
+    current_emp_salary.remarks = f"Updated from salary appraisal #{salary_appraisal.id} - {salary_appraisal.appraisal_type}"
+    current_emp_salary.save()
+
+    # 3. Create Salary Change History
+    SalaryChangeHistory(
+        employee=employee,
+        current_salary=current_salary,
+        current_designation=current_designation,
+        current_salary_structure=current_salary_structure,
+        current_working_location = current_working_location,
+        current_department = current_department,
+        final_salary=salary_appraisal.final_salary,
+        final_designation=salary_appraisal.final_designation if salary_appraisal.final_designation else current_designation,
+        final_salary_structure=final_salary_structure,
+        final_working_location = salary_appraisal.final_working_location if salary_appraisal.final_working_location else current_working_location,
+        final_department = salary_appraisal.final_department if salary_appraisal.final_department else current_department,
+        effective_from=effective_from,
+        effective_to=effective_to
+    ).save()
+
+    # 4. Mark salary appraisal as applied
+    salary_appraisal.is_applied = True
+    salary_appraisal.applied_at = timezone.now()
+    salary_appraisal.save(update_fields=['is_applied', 'applied_at', 'updated_at'])
+
+    # 5. Send notification to employee
+    _notify_employee_appraisal_applied(salary_appraisal, employee)
+
+    return {
+        'success': True,
+        'message': f'Salary appraisal applied successfully for employee {employee.employee_id}',
+        'employee_id': employee.employee_id,
+        'employee_name': employee.employee_full_name(),
+        'appraisal_type': salary_appraisal.appraisal_type,
+        'change_amount': str(salary_appraisal.change_by),
+        'new_salary': str(salary_appraisal.final_salary),
+        'new_designation': salary_appraisal.final_designation.title if salary_appraisal.final_designation else None,
+        'new_working_location':salary_appraisal.final_working_location.name if salary_appraisal.final_working_location else None,
+        'new_department':salary_appraisal.final_department.name if salary_appraisal.final_department else None,
+        'effective_from': str(effective_from)
+    }
+
+
 @shared_task(bind=True, max_retries=3)
 def apply_salary_appraisal(self, salary_appraisal_id):
 
     try:
         with transaction.atomic():
-            # Get the salary appraisal with lock
             salary_appraisal = SalaryAppraisal.objects.select_for_update().get(
                 pk=salary_appraisal_id
             )
-            
-            # Check if already applied
-            if hasattr(salary_appraisal, 'is_applied') and salary_appraisal.is_applied:
-                return {
-                    'success': False,
-                    'error': 'Salary appraisal has already been applied'
-                }
-            
-            employee = salary_appraisal.employee
-            
-            # Store current state for history
-            current_designation = employee.employee_designation
-            current_salary_structure = None
-            current_salary = salary_appraisal.current_salary
-            current_department = employee.employee_department
-            current_working_location  = employee.employee_working_location
-            
-            # Get current active salary structure
-            current_emp_salary = EmployeeSalaryStructure.objects.filter(
-                employee=employee,
-                is_active=True
-            ).first()
-            
-            if current_emp_salary:
-                current_salary_structure = current_emp_salary.salary_structure
-                current_salary = current_emp_salary.salary_amount
-            
-            # 1. Update Employee Designation (if provided)
-            if salary_appraisal.final_designation:
-                employee.employee_designation = salary_appraisal.final_designation
-                employee.save(update_fields=['employee_designation'])
-
-            if salary_appraisal.final_department:
-                employee.employee_department = salary_appraisal.final_department
-                employee.save(update_fields=['employee_department'])
-
-            if salary_appraisal.final_working_location:
-                employee.employee_working_location = salary_appraisal.final_working_location
-                employee.save(update_fields=['employee_working_location'])
-            
-            # 2. Update Employee Salary Structure
-            effective_from = salary_appraisal.effective_from
-            effective_to = salary_appraisal.effective_to or None
-            
-            if not current_emp_salary:
-                return {
-                    'success': False,
-                    'error': f'No active salary structure found for employee {employee.employee_id}'
-                }
-            
-            # Determine final salary structure
-            final_salary_structure = (
-                salary_appraisal.final_salary_structure 
-                if salary_appraisal.final_salary_structure 
-                else current_emp_salary.salary_structure
-            )
-            
-            # Update existing salary structure assignment
-            current_emp_salary.salary_structure = final_salary_structure
-            current_emp_salary.custom_base_salary = salary_appraisal.final_salary
-            current_emp_salary.effective_from = effective_from
-            current_emp_salary.effective_to = effective_to
-            current_emp_salary.remarks = f"Updated from salary appraisal #{salary_appraisal.id} - {salary_appraisal.appraisal_type}"
-            current_emp_salary.save()
-            
-            # 3. Create Salary Change History
-            salary_history = SalaryChangeHistory(
-                employee=employee,
-                current_salary=current_salary,
-                current_designation=current_designation,
-                current_salary_structure=current_salary_structure,
-                current_working_location = current_working_location,
-                current_department = current_department,
-                final_salary=salary_appraisal.final_salary,
-                final_designation=salary_appraisal.final_designation if salary_appraisal.final_designation else current_designation,
-                final_salary_structure=final_salary_structure,
-                final_working_location = salary_appraisal.final_working_location if salary_appraisal.final_working_location else current_working_location,
-                final_department = salary_appraisal.final_department if salary_appraisal.final_department else current_department,
-                effective_from=effective_from,
-                effective_to=effective_to
-            )
-            salary_history.save()
-            
-            # 4. Mark salary appraisal as applied
-            if hasattr(salary_appraisal, 'is_applied'):
-                salary_appraisal.is_applied = True
-                salary_appraisal.applied_at = timezone.now()
-                salary_appraisal.save()
-            
-            # 5. Send notification to employee
-            _notify_employee_appraisal_applied(salary_appraisal, employee)
-            
-            return {
-                'success': True,
-                'message': f'Salary appraisal applied successfully for employee {employee.employee_id}',
-                'employee_id': employee.employee_id,
-                'employee_name': employee.employee_full_name(),
-                'appraisal_type': salary_appraisal.appraisal_type,
-                'change_amount': str(salary_appraisal.change_by),
-                'new_salary': str(salary_appraisal.final_salary),
-                'new_designation': salary_appraisal.final_designation.title if salary_appraisal.final_designation else None,
-                'new_working_location':salary_appraisal.final_working_location.name if salary_appraisal.final_working_location else None,
-                'new_department':salary_appraisal.final_department.name if salary_appraisal.final_department else None,
-                'effective_from': str(effective_from)
-            }
+            cancel_schedule(appraisal_task_name(salary_appraisal))
+            return apply_appraisal(salary_appraisal)
             
     except SalaryAppraisal.DoesNotExist:
         error_msg = f'SalaryAppraisal with id {salary_appraisal_id} does not exist'

@@ -100,11 +100,8 @@ class ApprovalTestBase(WorkspaceTestBase):
 
 class RegisteredWorkflowsTest(TestCase):
 
-    def test_exactly_the_two_hrm_native_workflows_are_registered(self):
-        self.assertEqual(
-            set(WORKFLOWS),
-            {'leave_request', 'salary_increment'},
-        )
+    def test_exactly_the_one_hrm_native_workflow_is_registered(self):
+        self.assertEqual(set(WORKFLOWS), {'leave_request'})
 
     def test_erp_bridge_workflows_are_not_registered_here(self):
         """
@@ -118,7 +115,7 @@ class RegisteredWorkflowsTest(TestCase):
                     'employee_resignation', 'employee_termination',
                     'termination_approval', 'employee_working_location_transfer',
                     'working_location_transfer', 'employee_investment',
-                    'leave_encashment'):
+                    'leave_encashment', 'salary_increment', 'salary_increment_request'):
             self.assertNotIn(key, WORKFLOWS)
 
     def test_every_workflow_delegates_its_gate(self):

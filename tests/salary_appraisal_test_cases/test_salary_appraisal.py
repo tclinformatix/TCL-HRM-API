@@ -1,0 +1,527 @@
+"""
+Salary appraisal on the ERP signatory engine.
+
+Pins the increment request flows (draft -> submit -> ERP chain), the handler's reaction
+to ERP's decisions (apply now, schedule, reject), HR's direct and auto-created
+appraisals, and the company settings. ERP itself is mocked: only the calls HRM makes to
+it, and what HRM does with its callbacks, are under test here.
+"""
+import datetime as dt
+from decimal import Decimal
+from unittest import mock
+
+from django.utils import timezone
+from django_celery_beat.models import PeriodicTask
+from rest_framework.test import APIClient
+
+from business_company.models import Designation
+from employee.models import EmployeeReportingHierarchy
+from salary_appraisal.models import (
+    CompanySalaryAppraisalSettings,
+    SalaryAppraisal,
+    SalaryChangeHistory,
+    SalaryIncrementRequest,
+)
+from salary_appraisal.tasks import apply_company_salary_increment_policy, apply_salary_increment
+from salary_appraisal.utils.utils_signatory_handler import TASK_TYPE
+from service_payroll.models import EmployeeSalaryStructure, PayrollSettings, SalaryStructure
+from signatory_bridge.registry import get_task_handler
+
+from ..dashboard_test_cases.test_workspace_foundation import WorkspaceTestBase
+
+BASE = '/api/salary_appraisal/'
+REQUESTS = f'{BASE}salary-appraisal/'
+MANAGEMENT = f'{BASE}salary-increment-management/'
+HR_APPRAISALS = f'{BASE}hr-salary-appraisal/'
+AUTO_APPRAISALS = f'{BASE}company-salary-appraisal/'
+SETTINGS = f'{BASE}company-salary-appraisal-settings/'
+ERP_CLIENT = 'salary_appraisal.utils.utils_salary_increment_request.ERPSignatoryClient'
+REQUEST_FEATURE = 'employee-salary-increment-request'
+
+
+class SalaryAppraisalTestBase(WorkspaceTestBase):
+
+    def setUp(self):
+        super().setUp()
+        bulk = mock.patch('signatory_bridge.client.fetch_signatory_bulk', return_value={})
+        bulk.start()
+        self.addCleanup(bulk.stop)
+
+        self.today = timezone.localdate()
+        PayrollSettings.objects.create(
+            company=self.alpha, fiscal_start=dt.date(self.today.year, 1, 1),
+            fiscal_end=dt.date(self.today.year, 12, 31),
+        )
+        self.settings = CompanySalaryAppraisalSettings.objects.create(company=self.alpha, policy=0)
+        self.structure = SalaryStructure.objects.create(
+            company=self.alpha, structure_name='Standard', base_salary=Decimal('10000.00'), is_active=True,
+        )
+        self.senior_structure = SalaryStructure.objects.create(
+            company=self.alpha, structure_name='Senior', base_salary=Decimal('20000.00'), is_active=True,
+        )
+        self.lead_designation = Designation.objects.create(company=self.alpha, title='Lead', designation_weight=50)
+        self.beta_designation = Designation.objects.create(company=self.beta, title='Beta Lead', designation_weight=50)
+
+        self.subject = self.employee(self.alpha, self.alpha_hq)
+        self.assign_salary(self.subject)
+        self.subject_user = self.user(self.subject.employee_id, self.subject)
+        self.grant(self.subject_user, *[(REQUEST_FEATURE, a) for a in ('view', 'create', 'update', 'cancel', 'submit')])
+
+        self.manager = self.employee(self.alpha, self.alpha_hq)
+        EmployeeReportingHierarchy.objects.create(employee=self.subject, manager=self.manager, hierarchy_level=1)
+
+        self.hr = self.employee(self.alpha, self.alpha_hq)
+        self.hr_user = self.user(self.hr.employee_id, superuser=True)
+
+    def assign_salary(self, employee):
+        return EmployeeSalaryStructure.objects.create(
+            employee=employee, salary_structure=self.structure,
+            effective_from=self.today - dt.timedelta(days=30), is_active=True,
+        )
+
+    def client_for(self, user):
+        client = APIClient()
+        client.force_authenticate(user)
+        return client
+
+    def draft_payload(self, **overrides):
+        payload = {
+            'increment_percentage': '10',
+            'final_designation': self.lead_designation.id,
+            'final_salary_structure': self.senior_structure.id,
+            'effective_from': str(self.today + dt.timedelta(days=10)),
+            'remarks': 'Annual review',
+        }
+        payload.update(overrides)
+        return payload
+
+    def create_own(self, **overrides):
+        response = self.client_for(self.subject_user).post(f'{REQUESTS}create/', self.draft_payload(**overrides), format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        return SalaryIncrementRequest.objects.get(pk=response.data['id'])
+
+    def submit(self, salary_increment_request, user=None, base=REQUESTS):
+        with mock.patch(ERP_CLIENT) as client:
+            response = self.client_for(user or self.subject_user).post(f'{base}{salary_increment_request.pk}/submit/')
+        self.assertEqual(response.status_code, 200, response.data)
+        salary_increment_request.refresh_from_db()
+        return client
+
+
+class SelfServiceFlowTest(SalaryAppraisalTestBase):
+
+    def test_create_is_a_draft_with_every_final_value(self):
+        salary_increment_request = self.create_own()
+        self.assertEqual(salary_increment_request.status, 'draft')
+        self.assertFalse(salary_increment_request.created_by_hr)
+        self.assertEqual(salary_increment_request.employee, self.subject)
+        self.assertEqual(salary_increment_request.current_salary, Decimal('10000.00'))
+        self.assertEqual(salary_increment_request.final_salary, Decimal('11000.00'))
+        self.assertEqual(salary_increment_request.final_designation, self.lead_designation)
+        self.assertEqual(salary_increment_request.final_salary_structure, self.senior_structure)
+
+    def test_create_ignores_server_owned_fields(self):
+        salary_increment_request = self.create_own(status='approved', current_salary='1', final_salary='1')
+        self.assertEqual(salary_increment_request.status, 'draft')
+        self.assertEqual(salary_increment_request.current_salary, Decimal('10000.00'))
+
+    def test_validation(self):
+        client = self.client_for(self.subject_user)
+        cases = {
+            'zero percentage': self.draft_payload(increment_percentage='0'),
+            'past effective from': self.draft_payload(effective_from=str(self.today - dt.timedelta(days=1))),
+            'end before start': self.draft_payload(effective_to=str(self.today)),
+            "other company's designation": self.draft_payload(final_designation=self.beta_designation.id),
+        }
+        for label, payload in cases.items():
+            response = client.post(f'{REQUESTS}create/', payload, format='json')
+            self.assertEqual(response.status_code, 400, label)
+        self.assertFalse(SalaryIncrementRequest.objects.exists())
+
+    def test_only_one_open_request(self):
+        self.create_own()
+        response = self.client_for(self.subject_user).post(f'{REQUESTS}create/', self.draft_payload(), format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_requires_company_settings(self):
+        self.settings.delete()
+        response = self.client_for(self.subject_user).post(f'{REQUESTS}create/', self.draft_payload(), format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_draft_is_editable_and_recalculates(self):
+        salary_increment_request = self.create_own()
+        response = self.client_for(self.subject_user).patch(
+            f'{REQUESTS}{salary_increment_request.pk}/update/', {'increment_percentage': '20'}, format='json',
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(Decimal(response.data['final_salary']), Decimal('12000.00'))
+        self.assertTrue(response.data['can_edit'])
+
+    def test_fetch_and_details_are_own_only(self):
+        salary_increment_request = self.create_own()
+        client = self.client_for(self.subject_user)
+        response = client.get(f'{REQUESTS}fetch/')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['count'], 1)
+
+        stranger = self.employee(self.alpha, self.alpha_hq)
+        stranger_user = self.user(stranger.employee_id, stranger)
+        self.grant(stranger_user, (REQUEST_FEATURE, 'view'))
+        response = self.client_for(stranger_user).get(f'{REQUESTS}{salary_increment_request.pk}/details/')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.client_for(stranger_user).get(f'{REQUESTS}fetch/').data['count'], 0)
+
+    def test_submit_opens_the_erp_chain(self):
+        salary_increment_request = self.create_own()
+        client = self.submit(salary_increment_request)
+        self.assertEqual(salary_increment_request.status, 'pending')
+        kwargs = client.return_value.create_approvals.call_args.kwargs
+        self.assertEqual(kwargs['task_type'], TASK_TYPE)
+        self.assertEqual(kwargs['hrm_object_id'], salary_increment_request.pk)
+        self.assertEqual(kwargs['company_id'], self.alpha.id)
+        self.assertEqual(kwargs['submitter_employee_id'], self.subject.employee_id)
+        self.assertEqual(kwargs['line_manager_employee_ids'], [self.manager.employee_id])
+        self.assertEqual(kwargs['payload']['employee_id'], self.subject.employee_id)
+        self.assertEqual(kwargs['payload']['increment_percentage'], '10.00')
+
+    def test_submit_requires_effective_from(self):
+        salary_increment_request = self.create_own(effective_from=None)
+        with mock.patch(ERP_CLIENT) as client:
+            response = self.client_for(self.subject_user).post(f'{REQUESTS}{salary_increment_request.pk}/submit/')
+        self.assertEqual(response.status_code, 400)
+        client.return_value.create_approvals.assert_not_called()
+        salary_increment_request.refresh_from_db()
+        self.assertEqual(salary_increment_request.status, 'draft')
+
+    def test_submit_refreshes_the_current_salary(self):
+        salary_increment_request = self.create_own()
+        EmployeeSalaryStructure.objects.filter(employee=self.subject).update(custom_base_salary=Decimal('15000.00'))
+        self.submit(salary_increment_request)
+        self.assertEqual(salary_increment_request.current_salary, Decimal('15000.00'))
+        self.assertEqual(salary_increment_request.final_salary, Decimal('16500.00'))
+
+    def test_a_submitted_request_cannot_be_edited_cancelled_or_resubmitted(self):
+        salary_increment_request = self.create_own()
+        self.submit(salary_increment_request)
+        client = self.client_for(self.subject_user)
+        self.assertEqual(client.patch(f'{REQUESTS}{salary_increment_request.pk}/update/', {'increment_percentage': '5'}, format='json').status_code, 400)
+        self.assertEqual(client.patch(f'{REQUESTS}{salary_increment_request.pk}/cancel/').status_code, 400)
+        self.assertEqual(client.post(f'{REQUESTS}{salary_increment_request.pk}/submit/').status_code, 400)
+
+    def test_cancel_a_draft_frees_the_employee_to_request_again(self):
+        salary_increment_request = self.create_own()
+        response = self.client_for(self.subject_user).patch(f'{REQUESTS}{salary_increment_request.pk}/cancel/')
+        self.assertEqual(response.status_code, 200, response.data)
+        salary_increment_request.refresh_from_db()
+        self.assertEqual(salary_increment_request.status, 'cancelled')
+        self.create_own()
+
+    def test_current_salary(self):
+        response = self.client_for(self.subject_user).get(f'{REQUESTS}current-salary/')
+        self.assertEqual(response.status_code, 200, response.data)
+
+
+class ManagementFlowTest(SalaryAppraisalTestBase):
+
+    def test_hr_creates_for_an_employee_and_submits_as_themselves(self):
+        client = self.client_for(self.hr_user)
+        response = client.post(f'{MANAGEMENT}create/', {**self.draft_payload(), 'employee': self.subject.employee_id}, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        salary_increment_request = SalaryIncrementRequest.objects.get(pk=response.data['id'])
+        self.assertTrue(salary_increment_request.created_by_hr)
+
+        erp = self.submit(salary_increment_request, user=self.hr_user, base=MANAGEMENT)
+        self.assertEqual(erp.return_value.create_approvals.call_args.kwargs['submitter_employee_id'], self.hr.employee_id)
+
+    def test_hr_sees_every_request_including_drafts(self):
+        self.create_own()
+        response = self.client_for(self.hr_user).get(f'{MANAGEMENT}fetch/?company_id={self.alpha.id}&status=draft')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['count'], 1)
+
+    def test_hr_can_cancel_a_pending_request(self):
+        salary_increment_request = self.create_own()
+        self.submit(salary_increment_request)
+        response = self.client_for(self.hr_user).patch(f'{MANAGEMENT}{salary_increment_request.pk}/cancel/')
+        self.assertEqual(response.status_code, 200, response.data)
+        salary_increment_request.refresh_from_db()
+        self.assertEqual(salary_increment_request.status, 'cancelled')
+
+    def test_create_requires_an_active_employee(self):
+        inactive = self.employee(self.alpha, self.alpha_hq, status='Resigned')
+        response = self.client_for(self.hr_user).post(
+            f'{MANAGEMENT}create/', {**self.draft_payload(), 'employee': inactive.employee_id}, format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_utils(self):
+        response = self.client_for(self.hr_user).get(
+            f'{MANAGEMENT}utils/?static=true&employee=true&designation=true&salary_structure=true&company_id={self.alpha.id}'
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['status']['draft'], 'Draft')
+        self.assertIn('designations', response.data)
+
+
+class SignatoryHandlerTest(SalaryAppraisalTestBase):
+
+    def setUp(self):
+        super().setUp()
+        self.handler = get_task_handler(TASK_TYPE)
+
+    def pending(self, **overrides):
+        salary_increment_request = self.create_own(**overrides)
+        self.submit(salary_increment_request)
+        return salary_increment_request
+
+    def test_handler_is_registered(self):
+        self.assertIsNotNone(self.handler)
+
+    def test_approval_with_a_future_date_is_scheduled(self):
+        salary_increment_request = self.pending()
+        self.handler.on_approved(salary_increment_request.pk, {})
+        salary_increment_request.refresh_from_db()
+        self.assertEqual(salary_increment_request.status, 'approved')
+        self.assertFalse(salary_increment_request.is_applied)
+        task = PeriodicTask.objects.get(name=f'apply_salary_increment_{salary_increment_request.pk}')
+        self.assertEqual(task.task, 'salary_appraisal.tasks.apply_salary_increment')
+        self.assertTrue(task.one_off)
+
+    def test_approval_effective_today_applies_now(self):
+        salary_increment_request = self.pending(effective_from=str(self.today))
+        with mock.patch('salary_appraisal.tasks.apply_salary_increment.delay') as delay:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.handler.on_approved(salary_increment_request.pk, {})
+        delay.assert_called_once_with(salary_increment_request.pk)
+        self.assertFalse(PeriodicTask.objects.filter(name__startswith='apply_salary_increment_').exists())
+
+    def test_applying_updates_the_employee_and_records_history(self):
+        salary_increment_request = self.pending()
+        self.handler.on_approved(salary_increment_request.pk, {})
+        result = apply_salary_increment.apply(args=[salary_increment_request.pk]).get()
+        self.assertTrue(result['success'], result)
+
+        salary_increment_request.refresh_from_db()
+        self.subject.refresh_from_db()
+        assignment = EmployeeSalaryStructure.objects.get(employee=self.subject)
+        self.assertTrue(salary_increment_request.is_applied)
+        self.assertEqual(self.subject.employee_designation, self.lead_designation)
+        self.assertEqual(assignment.salary_structure, self.senior_structure)
+        self.assertEqual(assignment.custom_base_salary, Decimal('11000.00'))
+        self.assertTrue(SalaryChangeHistory.objects.filter(employee=self.subject, final_salary=Decimal('11000.00')).exists())
+        self.assertFalse(PeriodicTask.objects.filter(name__startswith='apply_salary_increment_').exists())
+
+    def test_the_task_ignores_a_request_that_is_not_approved(self):
+        salary_increment_request = self.pending()
+        result = apply_salary_increment.apply(args=[salary_increment_request.pk]).get()
+        self.assertFalse(result['success'])
+        salary_increment_request.refresh_from_db()
+        self.assertFalse(salary_increment_request.is_applied)
+
+    def test_rejection(self):
+        salary_increment_request = self.pending()
+        self.handler.on_rejected(salary_increment_request.pk, {})
+        salary_increment_request.refresh_from_db()
+        self.assertEqual(salary_increment_request.status, 'rejected')
+
+    def test_rejecting_an_approved_request_drops_its_schedule(self):
+        salary_increment_request = self.pending()
+        self.handler.on_approved(salary_increment_request.pk, {})
+        self.handler.on_rejected(salary_increment_request.pk, {})
+        salary_increment_request.refresh_from_db()
+        self.assertEqual(salary_increment_request.status, 'rejected')
+        self.assertFalse(PeriodicTask.objects.filter(name__startswith='apply_salary_increment_').exists())
+
+    def test_an_applied_increment_is_not_rejected(self):
+        salary_increment_request = self.pending()
+        self.handler.on_approved(salary_increment_request.pk, {})
+        apply_salary_increment.apply(args=[salary_increment_request.pk]).get()
+        self.handler.on_rejected(salary_increment_request.pk, {})
+        salary_increment_request.refresh_from_db()
+        self.assertEqual(salary_increment_request.status, 'approved')
+
+    def test_a_cancelled_request_ignores_a_late_approval(self):
+        salary_increment_request = self.pending()
+        SalaryIncrementRequest.objects.filter(pk=salary_increment_request.pk).update(status='cancelled')
+        self.handler.on_approved(salary_increment_request.pk, {})
+        salary_increment_request.refresh_from_db()
+        self.assertEqual(salary_increment_request.status, 'cancelled')
+        self.assertFalse(PeriodicTask.objects.filter(name__startswith='apply_salary_increment_').exists())
+
+    def test_a_reset_chain_reopens_a_rejected_request(self):
+        salary_increment_request = self.pending()
+        self.handler.on_rejected(salary_increment_request.pk, {})
+        self.handler.on_layer_advanced(salary_increment_request.pk, [{'employee_id': self.manager.employee_id}], {})
+        salary_increment_request.refresh_from_db()
+        self.assertEqual(salary_increment_request.status, 'pending')
+
+    def test_duplicate_approval_is_harmless(self):
+        salary_increment_request = self.pending()
+        self.handler.on_approved(salary_increment_request.pk, {})
+        self.handler.on_approved(salary_increment_request.pk, {})
+        self.assertEqual(PeriodicTask.objects.filter(name__startswith='apply_salary_increment_').count(), 1)
+
+
+class HRSalaryAppraisalTest(SalaryAppraisalTestBase):
+
+    def payload(self, **overrides):
+        payload = {
+            'employee': self.subject.employee_id,
+            'appraisal_type': 'increment',
+            'change_by': '5',
+            'final_designation': self.lead_designation.id,
+            'effective_from': str(self.today + dt.timedelta(days=5)),
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_create_snapshots_current_state_and_schedules(self):
+        response = self.client_for(self.hr_user).post(f'{HR_APPRAISALS}create/', self.payload(), format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['schedule'], 'scheduled')
+        appraisal = SalaryAppraisal.objects.get(pk=response.data['id'])
+        self.assertEqual(appraisal.current_salary, Decimal('10000.00'))
+        self.assertEqual(appraisal.final_salary, Decimal('10500.00'))
+        self.assertEqual(appraisal.current_salary_structure, self.structure)
+        self.assertEqual(appraisal.final_salary_structure, self.structure)
+        self.assertTrue(PeriodicTask.objects.filter(name=f'apply_salary_appraisal_{appraisal.pk}').exists())
+
+    def test_exclude_adds_the_employee_to_the_skip_list(self):
+        response = self.client_for(self.hr_user).post(f'{HR_APPRAISALS}create/', self.payload(exclude=True), format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertTrue(self.settings.skip_employees.filter(pk=self.subject.pk).exists())
+
+    def test_validation(self):
+        client = self.client_for(self.hr_user)
+        for label, payload in {
+            'zero change': self.payload(change_by='0'),
+            'decrement over 100': self.payload(appraisal_type='decrement', change_by='150'),
+            "other company's designation": self.payload(final_designation=self.beta_designation.id),
+            'no effective from': self.payload(effective_from=None),
+        }.items():
+            self.assertEqual(client.post(f'{HR_APPRAISALS}create/', payload, format='json').status_code, 400, label)
+
+    def test_update_reschedules_and_delete_cancels(self):
+        client = self.client_for(self.hr_user)
+        appraisal_id = client.post(f'{HR_APPRAISALS}create/', self.payload(), format='json').data['id']
+        new_date = self.today + dt.timedelta(days=20)
+        response = client.patch(f'{HR_APPRAISALS}{appraisal_id}/update/', {'change_by': '10', 'effective_from': str(new_date)}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(Decimal(response.data['final_salary']), Decimal('11000.00'))
+        self.assertEqual(PeriodicTask.objects.filter(name=f'apply_salary_appraisal_{appraisal_id}').count(), 1)
+
+        self.assertEqual(client.delete(f'{HR_APPRAISALS}{appraisal_id}/delete/').status_code, 200)
+        self.assertFalse(PeriodicTask.objects.filter(name=f'apply_salary_appraisal_{appraisal_id}').exists())
+
+    def test_an_applied_appraisal_is_locked(self):
+        client = self.client_for(self.hr_user)
+        appraisal_id = client.post(f'{HR_APPRAISALS}create/', self.payload(), format='json').data['id']
+        SalaryAppraisal.objects.filter(pk=appraisal_id).update(is_applied=True)
+        self.assertEqual(client.patch(f'{HR_APPRAISALS}{appraisal_id}/update/', {'change_by': '1'}, format='json').status_code, 400)
+        self.assertEqual(client.delete(f'{HR_APPRAISALS}{appraisal_id}/delete/').status_code, 400)
+
+    def test_fetch_lists_only_hr_appraisals(self):
+        client = self.client_for(self.hr_user)
+        client.post(f'{HR_APPRAISALS}create/', self.payload(), format='json')
+        SalaryAppraisal.objects.create(company=self.alpha, employee=self.subject, auto_created=True, current_salary=1)
+        response = client.get(f'{HR_APPRAISALS}fetch/?company_id={self.alpha.id}')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['count'], 1)
+
+
+class AutoSalaryAppraisalTest(SalaryAppraisalTestBase):
+
+    def auto_appraisal(self):
+        appraisal = SalaryAppraisal.objects.create(
+            company=self.alpha, employee=self.subject, appraisal_type='increment',
+            current_salary=Decimal('10000.00'), change_by=Decimal('10'), auto_created=True,
+            current_salary_structure=self.structure,
+        )
+        appraisal.final_salary = appraisal.get_final_salary()
+        appraisal.save()
+        return appraisal
+
+    def test_yearly_policy_creates_appraisals_except_for_skipped_employees(self):
+        self.settings.policy = Decimal('7')
+        self.settings.save()
+        skipped = self.employee(self.alpha, self.alpha_hq)
+        self.assign_salary(skipped)
+        self.settings.skip_employees.add(skipped)
+
+        result = apply_company_salary_increment_policy.apply(args=[self.alpha.id, 7]).get()
+        self.assertTrue(result['success'], result)
+        self.assertTrue(SalaryAppraisal.objects.filter(employee=self.subject, auto_created=True, change_by=7).exists())
+        self.assertFalse(SalaryAppraisal.objects.filter(employee=skipped).exists())
+        self.assertFalse(self.settings.skip_employees.exists())
+
+    def test_approve_applies_now_with_overrides(self):
+        appraisal = self.auto_appraisal()
+        response = self.client_for(self.hr_user).patch(
+            f'{AUTO_APPRAISALS}{appraisal.pk}/approve/',
+            {'change_by': '20', 'final_salary_structure': self.senior_structure.id}, format='json',
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        appraisal.refresh_from_db()
+        self.assertEqual(appraisal.auto_created_approval_status, 'Approved')
+        self.assertTrue(appraisal.is_applied)
+        assignment = EmployeeSalaryStructure.objects.get(employee=self.subject)
+        self.assertEqual(assignment.custom_base_salary, Decimal('12000.00'))
+        self.assertEqual(assignment.salary_structure, self.senior_structure)
+
+    def test_reject_and_decided_appraisals_are_final(self):
+        appraisal = self.auto_appraisal()
+        client = self.client_for(self.hr_user)
+        self.assertEqual(client.patch(f'{AUTO_APPRAISALS}{appraisal.pk}/reject/').status_code, 200)
+        appraisal.refresh_from_db()
+        self.assertEqual(appraisal.auto_created_approval_status, 'Rejected')
+        self.assertEqual(client.patch(f'{AUTO_APPRAISALS}{appraisal.pk}/approve/', {}, format='json').status_code, 400)
+
+    def test_details_flags(self):
+        appraisal = self.auto_appraisal()
+        response = self.client_for(self.hr_user).get(f'{AUTO_APPRAISALS}{appraisal.pk}/details/')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data['can_approve'])
+        self.assertFalse(response.data['can_edit'])
+
+
+class CompanySettingsTest(SalaryAppraisalTestBase):
+
+    def test_one_settings_row_per_company(self):
+        response = self.client_for(self.hr_user).post(f'{SETTINGS}create/', {'company': self.alpha.id, 'policy': '5'}, format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_create_validates_the_schedule_and_skip_list(self):
+        client = self.client_for(self.hr_user)
+        outsider = self.employee(self.beta, self.beta_hq)
+        for label, payload in {
+            'bad month': {'company': self.beta.id, 'month': 13},
+            'feb 30': {'company': self.beta.id, 'month': 2, 'date': 30},
+            'employee of another company': {'company': self.beta.id, 'skip_employees': [self.subject.employee_id]},
+        }.items():
+            self.assertEqual(client.post(f'{SETTINGS}create/', payload, format='json').status_code, 400, label)
+        response = client.post(
+            f'{SETTINGS}create/', {'company': self.beta.id, 'policy': '5', 'date': 15, 'month': 6, 'skip_employees': [outsider.employee_id]},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_update_and_details(self):
+        client = self.client_for(self.hr_user)
+        response = client.patch(f'{SETTINGS}{self.settings.pk}/update/', {'policy': '8', 'company': self.beta.id}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.settings.refresh_from_db()
+        self.assertEqual(self.settings.policy, Decimal('8'))
+        self.assertEqual(self.settings.company, self.alpha)
+        self.assertEqual(client.get(f'{SETTINGS}{self.settings.pk}/details/').status_code, 200)
+
+    def test_a_policy_schedules_the_yearly_task(self):
+        self.client_for(self.hr_user).patch(
+            f'{SETTINGS}{self.settings.pk}/update/', {'policy': '5', 'date': 1, 'month': 7}, format='json',
+        )
+        task = PeriodicTask.objects.get(name=f'salary_appraisal_policy_{self.alpha.id}')
+        self.assertEqual(task.task, 'salary_appraisal.tasks.apply_company_salary_increment_policy')
+
+    def test_settings_with_requests_cannot_be_deleted(self):
+        self.create_own()
+        response = self.client_for(self.hr_user).delete(f'{SETTINGS}{self.settings.pk}/delete/')
+        self.assertEqual(response.status_code, 400)
