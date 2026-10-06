@@ -302,6 +302,13 @@ class ManualAttendanceUtils(AuditLogMixin):
             if existing_record:
                 raise ValidationError(f"Attendance record already exists for {target_date}")
 
+            # Locking is a per-row flag, so a closed period is recognised by the
+            # company's other locked rows on that date.
+            if AttendanceRecord.objects.filter(
+                employee__employee_company_id=company_id, date=target_date, is_locked=True
+            ).exists():
+                raise ValidationError(f"Attendance for {target_date} is locked; no new record can be added.")
+
             # Parse times if provided
             check_in_time = None
             check_out_time = None

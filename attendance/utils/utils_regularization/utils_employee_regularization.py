@@ -193,6 +193,16 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                                                         leave_days=1,
                                                         status='Pending',
                                                         balance_already_updated=False).first()
+                    if leave_request is None:
+                        leave_request = LeaveRequest(
+                            employee=regularization_request.employee,
+                            leave_start_date=regularization_request.date,
+                            leave_end_date=regularization_request.date,
+                            leave_days=1,
+                            status='Pending',
+                            leave_reason=f"Regularization request for {regularization_request.date}. Reason: {regularization_request.reason}",
+                            balance_already_updated=False,
+                        )
                     leave_request.leave_policy = leave_policy
                     leave_request.save(skip_custom_logic=True)
 

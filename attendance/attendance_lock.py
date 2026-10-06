@@ -1,3 +1,4 @@
+import calendar
 from django.utils import timezone
 from .models import AttendanceRecord,AttendanceSettings
 from business_company.models import Company
@@ -12,8 +13,9 @@ class AttendanceLock:
         Check all companies and lock previous month's attendance if needed
         This locks the PREVIOUS month when the lock day arrives
         """
-        today = timezone.now().date()
+        today = timezone.localdate()
         locked_count = 0
+        last_day_of_month = calendar.monthrange(today.year, today.month)[1]
         
         # Get companies with auto-lock enabled for today's date
         auto_lock_enabled_companies = []
@@ -36,7 +38,8 @@ class AttendanceLock:
                 try:
                     attendance_settings = AttendanceSettings.objects.filter(company=i).first()
                     if attendance_settings and attendance_settings.auto_lock_enabled:
-                        if attendance_settings.lock_day_of_month == today.day:
+                        # Day 29-31 falls back to the month's last day, or short months never lock.
+                        if min(attendance_settings.lock_day_of_month, last_day_of_month) == today.day:
                             auto_lock_enabled_companies.append(i)
                 except AttendanceSettings.DoesNotExist:
                     print(f"No attendance settings found for company {i.name}, skipping auto-lock check.")

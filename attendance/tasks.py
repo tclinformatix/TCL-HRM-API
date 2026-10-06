@@ -588,7 +588,7 @@ def process_company_attendance(self,company_id: str, date: str = None, periodic_
         # Use provided date, else today - or yesterday for the night-shift end-of-day
         # run, which closes out the previous day's shift.
         if not date:
-            target_date = timezone.now().date()
+            target_date = timezone.localdate()
             if process_previous_day:
                 target_date = target_date - timedelta(days=1)
             date = target_date.strftime('%Y-%m-%d')
@@ -811,7 +811,7 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
         logger.info(f"Checking late arrivals for company {company_id}, workshift {workshift_id}")
         
         if not date:
-            date = timezone.now().date()
+            date = timezone.localdate()
         else:
             date = datetime.strptime(date, '%Y-%m-%d').date()
         
@@ -924,7 +924,7 @@ def generate_daily_attendance_report(company_id: str, date: str = None):
         logger.info(f"Generating daily attendance report for company {company_id}")
         
         if not date:
-            date = timezone.now().date()
+            date = timezone.localdate()
         else:
             date = datetime.strptime(date, '%Y-%m-%d').date()
         
@@ -1117,7 +1117,7 @@ def auto_lock_attendance(company_id: str = None):
             'success': True,
             'locked_companies': locked_count,
             'company_id': company_id,
-            'date': timezone.now().date().isoformat()
+            'date': timezone.localdate().isoformat()
         }
         
     except Exception as e:

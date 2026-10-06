@@ -203,7 +203,7 @@ class MyRegularizationUtils(AuditLogMixin):
                     employee=employee,
                     leave_start_date__lte=target_date,
                     leave_end_date__gte=target_date,
-                    ).exists():
+                    ).exclude(status__in=['Rejected', 'Cancelled']).exists():
                     raise ValidationError(f"You already has a leave request on {target_date}")
 
                 leave_request = LeaveRequest(
@@ -338,7 +338,8 @@ class MyRegularizationUtils(AuditLogMixin):
                         raise ValidationError("leave_type is required when requested_status is 'on leave'")
             
             leave_policy = None
-            if requested_status != 'on_leave':
+            # Omitted means unchanged: only a real switch away from leave drops the leave.
+            if requested_status and requested_status != 'on_leave':
                 leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
                                                             leave_start_date=regularization_request.date,
                                                             leave_end_date=regularization_request.date,
@@ -463,6 +464,16 @@ class MyRegularizationUtils(AuditLogMixin):
             PrivateUserData.can_action(self.request,record.employee.employee_company.pk)
             if record.status != 'draft':
                 raise ValidationError("Request can only be deleted in draft status")
+            # The draft's own pending leave would otherwise be orphaned.
+            if record.requested_status == 'on_leave':
+                LeaveRequest.objects.filter(
+                    employee=record.employee,
+                    leave_start_date=record.date,
+                    leave_end_date=record.date,
+                    leave_days=1,
+                    status='Pending',
+                    balance_already_updated=False,
+                ).delete()
             record.delete()
             return {'successful':'Attendance Regularization Request deleted successfully'}
         except Exception:
