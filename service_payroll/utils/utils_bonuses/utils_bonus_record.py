@@ -1,0 +1,310 @@
+from django.utils import timezone
+from system_manager.utils.private_user_data import PrivateUserData
+from system_manager.utils.metadata_builder import MetadataBuilder
+from system_manager.utils.pagination import Pagination
+from system_manager.utils.name_search import NameSearch
+from rest_framework.exceptions import ValidationError
+from system_manager.utils.audit_log import AuditLogMixin
+from business_company.serializers import CompanyListSerializer
+from employee.models import EmployeeBasicInformation
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from ...models import BonusRecord, BonusType
+from ...serializers import (
+    BonusRecordListSerializer,
+    BonusRecordDetailSerializer,
+    BonusRecordCreateSerializer,
+    BonusRecordUpdateSerializer,
+    BonusRecordDecisionSerializer,
+    BONUS_RECORD_EDITABLE_STATUSES,
+    BONUS_RECORD_DELETABLE_STATUSES,
+)
+
+
+class BonusRecordUtils(AuditLogMixin):
+
+    def __init__(self, request):
+        self.request = request
+        self.companies, self.locations = PrivateUserData._get_user_company_and_location(self.request)
+
+    def utils(self):
+        builder = MetadataBuilder(self.request)
+        static = self.request.query_params.get("static", "false")
+        employee = self.request.query_params.get("employee", "false")
+        bonus_type = self.request.query_params.get("bonus_type", "false")
+        pay_period = self.request.query_params.get("pay_period", "false")
+
+        if static == "true":
+            builder.add_serializer("companies", self.companies, CompanyListSerializer)
+            builder.add_choices("status", BonusRecord.STATUS_CHOICES)
+            builder.add_choices("calculation_types", BonusType.CALCULATION_TYPE_CHOICES)
+        if employee == "true":
+            builder.add_employee(status=['Active'])
+        if bonus_type == "true":
+            builder.add_bonus_type()
+        if pay_period == "true":
+            builder.add_pay_period()
+        return builder.build()
+
+    def _detail(self, bonus_record):
+        return BonusRecordDetailSerializer(bonus_record, context={'request': self.request}).data
+
+    def _base_queryset(self):
+        return BonusRecord.objects.select_related('employee', 'bonus_type', 'pay_period').filter(
+            employee__employee_working_location__in=self.locations
+        )
+
+    def _get_bonus_record(self, pk, lock=False):
+        queryset = BonusRecord.objects.select_related(
+            'employee', 'employee__employee_company', 'employee__employee_designation',
+            'employee__employee_department', 'bonus_type', 'pay_period', 'approved_by'
+        )
+        if lock:
+            queryset = queryset.select_for_update(of=('self',))
+        bonus_record = get_object_or_404(queryset, pk=pk)
+        PrivateUserData.can_action(
+            self.request,
+            bonus_record.employee.employee_company_id,
+            bonus_record.employee.employee_working_location_id
+        )
+        return bonus_record
+
+    def _check_employee_access(self, employee):
+        PrivateUserData.can_action(
+            self.request,
+            employee.employee_company_id,
+            employee.employee_working_location_id,
+            message=f"You do not have permission for employee '{employee.employee_id}'"
+        )
+
+    def fetch_all(self):
+        try:
+            company_id = self.request.query_params.get("company_id")
+            status_ = self.request.query_params.get("status")
+            employee_id = self.request.query_params.get("employee_id")
+            bonus_type_id = self.request.query_params.get("bonus_type_id")
+            pay_period_id = self.request.query_params.get("pay_period_id")
+            bonus_date_from = self.request.query_params.get("bonus_date_from")
+            bonus_date_to = self.request.query_params.get("bonus_date_to")
+            search = self.request.query_params.get("search")
+
+            if not company_id:
+                raise ValidationError("Company ID is required")
+            PrivateUserData.can_action(self.request, company_id)
+
+            queryset = self._base_queryset().filter(
+                employee__employee_company__id=company_id
+            ).order_by('-bonus_date', '-created_at')
+
+            if status_:
+                queryset = queryset.filter(status=status_)
+            if employee_id:
+                queryset = queryset.filter(employee__employee_id=employee_id)
+            if bonus_type_id:
+                queryset = queryset.filter(bonus_type__id=bonus_type_id)
+            if pay_period_id:
+                queryset = queryset.filter(pay_period__id=pay_period_id)
+            if bonus_date_from:
+                queryset = queryset.filter(bonus_date__gte=bonus_date_from)
+            if bonus_date_to:
+                queryset = queryset.filter(bonus_date__lte=bonus_date_to)
+            if search:
+                queryset = NameSearch.annotate(
+                    queryset,
+                    name_fields=(
+                        'employee__employee_first_name',
+                        'employee__employee_middle_name',
+                        'employee__employee_last_name',
+                    ),
+                )
+                queryset = queryset.filter(
+                    NameSearch.build_q(search) |
+                    Q(employee__employee_id__icontains=search) |
+                    Q(bonus_type__bonus_name__icontains=search) |
+                    Q(bonus_type__bonus_code__icontains=search)
+                )
+
+            paginator = Pagination()
+            page = paginator.paginate_queryset(queryset, self.request)
+            serializer = BonusRecordListSerializer(page, many=True)
+            data = paginator.get_paginated_response(serializer.data)
+            self.log_action(
+                request=self.request,
+                action='READ',
+                model_name='BonusRecord',
+                record_id='all'
+            )
+            return data
+        except Exception:
+            raise
+
+    def details(self, pk):
+        try:
+            return self._detail(self._get_bonus_record(pk))
+        except Exception:
+            raise
+
+    def calculate_amount(self):
+        """Preview the amount a bonus type works out to for an employee, before raising it."""
+        try:
+            employee_id = self.request.query_params.get("employee_id")
+            bonus_type_id = self.request.query_params.get("bonus_type_id")
+            if not employee_id or not bonus_type_id:
+                raise ValidationError("employee_id and bonus_type_id are required")
+
+            employee = get_object_or_404(EmployeeBasicInformation, employee_id=employee_id)
+            self._check_employee_access(employee)
+            bonus_type = get_object_or_404(BonusType, pk=bonus_type_id, is_active=True)
+            if employee.employee_company_id != bonus_type.company_id:
+                raise ValidationError("Employee and bonus type must belong to the same company")
+
+            data = {
+                'employee_id': employee.employee_id,
+                'bonus_type_id': bonus_type.id,
+                'bonus_type_name': bonus_type.bonus_name,
+                'calculation_type': bonus_type.calculation_type,
+            }
+            try:
+                data['calculated_amount'] = BonusRecord(employee=employee, bonus_type=bonus_type).calculate_bonus_amount()
+                data['message'] = 'This amount can be overridden in the bonus record'
+            except ValueError as e:
+                data['calculated_amount'] = None
+                data['message'] = f'{e}. Please set the bonus amount manually.'
+            return data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def create(self):
+        try:
+            serializer = BonusRecordCreateSerializer(data=self.request.data)
+            serializer.is_valid(raise_exception=True)
+            self._check_employee_access(serializer.validated_data['employee'])
+            bonus_record = serializer.save()
+            data = self._detail(bonus_record)
+            self.log_action(
+                request=self.request,
+                action='CREATE',
+                model_name='BonusRecord',
+                record_id=bonus_record.pk,
+                changes=data
+            )
+            return data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def update(self, pk):
+        try:
+            bonus_record = self._get_bonus_record(pk, lock=True)
+            if bonus_record.status not in BONUS_RECORD_EDITABLE_STATUSES:
+                raise ValidationError(f"Cannot update a bonus record that is {bonus_record.get_status_display().lower()}.")
+            old_data = self._detail(bonus_record)
+            serializer = BonusRecordUpdateSerializer(bonus_record, data=self.request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            if not serializer.validated_data:
+                raise ValidationError("No valid fields provided for update.")
+            bonus_record = serializer.save()
+            new_data = self._detail(bonus_record)
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='BonusRecord',
+                record_id=pk,
+                changes=self._get_changes(old_data, new_data)
+            )
+            return new_data
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def delete(self, pk):
+        try:
+            bonus_record = self._get_bonus_record(pk, lock=True)
+            if bonus_record.status not in BONUS_RECORD_DELETABLE_STATUSES:
+                raise ValidationError(f"Cannot delete a bonus record that is {bonus_record.get_status_display().lower()}.")
+            bonus_record_data = self._detail(bonus_record)
+            bonus_record.delete()
+            self.log_action(
+                request=self.request,
+                action='DELETE',
+                model_name='BonusRecord',
+                record_id=pk,
+                changes=bonus_record_data
+            )
+            return {"detail": "Bonus record deleted successfully."}
+        except Exception:
+            raise
+
+    def _decide(self, pk, new_status):
+        """Approve or reject a pending bonus. No signatory chain: whoever holds the permission decides."""
+        bonus_record = self._get_bonus_record(pk, lock=True)
+        if bonus_record.status != 'PENDING':
+            raise ValidationError(
+                f"Only a pending bonus record can be {new_status.lower()}. "
+                f"This one is {bonus_record.get_status_display().lower()}."
+            )
+        serializer = BonusRecordDecisionSerializer(data=self.request.data)
+        serializer.is_valid(raise_exception=True)
+        remarks = serializer.validated_data.get('remarks')
+
+        old_status = bonus_record.status
+        bonus_record.status = new_status
+        bonus_record.approved_by = getattr(self.request.user, 'employee_profile', None)
+        bonus_record.approved_at = timezone.now()
+        update_fields = ['status', 'approved_by', 'approved_at', 'updated_at']
+        if remarks:
+            bonus_record.remarks = remarks
+            update_fields.append('remarks')
+        bonus_record.save(update_fields=update_fields)
+
+        self.log_action(
+            request=self.request,
+            action='UPDATE',
+            model_name='BonusRecord',
+            record_id=pk,
+            changes={
+                'status': {'old': old_status, 'new': new_status},
+                'approved_by': bonus_record.approved_by_id,
+                'approved_at': bonus_record.approved_at.isoformat(),
+                'remarks': remarks,
+            }
+        )
+        return self._detail(bonus_record)
+
+    @transaction.atomic
+    def approve(self, pk):
+        try:
+            return self._decide(pk, 'APPROVED')
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def reject(self, pk):
+        try:
+            return self._decide(pk, 'REJECTED')
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def mark_as_paid(self, pk):
+        try:
+            bonus_record = self._get_bonus_record(pk, lock=True)
+            if bonus_record.status != 'APPROVED':
+                raise ValidationError(
+                    f"Only an approved bonus record can be marked as paid. "
+                    f"This one is {bonus_record.get_status_display().lower()}."
+                )
+            bonus_record.status = 'PAID'
+            bonus_record.save(update_fields=['status', 'updated_at'])
+            self.log_action(
+                request=self.request,
+                action='UPDATE',
+                model_name='BonusRecord',
+                record_id=pk,
+                changes={'status': {'old': 'APPROVED', 'new': 'PAID'}}
+            )
+            return self._detail(bonus_record)
+        except Exception:
+            raise

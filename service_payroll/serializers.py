@@ -2266,247 +2266,327 @@ class OvertimeRecordListSerializer(serializers.ModelSerializer):
             return ' '.join(filter(None, names))
         return None
 
-class BonusTypeSerializer(serializers.ModelSerializer):
-    """Serializer for BonusType model with calculation type validation"""
-    company_name = serializers.CharField(source='company.name', read_only=True)
-    
+# ---------------------------------------------------------------------------
+# Bonus type: list, detail, create, update
+# ---------------------------------------------------------------------------
+
+def validate_bonus_type_amounts(serializer, attrs):
+    """Mirror ``BonusType.clean`` so a refusal arrives keyed by field.
+
+    FIXED needs ``default_amount``, PERCENTAGE needs ``percentage``, PERFORMANCE takes an
+    optional base ``default_amount``. A value the client sent for a field the calculation
+    type does not use is refused; one carried over from the stored row (e.g. after switching
+    the calculation type on update) is cleared instead.
+    """
+    instance = serializer.instance
+    calculation_type = attrs.get('calculation_type', getattr(instance, 'calculation_type', None))
+
+    def current(field):
+        return attrs[field] if field in attrs else getattr(instance, field, None)
+
+    unused = 'default_amount' if calculation_type == 'PERCENTAGE' else 'percentage'
+    if current(unused) is not None:
+        if attrs.get(unused) is not None:
+            raise serializers.ValidationError({
+                unused: f"{unused.replace('_', ' ').capitalize()} should not be set for {calculation_type} calculation type."
+            })
+        attrs[unused] = None
+
+    default_amount = current('default_amount')
+    percentage = current('percentage')
+
+    if calculation_type == 'FIXED':
+        if default_amount is None or default_amount <= 0:
+            raise serializers.ValidationError({
+                'default_amount': 'Default amount must be greater than 0 for FIXED calculation type.'
+            })
+    elif calculation_type == 'PERCENTAGE':
+        if percentage is None or not (0 < percentage <= 100):
+            raise serializers.ValidationError({
+                'percentage': 'Percentage must be greater than 0 and at most 100 for PERCENTAGE calculation type.'
+            })
+    elif calculation_type == 'PERFORMANCE':
+        if default_amount is not None and default_amount < 0:
+            raise serializers.ValidationError({
+                'default_amount': 'Default amount cannot be negative for PERFORMANCE calculation type.'
+            })
+
+
+class BonusTypeListSerializer(serializers.ModelSerializer):
+    calculation_type_display = serializers.CharField(source='get_calculation_type_display', read_only=True)
+
     class Meta:
         model = BonusType
-        fields = '__all__'
-        read_only_fields = ['id', 'created_at', 'updated_at', 'company_name']
+        fields = [
+            'id',
+            'bonus_name',
+            'bonus_code',
+            'calculation_type',
+            'calculation_type_display',
+            'default_amount',
+            'percentage',
+            'is_taxable',
+            'is_recurring',
+            'is_active',
+        ]
 
-    def validate(self, data):
-        """
-        Custom validation based on calculation type.
 
-        These rules mirror ``BonusType.clean`` deliberately. ``save()`` calls
-        ``full_clean()``, so the model has the final say either way — but when the
-        serializer let something through, the refusal arrived from the model layer as
-        ``{"error": {field: [...]}}`` instead of the field-keyed body the forms read,
-        and the message never reached the input it belonged to. The PERCENTAGE branch
-        was the one that disagreed: it validated ``default_amount`` as if it carried the
-        percentage, which predates the dedicated ``percentage`` field the model now
-        requires and the bonus-type form now sends.
-        """
-        calculation_type = data.get('calculation_type')
-        default_amount = data.get('default_amount')
-        percentage = data.get('percentage')
+class BonusTypeDetailSerializer(serializers.ModelSerializer):
+    company_details = serializers.SerializerMethodField()
+    calculation_type_display = serializers.CharField(source='get_calculation_type_display', read_only=True)
 
-        if calculation_type == 'FIXED':
-            # For FIXED type, default_amount is required and must be greater than 0
-            if default_amount is None:
-                raise serializers.ValidationError({
-                    'default_amount': 'Default amount is required for FIXED calculation type.'
-                })
-            if default_amount <= 0:
-                raise serializers.ValidationError({
-                    'default_amount': 'Default amount must be greater than 0 for FIXED calculation type.'
-                })
-            if percentage is not None:
-                raise serializers.ValidationError({
-                    'percentage': 'Percentage should not be set for FIXED calculation type.'
-                })
+    class Meta:
+        model = BonusType
+        fields = [
+            'id',
+            'company_details',
+            'bonus_name',
+            'bonus_code',
+            'calculation_type',
+            'calculation_type_display',
+            'default_amount',
+            'percentage',
+            'amount_display',
+            'is_taxable',
+            'is_recurring',
+            'is_active',
+            'description',
+            'created_at',
+            'updated_at'
+        ]
 
-        elif calculation_type == 'PERCENTAGE':
-            # The percentage lives in its own field; default_amount is not used.
-            if percentage is None:
-                raise serializers.ValidationError({
-                    'percentage': 'Percentage is required for PERCENTAGE calculation type.'
-                })
-            if percentage <= 0:
-                raise serializers.ValidationError({
-                    'percentage': 'Percentage must be greater than 0 for PERCENTAGE calculation type.'
-                })
-            if default_amount is not None:
-                raise serializers.ValidationError({
-                    'default_amount': 'Default amount should not be set for PERCENTAGE calculation type.'
-                })
+    def get_company_details(self, obj):
+        return company_details(obj)
 
-        elif calculation_type == 'PERFORMANCE':
-            # For PERFORMANCE type, default_amount is optional
-            # If provided, it should be >= 0 (could be a base amount)
-            if default_amount is not None and default_amount < 0:
-                raise serializers.ValidationError({
-                    'default_amount': 'Default amount cannot be negative for PERFORMANCE calculation type.'
-                })
-            if percentage is not None:
-                raise serializers.ValidationError({
-                    'percentage': 'Percentage should not be set for PERFORMANCE calculation type.'
-                })
 
-        return data
+class BonusTypeCreateSerializer(BlankToNoneMixin, serializers.ModelSerializer):
+    """Create a bonus type with an automatically generated code."""
+    blank_to_none_fields = ('default_amount', 'percentage')
 
-    def validate_bonus_code(self, value):
-        """
-        Validate bonus code uniqueness within company
-        """
-        company = self.initial_data.get('company')
-        if self.instance:  # Update case
-            # Check if bonus_code already exists for this company (excluding current instance)
-            if BonusType.objects.filter(
-                company=company, 
-                bonus_code=value
-            ).exclude(id=self.instance.id).exists():
-                raise serializers.ValidationError(
-                    'Bonus code already exists for this company.'
-                )
-        else:  # Create case
-            # Check if bonus_code already exists for this company
-            if BonusType.objects.filter(company=company, bonus_code=value).exists():
-                raise serializers.ValidationError(
-                    'Bonus code already exists for this company.'
-                )
-        return value
+    class Meta:
+        model = BonusType
+        fields = [
+            'id', 'company', 'bonus_name', 'bonus_code', 'calculation_type', 'default_amount',
+            'percentage', 'is_taxable', 'is_recurring', 'is_active', 'description'
+        ]
+        read_only_fields = ['id', 'bonus_code']
+        validators = []  # Validate the generated code during creation.
 
     def validate_bonus_name(self, value):
-        """
-        Validate bonus name
-        """
-        if len(value.strip()) < 3:
-            raise serializers.ValidationError(
-                'Bonus name must be at least 3 characters long.'
-            )
-        return value.strip()
-
-    # def to_representation(self, instance):
-    #     """
-    #     Customize the representation of the data
-    #     """
-    #     data = super().to_representation(instance)
-        
-    #     # Add helpful information based on calculation type
-    #     if instance.calculation_type == 'PERCENTAGE' and instance.default_amount:
-    #         data['default_amount_display'] = f"{instance.default_amount}"
-    #     elif instance.calculation_type == 'FIXED' and instance.default_amount:
-    #         data['default_amount_display'] = f"{instance.default_amount:,.2f}"
-    #     else:
-    #         data['default_amount_display'] = "Variable"
-            
-    #     return data
-
-class BonusRecordSerializer(serializers.ModelSerializer):
-    """Serializer for BonusRecord model"""
-    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
-    employee_name = serializers.SerializerMethodField()
-    bonus_type_name = serializers.CharField(source='bonus_type.bonus_name', read_only=True)
-    pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
-    approved_by_name = serializers.SerializerMethodField()
-    
-    class Meta:
-        model = BonusRecord
-        fields = [
-            'id', 'employee', 'employee_id', 'employee_name', 'bonus_type', 
-            'bonus_type_name', 'pay_period', 'pay_period_name', 'bonus_amount', 
-            'bonus_date', 'status', 'approved_by', 'approved_by_name', 
-            'approved_at', 'remarks', 'created_at', 'updated_at'
-        ]
-        read_only_fields = [
-            'id', 'created_at', 'updated_at', 'employee_id', 'employee_name',
-            'bonus_type_name', 'pay_period_name', 'approved_by_name'
-        ]
-    
-    def get_employee_name(self, obj):
-        """Get full employee name"""
-        employee = obj.employee
-        names = [employee.employee_first_name, employee.employee_middle_name, employee.employee_last_name]
-        return ' '.join([name for name in names if name])
-    
-    def get_approved_by_name(self, obj):
-        """Get approver's full name"""
-        if obj.approved_by:
-            approver = obj.approved_by
-            names = [approver.employee_first_name, approver.employee_middle_name, approver.employee_last_name]
-            return ' '.join([name for name in names if name])
-        return None
-    
-    def validate_bonus_amount(self, value):
-        """Validate that bonus_amount is positive"""
-        if value <= 0:
-            raise serializers.ValidationError("Bonus amount must be greater than zero.")
+        value = validate_non_blank_name(value, 'Bonus name')
+        if len(value) < 3:
+            raise serializers.ValidationError('Bonus name must be at least 3 characters long.')
         return value
-    
-    def validate(self, data):
-        """Cross-field validation"""
-        # Validate that employee and bonus_type belong to the same company
-        employee = data.get('employee')
-        bonus_type = data.get('bonus_type')
-        
-        if employee and bonus_type:
-            if employee.employee_company != bonus_type.company:
-                raise serializers.ValidationError(
-                    "Employee and bonus type must belong to the same company."
-                )
-        
-        # Validate that pay_period belongs to the same company if provided
-        pay_period = data.get('pay_period')
-        if pay_period and bonus_type:
-            if pay_period.company != bonus_type.company:
-                raise serializers.ValidationError(
-                    "Pay period must belong to the same company as the bonus type."
-                )
-        
-        
-        # Validate status transitions
-        if self.instance:
-            old_status = self.instance.status
-            new_status = data.get('status', old_status)
-            
-            # Define valid status transitions
-            valid_transitions = {
-                'PENDING': ['APPROVED', 'REJECTED'],
-                'APPROVED': ['PAID'],
-                'REJECTED': [],  # Cannot change from rejected
-                'PAID': []  # Cannot change from paid
-            }
-            
-            if old_status != new_status:
-                if new_status not in valid_transitions.get(old_status, []):
-                    raise serializers.ValidationError(
-                        f"Cannot change status from {old_status} to {new_status}"
-                    )
-        
-        return data
+
+    def validate(self, attrs):
+        reject_supplied_code(self, 'bonus_code', 'Bonus')
+        validate_bonus_type_amounts(self, attrs)
+        return attrs
+
+    def create(self, validated_data):
+        return create_with_generated_code(self, validated_data, 'bonus_code', 'bonus_name', 'BONUS')
+
+
+class BonusTypeUpdateSerializer(BonusTypeCreateSerializer):
+    """Update a bonus type; its company and code are fixed once created."""
+
+    class Meta(BonusTypeCreateSerializer.Meta):
+        read_only_fields = ['id', 'company', 'bonus_code']
+
+
+# ---------------------------------------------------------------------------
+# Bonus record: list, detail, create, update
+# ---------------------------------------------------------------------------
+
+BONUS_RECORD_PERMISSION = 'bonus-records'
+# Only a pending bonus can be edited, approved or rejected; an approved or paid one is
+# money already committed, so it cannot be deleted either.
+BONUS_RECORD_EDITABLE_STATUSES = ('PENDING',)
+BONUS_RECORD_DELETABLE_STATUSES = ('PENDING', 'REJECTED')
+
 
 class BonusRecordListSerializer(serializers.ModelSerializer):
-    
-    """Simplified serializer for listing bonus records"""
-    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
-    employee_name = serializers.SerializerMethodField()
+    employee_full_name = serializers.CharField(source='employee.employee_full_name', read_only=True)
     bonus_type_name = serializers.CharField(source='bonus_type.bonus_name', read_only=True)
-    company_name = serializers.CharField(source='bonus_type.company.name', read_only=True)
-    pay_period_name = serializers.SerializerMethodField()
+    bonus_type_code = serializers.CharField(source='bonus_type.bonus_code', read_only=True)
+    calculation_type = serializers.CharField(source='bonus_type.calculation_type', read_only=True)
+    pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True, default=None)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
 
-    
     class Meta:
         model = BonusRecord
         fields = [
-            'id', 'employee_id', 'employee_name', 'bonus_type_name', 'pay_period','pay_period_name',
-            'company_name', 'bonus_amount', 'bonus_date', 'status', 'created_at'
+            'id', 'employee', 'employee_full_name',
+            'bonus_type', 'bonus_type_name', 'bonus_type_code', 'calculation_type',
+            'pay_period', 'pay_period_name',
+            'bonus_amount', 'bonus_date', 'status', 'status_display', 'created_at',
         ]
-    
-    def get_employee_name(self, obj):
-        """Get full employee name"""
-        employee = obj.employee
-        return employee.employee_full_name()
-    
-    def get_pay_period_name(self, obj):
-        # BonusRecord.pay_period is SET_NULL/null=True — a bonus raised before a period
-        # exists has none, and deleting a period nulls it on every record that referenced
-        # it. Dereferenced unguarded, one such row made the whole list read a 500.
-        return obj.pay_period.period_name if obj.pay_period_id else None
+        read_only_fields = fields
 
-class BonusRecordApprovalSerializer(serializers.ModelSerializer):
-    """Serializer for bonus record approval operations"""
-    
+
+class BonusRecordDetailSerializer(serializers.ModelSerializer):
+    employee_details = serializers.SerializerMethodField()
+    bonus_type_details = serializers.SerializerMethodField()
+    pay_period_details = serializers.SerializerMethodField()
+    approved_by_details = serializers.SerializerMethodField()
+    calculated_amount = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_approve = serializers.SerializerMethodField()
+    can_reject = serializers.SerializerMethodField()
+    can_mark_as_paid = serializers.SerializerMethodField()
+
     class Meta:
         model = BonusRecord
-        fields = ['status', 'remarks']
-    
-    def validate_status(self, value):
-        """Validate status for approval operations"""
-        if value not in ['APPROVED', 'REJECTED']:
-            raise serializers.ValidationError("Status must be either 'APPROVED' or 'REJECTED' for approval operations.")
+        fields = [
+            'id',
+            'employee_details',
+            'bonus_type_details',
+            'pay_period_details',
+            'bonus_amount',
+            'calculated_amount',
+            'bonus_date',
+            'status',
+            'status_display',
+            'approved_by_details',
+            'approved_at',
+            'remarks',
+            'created_at',
+            'updated_at',
+            'can_edit',
+            'can_delete',
+            'can_approve',
+            'can_reject',
+            'can_mark_as_paid',
+        ]
+        read_only_fields = fields
+
+    def get_employee_details(self, obj):
+        return employee_details(obj.employee)
+
+    def get_bonus_type_details(self, obj):
+        bonus_type = obj.bonus_type
+        return {
+            'id': bonus_type.id,
+            'bonus_name': bonus_type.bonus_name,
+            'bonus_code': bonus_type.bonus_code,
+            'calculation_type': bonus_type.calculation_type,
+            'default_amount': bonus_type.default_amount,
+            'percentage': bonus_type.percentage,
+            'is_taxable': bonus_type.is_taxable,
+        }
+
+    def get_pay_period_details(self, obj):
+        # pay_period is SET_NULL: a bonus raised before its period exists has none.
+        if not obj.pay_period_id:
+            return {}
+        pay_period = obj.pay_period
+        return {
+            'id': pay_period.id,
+            'period_name': pay_period.period_name,
+            'start_date': str(pay_period.start_date),
+            'end_date': str(pay_period.end_date),
+        }
+
+    def get_approved_by_details(self, obj):
+        return actor_info(obj, 'approved_by')
+
+    def get_calculated_amount(self, obj):
+        """The amount payroll would pay: the override, else what the bonus type works out to."""
+        try:
+            return obj.calculate_bonus_amount()
+        except ValueError:
+            return None
+
+    def _has_permission(self, action):
+        from manage_permissions.manage_permission_decorators import check_user_permission
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_superuser:
+            return True
+        employee_profile = getattr(user, 'employee_profile', None)
+        company_id = getattr(employee_profile, 'employee_company_id', None)
+        return check_user_permission(user, BONUS_RECORD_PERMISSION, action, company_id)
+
+    def get_can_edit(self, obj):
+        return obj.status in BONUS_RECORD_EDITABLE_STATUSES and self._has_permission('update')
+
+    def get_can_delete(self, obj):
+        return obj.status in BONUS_RECORD_DELETABLE_STATUSES and self._has_permission('delete')
+
+    def get_can_approve(self, obj):
+        return obj.status == 'PENDING' and self._has_permission('approve')
+
+    def get_can_reject(self, obj):
+        return obj.status == 'PENDING' and self._has_permission('reject')
+
+    def get_can_mark_as_paid(self, obj):
+        return obj.status == 'APPROVED' and self._has_permission('update')
+
+
+class BonusRecordWriteMixin(BlankToNoneMixin):
+    """Validation shared by the bonus record create and update serializers"""
+    blank_to_none_fields = ('bonus_amount', 'pay_period')
+
+    def validate_bonus_amount(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError("Bonus amount must be greater than zero.")
         return value
+
+    def validate_bonus_type(self, value):
+        if not value.is_active:
+            raise serializers.ValidationError("Selected bonus type is inactive.")
+        return value
+
+    def validate_company_links(self, data):
+        instance = self.instance
+        employee = data.get('employee', getattr(instance, 'employee', None))
+        bonus_type = data.get('bonus_type', getattr(instance, 'bonus_type', None))
+        pay_period = data.get('pay_period', getattr(instance, 'pay_period', None))
+
+        if employee and bonus_type and employee.employee_company_id != bonus_type.company_id:
+            raise serializers.ValidationError({
+                'bonus_type': "Selected bonus type does not belong to the employee's company."
+            })
+        if pay_period and bonus_type and pay_period.company_id != bonus_type.company_id:
+            raise serializers.ValidationError({
+                'pay_period': "Selected pay period does not belong to the bonus type's company."
+            })
+
+
+class BonusRecordCreateSerializer(BonusRecordWriteMixin, serializers.ModelSerializer):
+    """Raise a bonus for an employee; it starts out pending approval."""
+
+    class Meta:
+        model = BonusRecord
+        fields = ['id', 'employee', 'bonus_type', 'pay_period', 'bonus_amount', 'bonus_date', 'remarks']
+        read_only_fields = ['id']
+
+    def validate(self, data):
+        self.validate_company_links(data)
+        return data
+
+
+class BonusRecordUpdateSerializer(BonusRecordWriteMixin, serializers.ModelSerializer):
+    """Edit a pending bonus. The employee is fixed; a bonus for someone else is a new record."""
+
+    class Meta:
+        model = BonusRecord
+        fields = ['id', 'employee', 'bonus_type', 'pay_period', 'bonus_amount', 'bonus_date', 'remarks']
+        read_only_fields = ['id', 'employee']
+
+    def validate(self, data):
+        self.validate_company_links(data)
+        return data
+
+
+class BonusRecordDecisionSerializer(serializers.Serializer):
+    """Body of an approve or reject call."""
+    remarks = serializers.CharField(required=False, allow_blank=True)
+
 
 class LoanTypeSerializer(serializers.ModelSerializer):
     """Serializer for LoanType model"""
