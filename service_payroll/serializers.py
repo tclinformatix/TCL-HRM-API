@@ -1924,10 +1924,12 @@ class OvertimeRecordSerializer(serializers.ModelSerializer):
             'approved_at', 'remarks', 'created_at', 'updated_at',
             'can_update','can_delete','can_approve','can_reject'
         ]
+        # status/approved_by change only through OvertimeRecordApprovalSerializer.
         read_only_fields = (
             'id', 'total_amount', 'approved_at', 'created_at', 'updated_at',
             'employee_name', 'employee_id_display', 'overtime_type_name',
-            'pay_period_name', 'approved_by_name', 'calculated_total'
+            'pay_period_name', 'approved_by_name', 'calculated_total',
+            'status', 'approved_by'
         )
 
     def get_can_approve(self,obj):

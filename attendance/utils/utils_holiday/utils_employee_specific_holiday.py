@@ -125,6 +125,9 @@ class EmployeeSpecificHolidayUtil(AuditLogMixin):
             old_data = EmployeeSpecificHolidaySerializer(instance).data
             serializer = EmployeeSpecificHolidaySerializer(instance=instance,data=data,partial=True)
             serializer.is_valid(raise_exception=True)
+            new_employee = serializer.validated_data.get('employee')
+            if new_employee:
+                PrivateUserData.can_action(self.request, new_employee.employee_company_id)
             serializer.save(updated_by=EmployeeBasicInformation.objects.get(employee_id=self.request.user.username))
             new_data = serializer.data
             changes = self._get_changes(old_data, new_data)

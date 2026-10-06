@@ -64,6 +64,13 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
                     self.refuse(TASK_TYPE, hrm_object_id, 'approval', regularization_req.status)
                 return None
 
+            # A locked day has been closed (payroll ran on it); approving would rewrite
+            # it. The request stays as it is and the refusal is logged.
+            if regularization_req.attendance_record.is_locked:
+                self.refuse(TASK_TYPE, hrm_object_id, 'approval', regularization_req.status,
+                            'the attendance record is locked')
+                return None
+
             regularization_req.status = 'approved'
             regularization_req.save(update_fields=['status'])
             self.update_attendance_record(regularization_req)
@@ -88,6 +95,12 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
                 return
 
             if regularization_req.status == 'approved':
+                # Marking the request rejected while the record stays regularized
+                # would leave the two disagreeing, so a locked record blocks it.
+                if regularization_req.attendance_record.is_locked:
+                    self.refuse(TASK_TYPE, hrm_object_id, 'rejection', regularization_req.status,
+                                'the attendance record is locked')
+                    return
                 self.revert_attendance_record(regularization_req)
 
             regularization_req.status = 'rejected'
@@ -178,7 +191,7 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
                 leave_request.status = 'Pending'
                 leave_request.save(skip_custom_logic=True)
 
-                current_year = timezone.now().year
+                current_year = regularization_request.date.year
                 try:
                     leave_balance = EmployeeLeaveBalance.objects.get(
                         employee=regularization_request.employee,
@@ -226,15 +239,23 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         from service_leave_management.models import EmployeeLeaveBalance, LeaveRequest
 
         reviewer_comments = regularization_request.reviewer_comments or ''
-        final_approved_check_in = regularization_request.approved_check_in_time or regularization_request.requested_check_in_time
-        final_approved_check_out = regularization_request.approved_check_out_time or regularization_request.requested_check_out_time
-        final_approved_status = regularization_request.approved_requested_status or regularization_request.requested_status
+        attendance_record = regularization_request.attendance_record
+        # A request may change only the times or only the status; whatever it leaves
+        # unset keeps the record's current value instead of being nulled.
+        final_approved_check_in = (regularization_request.approved_check_in_time
+                                   or regularization_request.requested_check_in_time
+                                   or attendance_record.check_in_time)
+        final_approved_check_out = (regularization_request.approved_check_out_time
+                                    or regularization_request.requested_check_out_time
+                                    or attendance_record.check_out_time)
+        final_approved_status = (regularization_request.approved_requested_status
+                                 or regularization_request.requested_status
+                                 or attendance_record.status)
 
         check_in_overridden = final_approved_check_in != regularization_request.requested_check_in_time
         check_out_overridden = final_approved_check_out != regularization_request.requested_check_out_time
         status_overridden = final_approved_status != regularization_request.requested_status
 
-        attendance_record = regularization_request.attendance_record
         original_attendance_data = attendance_snapshot(attendance_record)
         attendance_record.check_in_time = final_approved_check_in
         attendance_record.check_out_time = final_approved_check_out
@@ -304,7 +325,7 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         if final_approved_status == 'on_leave' and leave_policy and pending_leave_request:
             pending_leave_request.status = 'Approved'
             pending_leave_request.save(skip_custom_logic=True)
-            current_year = timezone.now().year
+            current_year = regularization_request.date.year
             try:
                 leave_balance = EmployeeLeaveBalance.objects.get(
                     employee=regularization_request.employee,

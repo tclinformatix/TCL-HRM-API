@@ -301,6 +301,8 @@ class MyRegularizationUtils(AuditLogMixin):
             regularization_request = AttendanceRegularizationRequest.objects.select_related(
                 'attendance_record', 'employee'
             ).get(id=pk)
+            if regularization_request.employee.employee_id != self.request.user.username:
+                raise ValidationError("Permission Denied")
             PrivateUserData.can_action(self.request,regularization_request.employee.employee_company.pk)
             if regularization_request.status != 'draft':
                 raise ValidationError(f"Cannot update regularization request. Current status is '{regularization_request.status}'. Only 'draft' requests can be updated.")
@@ -456,6 +458,8 @@ class MyRegularizationUtils(AuditLogMixin):
     def delete_request(self,pk):
         try:
             record =get_object_or_404(AttendanceRegularizationRequest,pk=pk)
+            if record.employee.employee_id != self.request.user.username:
+                raise ValidationError("Permission Denied")
             PrivateUserData.can_action(self.request,record.employee.employee_company.pk)
             if record.status != 'draft':
                 raise ValidationError("Request can only be deleted in draft status")
@@ -467,6 +471,8 @@ class MyRegularizationUtils(AuditLogMixin):
     @transaction.atomic
     def submit(self,regularization_id,all_false=False):
         instance = AttendanceRegularizationRequest.objects.select_related('employee','employee__employee_company').get(pk=regularization_id)
+        if instance.employee.employee_id != self.request.user.username:
+            raise ValidationError("Permission Denied")
         PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
         if instance.status != 'draft':
             raise ValidationError('Only draft status can be submitted')

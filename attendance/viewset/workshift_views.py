@@ -1,4 +1,5 @@
 from django.http import Http404
+from system_manager.utils.private_user_data import PrivateUserData
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -39,7 +40,10 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             is_night_shift = request.query_params.get('is_night_shift')
             
             # Start with workshifts
-            queryset = WorkShift.objects.all()
+            company_ids, _ = PrivateUserData._get_user_company_and_location(
+                request=request, only_id=True
+            )
+            queryset = WorkShift.objects.filter(company__id__in=company_ids).distinct()
             
             # Apply filters if provided
             if company_id:

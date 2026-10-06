@@ -70,6 +70,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 return {'error': 'Invalid date format. Use YYYY-MM-DD.'}, status.HTTP_400_BAD_REQUEST
             
             try:
+                PrivateUserData.can_action(self.request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return {'error': 'Company not found.'}, status.HTTP_404_NOT_FOUND
@@ -79,7 +80,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 return {'error': 'Employee not found.'}, status.HTTP_404_NOT_FOUND
 
@@ -430,6 +431,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 return {'error': 'Invalid date format. Use YYYY-MM-DD.'}, status.HTTP_400_BAD_REQUEST
             
             try:
+                PrivateUserData.can_action(self.request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return {'error': 'Company not found.'}, status.HTTP_404_NOT_FOUND
@@ -440,7 +442,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     'employee_department',
                     'employee_company',
                     'employee_working_location'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 return {'error': 'Employee not found.'}, status.HTTP_404_NOT_FOUND
 
@@ -1021,6 +1023,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 return {'error':"Invalid date format. Use YYYY-MM-DD."}, status.HTTP_400_BAD_REQUEST
             
             try:
+                PrivateUserData.can_action(self.request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return {'error':f"Company with ID {company_id} not found."}, status.HTTP_400_BAD_REQUEST
@@ -1031,7 +1034,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     'employee_department',
                     'employee_company',
                     'employee_working_location'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 return {'error':f"Employee with ID {employee_id} not found."}, status.HTTP_400_BAD_REQUEST
             
@@ -1689,6 +1692,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             # Verify company exists
             try:
+                PrivateUserData.can_action(self.request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return {'error':f"Company with ID {company_id} not found."}, status.HTTP_400_BAD_REQUEST
@@ -2400,6 +2404,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             # Verify company exists
             try:
+                PrivateUserData.can_action(self.request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 raise Exception("No Company found")
@@ -3225,6 +3230,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             # Verify company exists
             try:
+                PrivateUserData.can_action(self.request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 raise Exception("No Company found")
@@ -3406,6 +3412,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 date(year + 1, 1, 1) if month_num == 12
                 else date(year, month_num + 1, 1)
             ) - timedelta(days=1)
+
+            PrivateUserData.can_action(self.request, company_id)
 
             company    = Company.objects.get(id=company_id)
             location   = CompanyLocation.objects.get(id=location_id,   company=company) if location_id   else None
@@ -3898,6 +3906,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 else date(year, month_num + 1, 1)
             ) - timedelta(days=1)
 
+            PrivateUserData.can_action(self.request, company_id)
+
             company    = Company.objects.get(id=company_id)
             location   = (
                 CompanyLocation.objects.get(id=location_id, company=company)
@@ -4229,6 +4239,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             
             # Verify company exists
             try:
+                PrivateUserData.can_action(self.request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 raise Exception("Company does not exist.")
@@ -4239,7 +4250,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                     'employee_department',
                     'employee_company',
                     'employee_working_location'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 raise Exception("Employee does not exist.")
             
@@ -4865,6 +4876,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 return {'detail': 'Date range cannot exceed 90 days for Excel reports.'}, status.HTTP_400_BAD_REQUEST
 
             try:
+                PrivateUserData.can_action(self.request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return {'detail': f'Company with ID {company_id} not found.'}, status.HTTP_404_NOT_FOUND
@@ -5189,6 +5201,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 return {'detail': 'start_date must be before or equal to end_date.'}, status.HTTP_400_BAD_REQUEST
 
             try:
+                PrivateUserData.can_action(self.request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return {'detail': f'Company with ID {company_id} not found.'}, status.HTTP_404_NOT_FOUND

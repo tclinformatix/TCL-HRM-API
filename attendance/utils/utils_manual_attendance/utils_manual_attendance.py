@@ -291,7 +291,9 @@ class ManualAttendanceUtils(AuditLogMixin):
             except ValueError:
                 raise ValidationError("Invalid date format. Use YYYY-MM-DD.")
 
-            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            employee = EmployeeBasicInformation.objects.get(
+                employee_id=employee_id, employee_company_id=company_id
+            )
             existing_record = AttendanceRecord.objects.filter(
                 employee=employee,
                 date=target_date
@@ -360,7 +362,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                 if not leave_type_id:
                     raise ValidationError("No leave type provided")
 
-                leave_type = CompanyLeavePolicy.objects.get(id=leave_type_id)
+                leave_type = CompanyLeavePolicy.objects.get(id=leave_type_id, company_id=company_id)
                 employee_leave_balance = self._validate_manual_leave_balance(
                     employee=employee,
                     leave_policy=leave_type,

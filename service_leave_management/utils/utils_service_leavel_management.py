@@ -368,28 +368,19 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 return AttendanceStatus.HOLIDAY
             return AttendanceStatus.ON_LEAVE
 
-        # Pre-check the whole range before writing anything. A locked day (e.g.
-        # payroll has already run against it) must block the entire action, not
-        # just be silently skipped - the caller wraps this in a transaction, so
-        # raising here rolls back the approval/rejection/cancellation too.
-        locked_dates = []
+        # A locked (payroll has run) or regularized (HR corrected) day is never
+        # rewritten by a leave decision. It is skipped and reported; the rest of
+        # the span still updates, so the approval itself is not blocked.
+        skipped = []
+        today = timezone.localdate()
         current_date = leave_start_date
         while current_date <= leave_end_date:
             attendance_record = AttendanceRecord.objects.filter(employee=employee, date=current_date).first()
-            if attendance_record is not None and attendance_record.is_locked:
-                locked_dates.append(str(current_date))
-            current_date += timedelta(days=1)
 
-        if locked_dates:
-            action_verb = {'Approved': 'approve', 'Rejected': 'reject', 'Cancelled': 'cancel'}.get(status, status.lower())
-            return {
-                'error': f"Cannot {action_verb} this leave request: attendance for "
-                         f"{', '.join(locked_dates)} is locked."
-            }
-
-        current_date = leave_start_date
-        while current_date <= leave_end_date:
-            attendance_record = AttendanceRecord.objects.filter(employee=employee, date=current_date).first()
+            if attendance_record is not None and (attendance_record.is_locked or attendance_record.is_regularized):
+                skipped.append(str(current_date))
+                current_date += timedelta(days=1)
+                continue
 
             if attendance_record is None:
                 attendance_record = AttendanceRecord(employee=employee, date=current_date)
@@ -398,16 +389,23 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 attendance_record.status = approved_status_for(current_date)
                 attendance_record.save()
             elif status in ['Cancelled', 'Rejected']:
-                # Only fall back to absent when there is nothing else to go on. A day
-                # with a real punch keeps its punch-derived status - blanket-marking it
-                # absent destroyed genuine attendance data.
-                if not attendance_record.check_in_time:
+                # Only fall back to absent when there is nothing else to go on: no
+                # real punch, a working day, and not in the future. Blanket-marking
+                # absent destroyed genuine data and invented absences on days off.
+                is_day_off = (
+                    Holiday.is_date_off(employee.employee_company, current_date, employee.employee_working_location)
+                    or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee, current_date)
+                )
+                if not attendance_record.check_in_time and not is_day_off and current_date <= today:
                     attendance_record.status = AttendanceStatus.ABSENT
                     attendance_record.save()
 
             current_date += timedelta(days=1)
 
-        return {'success': 'Attendance updated for leave period.'}
+        result = {'success': 'Attendance updated for leave period.'}
+        if skipped:
+            result['skipped'] = skipped
+        return result
     
     @staticmethod
     def _approval_stage_index(approval):

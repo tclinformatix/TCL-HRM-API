@@ -112,7 +112,15 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     queryset = AttendanceRecord.objects.all()
     serializer_class = AttendanceRecordSerializer
     permission_classes = [IsAuthenticated] 
-    
+
+    def get_queryset(self):
+        # Every route that resolves a record (built-in CRUD, get_object actions)
+        # is limited to the caller's companies.
+        company_ids, _ = PrivateUserData._get_user_company_and_location(
+            request=self.request, only_id=True
+        )
+        return AttendanceRecord.objects.filter(employee__employee_company__in=company_ids)
+
     def get_client_info(self, request):
         """Get client IP and user agent for logging."""
         x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
@@ -283,6 +291,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
+            PrivateUserData.can_action(request, company_id)
+
             # Parsing date
             try:
                 target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
@@ -321,6 +331,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
 
             if company_id:
                 try:
+                    PrivateUserData.can_action(request, company_id)
                     company = Company.objects.get(id=company_id)
                     is_holiday = Holiday.is_date_off(company, target_date,location)
                     if is_holiday:
@@ -434,9 +445,13 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if not company_id or not start_date or not end_date:
                 return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
 
+            PrivateUserData.can_action(request, company_id)
             company = Company.objects.get(pk=company_id)
             start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
             end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+            if start_date > end_date:
+                return Response({'error': 'start_date cannot be greater than end_date'},
+                                status=status.HTTP_400_BAD_REQUEST)
 
             updated_count = AttendanceLock.lock_specific_period(company, start_date, end_date, request.user)
             return Response({'success':f"{updated_count}"},status=status.HTTP_200_OK)
@@ -455,6 +470,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if not company_id or not start_date or not end_date:
                 return Response({'error': 'company_id, start_date and end_date are required'},status=status.HTTP_400_BAD_REQUEST)
             
+            PrivateUserData.can_action(request, company_id)
             company = Company.objects.get(pk=company_id)
             start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
             end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
@@ -484,6 +500,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             if not end_date_str:
                 return Response({"error": "End Date is required."},status=status.HTTP_400_BAD_REQUEST)
             
+            PrivateUserData.can_action(request, company_id, location_id)
             sync_by = str(request.user.username)
             sync_biotime.delay(company_id,start_date_str,end_date_str,location_id,sync_by)
 
@@ -632,6 +649,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             try:
+                PrivateUserData.can_action(request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return Response(
@@ -644,7 +662,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
                     {"detail": f"Employee with ID {employee_id} not found."},
@@ -1029,6 +1047,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             try:
+                PrivateUserData.can_action(request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return Response(
@@ -1041,7 +1060,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
                     {"detail": f"Employee with ID {employee_id} not found."},
@@ -1426,6 +1445,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             try:
+                PrivateUserData.can_action(request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return Response(
@@ -1438,7 +1458,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
                     {"detail": f"Employee with ID {employee_id} not found."},
@@ -1773,6 +1793,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             try:
+                PrivateUserData.can_action(request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return Response(
@@ -1785,7 +1806,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
                     {"detail": f"Employee with ID {employee_id} not found."},
@@ -2124,6 +2145,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             try:
+                PrivateUserData.can_action(request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return Response(
@@ -2137,7 +2159,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
                     {"detail": f"Employee with ID {employee_id} not found."},
@@ -2282,6 +2304,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 )
             
             try:
+                PrivateUserData.can_action(request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return Response(
@@ -2295,7 +2318,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 employee = EmployeeBasicInformation.objects.select_related(
                     'employee_department',
                     'employee_company'
-                ).get(employee_id=employee_id)
+                ).get(employee_id=employee_id, employee_company=company)
             except EmployeeBasicInformation.DoesNotExist:
                 return Response(
                     {"detail": f"Employee with ID {employee_id} not found."},
@@ -2646,6 +2669,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Verify company exists
             try:
+                PrivateUserData.can_action(request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return Response(
@@ -3075,6 +3099,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Verify company exists
             try:
+                PrivateUserData.can_action(request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return Response(
@@ -3666,6 +3691,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             
             # Get company
             try:
+                PrivateUserData.can_action(request, company_id)
                 company = Company.objects.get(id=company_id)
             except Company.DoesNotExist:
                 return Response(
