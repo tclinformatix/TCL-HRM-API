@@ -25,10 +25,12 @@ VALIDATION_ERRORS = (DjangoValidationError, DRFValidationError)
 
 class MessFoodingHeaderViewSet(viewsets.ViewSet):
 
+    permission_name = 'mess-fooding-management'
+
     def _util(self, request):
         return MessFoodingHeaderUtil(request)
 
-    @require_permission(['mess-fooding-header'],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=["GET"], url_path="list", permission_classes=[IsAuthenticated])
     def list_mess_fooding_header(self, request):
         try:
@@ -42,7 +44,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error listing mess fooding header: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['mess-fooding-header'],['view'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=["GET"], url_path="details", permission_classes=[IsAuthenticated])
     def get_mess_fooding_header(self, request, pk=None):
         try:
@@ -56,7 +58,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error getting mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['mess-fooding-header'],['create'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=["POST"], url_path="create", permission_classes=[IsAuthenticated])
     def create_mess_fooding_header(self, request):
         try:
@@ -70,7 +72,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error creating mess fooding header: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['mess-fooding-header'],['update'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=["PATCH"], url_path="update", permission_classes=[IsAuthenticated])
     def update_mess_fooding_header(self, request, pk=None):
         try:
@@ -84,7 +86,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error updating mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['mess-fooding-header'],['delete'])
+    @require_permission([permission_name],['delete'])
     @action(detail=True, methods=["DELETE"], url_path="delete", permission_classes=[IsAuthenticated])
     def delete_mess_fooding_header(self, request, pk=None):
         try:
@@ -98,7 +100,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error deleting mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['mess-fooding-header'],['submit'])
+    @require_permission([permission_name],['submit'])
     @action(detail=True, methods=["POST"], url_path="submit", permission_classes=[IsAuthenticated])
     def submit_mess_fooding_header(self, request, pk=None):
         try:
@@ -112,7 +114,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error submitting mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @require_permission(['mess-fooding-header'],['finalize'])
+    @require_permission([permission_name],['finalize'])
     @action(detail=True, methods=["POST"], url_path="finalize", permission_classes=[IsAuthenticated])
     def finalize_mess_fooding_header(self, request, pk=None):
         try:
@@ -126,7 +128,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error finalizing mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
-    @require_permission(['mess-fooding-header'], ['export'])
+    @require_permission([permission_name], ['export'])
     @action(detail=False, methods=["GET"], url_path="export-pdf", permission_classes=[IsAuthenticated])
     def export_pdf(self, request):
         try:
@@ -157,7 +159,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error exporting mess fooding header PDF: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['mess-fooding-header'],['audit-view'])
+    @require_permission([permission_name],['audit-view'])
     @action(detail=True, methods=["GET"], url_path="history", permission_classes=[IsAuthenticated])
     def get_history(self, request, pk=None):
         try:
@@ -174,7 +176,7 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error fetching mess fooding header history with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['mess-fooding-header'],['audit-view-model'])
+    @require_permission([permission_name],['audit-view-model'])
     @action(detail=False, methods=["GET"], url_path="model-history", permission_classes=[IsAuthenticated])
     def get_model_history(self, request):
         try:
