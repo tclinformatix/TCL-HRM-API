@@ -654,7 +654,7 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             )
             users = ManagePermission.get_users_with_permission(permissions)
 
-            link = notification_service.generate_link(f'mess-fooding/mess-fooding-header/{instance.pk}?company={instance.mess_fooding.company.pk}')
+            link = notification_service.generate_link(f'mess-fooding/mess-fooding-management/{instance.pk}?company={instance.mess_fooding.company.pk}')
             notification_description = f"Finalize Mess Fooding Record for the pay period: {instance.pay_period.period_name}. Location: {instance.mess_fooding.location.name}"
 
             notification = notification_service.create_notification(
