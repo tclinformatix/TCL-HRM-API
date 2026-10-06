@@ -885,6 +885,8 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
             window = windows.get((record.employee_id, date))
             if window is None or window.workshift is None:
                 continue
+            if window.flexible:
+                continue  # a flexible shift has no lateness; the calculator never marks it late
             if workshift_id and str(window.workshift.id) != str(workshift_id):
                 continue
             if not record.check_in_time:

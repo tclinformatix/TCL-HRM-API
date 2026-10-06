@@ -241,6 +241,7 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
     to_create: list[AttendanceRecord] = []
     to_update: list[AttendanceRecord] = []
     overtime_rows: list[tuple] = []
+    no_overtime_pairs: list[tuple] = []
     pending_deltas: dict = {}
 
     for employee_id, date in sorted(normalised):
@@ -298,6 +299,8 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
 
         if overtime_enabled and day.overtime_hours > 0:
             overtime_rows.append((employee, date, day.overtime_hours))
+        else:
+            no_overtime_pairs.append((employee_id, date))
 
         confidence, reason = _confidence_for(window, day, coverage, now)
 
@@ -348,6 +351,8 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
 
     if overtime_rows:
         _sync_overtime(company, overtime_rows)
+    if no_overtime_pairs:
+        _drop_stale_overtime(company, no_overtime_pairs)
 
     return result
 
@@ -695,6 +700,25 @@ def _jsonable(value):
     if isinstance(value, (dt.datetime, dt.date)):
         return value.isoformat()
     return str(value)
+
+
+def _drop_stale_overtime(company, pairs: Sequence[tuple]) -> None:
+    """
+    A day that no longer has overtime must not keep the pending record an earlier
+    computation created for it. Approved or paid records are someone's decision and stay.
+    """
+    wanted = set(pairs)
+    # employee/date __in is a superset of the pairs; the exact match is made in Python
+    # rather than with one OR per pair, which does not scale to a month of a large company.
+    candidates = OvertimeRecord.objects.filter(
+        employee_id__in={e for e, _ in wanted},
+        overtime_date__in={d for _, d in wanted},
+        overtime_type__company=company, overtime_type__overtime_code=OVERTIME_TYPE_CODE,
+        status='PENDING',
+    ).values_list('pk', 'employee_id', 'overtime_date')
+    stale = [pk for pk, emp, day in candidates if (emp, day) in wanted]
+    if stale:
+        OvertimeRecord.objects.filter(pk__in=stale).delete()
 
 
 def _sync_overtime(company, rows: Sequence[tuple]) -> None:
