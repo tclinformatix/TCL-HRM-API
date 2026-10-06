@@ -3448,7 +3448,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['record-attendance','hr-dashboard'],['excel_report'])
+    @require_permission(['record-attendance','hr-dashboard'],['excel_export'])
     @action(detail=False, methods=['GET'], url_path='company-custom-range-excel')
     def company_custom_range_excel_report(self, request):
         """Generate Excel report for all employees' custom date range attendance in a company."""
