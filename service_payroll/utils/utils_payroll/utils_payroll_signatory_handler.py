@@ -1,4 +1,5 @@
 import logging
+from service_payroll.utils.utils_payroll.utils_payroll_attendance_lock import lock_attendance_for_run
 from django.db import transaction
 from django.utils import timezone
 from notification.utils.service import notification_service
@@ -126,6 +127,7 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
 
             payroll_util = PayrollApprovalUtil()
             payroll_util._process_financial_updates(payroll)
+            lock_attendance_for_run(payroll)
 
             # Whoever signed the last layer. Carried to ERP so the voucher it raises has a
             # submitter: ERP's approval chain notifies the submitter when the voucher is

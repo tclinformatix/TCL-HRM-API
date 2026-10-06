@@ -224,6 +224,13 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
     punches_by_pair = _load_punches(company, employees, dates, windows)
     leave_days = _load_leave_days(employees, start, end)
     existing = _load_existing_records(employee_ids, start, end)
+    # Locking is a per-row flag, so a closed day is recognised by the company's other
+    # locked rows on that date. No new row may appear inside it.
+    locked_dates = set(
+        AttendanceRecord.objects.filter(
+            employee__employee_company=company, date__in=dates, is_locked=True
+        ).values_list('date', flat=True)
+    )
 
     # One coverage read for the whole batch. Looking this up per record would reintroduce
     # exactly the per-employee-day query pattern the engine was built to remove, so the
@@ -251,6 +258,10 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
                 'date': str(date),
                 'error': f"Attendance for {date} is locked or regularized - not modified.",
             })
+            continue
+
+        if record is None and date in locked_dates:
+            result.skipped_protected += 1
             continue
 
         window = windows[(employee_id, date)]

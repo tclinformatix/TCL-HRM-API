@@ -9,7 +9,7 @@ from system_manager.utils.error_handler import flatten_error
 from ..models import WorkShift
 from ..serializers.workshift_serializer import WorkShiftSerializer
 from ..utils.utils_workshift.utils_workshift import WorkShiftUtils
-from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
+from system_manager.utils.audit_history_utils import get_model_history,get_instance_history,get_scoped_instance_history
 
 class WorkShiftViewSet(viewsets.GenericViewSet):
 
@@ -139,7 +139,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
-            history = get_instance_history(model_name='WorkShift',record_id=pk,label='Work Shift')
+            history = get_scoped_instance_history(request,'WorkShift',pk,label='Work Shift')
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)

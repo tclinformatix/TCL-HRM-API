@@ -5,7 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from manage_permissions.manage_permission_decorators import require_permission
 from ..utils.utils_overtime.utils_overtime_type import OvertimeTypeUtils
 from system_manager.utils.error_handler import flatten_error
-from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
+from system_manager.utils.audit_history_utils import get_instance_history,get_model_history,get_scoped_instance_history
 
 class OvertimeTypeViewSet(viewsets.ViewSet):
 
@@ -59,7 +59,7 @@ class OvertimeTypeViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
-            history = get_instance_history(model_name='OvertimeType',record_id=pk,label='Overtime Type')
+            history = get_scoped_instance_history(request,'OvertimeType',pk,label='Overtime Type')
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)

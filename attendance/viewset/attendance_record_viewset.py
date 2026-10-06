@@ -49,7 +49,7 @@ from ..utils.utils_attendance_record.utils_attendance_record import AttendanceRe
 from ..utils.utils_attendance_analytics.utils_attendance_analytics import AttendanceAnalyticsUtil
 from system_manager.utils.error_handler import flatten_error
 from ..serializers.attendance_record_serializer import AttendanceRecordSerializer
-from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
+from system_manager.utils.audit_history_utils import get_instance_history,get_model_history,get_scoped_instance_history
 from manage_permissions.manage_permission_decorators import require_permission
 from manage_permissions.crud_permissions import permission_gated_crud
 
@@ -201,7 +201,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
-            history = get_instance_history(model_name='AttendanceRecord',record_id=pk,label='Attendance Record')
+            history = get_scoped_instance_history(request,'AttendanceRecord',pk,label='Attendance Record')
             return Response(history, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)

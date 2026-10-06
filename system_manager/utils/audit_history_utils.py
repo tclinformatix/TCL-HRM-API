@@ -474,3 +474,39 @@ def get_model_history(model_class, request):
         "total_instances_affected": len(affected_instances),
         "history": [_format_log_entry(log_entry, label) for log_entry in queryset],
     }
+
+# model name -> (app label, lookup from the model to its company)
+_COMPANY_LOOKUPS = {
+    'OvertimeRecord': ('service_payroll', 'employee__employee_company'),
+    'WorkShift': ('attendance', 'company'),
+    'AttendanceSettings': ('attendance', 'company'),
+    'AttendanceRecord': ('attendance', 'employee__employee_company'),
+    'OvertimeType': ('attendance', 'company'),
+    'EmployeeSpecificHoliday': ('attendance', 'employee__employee_company'),
+    'AttendanceRegularizationRequest': ('attendance', 'employee__employee_company'),
+    'Holiday': ('business_company', 'company'),
+}
+
+
+def get_scoped_instance_history(request, model_name, record_id, label=None):
+    """
+    ``get_instance_history`` for a record the caller must be allowed to see: the
+    record's company has to be one of the caller's. The audit log itself carries no
+    company, so without this any (model, id) pair is readable by id alone.
+    """
+    from django.apps import apps
+    from rest_framework.exceptions import ValidationError
+    from system_manager.utils.private_user_data import PrivateUserData
+
+    app_label, lookup = _COMPANY_LOOKUPS[model_name]
+    model = apps.get_model(app_label, model_name)
+    company_ids = {
+        c for c in model.objects.filter(pk=record_id).values_list(lookup, flat=True) if c is not None
+    }
+    if not company_ids:
+        raise ValidationError("Record not found")
+    user_company_ids, _ = PrivateUserData._get_user_company_and_location(request=request, only_id=True)
+    allowed = {str(c) for c in user_company_ids}
+    if not any(str(c) in allowed for c in company_ids):
+        raise ValidationError("You do not have permission for this company")
+    return get_instance_history(model_name, record_id, label)
