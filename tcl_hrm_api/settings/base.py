@@ -8,8 +8,11 @@ from datetime import timedelta
 from celery.schedules import crontab
 from microservice_auth.config import get_default_settings
 
-# Load environment variables
-load_dotenv()
+# Load environment variables. Under `runserver` the autoreloader's parent loads
+# .env once and reloaded children inherit it, so without override an edited .env
+# was ignored until a full restart. The reloaded child (RUN_MAIN) re-reads it;
+# authentication/apps.py also restarts runserver when .env changes.
+load_dotenv(override=os.environ.get('RUN_MAIN') == 'true')
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
