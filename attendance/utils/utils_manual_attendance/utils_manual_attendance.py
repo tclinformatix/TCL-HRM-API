@@ -2,7 +2,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.pagination import Pagination
 from rest_framework.exceptions import ValidationError
-from ...models import AttendanceRecord,AttendanceSettings
+from ...models import AttendanceRecord,AttendanceSettings,AttendanceStatus
 from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from django.db import transaction
@@ -382,6 +382,10 @@ class ManualAttendanceUtils(AuditLogMixin):
                 overtime_hours = max(0, work_hours - standard_hours)
 
             attendance_status = self.request.data.get('status', 'present')
+            if attendance_status not in AttendanceStatus.values:
+                raise ValidationError(f"Invalid status. Must be one of: {', '.join(AttendanceStatus.values)}")
+            if target_date > timezone.localdate():
+                raise ValidationError("Attendance cannot be entered for a future date.")
             if attendance_status == 'on_leave':
 
                 leave_type_id = self.request.data.get('leave_id')
@@ -968,7 +972,9 @@ class ManualAttendanceUtils(AuditLogMixin):
                             attendance_record.workhours = work_hours
                             attendance_record.overtime_hours = overtime_hours
                             attendance_record.manually_attendance_notes = remarks
-                            attendance_record.created_by = self.request.user
+                            if attendance_record.created_by_id is None:
+                                attendance_record.created_by = self.request.user
+                            attendance_record.updated_by = self.request.user
                             attendance_record.is_regularized = True
                             attendance_record.save()
                             attendance_record.recompute_late_minutes()
