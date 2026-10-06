@@ -274,9 +274,9 @@ bonus_record_routes = [
     path('create/', BonusRecordViewSet.as_view({'post': 'create_bonus_record'}), name='bonus-record-create'),
     path('<int:pk>/update/', BonusRecordViewSet.as_view({'patch': 'update_bonus_record'}), name='bonus-record-update'),
     path('<int:pk>/delete/', BonusRecordViewSet.as_view({'delete': 'delete_bonus_record'}), name='bonus-record-delete'),
-    path('<int:pk>/approve/', BonusRecordViewSet.as_view({'patch': 'approve_bonus'}), name='bonus-record-approve'),
-    path('<int:pk>/reject/', BonusRecordViewSet.as_view({'patch': 'reject_bonus'}), name='bonus-record-reject'),
-    path('<int:pk>/mark-as-paid/', BonusRecordViewSet.as_view({'patch': 'mark_as_paid'}), name='bonus-record-mark-paid'),
+    path('<int:pk>/approve/', BonusRecordViewSet.as_view({'post': 'approve_bonus'}), name='bonus-record-approve'),
+    path('<int:pk>/reject/', BonusRecordViewSet.as_view({'post': 'reject_bonus'}), name='bonus-record-reject'),
+    path('<int:pk>/mark-as-paid/', BonusRecordViewSet.as_view({'post': 'mark_as_paid'}), name='bonus-record-mark-paid'),
     # Bulk upload (bulk_operations engine)
     path('bulk/options/', BonusRecordViewSet.as_view({'get': 'bulk_options'}), name='bonus-record-bulk-options'),
     path('bulk/template/excel/', BonusRecordViewSet.as_view({'get': 'bulk_template_excel'}), name='bonus-record-bulk-template-excel'),

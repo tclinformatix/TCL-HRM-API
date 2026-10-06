@@ -16,11 +16,6 @@ class CompanySalaryAppraisalSettingsAdmin(admin.ModelAdmin):
         'policy',
         'date',
         'month',
-        'is_department_lead_first_signatory',
-    )
-    
-    list_filter = (
-        'is_department_lead_first_signatory',
     )
     
     search_fields = (
@@ -32,8 +27,7 @@ class CompanySalaryAppraisalSettingsAdmin(admin.ModelAdmin):
             'fields': ('company',)
         }),
         ('Settings', {
-            'fields': ('is_department_lead_first_signatory',),
-            'description': 'If enabled, requests will first go to all department leads (highest designation weight + management) for approval. Any one department lead can approve.'
+            'fields': ('policy', 'date', 'month', 'skip_employees'),
         }),
     )
 
@@ -99,27 +93,6 @@ class SalaryAppraisalAdmin(admin.ModelAdmin):
     )
 
 
-class SalaryIncrementSignatoryApprovalLayerInline(admin.TabularInline):
-    """Inline admin for approval layers in salary increment requests"""
-    model = SalaryIncrementSignatoryApprovalLayer
-    extra = 0
-    readonly_fields = ('signatory', 'status', 'action_by', 'created_at', 'updated_at')
-    can_delete = False
-    
-    fields = (
-        'signatory',
-        'status',
-        'action_by',
-        'recommended_salary_increment_percentage',  
-        'recommended_salary_structure',
-        'recommended_designation',
-        'recommended_working_location', 
-        'recommended_department', 
-        'comments',
-        'created_at'
-    )
-
-
 @admin.register(SalaryIncrementRequest)
 class SalaryIncrementRequestAdmin(admin.ModelAdmin):
     """Admin configuration for SalaryIncrementRequest model"""
@@ -130,7 +103,7 @@ class SalaryIncrementRequestAdmin(admin.ModelAdmin):
         'company_link',
         'current_salary',
         'increment_percentage',
-        'hr_approved',
+        'created_by_hr',
         'is_applied',
         'applied_at',
         'requested_final_salary',
@@ -163,7 +136,9 @@ class SalaryIncrementRequestAdmin(admin.ModelAdmin):
             'fields': (
                 'company',
                 'employee',
-                'status'
+                'status',
+                'created_by_hr',
+                'remarks'
             )
         }),
         ('Salary Details', {
@@ -200,10 +175,6 @@ class SalaryIncrementRequestAdmin(admin.ModelAdmin):
         })
     )
     
-    inlines = [SalaryIncrementSignatoryApprovalLayerInline]
-    
-    actions = ['approve_requests', 'reject_requests']
-    
     def employee_link(self, obj):
         """Create clickable link to employee"""
         if obj.employee:
@@ -228,30 +199,19 @@ class SalaryIncrementRequestAdmin(admin.ModelAdmin):
     def status_badge(self, obj):
         """Display status with color badge"""
         colors = {
-            'Pending': '#FFA500',
-            'Approved': '#28A745',
-            'Rejected': '#DC3545',
-            'Cancelled': '#6C757D'
+            'draft': '#17A2B8',
+            'pending': '#FFA500',
+            'approved': '#28A745',
+            'rejected': '#DC3545',
+            'cancelled': '#6C757D'
         }
         color = colors.get(obj.status, '#6C757D')
         return format_html(
             '<span style="background-color: {}; color: white; padding: 3px 10px; border-radius: 3px;">{}</span>',
             color,
-            obj.status
+            obj.get_status_display()
         )
     status_badge.short_description = 'Status'
-    
-    def approve_requests(self, request, queryset):
-        """Bulk approve salary increment requests"""
-        updated = queryset.filter(status='Pending').update(status='Approved')
-        self.message_user(request, f'{updated} requests approved successfully.')
-    approve_requests.short_description = 'Approve selected requests'
-    
-    def reject_requests(self, request, queryset):
-        """Bulk reject salary increment requests"""
-        updated = queryset.filter(status='Pending').update(status='Rejected')
-        self.message_user(request, f'{updated} requests rejected.')
-    reject_requests.short_description = 'Reject selected requests'
 
 
 @admin.register(SalaryChangeHistory)
@@ -361,211 +321,3 @@ class SalaryChangeHistoryAdmin(admin.ModelAdmin):
             return f"{obj.fiscal_start_year} - {obj.fiscal_end_year}"
         return '-'
     fiscal_year.short_description = 'Fiscal Year'
-
-
-class SignatoryInline(admin.TabularInline):
-    """Inline admin for signatories in signatory layer"""
-    model = SalaryIncrementSignatoryLayer.signatory.through
-    extra = 1
-    verbose_name = "Signatory"
-    verbose_name_plural = "Signatories"
-
-
-@admin.register(SalaryIncrementSignatoryLayer)
-class SalaryIncrementSignatoryLayerAdmin(admin.ModelAdmin):
-    """Admin configuration for SalaryIncrementSignatoryLayer model"""
-    
-    list_display = (
-        'id',
-        'company_link',
-        'signatory_layer',
-        'signatory_count',
-        'created_at'
-    )
-    
-    list_filter = (
-        'company',
-        'signatory_layer',
-        'created_at'
-    )
-    
-    search_fields = (
-        'company__name',
-        'signatory__first_name',
-        'signatory__last_name'
-    )
-    
-    readonly_fields = (
-        'created_at',
-        'updated_at'
-    )
-    
-    fieldsets = (
-        ('Layer Information', {
-            'fields': (
-                'company',
-                'signatory_layer'
-            )
-        }),
-        ('Signatories', {
-            'fields': ('signatory',)
-        }),
-        ('Timestamps', {
-            'fields': (
-                'created_at',
-                'updated_at'
-            ),
-            'classes': ('collapse',)
-        })
-    )
-    
-    filter_horizontal = ('signatory',)
-    
-    def company_link(self, obj):
-        """Create clickable link to company"""
-        if obj.company:
-            url = reverse('admin:business_company_company_change', args=[obj.company.pk])
-            return format_html('<a href="{}">{}</a>', url, obj.company.name)
-        return '-'
-    company_link.short_description = 'Company'
-    
-    def signatory_count(self, obj):
-        """Display count of signatories"""
-        count = obj.signatory.count()
-        return format_html(
-            '<span style="background-color: #007BFF; color: white; padding: 2px 8px; border-radius: 3px;">{}</span>',
-            count
-        )
-    signatory_count.short_description = 'Signatory Count'
-
-
-@admin.register(SalaryIncrementSignatoryApprovalLayer)
-class SalaryIncrementSignatoryApprovalLayerAdmin(admin.ModelAdmin):
-    """Admin configuration for SalaryIncrementSignatoryApprovalLayer model"""
-    
-    list_display = (
-        'id',
-        'salary_request_link',
-        'layer_type', 
-        'signatory_or_department_lead_info', 
-        'status_badge',
-        'action_by_link',
-        'recommended_salary_increment_percentage',
-        'created_at'
-    )
-    
-    list_filter = (
-        'status',
-        'signatory__company',
-        'signatory__signatory_layer',
-        'created_at'
-    )
-    
-    search_fields = (
-        'salary_increment_request__employee__employee_first_name',  
-        'salary_increment_request__employee__employee_last_name', 
-        'action_by__employee_first_name',  
-        'action_by__employee_last_name',  
-        'department_lead__employee_first_name',  
-        'department_lead__employee_last_name'  
-    )
-    
-    readonly_fields = (
-        'created_at',
-        'updated_at'
-    )
-    
-    fieldsets = (
-        ('Request Information', {
-            'fields': (
-                'salary_increment_request',
-                'signatory',
-                'department_lead', 
-                'status'
-            )
-        }),
-        ('Action Details', {
-            'fields': (
-                'action_by',
-                'comments'
-            )
-        }),
-        ('Recommendations', {
-            'fields': (
-                'recommended_salary_increment_percentage',
-                'recommended_salary_structure',
-                'recommended_designation',
-                'recommended_working_location',
-                'recommended_department'
-            )
-        }),
-        ('Timestamps', {
-            'fields': (
-                'created_at',
-                'updated_at'
-            ),
-            'classes': ('collapse',)
-        })
-    )
-    
-    filter_horizontal = ('department_lead',) 
-    
-    def layer_type(self, obj): 
-        """Display whether this is a department lead layer or signatory layer"""
-        if obj.department_lead.exists() and not obj.signatory:
-            return format_html(
-                '<span style="background-color: #17A2B8; color: white; padding: 2px 8px; border-radius: 3px;">Dept. Lead</span>'
-            )
-        elif obj.signatory:
-            return format_html(
-                '<span style="background-color: #6C757D; color: white; padding: 2px 8px; border-radius: 3px;">Layer {}</span>',
-                obj.signatory.signatory_layer
-            )
-        return '-'
-    layer_type.short_description = 'Layer Type'
-    
-    def signatory_or_department_lead_info(self, obj):  # UPDATED
-        """Display either signatory layer info or department lead info"""
-        if obj.department_lead.exists() and not obj.signatory:
-            dept_leads = obj.department_lead.all()
-            lead_names = ", ".join([lead.employee_full_name() for lead in dept_leads[:3]])  # Show first 3
-            count = dept_leads.count()
-            if count > 3:
-                lead_names += f" (+{count - 3} more)"
-            return f"Dept. Leads: {lead_names}"
-        elif obj.signatory:
-            return f"Layer {obj.signatory.signatory_layer} - {obj.signatory.company.name}"
-        return '-'
-    signatory_or_department_lead_info.short_description = 'Approval Level'
-    
-    def salary_request_link(self, obj):
-        """Create clickable link to salary increment request"""
-        if obj.salary_increment_request:
-            url = reverse('admin:salary_appraisal_salaryincrementrequest_change', 
-                         args=[obj.salary_increment_request.pk])
-            return format_html('<a href="{}">Request #{}</a>', url, obj.salary_increment_request.pk)
-        return '-'
-    salary_request_link.short_description = 'Salary Request'
-    
-    def action_by_link(self, obj):
-        """Create clickable link to action by employee"""
-        if obj.action_by:
-            url = reverse('admin:employee_employeebasicinformation_change', args=[obj.action_by.pk])
-            return format_html('<a href="{}">{}</a>', url, obj.action_by.employee_full_name())
-        return '-'
-    action_by_link.short_description = 'Action By'
-    
-    def status_badge(self, obj):
-        """Display status with color badge"""
-        colors = {
-            'Pending': '#FFA500',
-            'Approved': '#28A745',
-            'Rejected': '#DC3545'
-        }
-        color = colors.get(obj.status, '#6C757D')
-        return format_html(
-            '<span style="background-color: {}; color: white; padding: 3px 10px; border-radius: 3px;">{}</span>',
-            color,
-            obj.status
-        )
-    status_badge.short_description = 'Status'

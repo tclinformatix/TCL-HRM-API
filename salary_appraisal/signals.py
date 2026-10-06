@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 @receiver(post_save, sender=CompanySalaryAppraisalSettings)
 def update_salary_increment_task(sender, instance, created, **kwargs):
 
+    task_name = f"salary_appraisal_policy_{instance.company.id}"
     try:
         if instance.policy > 0:
             if instance.date or instance.month:
@@ -23,8 +24,6 @@ def update_salary_increment_task(sender, instance, created, **kwargs):
                     day_of_week='*',
                 )
                 start_time = datetime(datetime.now().year, instance.month, instance.date, 0, 0)
-                # Task name unique to this company
-                task_name = f"salary_appraisal_policy_{instance.company.id}"
                 
                 # Create or update periodic task
                 task, task_created = PeriodicTask.objects.update_or_create(
@@ -32,7 +31,8 @@ def update_salary_increment_task(sender, instance, created, **kwargs):
                     defaults={
                         'task': 'salary_appraisal.tasks.apply_company_salary_increment_policy',
                         'crontab': schedule,
-                        'args': json.dumps([instance.company.id, instance.policy]),
+                        # The task reads the policy from the settings row; this copy is informational.
+                        'args': json.dumps([instance.company.id, str(instance.policy)]),
                         'kwargs': json.dumps({}),
                         'enabled': True,
                         'start_time': start_time,
@@ -53,7 +53,6 @@ def update_salary_increment_task(sender, instance, created, **kwargs):
                     logger.info(f"Celery task '{task_name}' disabled (missing date/month).")
         else:
             try:
-                task_name = f"salary_appraisal_policy_{instance.company.id}"
                 PeriodicTask.objects.filter(name=task_name).delete()
                 logger.info(f"Celery task '{task_name}' deleted for company {instance.company.name}.")
             except Exception as e:

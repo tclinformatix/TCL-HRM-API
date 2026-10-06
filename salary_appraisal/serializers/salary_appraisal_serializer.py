@@ -1,0 +1,211 @@
+"""
+Serializers for HR-created and auto-created salary appraisals.
+
+These do not go through any signatory chain: HR creates an appraisal directly, and the
+yearly policy task creates the auto ones, which HR then approves or rejects.
+"""
+
+from rest_framework import serializers
+
+from business_company.models import CompanyDepartment, CompanyLocation, Designation
+from employee.models import EmployeeBasicInformation
+from employee.serializer.employee_serializer.base_serializer import EmployeeSummaryMixin
+from service_payroll.models import SalaryStructure
+from ..models import SalaryAppraisal
+from .common import (
+    company_details,
+    designation_details,
+    named_details,
+    salary_structure_details,
+    validate_final_fields_company,
+)
+
+
+class SalaryAppraisalListSerializer(EmployeeSummaryMixin, serializers.ModelSerializer):
+    employee_details = serializers.SerializerMethodField()
+    appraisal_type_display = serializers.CharField(source='get_appraisal_type_display', read_only=True)
+
+    class Meta:
+        model = SalaryAppraisal
+        fields = [
+            'id', 'employee_details', 'appraisal_type', 'appraisal_type_display',
+            'current_salary', 'change_by', 'final_salary',
+            'effective_from', 'effective_to', 'is_applied',
+            'auto_created', 'auto_created_approval_status', 'created_at',
+        ]
+        read_only_fields = fields
+
+    def get_employee_details(self, obj):
+        return self.employee_summary(obj.employee)
+
+
+class SalaryAppraisalDetailSerializer(EmployeeSummaryMixin, serializers.ModelSerializer):
+    company_details = serializers.SerializerMethodField()
+    employee_details = serializers.SerializerMethodField()
+    appraisal_type_display = serializers.CharField(source='get_appraisal_type_display', read_only=True)
+    current_designation_details = serializers.SerializerMethodField()
+    current_salary_structure_details = serializers.SerializerMethodField()
+    current_working_location_details = serializers.SerializerMethodField()
+    current_department_details = serializers.SerializerMethodField()
+    final_designation_details = serializers.SerializerMethodField()
+    final_salary_structure_details = serializers.SerializerMethodField()
+    final_working_location_details = serializers.SerializerMethodField()
+    final_department_details = serializers.SerializerMethodField()
+    is_skipped_from_policy = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_approve = serializers.SerializerMethodField()
+    can_reject = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SalaryAppraisal
+        fields = [
+            'id', 'company_details', 'employee_details',
+            'appraisal_type', 'appraisal_type_display',
+            'current_salary', 'change_by', 'final_salary',
+            'current_designation_details', 'current_salary_structure_details',
+            'current_working_location_details', 'current_department_details',
+            'final_designation_details', 'final_salary_structure_details',
+            'final_working_location_details', 'final_department_details',
+            'effective_from', 'effective_to', 'is_applied', 'applied_at',
+            'auto_created', 'auto_created_approval_status', 'is_skipped_from_policy',
+            'created_at', 'updated_at',
+            'can_edit', 'can_delete', 'can_approve', 'can_reject',
+        ]
+        read_only_fields = fields
+
+    def get_company_details(self, obj):
+        return company_details(obj.company)
+
+    def get_employee_details(self, obj):
+        return self.employee_summary(obj.employee)
+
+    def get_current_designation_details(self, obj):
+        return designation_details(obj.current_designation)
+
+    def get_current_salary_structure_details(self, obj):
+        return salary_structure_details(obj.current_salary_structure)
+
+    def get_current_working_location_details(self, obj):
+        return named_details(obj.current_working_location)
+
+    def get_current_department_details(self, obj):
+        return named_details(obj.current_department)
+
+    def get_final_designation_details(self, obj):
+        return designation_details(obj.final_designation)
+
+    def get_final_salary_structure_details(self, obj):
+        return salary_structure_details(obj.final_salary_structure)
+
+    def get_final_working_location_details(self, obj):
+        return named_details(obj.final_working_location)
+
+    def get_final_department_details(self, obj):
+        return named_details(obj.final_department)
+
+    def get_is_skipped_from_policy(self, obj):
+        settings = getattr(obj.company, 'salary_appraisal_settings', None) if obj.company else None
+        return bool(settings and obj.employee_id and settings.skip_employees.filter(pk=obj.employee_id).exists())
+
+    def _auto_pending(self, obj):
+        return obj.auto_created and obj.auto_created_approval_status == 'Pending'
+
+    def get_can_edit(self, obj):
+        return not obj.auto_created and not obj.is_applied
+
+    def get_can_delete(self, obj):
+        return not obj.is_applied and (not obj.auto_created or self._auto_pending(obj))
+
+    def get_can_approve(self, obj):
+        return self._auto_pending(obj)
+
+    def get_can_reject(self, obj):
+        return self._auto_pending(obj)
+
+
+class SalaryAppraisalWriteSerializer(serializers.ModelSerializer):
+    """
+    HR's direct appraisal. The ``current_*`` snapshot is taken from the employee by the
+    util, never from the payload. ``exclude`` adds the employee to the company's
+    auto-increment skip list (or removes them on update when false).
+    """
+
+    employee = serializers.PrimaryKeyRelatedField(queryset=EmployeeBasicInformation.objects.select_related('employee_company'))
+    final_designation = serializers.PrimaryKeyRelatedField(queryset=Designation.objects.all(), required=False, allow_null=True)
+    final_salary_structure = serializers.PrimaryKeyRelatedField(queryset=SalaryStructure.objects.all(), required=False, allow_null=True)
+    final_working_location = serializers.PrimaryKeyRelatedField(queryset=CompanyLocation.objects.all(), required=False, allow_null=True)
+    final_department = serializers.PrimaryKeyRelatedField(queryset=CompanyDepartment.objects.all(), required=False, allow_null=True)
+    effective_from = serializers.DateField()
+    exclude = serializers.BooleanField(required=False, write_only=True)
+
+    class Meta:
+        model = SalaryAppraisal
+        fields = [
+            'id', 'employee', 'appraisal_type', 'change_by',
+            'final_designation', 'final_salary_structure', 'final_working_location', 'final_department',
+            'effective_from', 'effective_to', 'exclude',
+        ]
+        read_only_fields = ['id']
+
+    def _employee(self, attrs):
+        return attrs.get('employee', getattr(self.instance, 'employee', None))
+
+    def validate_change_by(self, value):
+        if value is None or value <= 0:
+            raise serializers.ValidationError("Change must be greater than zero.")
+        return value
+
+    def validate(self, attrs):
+        appraisal_type = attrs.get('appraisal_type', getattr(self.instance, 'appraisal_type', 'increment'))
+        change_by = attrs.get('change_by', getattr(self.instance, 'change_by', None))
+        if appraisal_type == 'decrement' and change_by is not None and change_by > 100:
+            raise serializers.ValidationError({'change_by': 'A decrement cannot exceed 100%.'})
+
+        effective_from = attrs.get('effective_from', getattr(self.instance, 'effective_from', None))
+        effective_to = attrs.get('effective_to', getattr(self.instance, 'effective_to', None))
+        if effective_from and effective_to and effective_to < effective_from:
+            raise serializers.ValidationError({'effective_to': 'Effective to cannot be before effective from.'})
+
+        employee = self._employee(attrs)
+        validate_final_fields_company(attrs, getattr(employee, 'employee_company_id', None))
+        return attrs
+
+
+class SalaryAppraisalCreateSerializer(SalaryAppraisalWriteSerializer):
+    pass
+
+
+class SalaryAppraisalUpdateSerializer(SalaryAppraisalWriteSerializer):
+    """The employee is fixed once an appraisal exists."""
+
+    class Meta(SalaryAppraisalWriteSerializer.Meta):
+        read_only_fields = ['id', 'employee']
+
+    def validate(self, attrs):
+        if self.instance is not None and self.instance.is_applied:
+            raise serializers.ValidationError("Cannot update an appraisal that has already been applied.")
+        if self.instance is not None and self.instance.auto_created:
+            raise serializers.ValidationError("Auto-created appraisals are approved or rejected, not edited.")
+        return super().validate(attrs)
+
+
+class AutoSalaryAppraisalApproveSerializer(serializers.Serializer):
+    """HR may adjust an auto-created appraisal while approving it; every field is optional."""
+
+    change_by = serializers.DecimalField(max_digits=15, decimal_places=2, required=False, allow_null=True)
+    final_designation = serializers.PrimaryKeyRelatedField(queryset=Designation.objects.all(), required=False, allow_null=True)
+    final_salary_structure = serializers.PrimaryKeyRelatedField(queryset=SalaryStructure.objects.all(), required=False, allow_null=True)
+    final_working_location = serializers.PrimaryKeyRelatedField(queryset=CompanyLocation.objects.all(), required=False, allow_null=True)
+    final_department = serializers.PrimaryKeyRelatedField(queryset=CompanyDepartment.objects.all(), required=False, allow_null=True)
+
+    def validate_change_by(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError("Change must be greater than zero.")
+        return value
+
+    def validate(self, attrs):
+        appraisal = self.context['appraisal']
+        validate_final_fields_company(attrs, appraisal.company_id)
+        return attrs
+

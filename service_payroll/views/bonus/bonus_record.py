@@ -94,7 +94,7 @@ class BonusRecordViewSet(BulkJobActionsMixin, viewsets.ViewSet):
             )
 
     @require_permission([permission_name],['approve'])
-    @action(detail=True, methods=["PATCH"], url_path="approve")
+    @action(detail=True, methods=["POST"], url_path="approve")
     def approve_bonus(self, request, pk=None):
         try:
             return Response(self.bonus_record_utils.approve(pk),status=status.HTTP_200_OK)
@@ -104,7 +104,7 @@ class BonusRecordViewSet(BulkJobActionsMixin, viewsets.ViewSet):
             )
 
     @require_permission([permission_name],['reject'])
-    @action(detail=True, methods=["PATCH"], url_path="reject")
+    @action(detail=True, methods=["POST"], url_path="reject")
     def reject_bonus(self, request, pk=None):
         try:
             return Response(self.bonus_record_utils.reject(pk),status=status.HTTP_200_OK)
@@ -114,7 +114,7 @@ class BonusRecordViewSet(BulkJobActionsMixin, viewsets.ViewSet):
             )
 
     @require_permission([permission_name],['update'])
-    @action(detail=True, methods=["PATCH"], url_path="mark-as-paid")
+    @action(detail=True, methods=["POST"], url_path="mark-as-paid")
     def mark_as_paid(self, request, pk=None):
         try:
             return Response(self.bonus_record_utils.mark_as_paid(pk),status=status.HTTP_200_OK)
