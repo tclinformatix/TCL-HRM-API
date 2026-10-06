@@ -2412,6 +2412,7 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
     calculation_type = serializers.CharField(source='bonus_type.calculation_type', read_only=True)
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True, default=None)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    calculated_amount = serializers.SerializerMethodField()
 
     class Meta:
         model = BonusRecord
@@ -2419,9 +2420,16 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
             'id', 'employee', 'employee_full_name',
             'bonus_type', 'bonus_type_name', 'bonus_type_code', 'calculation_type',
             'pay_period', 'pay_period_name',
-            'bonus_amount', 'bonus_date', 'status', 'status_display', 'created_at',
+            'bonus_amount','calculated_amount', 'bonus_date', 'status', 'status_display', 'created_at',
         ]
         read_only_fields = fields
+
+    def get_calculated_amount(self, obj):
+        """The amount payroll would pay: the override, else what the bonus type works out to."""
+        try:
+            return obj.calculate_bonus_amount()
+        except ValueError:
+            return None
 
 
 class BonusRecordDetailSerializer(serializers.ModelSerializer):
