@@ -116,6 +116,7 @@ class SalaryStructureUtils(AuditLogMixin):
         allowance_type = self.request.query_params.get("allowance_type", "false")
         deduction_type = self.request.query_params.get("deduction_type", "false")
         employee = self.request.query_params.get("employee", "false")
+        salary_type = self.request.query_params.get("salary_type","false")
 
         if static == "true":
             builder.add_serializer("companies", self.companies, CompanyListSerializer)
@@ -125,6 +126,8 @@ class SalaryStructureUtils(AuditLogMixin):
             builder.add_allowance_type()
         if deduction_type == "true":
             builder.add_deduction_type()
+        if salary_type == "true":
+            builder.add_choices("salary_type",{'BASE_SALARY':"Base Salary","HOURLY_RATE":"Hourly Rate"})
         if employee == "true":
             builder.add_employee(status=['Active'])
         return builder.build()
