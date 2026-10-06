@@ -447,7 +447,7 @@ class BonusRecordViewSetTests(BonusAPITestCase):
 
     def test_approve(self):
         record = self.create_record(remarks='Original')
-        response = self.client.patch(
+        response = self.client.post(
             f'{BONUS_RECORDS}{record.id}/approve/', {'remarks': 'Approved by HR'}, format='json'
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -465,7 +465,7 @@ class BonusRecordViewSetTests(BonusAPITestCase):
 
     def test_reject_without_remarks_keeps_existing_remarks(self):
         record = self.create_record(remarks='Original')
-        response = self.client.patch(f'{BONUS_RECORDS}{record.id}/reject/', {}, format='json')
+        response = self.client.post(f'{BONUS_RECORDS}{record.id}/reject/', {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         record.refresh_from_db()
         self.assertEqual(record.status, 'REJECTED')
@@ -475,18 +475,18 @@ class BonusRecordViewSetTests(BonusAPITestCase):
         for record_status in ('APPROVED', 'REJECTED', 'PAID'):
             record = self.create_record(status=record_status)
             for decision in ('approve', 'reject'):
-                response = self.client.patch(f'{BONUS_RECORDS}{record.id}/{decision}/', {}, format='json')
+                response = self.client.post(f'{BONUS_RECORDS}{record.id}/{decision}/', {}, format='json')
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, (record_status, decision))
             record.refresh_from_db()
             self.assertEqual(record.status, record_status)
 
     def test_mark_as_paid(self):
         pending = self.create_record()
-        response = self.client.patch(f'{BONUS_RECORDS}{pending.id}/mark-as-paid/')
+        response = self.client.post(f'{BONUS_RECORDS}{pending.id}/mark-as-paid/')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
         approved = self.create_record(status='APPROVED')
-        response = self.client.patch(f'{BONUS_RECORDS}{approved.id}/mark-as-paid/')
+        response = self.client.post(f'{BONUS_RECORDS}{approved.id}/mark-as-paid/')
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         approved.refresh_from_db()
         self.assertEqual(approved.status, 'PAID')
