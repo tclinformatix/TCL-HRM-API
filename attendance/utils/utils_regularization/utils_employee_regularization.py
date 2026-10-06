@@ -152,9 +152,9 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                     final_approved_check_in = datetime.fromisoformat(approved_check_in_str)
                     if final_approved_check_in.tzinfo is None:
                         final_approved_check_in = timezone.make_aware(final_approved_check_in)
-                    if final_approved_check_in.date() != regularization_request.date:
+                    if timezone.localtime(final_approved_check_in).date() != regularization_request.date:
                         raise ValidationError("Approved check-in time must be on the same date as the original request.")
-                except Exception:
+                except ValueError:
                     raise ValidationError("Invalid approved_check_in_time format. Use YYYY-MM-DD HH:MM:SS or ISO format.")
             else:
                 final_approved_check_in = regularization_request.requested_check_in_time

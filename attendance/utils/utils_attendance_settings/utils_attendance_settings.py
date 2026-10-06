@@ -93,7 +93,11 @@ class AttendanceSettingsUtils(AuditLogMixin):
             workshifts_of_this_attendace_settings = WorkShift.objects.filter(company=attendance_settings.company)
             for workshift in workshifts_of_this_attendace_settings:
                 disable_company_attendance_schedule(attendance_settings.company.id, workshift.pk)
-                workshift.delete()
+                if workshift.company.exclude(pk=attendance_settings.company.pk).exists():
+                    # Still used by another company: only detach this one.
+                    workshift.company.remove(attendance_settings.company)
+                else:
+                    workshift.delete()
             attendance_settings_data = AttendanceSettingsSerializer(attendance_settings).data
             attendance_settings.delete()
             self.log_action(

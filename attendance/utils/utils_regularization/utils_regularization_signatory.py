@@ -275,7 +275,8 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
         leave_policy = None
         if final_approved_status == 'on_leave':
             leave_policy = pending_leave_request.leave_policy if pending_leave_request else regularization_request.requested_leave_type
-        elif pending_leave_request:
+        elif pending_leave_request and (pending_leave_request.leave_reason or '').startswith('Regularization request for'):
+            # Only the leave this request created; an unrelated one-day leave stays.
             pending_leave_request.delete()
 
         if final_approved_status != 'on_leave' and attendance_record.check_in_time and attendance_record.check_out_time:
