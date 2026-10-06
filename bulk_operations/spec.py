@@ -566,6 +566,14 @@ class BulkUploadSpec:
             f'{type(self).__name__} must implement commit_row().'
         )
 
+    def after_commit(self, ctx, created):
+        """
+        Called once after an import's commit phase with the `created` entries
+        that landed — e.g. to send one notification for the whole file rather
+        than one per row. Not called when nothing was created. An exception
+        here is logged and never fails the job: the records are already saved.
+        """
+
     def commit_document(self, ctx, document_key, normalized_rows):
         raise NotImplementedError(
             f'{type(self).__name__} must implement commit_document().'

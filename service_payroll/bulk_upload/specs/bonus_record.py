@@ -31,6 +31,7 @@ from bulk_operations.utils.audit import log_bulk_action
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import BonusType, PayPeriod
 from service_payroll.serializers import BonusRecordCreateSerializer
+from service_payroll.utils.utils_bonuses.utils_bonus_record import notify_bonus_deciders
 from system_manager.utils.private_user_data import PrivateUserData
 
 logger = logging.getLogger(__name__)
@@ -67,14 +68,15 @@ class BonusRecordBulkUploadSpec(BulkUploadSpec):
     description = 'Raise bonuses for employees — one row per bonus. Records are created pending approval.'
 
     instructions = (
-        'Employee ID, Bonus Type Code and Bonus Date are required.',
+        'Employee ID, Bonus Type Code, Bonus Date and Pay Period are required.',
         'Pick the employee, bonus type and pay period from the dropdowns.',
         'Leave Bonus Amount blank to use what the bonus type works out to.',
         'Dates use YYYY-MM-DD.',
+        'An employee can have only one bonus of a type per pay period.',
         'Every uploaded bonus is created pending approval.',
     )
 
-    unique_within_file = (('employee_id', 'bonus_type', 'bonus_date'),)
+    unique_within_file = (('employee_id', 'bonus_type', 'pay_period'),)
 
     columns = (
         ColumnSpec('employee_id', 'Employee ID', KIND_LOOKUP, required=True,
@@ -84,7 +86,8 @@ class BonusRecordBulkUploadSpec(BulkUploadSpec):
         ColumnSpec('bonus_amount', 'Bonus Amount', KIND_DECIMAL, width=16, number_format='#,##0.00',
                    help_text='Leave blank to use what the bonus type works out to.'),
         ColumnSpec('bonus_date', 'Bonus Date', KIND_DATE, required=True, width=16),
-        ColumnSpec('pay_period', 'Pay Period', KIND_LOOKUP, reference='pay_periods', width=24),
+        ColumnSpec('pay_period', 'Pay Period', KIND_LOOKUP, required=True,
+                   reference='pay_periods', width=24),
         ColumnSpec('remarks', 'Remarks', KIND_TEXT, width=36),
     )
 
@@ -221,6 +224,17 @@ class BonusRecordBulkUploadSpec(BulkUploadSpec):
         if ctx.job is not None:
             log_bulk_action(ctx.job, 'CREATE', instance, changes=dict(serializer.data), record_id=instance.pk)
         return instance, f'{employee.employee_id} — {bonus_type.bonus_code}'
+
+    def after_commit(self, ctx, created):
+        # One notification for the whole file, not one per row.
+        count = len(created)
+        notify_bonus_deciders(
+            company=ctx.company,
+            title=f"Bonus approval required - {count} bonus record{'s' if count != 1 else ''}",
+            description=f"{count} bonus record{'s' if count != 1 else ''} uploaded in bulk "
+                        f"{'are' if count != 1 else 'is'} pending your approval.",
+            exclude_username=getattr(ctx.job, 'requested_by_username', None),
+        )
 
 
 bonus_record_bulk_spec = register_spec(BonusRecordBulkUploadSpec())
