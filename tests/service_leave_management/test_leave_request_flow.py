@@ -282,24 +282,54 @@ class SelfServiceEditTest(LeaveFlowTestBase):
         self.assertEqual(response.status_code, 400)
         self.assertIn('already approved by signatory layers', str(response.data))
 
-    def test_employee_cannot_cancel_their_own_pending_request(self):
-        # Business rule: once submitted, only the approver whose turn it is can cancel
-        # (see HRLeaveManagementTest.test_only_the_approver_whose_turn_it_is_can_cancel).
+    def cancel(self, leave_request):
+        response = self.api(self.subject_user).patch(f'{SELF}{leave_request.pk}/cancel/', format='json')
+        leave_request.refresh_from_db()
+        return response
+
+    def test_employee_can_cancel_their_own_pending_request(self):
         leave_request = self.requested(0, 0)
 
-        response = self.api(self.subject_user).patch(f'{SELF}{leave_request.pk}/cancel/', format='json')
+        response = self.cancel(leave_request)
 
-        self.assertEqual(response.status_code, 400)
-        leave_request.refresh_from_db()
-        self.assertEqual(leave_request.status, 'Pending')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.status, 'Cancelled')
+        self.assertEqual(self.balance().total_used_days, 0)
 
-    def test_approved_request_cannot_be_cancelled_by_the_employee(self):
+    def test_employee_can_cancel_an_approved_request_before_the_day_it_starts(self):
+        leave_request = self.fully_approved(0, 1)
+        self.assertEqual(self.balance().total_used_days, 2)
+
+        response = self.cancel(leave_request)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.status, 'Cancelled')
+        self.assertEqual(self.balance().total_used_days, 0)
+        self.assertFalse(AttendanceRecord.objects.filter(employee=self.subject).exists())
+
+    def test_employee_cannot_cancel_an_approved_request_once_the_cutoff_has_passed(self):
         leave_request = self.fully_approved(0, 0)
+        LeaveRequest.objects.filter(pk=leave_request.pk).update(leave_start_date=timezone.localdate())
 
-        response = self.api(self.subject_user).patch(f'{SELF}{leave_request.pk}/cancel/', format='json')
+        response = self.cancel(leave_request)
 
         self.assertEqual(response.status_code, 400)
+        self.assertIn('Cancellation is only allowed until', str(response.data))
+        self.assertEqual(leave_request.status, 'Approved')
         self.assertEqual(self.balance().total_used_days, 1)
+
+    def test_employee_cannot_cancel_a_decided_request_twice(self):
+        leave_request = self.requested(0, 0)
+        self.cancel(leave_request)
+
+        self.assertEqual(self.cancel(leave_request).status_code, 400)
+
+    def test_can_cancel_flag_follows_the_same_rule(self):
+        leave_request = self.requested(0, 0)
+        detail = self.api(self.subject_user).get(f'{SELF}{leave_request.pk}/detail/')
+
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertTrue(detail.data['can_cancel'])
 
     def test_another_employees_request_is_not_visible(self):
         other = self.employee(self.alpha, self.alpha_hq)

@@ -252,3 +252,33 @@ class EngineAgreesWithApprovalOnDaysOffTest(LeaveFlowTestBase):
         leave_request = self.make_past_leave(include_holidays=True)
 
         self.assertEqual(self.recompute(leave_request, 4), 'on_leave')
+
+
+class NotificationsWaitForCommitTest(LeaveFlowTestBase):
+
+    def test_notifications_go_out_only_after_the_request_is_committed(self):
+        from unittest import mock
+        target = 'service_leave_management.utils.employee_leave.notification_service'
+
+        with mock.patch(target) as service, self.captureOnCommitCallbacks(execute=False) as callbacks:
+            response = self.request_leave(0, 0)
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertFalse(service.send_to_user.called)   # nothing sent while the transaction is open
+
+        with mock.patch(target) as service:
+            for callback in callbacks:
+                callback()
+        recipients = {call.args[1] for call in service.send_to_user.call_args_list}
+        self.assertIn(self.subject.employee_id, recipients)
+        self.assertIn(self.first_approver.employee_id, recipients)
+
+    def test_a_notification_failure_does_not_undo_the_request(self):
+        from unittest import mock
+        target = 'service_leave_management.utils.employee_leave.notification_service'
+
+        with mock.patch(target) as service, self.captureOnCommitCallbacks(execute=True):
+            service.create_notification.side_effect = RuntimeError('mail server down')
+            response = self.request_leave(0, 0)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(LeaveRequest.objects.filter(pk=response.data['id']).exists())

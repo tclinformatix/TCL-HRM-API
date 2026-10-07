@@ -440,6 +440,11 @@ class LeaveRequest(models.Model):
                 # New request that's already approved
                 self._update_leave_balance_with_action('Approved')
 
+            # Callers cancel with save(update_fields=['status']); the fields the logic
+            # above just changed must be written with it.
+            if kwargs.get('update_fields') is not None:
+                kwargs['update_fields'] = list({*kwargs['update_fields'], 'leave_days', 'charged_days_by_year'})
+
             # Save the object
             super().save(*args, **kwargs)
             if is_new:
@@ -636,6 +641,21 @@ class LeaveRequest(models.Model):
         different policy, whose layers the old rows do not belong to."""
         self.approvals.all().delete()
         self._create_approval_records()
+
+    def owner_cancel_deadline(self):
+        """Last moment the owner may cancel an Approved request: 23:59:59 the day
+        before it starts, in the company's time zone."""
+        import datetime as dt
+        return timezone.make_aware(
+            dt.datetime.combine(self.leave_start_date - dt.timedelta(days=1), dt.time(23, 59, 59))
+        )
+
+    def can_be_cancelled_by_owner(self):
+        if self.status == 'Pending':
+            return True
+        if self.status == 'Approved':
+            return self.leave_policy.allow_previous_date or timezone.now() <= self.owner_cancel_deadline()
+        return False
 
     def layers_for_request(self):
         """The signatory layers that govern this request: the ones configured for the
