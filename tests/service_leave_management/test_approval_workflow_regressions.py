@@ -1,0 +1,160 @@
+"""
+Regression tests for the approval-chain bugs found in the leave-management audit
+(B1-B4, B7): every decision about "who is the top layer" and "is the request
+finished" must come from THIS request's own chain, never from the approver's other
+policies, and an out-of-turn decision must be refused instead of silently dropped.
+"""
+from django.core.exceptions import ValidationError
+
+from employee.models import EmployeeReportingHierarchy
+from service_leave_management.models import (
+    CompanyLeavePolicy,
+    CompanyLeaveSignatoryLayer,
+    LeaveRequest,
+    LeaveRequestApproval,
+)
+
+from .test_leave_request_flow import HR, LeaveFlowTestBase
+
+
+class ApprovalChainScopeTest(LeaveFlowTestBase):
+
+    def test_being_top_layer_of_another_policy_does_not_finalise_this_request(self):
+        sick = CompanyLeavePolicy.objects.create(company=self.alpha, leave_type='Sick Leave', leave_days_per_year=10)
+        self.layer(sick, 1, self.first_approver)  # first_approver is the ONLY (so highest) layer of Sick Leave
+        leave_request = self.requested(0, 1)
+
+        response = self.act(self.first_user, leave_request, self.first_approver, 'approve')
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.status, 'Pending')
+        self.assertEqual(self.approval(leave_request, self.final_approver).status, 'Pending')
+        self.assertFalse(leave_request.approvals.filter(status='Bypassed').exists())
+        self.assertEqual(self.balance().total_used_days, 0)
+
+    def test_a_cancelled_request_cannot_be_approved_again(self):
+        sick = CompanyLeavePolicy.objects.create(company=self.alpha, leave_type='Sick Leave', leave_days_per_year=10)
+        self.layer(sick, 1, self.first_approver)
+        leave_request = self.requested(0, 0)
+        LeaveRequest.objects.filter(pk=leave_request.pk).update(status='Cancelled')
+        leave_request.refresh_from_db()
+
+        response = self.act(self.first_user, leave_request, self.first_approver, 'approve')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(leave_request.status, 'Cancelled')
+        self.assertEqual(self.balance().total_used_days, 0)
+
+    def test_the_top_layer_of_this_chain_can_still_approve_straight_away(self):
+        leave_request = self.requested(0, 0)
+
+        response = self.act(self.final_user, leave_request, self.final_approver, 'approve')
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.status, 'Approved')
+        self.assertEqual(self.balance().total_used_days, 1)
+
+
+class LineManagerFinalisesTest(LeaveFlowTestBase):
+
+    def test_line_manager_approval_finishes_a_request_with_no_signatory_rows(self):
+        # The requester IS the only layer, so no layer rows exist -- but a layer above does not either.
+        self.casual.is_line_manager_first_signatory = True
+        self.casual.save()
+        manager = self.employee(self.alpha, self.alpha_hq)
+        manager_user = self.acting_user(manager)
+        EmployeeReportingHierarchy.objects.create(
+            employee=self.subject, manager=manager, is_active=True, hierarchy_level=1,
+        )
+        CompanyLeaveSignatoryLayer.objects.filter(company_leave_policy=self.casual).delete()
+        self.layer(self.casual, 1, self.subject)
+
+        # The only layer is the requester's own, so the chain is the line manager alone.
+        # (Creation requires some approval row; the line manager row is it.)
+        response = self.request_leave(0, 0)
+        self.assertEqual(response.status_code, 200, response.data)
+        leave_request = LeaveRequest.objects.get(pk=response.data['id'])
+        row = LeaveRequestApproval.objects.get(leave_request=leave_request, line_manager=manager)
+
+        result = self.api(manager_user).post(f'{HR}{row.pk}/approve/', {}, format='json')
+        leave_request.refresh_from_db()
+
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(leave_request.status, 'Approved')
+        self.assertEqual(self.balance().total_used_days, 1)
+
+
+class AllLocationsLayersTest(LeaveFlowTestBase):
+
+    def test_layers_configured_for_all_locations_are_used(self):
+        CompanyLeaveSignatoryLayer.objects.filter(company_leave_policy=self.casual).delete()
+        for number, approver in ((1, self.first_approver), (2, self.final_approver)):
+            layer = CompanyLeaveSignatoryLayer.objects.create(
+                company_leave_policy=self.casual, signatory_layer=number, signatory_location=None,
+            )
+            layer.signatories.set([approver])
+
+        leave_request = self.requested(0, 0)
+        self.act(self.first_user, leave_request, self.first_approver, 'approve')
+        self.assertEqual(leave_request.status, 'Pending')
+        self.act(self.final_user, leave_request, self.final_approver, 'approve')
+
+        self.assertEqual(leave_request.status, 'Approved')
+        self.assertTrue(leave_request.is_highest_signatory(self.final_approver))
+        self.assertFalse(leave_request.is_highest_signatory(self.first_approver))
+
+
+class OutOfTurnDecisionTest(LeaveFlowTestBase):
+
+    def test_an_out_of_turn_row_save_raises_instead_of_dropping_the_decision(self):
+        third = self.employee(self.alpha, self.alpha_hq)
+        # Layers 1 < 2 < 3: layer 2 may not decide before layer 1.
+        self.layer(self.casual, 3, third)
+        leave_request = self.requested(0, 0)
+        row = self.approval(leave_request, self.final_approver)  # layer 2, no longer the top
+        row.status = 'Approved'
+
+        with self.assertRaises(ValidationError):
+            row.save()
+
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'Pending')
+
+
+class UpdateRequestTest(LeaveFlowTestBase):
+
+    def patch(self, leave_request, **payload):
+        body = {
+            'leave_policy': leave_request.leave_policy_id,
+            'leave_start_date': leave_request.leave_start_date.isoformat(),
+            'leave_end_date': leave_request.leave_end_date.isoformat(),
+            'leave_reason': leave_request.leave_reason,
+            **payload,
+        }
+        response = self.api(self.first_user).patch(f'{HR}{leave_request.pk}/update/', body, format='json')
+        leave_request.refresh_from_db()
+        return response
+
+    def test_an_approver_cannot_move_a_request_to_another_employee(self):
+        leave_request = self.requested(0, 0)
+        other = self.employee(self.alpha, self.alpha_hq)
+
+        response = self.patch(leave_request, employee=other.pk, leave_reason='Changed')
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.employee_id, self.subject.pk)
+        self.assertEqual(leave_request.leave_reason, 'Changed')
+
+    def test_changing_the_policy_rebuilds_the_approval_chain(self):
+        sick = CompanyLeavePolicy.objects.create(company=self.alpha, leave_type='Sick Leave', leave_days_per_year=10)
+        sick_approver = self.employee(self.alpha, self.alpha_hq)
+        self.layer(sick, 1, sick_approver)
+        leave_request = self.requested(0, 0)
+
+        response = self.patch(leave_request, leave_policy=sick.pk)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.leave_policy_id, sick.pk)
+        self.assertEqual(
+            set(leave_request.approvals.values_list('signatory_employee', flat=True)), {sick_approver.pk},
+        )

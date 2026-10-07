@@ -432,7 +432,10 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             
             serializer = EmployeeLeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': self.request})
             serializer.is_valid(raise_exception=True)
+            policy_changed = leave_request.leave_policy != leave_policy
             leave_request = serializer.save()
+            if policy_changed:
+                leave_request.rebuild_approval_records()
             removed_docs = self.request.data.getlist('removed_docs', []) if hasattr(self.request.data, 'getlist') else self.request.data.get('removed_docs', [])
             for doc in removed_docs:
                 file = LeaveRequestDocuments.objects.get(pk=doc)

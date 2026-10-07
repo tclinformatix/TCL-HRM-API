@@ -390,7 +390,10 @@ class LeaveManagement(AuditLogMixin):
             old_data = LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
             serializer = LeaveRequestSerializer(leave_request, data=self.request.data,context={'request': self.request})
             serializer.is_valid(raise_exception=True)
+            policy_changed = leave_policy != leave_request.leave_policy
             leave_request = serializer.save()
+            if policy_changed:
+                leave_request.rebuild_approval_records()
             documents = self.request.FILES.getlist('documents')
             removed_docs = self.request.data.getlist('removed_docs', []) if hasattr(self.request.data, 'getlist') else self.request.data.get('removed_docs', [])
             for doc in removed_docs:

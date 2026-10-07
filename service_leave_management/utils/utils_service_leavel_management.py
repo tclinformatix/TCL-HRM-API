@@ -465,6 +465,8 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 # A layer held by someone else (or nothing of ours) breaks the chain.
                 break
             for row in pending_rows:
+                if not row._can_user_act_now():
+                    continue
                 row.status = 'Approved'
                 row.comments = comments or 'Approved'
                 row.action_taker = True
@@ -475,6 +477,17 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             idx += 1
         return cascaded
 
+    @staticmethod
+    def _is_closed_to_this_user(leave_request, employee):
+        """A decided request is closed to everyone except the top layer of ITS OWN
+        approval chain, and only while it is Approved or Rejected (they may override).
+        A Cancelled request is closed to all."""
+        if leave_request.status == 'Pending':
+            return False
+        if leave_request.status in ('Approved', 'Rejected'):
+            return not leave_request.is_highest_signatory(employee)
+        return True
+
     def approve_leave(self,request,current_employee,pk):
         from ..models import (
             LeaveRequestApproval, 
@@ -484,8 +497,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             LeaveRequestApprovalSerializer
         )
         try:
-            user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
-            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
             leave_request_data = {
                 'leave_request_id': approval.leave_request.pk,
@@ -495,12 +506,15 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 'end_date':approval.leave_request.leave_end_date
             }
 
-            if approval.leave_request.status in ['Approved','Rejected','Cancelled'] and not is_highest_in_any:
+            if self._is_closed_to_this_user(approval.leave_request, current_employee):
                 return ({'error':f"Leave Request already {approval.leave_request.status}. Only Highest layer can override now","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
             
             if approval.line_manager:
                 if approval.line_manager != current_employee:
                     return ({"error": "You are not authorized to approve this request","leave_request_data":leave_request_data},status.HTTP_403_FORBIDDEN)
+
+                if not approval._can_user_act_now():
+                    return ({"error": "You cannot approve this request at this time. Another line manager already decided it.","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
                 
                 approver_type = "Line Manager"
                 approver_name = approval.line_manager.employee_id
@@ -552,18 +566,14 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     leave_request, current_employee, comments
                 )
 
-                # Check if ALL approvals are now complete
+                # The model decides when the request is final (every row approved, or
+                # the top layer of THIS request's chain approved); read its verdict.
+                leave_request.refresh_from_db()
                 all_approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
                 pending_approvals = all_approvals.filter(status='Pending')
-                all_approvals_complete = not pending_approvals.exists()
-
-                user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
-                is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
+                all_approvals_complete = leave_request.status == 'Approved'
                 
-                # Refresh to get updated status
-                leave_request.refresh_from_db()
-                
-                if all_approvals_complete or is_highest_in_any:
+                if all_approvals_complete:
                     try:
                         self.bypass_leave_approvals(all_approvals)
                         link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
@@ -727,8 +737,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             from ..serializers import (
                 LeaveRequestApprovalSerializer
             )
-            user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
-            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
             leave_request_data = {
                 'leave_request_id': approval.leave_request.pk,
@@ -737,7 +745,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 'start_date':approval.leave_request.leave_start_date,
                 'end_date':approval.leave_request.leave_end_date
             }
-            if approval.leave_request.status in ['Approved','Rejected','Cancelled'] and not is_highest_in_any:
+            if self._is_closed_to_this_user(approval.leave_request, current_employee):
                 return ({'error':f"Leave Request already {approval.leave_request.status}. Only Highest layer can override now","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
             
             # Check if user is authorized to reject this request
@@ -850,7 +858,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             'start_date': approval.leave_request.leave_start_date,
             'end_date': approval.leave_request.leave_end_date,
         }
-        if not approval.signatory_layer or not approval.signatory_layer.is_highest_layer():
+        if not approval.signatory_layer or not approval.leave_request.is_highest_signatory(approval.signatory_employee):
             return None, ({"error": "Only the highest signatory layer can override a decision.",
                            "leave_request_data": leave_request_data}, status.HTTP_403_FORBIDDEN)
         if approval.signatory_employee != current_employee:
@@ -862,6 +870,18 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                            "leave_request_data": leave_request_data}, status.HTTP_400_BAD_REQUEST)
         return approval, None
 
+    @staticmethod
+    def _reset_then(approval, action):
+        """Reset the approval row to Pending and run `action` in one transaction, so a
+        refused or failed action does not leave the row reset."""
+        with transaction.atomic():
+            approval.status = 'Pending'
+            approval.save()
+            payload, http_status = action()
+            if http_status >= 400:
+                transaction.set_rollback(True)
+        return payload, http_status
+
     def override_approve_leave(self, request, current_employee, pk):
         """Highest layer approves a leave request that was already Rejected by a lower
         layer, or jumps the queue on a still-Pending request that lower layers
@@ -871,9 +891,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             return error
         # Reset this row to Pending so the highest-layer approval cascade
         # (_highest_layer_approve_override) runs through the normal approve_leave path.
-        approval.status = 'Pending'
-        approval.save()
-        return self.approve_leave(request, current_employee, pk)
+        return self._reset_then(approval, lambda: self.approve_leave(request, current_employee, pk))
 
     def override_reject_leave(self, request, current_employee, pk):
         """Highest layer rejects a leave request that was already fully Approved, or
@@ -891,9 +909,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                          'start_date': approval.leave_request.leave_start_date,
                          'end_date': approval.leave_request.leave_end_date,
                      }}, status.HTTP_400_BAD_REQUEST)
-        approval.status = 'Pending'
-        approval.save()
-        return self.reject_leave(request, current_employee, pk)
+        return self._reset_then(approval, lambda: self.reject_leave(request, current_employee, pk))
 
     def bypass_leave_approvals(self,leave_approval_requests):
         """Utility function to change status to bypass"""
@@ -979,13 +995,11 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
             approval = LeaveRequestApproval.objects.select_related('leave_request').get(pk=pk)
             leave_request = approval.leave_request
-            user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
-            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
 
             if leave_start_date > leave_end_date:
                 return ({'error':f'Leave start date cannot be greater than leave end date'},status.HTTP_400_BAD_REQUEST)
 
-            if approval.leave_request.status in ['Approved','Rejected','Cancelled'] and not is_highest_in_any:
+            if self._is_closed_to_this_user(approval.leave_request, current_employee):
                 return ({'error':f"Leave Request already {approval.leave_request.status}. Cannot edit now"},status.HTTP_400_BAD_REQUEST)
             
             if approval.line_manager:
