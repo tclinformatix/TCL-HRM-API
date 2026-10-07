@@ -120,7 +120,7 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         word = 'Approved' if approved else 'Rejected'
 
         link = notification_service.generate_link(
-            f'employees/employee-salary-advance-request/{salary_advance.pk}?company={company.pk}'
+            f'salary/my-advances/{salary_advance.pk}'
         )
         if approved:
             title = "Salary Advance Approved"

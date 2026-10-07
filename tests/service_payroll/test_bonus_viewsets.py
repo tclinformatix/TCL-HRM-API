@@ -564,15 +564,14 @@ class BonusRecordViewSetTests(BonusAPITestCase):
             )
             self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, record_status)
 
-    def test_delete_pending_and_rejected(self):
-        for record_status in ('PENDING', 'REJECTED'):
-            record = self.create_record(status=record_status)
-            response = self.client.delete(f'{BONUS_RECORDS}{record.id}/delete/')
-            self.assertEqual(response.status_code, status.HTTP_200_OK, record_status)
-            self.assertFalse(BonusRecord.objects.filter(pk=record.id).exists())
+    def test_delete_pending(self):
+        record = self.create_record()
+        response = self.client.delete(f'{BONUS_RECORDS}{record.id}/delete/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(BonusRecord.objects.filter(pk=record.id).exists())
 
-    def test_delete_refused_for_approved_and_paid(self):
-        for record_status in ('APPROVED', 'PAID'):
+    def test_delete_refused_unless_pending(self):
+        for record_status in ('APPROVED', 'REJECTED', 'PAID'):
             record = self.create_record(status=record_status)
             response = self.client.delete(f'{BONUS_RECORDS}{record.id}/delete/')
             self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, record_status)
@@ -612,6 +611,85 @@ class BonusRecordViewSetTests(BonusAPITestCase):
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, (record_status, decision))
             record.refresh_from_db()
             self.assertEqual(record.status, record_status)
+
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.ManagePermission.get_users_with_permission')
+    def test_approve_notifies_payers_except_approver(self, get_users, notifications):
+        payer = User.objects.create_user(username='payer', password='x')
+        get_users.return_value = {payer, self.user}
+        record = self.create_record()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f'{BONUS_RECORDS}{record.id}/approve/', {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # Only the mark-as-paid grant is asked for, not the approve/reject one.
+        permissions_sql = str(get_users.call_args.args[0].query)
+        self.assertIn('mark-as-pay', permissions_sql)
+        self.assertNotIn('approve', permissions_sql)
+        self.assertEqual(get_users.call_args.kwargs['company_id'], self.company.id)
+        self.assertEqual(notifications.send_to_multiple_users.call_args.kwargs['users'], {payer})
+
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
+    def test_reject_notifies_nobody(self, notifications):
+        record = self.create_record()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f'{BONUS_RECORDS}{record.id}/reject/', {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        notifications.create_notification.assert_not_called()
+
+    def test_bulk_approve_reports_each_record(self):
+        pending = self.create_record()
+        other_type = BonusType.objects.create(
+            company=self.company, bonus_name='Eid Bonus', bonus_code='EID',
+            calculation_type='FIXED', default_amount=Decimal('100')
+        )
+        second = self.create_record(bonus_type=other_type)
+        paid = self.create_record(status='PAID', bonus_type=other_type, pay_period=None)
+        response = self.client.post(
+            f'{BONUS_RECORDS}bulk-action/',
+            {'action': 'approve', 'bonus_record_ids': [pending.id, second.id, paid.id, pending.id, 999999],
+             'remarks': 'Bulk approved'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual((response.data['total'], response.data['succeeded'], response.data['failed']), (4, 2, 2))
+        outcome = {result['bonus_record_id']: result['success'] for result in response.data['results']}
+        self.assertEqual(outcome, {pending.id: True, second.id: True, paid.id: False, 999999: False})
+        for record in (pending, second):
+            record.refresh_from_db()
+            self.assertEqual((record.status, record.remarks), ('APPROVED', 'Bulk approved'))
+        paid.refresh_from_db()
+        self.assertEqual(paid.status, 'PAID')
+
+    def test_bulk_reject(self):
+        record = self.create_record()
+        response = self.client.post(
+            f'{BONUS_RECORDS}bulk-action/', {'action': 'reject', 'bonus_record_ids': [record.id]}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'REJECTED')
+
+    def test_bulk_action_validates_body(self):
+        for body in ({'action': 'delete', 'bonus_record_ids': [1]}, {'action': 'approve', 'bonus_record_ids': []}):
+            response = self.client.post(f'{BONUS_RECORDS}bulk-action/', body, format='json')
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, body)
+
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
+    @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.ManagePermission.get_users_with_permission')
+    def test_bulk_approve_sends_one_notification_per_company(self, get_users, notifications):
+        get_users.return_value = {User.objects.create_user(username='payer', password='x')}
+        other_type = BonusType.objects.create(
+            company=self.company, bonus_name='Eid Bonus', bonus_code='EID',
+            calculation_type='FIXED', default_amount=Decimal('100')
+        )
+        ids = [self.create_record().id, self.create_record(bonus_type=other_type).id]
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f'{BONUS_RECORDS}bulk-action/', {'action': 'approve', 'bonus_record_ids': ids}, format='json'
+            )
+        self.assertEqual(response.data['succeeded'], 2, response.data)
+        notifications.create_notification.assert_called_once()
+        self.assertTrue(notifications.create_notification.call_args.kwargs['title'].startswith('2 bonuses'))
 
     def test_mark_as_paid(self):
         pending = self.create_record()
@@ -666,15 +744,23 @@ class BonusRecordDetailFlagsTests(BonusFixtureMixin, TestCase):
         self.assertFalse(flags['can_reject'])
 
     def test_approved(self):
-        flags = self.flags(self.create_record(status='APPROVED'), granted=('update', 'delete', 'approve', 'reject'))
+        flags = self.flags(
+            self.create_record(status='APPROVED'), granted=('update', 'delete', 'approve', 'reject', 'mark-as-pay')
+        )
         self.assertEqual(flags, {
             'can_edit': False, 'can_delete': False, 'can_approve': False,
             'can_reject': False, 'can_mark_as_paid': True,
         })
 
-    def test_rejected_can_only_be_deleted(self):
-        flags = self.flags(self.create_record(status='REJECTED'), granted=('update', 'delete', 'approve', 'reject'))
-        self.assertEqual([key for key, value in flags.items() if value], ['can_delete'])
+    def test_mark_as_paid_needs_its_own_permission(self):
+        flags = self.flags(self.create_record(status='APPROVED'), granted=('update',))
+        self.assertFalse(flags['can_mark_as_paid'])
+
+    def test_rejected_allows_nothing(self):
+        flags = self.flags(
+            self.create_record(status='REJECTED'), granted=('update', 'delete', 'approve', 'reject', 'mark-as-pay')
+        )
+        self.assertFalse(any(flags.values()))
 
     def test_no_request_in_context(self):
         data = BonusRecordDetailSerializer(self.create_record()).data

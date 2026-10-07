@@ -1,7 +1,9 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
+from ...serializers import BONUS_RECORD_MARK_AS_PAID_ACTION
 from ...utils.utils_bonuses.utils_bonus_record import BonusRecordUtils
 from bulk_operations.constants import UploadFormat
 from bulk_operations.viewsets import BulkJobActionsMixin
@@ -113,7 +115,19 @@ class BonusRecordViewSet(BulkJobActionsMixin, viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['update'])
+    @require_permission([permission_name],['approve', 'reject'])
+    @action(detail=False, methods=["POST"], url_path="bulk-action")
+    def bulk_action(self, request):
+        try:
+            return Response(self.bonus_record_utils.bulk_decide(),status=status.HTTP_200_OK)
+        except PermissionDenied as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_403_FORBIDDEN)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],[BONUS_RECORD_MARK_AS_PAID_ACTION])
     @action(detail=True, methods=["POST"], url_path="mark-as-paid")
     def mark_as_paid(self, request, pk=None):
         try:

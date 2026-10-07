@@ -12,7 +12,7 @@ from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_ins
 class SalaryIncrementManagementViewSet(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
-    permission_name = "hr-salary-appraisal"
+    permission_name = "employee-salary-increment-management"
 
     @property
     def _utils(self):

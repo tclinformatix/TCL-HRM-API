@@ -276,6 +276,7 @@ bonus_record_routes = [
     path('<int:pk>/delete/', BonusRecordViewSet.as_view({'delete': 'delete_bonus_record'}), name='bonus-record-delete'),
     path('<int:pk>/approve/', BonusRecordViewSet.as_view({'post': 'approve_bonus'}), name='bonus-record-approve'),
     path('<int:pk>/reject/', BonusRecordViewSet.as_view({'post': 'reject_bonus'}), name='bonus-record-reject'),
+    path('bulk-action/', BonusRecordViewSet.as_view({'post': 'bulk_action'}), name='bonus-record-bulk-action'),
     path('<int:pk>/mark-as-paid/', BonusRecordViewSet.as_view({'post': 'mark_as_paid'}), name='bonus-record-mark-paid'),
     # Bulk upload (bulk_operations engine)
     path('bulk/options/', BonusRecordViewSet.as_view({'get': 'bulk_options'}), name='bonus-record-bulk-options'),
