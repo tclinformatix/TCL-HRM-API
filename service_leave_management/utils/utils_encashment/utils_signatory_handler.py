@@ -67,6 +67,13 @@ class LeaveEncashmentSignatoryHandler(SignatoryTaskHandler):
                             "The employee has no earned leave balance for this year to encash from.")
                 return None
 
+            # Re-checked now: days may have been taken since the request was raised.
+            if leave_balance.get_available_balance() < encashment_request.number_of_days_requested:
+                self.refuse(TASK_TYPE, hrm_object_id, 'approval', encashment_request.status,
+                            f"The earned leave balance is now {leave_balance.get_available_balance()} days, "
+                            f"less than the {encashment_request.number_of_days_requested} requested.")
+                return None
+
             leave_balance.leave_balance -= encashment_request.number_of_days_requested
             leave_balance.save(update_fields=['leave_balance'])
 
@@ -116,7 +123,9 @@ class LeaveEncashmentSignatoryHandler(SignatoryTaskHandler):
     def _get_earned_leave_balance(encashment_request):
         employee = encashment_request.employee
         policy = get_earned_leave_policy(employee)
-        return get_earned_leave_balance(employee, policy, timezone.now().year, lock=True)
+        return get_earned_leave_balance(
+            employee, policy, encashment_request.balance_year or encashment_request.created_at.year, lock=True,
+        )
 
     @staticmethod
     def _salary_per_day(employee):

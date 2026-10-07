@@ -558,6 +558,27 @@ class LeaveBalanceRulesTest(LeaveFlowTestBase):
         self.assertEqual(next_year.carry_forward_balance, 3)
         self.assertEqual(next_year.get_available_balance(), 13)
 
+    def test_bulk_carry_forward_covers_employees_who_never_used_the_policy(self):
+        # subject has no balance row at all for this year: an untouched policy is a full entitlement.
+        self.assertFalse(EmployeeLeaveBalance.objects.filter(employee=self.subject, year=self.year).exists())
+
+        response = self.api(self.hr_user).post(
+            f'{BALANCES}bulk-carry-forward/', {'company_id': self.alpha.pk, 'year': self.year}, format='json',
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.balance(year=self.year + 1).carry_forward_balance, 3)
+
+    def test_balance_list_filters_by_employee_code(self):
+        self.seed_balance(used=1)
+
+        response = self.api(self.hr_user).get(
+            f'{BALANCES}fetch/', {'company_id': self.alpha.pk, 'employee_id': self.subject.employee_id},
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(len(response.data['results']), 1)
+
     def test_carry_forward_twice_does_not_reset_next_years_usage(self):
         balance = self.seed_balance(used=4)
         EmployeeLeaveBalance.objects.create(

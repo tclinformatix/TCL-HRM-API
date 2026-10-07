@@ -51,7 +51,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 raise ValidationError("Year must be a valid four digit year")
             leave_policy = CompanyLeavePolicy.objects.get(id=leave_policy_id)
             employee = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').get(employee_id=self.request.user.username)
-            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
+            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location_id)
             try:
                 employee_leave_balance = EmployeeLeaveBalance.objects.get(employee=employee,year=current_year,leave_policy=leave_policy)
             except EmployeeLeaveBalance.DoesNotExist:
@@ -108,7 +108,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             PrivateUserData.can_action(
                 self.request,
                 employee.employee_company.pk,
-                employee.employee_working_location.pk,
+                employee.employee_working_location_id,
             )
             return ServiceLeaveManagementUtils.build_leave_request_preview(
                 employee, leave_policy, start_date, end_date, exclude_pk=exclude_pk,
@@ -124,7 +124,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             except (TypeError, ValueError):
                 raise ValidationError("Year must be a valid four digit year")
             employee = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').get(employee_id=self.request.user.username)
-            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
+            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location_id)
             leave_policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee,year,include_details=True,allow_finished_leave_balance=True)
 
             # One query for every policy's balance instead of one per policy.
@@ -166,7 +166,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
     def fetch_employee_leave_requests(self):
         try:
             employee = EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').get(employee_id=self.request.user.username)
-            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location.pk)
+            PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location_id)
             queryset = LeaveRequest.objects.filter(employee=employee).order_by('-created_at')
             leave_policy_id = self.request.query_params.get('leave_policy_id')
             status_ = self.request.query_params.get("status")
@@ -205,7 +205,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
         try:
             employee = self.request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
-            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location.pk)
+            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location_id)
             self.log_action(
                 request=self.request,
                 action='READ',
@@ -399,7 +399,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
         try:
             employee = self.request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
-            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location.pk)
+            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location_id)
             
             if leave_request.status != 'Pending':
                 raise ValidationError(f"Cannot update leave request with status '{leave_request.status}'.")
@@ -468,7 +468,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
         try:
             employee = self.request.user.employee_profile
             leave_request = get_object_or_404(LeaveRequest, pk=pk, employee=employee)
-            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location.pk)
+            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location_id)
             if leave_request.status in ['Pending','Cancelled','Rejected','Approved']:
                 raise ValidationError(f"Already {leave_request.status}")
 
@@ -500,7 +500,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
     def download_leave_request_pdf(self,pk=None):
         try:
             leave_request=LeaveRequest.objects.get(id=pk)
-            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location.pk)
+            PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location_id)
             pdf_generator = LeaveRequestPDFGenerator(request=self.request)
             response=pdf_generator.generate_pdf(leave_request=leave_request)
             self.log_action(

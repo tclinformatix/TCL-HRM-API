@@ -20,7 +20,7 @@ def process_monthly_earned_leave_accrual(company_id):
             company=company,
             include_earned_leave=True,
             is_active=True
-        ).first()
+        ).order_by('-updated_at', '-pk').first()
         
         if not earned_leave_policy:
             logger.info(f"No earned leave policy found for company {company_id}")
@@ -34,9 +34,11 @@ def process_monthly_earned_leave_accrual(company_id):
         processed_count = 0
         employees = EmployeeBasicInformation.objects.filter(employee_company=company,employee_status='Active')
 
-        with transaction.atomic():
-            for employee in employees:
-                try:
+        for employee in employees:
+            try:
+                # One savepoint per employee: a database error for one person rolls
+                # back only that person, not the whole company's run.
+                with transaction.atomic():
                     join_date = employee.employee_joining_date
                     termination_date = employee.employee_termination_date
 
@@ -98,7 +100,7 @@ def process_monthly_earned_leave_accrual(company_id):
                     # from leave_balance, and this run rebuilds leave_balance from scratch,
                     # so without them every run handed the encashed days back.
                     encashed_days = sum(EncashmentRequest.objects.filter(
-                        employee=employee, status='Approved', created_at__year=current_year,
+                        employee=employee, status='Approved', balance_year=current_year,
                     ).values_list('number_of_days_requested', flat=True))
 
                     # Recomputed from scratch on every run
@@ -147,9 +149,9 @@ def process_monthly_earned_leave_accrual(company_id):
 
                     processed_count += 1
 
-                except Exception as e:
-                    logger.error(f"Error processing employee {employee.employee_id}: {str(e)}", exc_info=True)
-                    continue
+            except Exception as e:
+                logger.error(f"Error processing employee {employee.employee_id}: {str(e)}", exc_info=True)
+                continue
 
         logger.info(f"Completed monthly earned leave accrual. Processed {processed_count} employees for company {company_id}")
         return {

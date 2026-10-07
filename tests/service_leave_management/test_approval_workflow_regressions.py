@@ -158,3 +158,31 @@ class UpdateRequestTest(LeaveFlowTestBase):
         self.assertEqual(
             set(leave_request.approvals.values_list('signatory_employee', flat=True)), {sick_approver.pk},
         )
+
+
+class ChargedDaysSnapshotTest(LeaveFlowTestBase):
+
+    def test_a_holiday_added_after_approval_does_not_change_what_is_restored(self):
+        from business_company.models import Holiday
+        leave_request = self.fully_approved(0, 2)  # Mon-Wed, 3 working days
+        self.assertEqual(self.balance().total_used_days, 3)
+        self.assertEqual(leave_request.charged_days_by_year, {str(self.year): 3})
+
+        Holiday.objects.create(
+            company=self.alpha, location=self.alpha_hq, name='Declared holiday',
+            date=self.day(1), end_date=self.day(1),
+        )
+        response = self.act(self.final_user, leave_request, self.final_approver, 'override-reject', comments='Changed plans')
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.balance().total_used_days, 0)
+
+    def test_restoring_more_than_was_used_clamps_at_zero(self):
+        leave_request = self.fully_approved(0, 1)
+        balance = self.balance()
+        balance.total_used_days = 1  # drifted below the 2 days that approval charged
+        balance.save()
+
+        self.act(self.final_user, leave_request, self.final_approver, 'override-reject', comments='x')
+
+        self.assertEqual(self.balance().total_used_days, 0)

@@ -4,9 +4,13 @@ from business_company.models import Company, CompanyDepartment, Holiday,CompanyL
 from employee.models import EmployeeBasicInformation,EmployeeReportingHierarchy
 from django.db.models import Q
 from datetime import timedelta
+import logging
 import os
 from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 from django.db import transaction
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 
 class CompanyLeavePolicy(models.Model):
@@ -160,6 +164,11 @@ class LeaveRequest(models.Model):
     replacement_employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING, null=True, blank=True, related_name='replacement_for')
     return_date = models.DateField(null=True, blank=True, help_text="Date the employee is expected to return to work")
     balance_already_updated = models.BooleanField(default=False, editable=False)
+    charged_days_by_year = models.JSONField(
+        null=True, blank=True, editable=False,
+        help_text="Days charged to each balance year when the request was approved, e.g. {'2026': 3}. "
+                  "Cancel/reject restores exactly these, whatever the holiday calendar says by then.",
+    )
     created_by_hr = models.BooleanField(default=False, help_text="Indicates if this leave request was created by HR")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -394,7 +403,12 @@ class LeaveRequest(models.Model):
             # Ensure dates are valid before calculating
             self.clean()
 
-            self.leave_days = self._calculate_working_days(self.leave_policy.include_holidays)
+            if self.charged_days_by_year:
+                # Approved: the days that were charged are fixed, a later change to the
+                # holiday calendar must not move them.
+                self.leave_days = sum(self.charged_days_by_year.values())
+            else:
+                self.leave_days = self._calculate_working_days(self.leave_policy.include_holidays)
 
             # Detect status change from non-approved to approved
             if not is_new:
@@ -472,7 +486,10 @@ class LeaveRequest(models.Model):
             
         # Charge every year the leave touches for exactly the days taken in it. For a
         # single-year leave this is one year holding all of leave_days.
-        for year, days in self.get_days_breakdown_for_year_interval().items():
+        breakdown = self.get_days_breakdown_for_year_interval()
+        self.charged_days_by_year = {str(year): days for year, days in breakdown.items() if days}
+        self.leave_days = sum(self.charged_days_by_year.values())
+        for year, days in breakdown.items():
             if days == 0:
                 continue
             try:
@@ -497,8 +514,13 @@ class LeaveRequest(models.Model):
         self._balance_updated = True
 
     def _restore_leave_balance(self):
-
-        for year, days in self.get_days_breakdown_for_year_interval().items():
+        """Give back exactly what approval charged. Requests approved before the
+        snapshot existed fall back to the current calendar."""
+        if self.charged_days_by_year:
+            breakdown = {int(year): days for year, days in self.charged_days_by_year.items()}
+        else:
+            breakdown = self.get_days_breakdown_for_year_interval()
+        for year, days in breakdown.items():
             if days == 0:
                 continue
             try:
@@ -507,12 +529,22 @@ class LeaveRequest(models.Model):
                     leave_policy=self.leave_policy,
                     year=year
                 )
-                # Only restore if the balance would not go negative
-                if balance.total_used_days >= days:
-                    balance.total_used_days -= days
-                    balance.save()
             except EmployeeLeaveBalance.DoesNotExist:
-                print(f"Warning: No leave balance record found for {self.employee.employee_id} - {self.leave_policy.leave_type}")
+                logger.warning(
+                    "No %s balance for %s in %s to restore %s days to",
+                    self.leave_policy.leave_type, self.employee.employee_id, year, days,
+                )
+                continue
+            if balance.total_used_days < days:
+                # Never go below zero, but say so: the balance had already drifted.
+                logger.warning(
+                    "Restoring %s days to %s's %s %s balance, but only %s were recorded as used",
+                    days, self.employee.employee_id, self.leave_policy.leave_type, year, balance.total_used_days,
+                )
+            balance.total_used_days = max(0, balance.total_used_days - days)
+            balance.save()
+        self.charged_days_by_year = None
+        self._balance_updated = False
 
     def _update_leave_balance_with_action(self, action='Approved'):
         environment = os.environ.get('PROJECT_ENVIRONMENT')
@@ -1364,6 +1396,16 @@ class EncashmentRequest(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    balance_year = models.IntegerField(
+        null=True, blank=True, editable=False,
+        help_text="The earned-leave balance year the days come out of: the year the request was raised, "
+                  "even if it is approved after the new year starts.",
+    )
+
+    def save(self, *args, **kwargs):
+        if self.balance_year is None:
+            self.balance_year = timezone.localdate().year
+        super().save(*args, **kwargs)
 
     class Meta:
         verbose_name = 'Encashment Requests'
