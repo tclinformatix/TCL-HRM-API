@@ -129,7 +129,7 @@ class AttendanceSettingsViewSetTests(TestCase):
     def test_a_company_with_no_settings_says_so_rather_than_returning_nothing(self):
         response = self.client.get(self.list_url, {'company_id': self.company2.id})
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_working_days_come_back_as_labels_in_week_order(self):
         """

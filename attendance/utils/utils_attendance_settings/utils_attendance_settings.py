@@ -1,6 +1,6 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from django.db.models import Q
 from attendance.serializers.attendance_settings_serializer import AttendanceSettingsSerializer
 from attendance.models import AttendanceSettings,WorkShift
@@ -36,7 +36,9 @@ class AttendanceSettingsUtils(AuditLogMixin):
             PrivateUserData.can_action(self.request,company_id)
             attendance_Settings = AttendanceSettings.objects.filter(company_id=company_id).first()
             if not attendance_Settings:
-                raise ValidationError("No Attendance Settings configured for the given company.")
+                # 404, not 400: the page reads it as "not configured yet" and offers to
+                # create them; any other failure is shown as an error.
+                raise NotFound("No Attendance Settings configured for the given company.")
             return AttendanceSettingsSerializer(attendance_Settings).data
         except Exception:
             raise
