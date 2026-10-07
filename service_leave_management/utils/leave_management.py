@@ -11,6 +11,7 @@ from django.db.models import Q
 import os
 from django.db import transaction
 from system_manager.utils.pagination import Pagination
+from ..serializer.leave_approval_serializer import LeaveRequestApprovalSerializer
 from ..serializer.leave_management_serializer import LeaveRequestListSerializer,LeaveRequestDetailSerializer,LeaveRequestSerializer,get_current_turn_approval
 from .utils_service_leavel_management import ServiceLeaveManagementUtils
 from notification.utils.service import notification_service
@@ -457,6 +458,54 @@ class LeaveManagement(AuditLogMixin):
             return LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
         except Exception:
             raise
+
+    def pending_approvals(self):
+        """The signed-in approver's open approval rows.
+
+        `can_act_now` is the same `_can_user_act_now()` that approve/reject enforce, so
+        a row that is named on you but not yet your turn is returned and labelled
+        rather than hidden. The top layer of a request's chain can always act (that is
+        what overriding means) and sees every layer's status.
+        """
+        employee = self._current_employee()
+        rows = LeaveRequestApproval.objects.filter(
+            Q(signatory_employee=employee) | Q(department_lead=employee) | Q(line_manager=employee),
+            status='Pending',
+            leave_request__status='Pending',
+        ).select_related('leave_request__employee', 'leave_request__leave_policy', 'signatory_layer')
+
+        service = ServiceLeaveManagementUtils()
+        queue = []
+        for approval in rows:
+            policy = approval.leave_request.leave_policy
+            if approval.line_manager_id:
+                if not policy.is_line_manager_first_signatory:
+                    continue
+                can_override, can_act, label = False, approval._can_user_act_now(), 'Line Manager'
+            elif approval.department_lead_id:
+                if not policy.is_department_lead_first_signatory:
+                    continue
+                can_override, can_act, label = False, approval._can_user_act_now(), 'Department Head'
+            elif approval.signatory_layer_id:
+                top = approval.leave_request.highest_layer_number()
+                number = approval.signatory_layer.signatory_layer
+                if number == top:
+                    can_override, can_act, label = True, True, f'Highest Layer ({number})'
+                elif approval._can_user_act_now():
+                    can_override, can_act, label = False, True, f'Layer {number}'
+                else:
+                    continue
+            else:
+                continue
+
+            row = LeaveRequestApprovalSerializer(approval, context={'request': self.request}).data
+            row['can_override'] = can_override
+            row['can_act_now'] = can_act
+            row['approver_type'] = label
+            if can_override:
+                row['all_layer_statuses'] = service._get_all_layer_statuses(approval.leave_request)
+            queue.append(row)
+        return queue
 
     def approve(self, pk):
         current_employee = self._current_employee()

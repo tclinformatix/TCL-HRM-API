@@ -61,34 +61,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         
         return layer_statuses
 
-    def _is_employees_turn_in_sequence(self, approval, employee):
-        """Check if it's this employee's turn to approve in the sequence"""
-        from service_leave_management.models import LeaveRequestApproval,CompanyLeaveSignatoryLayer
-
-        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=approval.leave_request.leave_policy
-        ).order_by('signatory_layer')
-        
-        employee_layer_num = approval.signatory.signatory_layer
-        
-        # Check if all previous layers have been approved
-        previous_layers = all_layers.filter(
-            signatory_layer__lt=employee_layer_num
-        )
-        
-        for prev_layer in previous_layers:
-            try:
-                prev_approval = LeaveRequestApproval.objects.get(
-                    leave_request=approval.leave_request,
-                    signatory=prev_layer
-                )
-                if prev_approval.status != 'Approved':
-                    return False
-            except LeaveRequestApproval.DoesNotExist:
-                return False
-        
-        return True
-    
     @staticmethod
     def check_previous_date_leave_eligibility(leave_policy_id):
         from service_leave_management.models import CompanyLeavePolicy
@@ -249,22 +221,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
         return leave_balance_dict
 
-    @staticmethod
-    def get_company_leave_policies(company):
-        from service_leave_management.models import CompanyLeavePolicy
-
-        leave_policy_dict={}
-        leave_policies=CompanyLeavePolicy.objects.filter(company=company,is_active=True)
-        for policy in leave_policies:
-            leave_policy_dict[policy.leave_type] = {
-                'leave_type':policy.leave_type,
-                'leave_days_per_year': policy.leave_days_per_year,
-                'max_carry_forward_days': policy.max_carry_forward_days,
-                'is_paid': policy.is_paid,
-                'terms_and_conditions': policy.terms_and_conditions,
-            }
-        return leave_policy_dict
-    
     @staticmethod
     def resolve_year(value=None):
         """Year from a date/datetime, a 'YYYY-MM-DD' string, a year number, or now.
@@ -512,7 +468,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             LeaveRequestApproval, 
             CompanyLeaveSignatoryLayer
         )
-        from ..serializers import (
+        from ..serializer.leave_approval_serializer import (
             LeaveRequestApprovalSerializer
         )
         try:
@@ -753,7 +709,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 LeaveRequestApproval, 
                 CompanyLeaveSignatoryLayer
             )
-            from ..serializers import (
+            from ..serializer.leave_approval_serializer import (
                 LeaveRequestApprovalSerializer
             )
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
@@ -978,88 +934,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 carry_forward_balance = 0
             )
 
-    def can_edit(self,current_employee,pk):
-        from ..models import LeaveRequestApproval
-        try:
-            approval = LeaveRequestApproval.objects.select_related('leave_request').get(pk=pk)
-            if approval.leave_request.status in ['Approved','Rejected','Cancelled']:
-                return False
-            if approval.line_manager:
-                if approval.line_manager != current_employee:
-                    return False
-            elif approval.department_lead:
-                if approval.department_lead != current_employee:
-                    return False
-                if not approval._can_user_act_now():
-                    return False
-            elif approval.signatory_layer:
-                if approval.signatory_employee != current_employee:
-                    return False
-                if not approval._can_user_act_now():
-                    return False
-            else:
-                return False
-            return True
-        except Exception as e:
-            return False
-
-    @transaction.atomic
-    def edit_leave(self,request,current_employee : EmployeeBasicInformation,pk):
-        from ..models import LeaveRequestApproval,CompanyLeaveSignatoryLayer
-        try:
-            payload = request.data
-
-            leave_start_date = datetime.strptime(payload.get('leave_start_date'), "%Y-%m-%d").date()
-            leave_end_date = datetime.strptime(payload.get('leave_end_date'), "%Y-%m-%d").date()
-
-            approval = LeaveRequestApproval.objects.select_related('leave_request').get(pk=pk)
-            leave_request = approval.leave_request
-
-            if leave_start_date > leave_end_date:
-                return ({'error':f'Leave start date cannot be greater than leave end date'},status.HTTP_400_BAD_REQUEST)
-
-            if self._is_closed_to_this_user(approval.leave_request, current_employee):
-                return ({'error':f"Leave Request already {approval.leave_request.status}. Cannot edit now"},status.HTTP_400_BAD_REQUEST)
-            
-            if approval.line_manager:
-                if approval.line_manager != current_employee:
-                    return ({"error": "You cannot edit now"},status.HTTP_403_FORBIDDEN)
-                
-            elif approval.department_lead:
-                if approval.department_lead != current_employee:
-                    return ({"error": "You cannot edit now"},status.HTTP_403_FORBIDDEN)
-            
-                if not approval._can_user_act_now():
-                    return ({"error": "You cannot edit now"},status.HTTP_400_BAD_REQUEST)
-
-
-            elif approval.signatory_layer:
-                if approval.signatory_employee != current_employee:
-                    return ({"error": "You cannot edit now"},status.HTTP_403_FORBIDDEN)
-                
-                if not approval._can_user_act_now():
-                    return ({"error": "You cannot edit now"},status.HTTP_400_BAD_REQUEST)
-            else:
-                return ({"error": "Invalid approval record"},status.HTTP_400_BAD_REQUEST)
-            
-            title = "Leave Dates Adjusted"
-            description = f"Your leave request dates have been adjusted from ({leave_request.leave_start_date} - {leave_request.leave_end_date}) to ({leave_start_date} - {leave_end_date}) by {current_employee.employee_full_name()}({current_employee.employee_id})"
-            leave_request.leave_start_date = leave_start_date
-            leave_request.leave_end_date = leave_end_date
-            leave_request.save()
-            link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
-            notification = notification_service.create_notification(
-                title=title,
-                description=description,
-                link=link,
-                company=approval.leave_request.employee.employee_company
-            )
-            notification_service.send_to_user(notification, approval.leave_request.employee.employee_id)
-            return ({'success':'Updated'},status.HTTP_200_OK)
-        except Exception as e:
-            return ({'error':f'Error in editing leave: {str(e)}'},status.HTTP_400_BAD_REQUEST)
-
-    @staticmethod
     def get_employee_eligible_leave_policies(employee,year=None,include_details=False,allow_finished_leave_balance=False):
         from ..models import EmployeeLeaveBalance,CompanyLeavePolicy
 

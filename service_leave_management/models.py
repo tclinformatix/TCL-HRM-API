@@ -60,9 +60,6 @@ class CompanyLeavePolicy(models.Model):
         self.clean()
         super().save(*args, **kwargs)
 
-    allow_document_upload = models.BooleanField(default=False)
-    allow_previous_date = models.BooleanField(default=False)
-
     def __str__(self):
         return f"{self.company.name} - {self.leave_type}"
     
@@ -97,14 +94,6 @@ class CompanyLeaveSignatoryLayer(models.Model):
     def is_highest_layer(self):
         max_layer = self._sibling_layers().aggregate(models.Max('signatory_layer'))['signatory_layer__max']
         return self.signatory_layer == max_layer
-
-    def get_next_layer(self):
-        return (
-            self._sibling_layers()
-            .filter(signatory_layer__gt=self.signatory_layer)
-            .order_by('signatory_layer')
-            .first()
-        )
 
     def clean(self):
         """Custom validation for signatory layers"""
@@ -654,7 +643,7 @@ class LeaveRequest(models.Model):
         if self.status == 'Pending':
             return True
         if self.status == 'Approved':
-            return self.leave_policy.allow_previous_date or timezone.now() <= self.owner_cancel_deadline()
+            return timezone.now() <= self.owner_cancel_deadline()
         return False
 
     def layers_for_request(self):
@@ -826,65 +815,6 @@ class LeaveRequest(models.Model):
             'excluded_dates_formatted': [date.strftime('%Y-%m-%d (%A)') for date in non_working_dates]
         }
        
-    def get_current_approval_layer(self):
-    
-        if self.status in ['Approved', 'Rejected', 'Cancelled']:
-            return None
-        
-        # Check line manager approvals first
-        if self.leave_policy.is_line_manager_first_signatory:
-            pending_line_manager_approvals = self.approvals.filter(
-                line_manager__isnull=False,
-                status='Pending'
-            )
-            if pending_line_manager_approvals.exists():
-                return {
-                    'layer': -200,
-                    'type': 'Line Manager',
-                    'approvers': [approval.line_manager for approval in pending_line_manager_approvals]
-                }
-        
-        # Check department head approvals
-        if self.leave_policy.is_department_lead_first_signatory:
-            pending_dept_approvals = self.approvals.filter(
-                department_lead__isnull=False,
-                status='Pending'
-            )
-            if pending_dept_approvals.exists():
-                return {
-                    'layer': -100,
-                    'type': 'Department Head',
-                    'approvers': [approval.department_lead for approval in pending_dept_approvals]
-                }
-        
-        # Check signatory layers
-        employee_location = self.employee.employee_working_location
-        
-        layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=self.leave_policy,
-            signatory_location=employee_location
-        ).order_by('signatory_layer')
-        
-        if not layers.exists():
-            layers = CompanyLeaveSignatoryLayer.objects.filter(
-                company_leave_policy=self.leave_policy,
-                signatory_location__isnull=True
-            ).order_by('signatory_layer')
-        
-        for layer in layers:
-            pending_approvals = self.approvals.filter(
-                signatory_layer=layer,
-                status='Pending'
-            )
-            if pending_approvals.exists():
-                return {
-                    'type': f"Signatory Layer {layer.signatory_layer}",
-                    'layer': layer.signatory_layer,
-                    'approvers': [approval.signatory_employee for approval in pending_approvals]
-                }
-        
-        return None
-
     class Meta:
         verbose_name = "Leave Request"
         verbose_name_plural = "Leave Requests"

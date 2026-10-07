@@ -11,8 +11,8 @@ Covers the self-service flow (employee-leave-request), the HR / approver flow
   decision, and the balance and attendance follow the final status;
 * hand-edited balances and carry-forward stay within the policy.
 
-The legacy routes (policies/, hr/requests/, employee/...) are covered by
-test_leave_management_views.py.
+The legacy routes (policies/, hr/requests/, employee/...) were removed; everything
+here runs on the router.
 """
 import datetime as dt
 
