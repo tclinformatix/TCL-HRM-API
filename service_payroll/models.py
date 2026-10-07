@@ -4049,3 +4049,170 @@ class PayrollPaymentCollectionSettings(models.Model):
 
     class Meta:
         verbose_name = 'Payroll Payment Collection Settings'
+
+class EmergencyAdvancePayout(models.Model):
+    """Money an employee needs before their salary is paid, recorded in one place.
+
+    Which of the two it is depends on the employee's payroll for the chosen pay period, and
+    the server decides that, never the client:
+
+    * **Early payout** — the employee's run for the period is APPROVED. Their net salary is
+      already computed, so it is paid out on the spot through ``PayrollUtils.mark_as_paid``
+      (the same path payroll disbursement and the early payout request take), and the row is
+      written straight in DISBURSED. There is no approval chain: the ``disburse`` permission
+      and the confirmation in the UI are the control.
+    * **Emergency advance** — the period's payroll is not approved yet (no run, DRAFT,
+      CALCULATED or FINALIZED). Nothing is paid here. The row is a placeholder in
+      NOT_MIGRATED until someone imports it into Salary Advance Management, where it goes
+      through the normal advance approval and disbursement and becomes MIGRATED.
+    """
+
+    KIND_EARLY_PAYOUT = 'EARLY_PAYOUT'
+    KIND_EMERGENCY_ADVANCE = 'EMERGENCY_ADVANCE'
+    KIND_CHOICES = [
+        (KIND_EARLY_PAYOUT, 'Early Payout'),
+        (KIND_EMERGENCY_ADVANCE, 'Emergency Advance'),
+    ]
+
+    STATUS_NOT_MIGRATED = 'NOT_MIGRATED'
+    STATUS_MIGRATED = 'MIGRATED'
+    STATUS_DISBURSED = 'DISBURSED'
+    STATUS_CHOICES = [
+        (STATUS_NOT_MIGRATED, 'Not Migrated'),
+        (STATUS_MIGRATED, 'Migrated'),
+        (STATUS_DISBURSED, 'Disbursed'),
+    ]
+
+    #: Where ``amount`` came from. PAYROLL_NET is the approved record's outstanding net and
+    #: is never typed; the other two are the salary-structure default and a manual edit of it.
+    AMOUNT_SOURCE_PAYROLL_NET = 'PAYROLL_NET'
+    AMOUNT_SOURCE_SALARY_DEFAULT = 'SALARY_DEFAULT'
+    AMOUNT_SOURCE_MANUAL = 'MANUAL'
+    AMOUNT_SOURCE_CHOICES = [
+        (AMOUNT_SOURCE_PAYROLL_NET, 'Payroll Net Salary'),
+        (AMOUNT_SOURCE_SALARY_DEFAULT, 'Salary Structure Default'),
+        (AMOUNT_SOURCE_MANUAL, 'Manual'),
+    ]
+
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.PROTECT,
+                                 related_name='emergency_advance_payouts')
+    pay_period = models.ForeignKey(PayPeriod, on_delete=models.PROTECT,
+                                   related_name='emergency_advance_payouts')
+    #: The employee's run for ``pay_period`` when one existed at creation. Always set for an
+    #: early payout; for an emergency advance it records which calculated run, if any, the
+    #: record was raised against.
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name='emergency_advance_payouts')
+
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES)
+    amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    amount_source = models.CharField(max_length=20, choices=AMOUNT_SOURCE_CHOICES)
+    #: The salary-structure figure offered as the default, kept so an edited amount can be
+    #: compared against what was suggested.
+    default_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+
+    reason = models.TextField(blank=True)
+    remarks = models.TextField(blank=True)
+
+    payment_date = models.DateField(null=True, blank=True)
+    disbursed_at = models.DateTimeField(null=True, blank=True)
+    disbursed_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                     null=True, blank=True,
+                                     related_name='emergency_advance_payouts_disbursed')
+
+    migrated_advance = models.OneToOneField(SalaryAdvance, on_delete=models.SET_NULL,
+                                            null=True, blank=True,
+                                            related_name='emergency_source')
+    migrated_at = models.DateTimeField(null=True, blank=True)
+    migrated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                    null=True, blank=True,
+                                    related_name='emergency_advance_payouts_migrated')
+
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='emergency_advance_payouts_created')
+    updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
+                                   null=True, blank=True,
+                                   related_name='emergency_advance_payouts_updated')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Emergency Advance / Early Payout'
+        verbose_name_plural = 'Emergency Advances & Early Payouts'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', 'pay_period']),
+            models.Index(fields=['employee', 'pay_period']),
+        ]
+        constraints = [
+            # One open placeholder per employee and period: a second would be imported as a
+            # second advance against the same salary.
+            models.UniqueConstraint(
+                fields=['employee', 'pay_period'],
+                condition=Q(status='NOT_MIGRATED'),
+                name='uniq_not_migrated_emergency_advance_per_period',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.get_kind_display()} {self.amount} - {self.employee.employee_id} ({self.pay_period})'
+
+
+class PayrollSyncIssue(models.Model):
+    """A change to a payroll input made after the employee's payroll was calculated.
+
+    Written by ``service_payroll.payroll_sync`` when something payroll reads — an advance, a
+    loan, an allowance, a mess fooding sheet, … — changes for an employee who already has a
+    record in a CALCULATED or FINALIZED run for the affected period. The record no longer
+    reflects its inputs until it is recalculated, and recalculating it (the whole run, or the
+    one employee) resolves every open issue for that employee in that run.
+    """
+
+    CHANGE_CREATED = 'CREATED'
+    CHANGE_UPDATED = 'UPDATED'
+    CHANGE_DELETED = 'DELETED'
+    CHANGE_CHOICES = [
+        (CHANGE_CREATED, 'Created'),
+        (CHANGE_UPDATED, 'Updated'),
+        (CHANGE_DELETED, 'Deleted'),
+    ]
+
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='sync_issues')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE,
+                                 related_name='payroll_sync_issues')
+    pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE, related_name='payroll_sync_issues')
+
+    #: Registry key of the input, e.g. ``salary_advance``; ``source_label`` is its display name.
+    source = models.CharField(max_length=50)
+    source_label = models.CharField(max_length=100)
+    object_id = models.CharField(max_length=64)
+    change_type = models.CharField(max_length=10, choices=CHANGE_CHOICES)
+    summary = models.CharField(max_length=255, blank=True)
+
+    changed_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='+')
+    first_detected_at = models.DateTimeField(default=timezone.now)
+    last_detected_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = 'Payroll Sync Issue'
+        verbose_name_plural = 'Payroll Sync Issues'
+        ordering = ['-last_detected_at']
+        indexes = [
+            models.Index(fields=['payroll_run', 'resolved_at']),
+            models.Index(fields=['payroll_run', 'employee', 'resolved_at']),
+        ]
+        constraints = [
+            # Repeated edits to the same object refresh one open issue rather than piling up.
+            models.UniqueConstraint(
+                fields=['payroll_run', 'employee', 'source', 'object_id'],
+                condition=Q(resolved_at__isnull=True),
+                name='uniq_open_payroll_sync_issue',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.source_label} #{self.object_id} — {self.employee_id} in run {self.payroll_run_id}'

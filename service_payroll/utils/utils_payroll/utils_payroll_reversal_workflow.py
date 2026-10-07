@@ -28,6 +28,8 @@ from decimal import Decimal
 
 from django.db import transaction
 
+from service_payroll import payroll_sync
+
 from mess_fooding.models import MessFoodingHeader, MessFoodingPayrollCollection
 from mess_fooding.util.mess_fooding_payroll_collection_util import clear_collections
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
@@ -74,6 +76,7 @@ class PayrollReversalUtils:
     def __init__(self, request=None):
         self.request = request
 
+    @payroll_sync.suppress_tracking
     @transaction.atomic
     def reverse_run(self, payroll_run, *, reason=None, reversal_date=None,
                     release_key=False, set_status='CANCELLED'):

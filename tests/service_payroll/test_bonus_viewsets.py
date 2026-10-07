@@ -529,7 +529,7 @@ class BonusRecordViewSetTests(BonusAPITestCase):
 
     @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
     @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.ManagePermission.get_users_with_permission')
-    def test_create_notifies_approvers_except_creator(self, get_users, notifications):
+    def test_create_notifies_approvers_including_creator(self, get_users, notifications):
         decider = User.objects.create_user(username='decider', password='x')
         get_users.return_value = {decider, self.user}
         with self.captureOnCommitCallbacks(execute=True):
@@ -537,7 +537,7 @@ class BonusRecordViewSetTests(BonusAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(get_users.call_args.kwargs['company_id'], self.company.id)
         sent_to = notifications.send_to_multiple_users.call_args.kwargs['users']
-        self.assertEqual(sent_to, {decider})
+        self.assertEqual(sent_to, {decider, self.user})
 
     @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
     def test_failed_create_notifies_nobody(self, notifications):
@@ -614,7 +614,7 @@ class BonusRecordViewSetTests(BonusAPITestCase):
 
     @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
     @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.ManagePermission.get_users_with_permission')
-    def test_approve_notifies_payers_except_approver(self, get_users, notifications):
+    def test_approve_notifies_payers_including_approver(self, get_users, notifications):
         payer = User.objects.create_user(username='payer', password='x')
         get_users.return_value = {payer, self.user}
         record = self.create_record()
@@ -626,7 +626,7 @@ class BonusRecordViewSetTests(BonusAPITestCase):
         self.assertIn('mark-as-pay', permissions_sql)
         self.assertNotIn('approve', permissions_sql)
         self.assertEqual(get_users.call_args.kwargs['company_id'], self.company.id)
-        self.assertEqual(notifications.send_to_multiple_users.call_args.kwargs['users'], {payer})
+        self.assertEqual(notifications.send_to_multiple_users.call_args.kwargs['users'], {payer, self.user})
 
     @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
     def test_reject_notifies_nobody(self, notifications):
@@ -828,14 +828,14 @@ class BonusRecordBulkSpecTests(BonusFixtureMixin, TestCase):
 
     @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.notification_service')
     @patch('service_payroll.utils.utils_bonuses.utils_bonus_record.ManagePermission.get_users_with_permission')
-    def test_after_commit_sends_one_notification_excluding_uploader(self, get_users, notifications):
+    def test_after_commit_sends_one_notification_including_uploader(self, get_users, notifications):
         decider = User.objects.create_user(username='decider', password='x')
         get_users.return_value = {decider, self.user}
         with self.captureOnCommitCallbacks(execute=True):
             bonus_record_bulk_spec.after_commit(self.ctx, [{'id': '1'}, {'id': '2'}])
         notifications.create_notification.assert_called_once()
         self.assertIn('2 bonus records', notifications.create_notification.call_args.kwargs['title'])
-        self.assertEqual(notifications.send_to_multiple_users.call_args.kwargs['users'], {decider})
+        self.assertEqual(notifications.send_to_multiple_users.call_args.kwargs['users'], {decider, self.user})
 
     def test_unknown_lookups_are_rejected(self):
         self.assertIn('employee_id', self.validate(self.row(employee_id='NOPE')))

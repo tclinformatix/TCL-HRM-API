@@ -16,3 +16,6 @@ class ServicePayrollConfig(AppConfig):
         _register_salary_advance_signatory_handler()
         _register_employee_loan_signatory_handler()
         _register_payroll_run_signatory_handler()
+
+        from service_payroll import payroll_sync
+        payroll_sync.setup()

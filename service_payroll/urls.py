@@ -365,6 +365,7 @@ salary_advance_routes = [
     # Basic CRUD operations
     path('utils/',SalaryAdvanceViewSet.as_view({'get':'fetch_utils'}),name='fetch-utils'),
     path('fetch-all/', SalaryAdvanceViewSet.as_view({'get': 'fetch_all'}), name='salary-advance-fetch-all'),
+    path('importable-emergency-records/', SalaryAdvanceViewSet.as_view({'get': 'importable_emergency_records'}), name='salary-advance-importable-emergency-records'),
     path('<int:pk>/fetch-advance/', SalaryAdvanceViewSet.as_view({'get': 'fetch_advance'}),name='salary-advance-fetch'),
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
@@ -695,6 +696,30 @@ payroll_payment_collection_settings_routes = _module_settings_routes(
 
 
 
+# Emergency Advance & Early Payouts routes
+from service_payroll.views.salary.emergency_advance_payout.emergency_advance_payout_viewset import (
+    EmergencyAdvancePayoutViewSet,
+)
+emergency_advance_payout_routes = [
+    path('utils/', EmergencyAdvancePayoutViewSet.as_view({'get': 'utils'}), name='emergency-advance-payout-utils'),
+    path('employee-context/', EmergencyAdvancePayoutViewSet.as_view({'get': 'employee_context'}), name='emergency-advance-payout-employee-context'),
+    path('period-state/', EmergencyAdvancePayoutViewSet.as_view({'get': 'period_state'}), name='emergency-advance-payout-period-state'),
+    path('fetch-all/', EmergencyAdvancePayoutViewSet.as_view({'get': 'fetch_all'}), name='emergency-advance-payout-fetch-all'),
+    path('<int:pk>/fetch/', EmergencyAdvancePayoutViewSet.as_view({'get': 'fetch'}), name='emergency-advance-payout-fetch'),
+    path('create/', EmergencyAdvancePayoutViewSet.as_view({'post': 'create_record'}), name='emergency-advance-payout-create'),
+    path('disburse/', EmergencyAdvancePayoutViewSet.as_view({'post': 'disburse'}), name='emergency-advance-payout-disburse'),
+    path('<int:pk>/update/', EmergencyAdvancePayoutViewSet.as_view({'patch': 'update_record', 'put': 'update_record'}), name='emergency-advance-payout-update'),
+    path('<int:pk>/delete/', EmergencyAdvancePayoutViewSet.as_view({'delete': 'delete_record'}), name='emergency-advance-payout-delete'),
+    path('<int:pk>/history/', EmergencyAdvancePayoutViewSet.as_view({'get': 'get_instant_history'}), name='emergency-advance-payout-history'),
+    path('model-history/', EmergencyAdvancePayoutViewSet.as_view({'get': 'get_model_history'}), name='emergency-advance-payout-model-history'),
+]
+
+# Payroll sync issues: payroll inputs changed after a run was calculated.
+from service_payroll.views.payroll.payroll_sync_issue import PayrollSyncIssueViewSet
+payroll_sync_issue_routes = [
+    path('for-run/', PayrollSyncIssueViewSet.as_view({'get': 'for_run'}), name='payroll-sync-issues-for-run'),
+]
+
 # My Payroll Payment Collection (employee self-service) routes
 from service_payroll.views.payroll.payroll_payment_collection.my_payroll_payment_collection_viewset import (
     MyPayrollPaymentCollectionViewSet,
@@ -762,6 +787,8 @@ urlpatterns = [
     path('payroll-records/', include(payroll_record_routes)),
     path('my-payroll-payment-collection/', include(my_payroll_payment_collection_routes)),
     path('payroll-payment-collection/', include(employee_payroll_payment_collection_routes)),
+    path('emergency-advance-payouts/', include(emergency_advance_payout_routes)),
+    path('payroll-sync-issues/', include(payroll_sync_issue_routes)),
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),
