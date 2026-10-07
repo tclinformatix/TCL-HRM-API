@@ -313,12 +313,14 @@ def setup_auto_lock_schedule(attendance_settings):
     company = attendance_settings.company
     lock_day = attendance_settings.lock_day_of_month
     
-    # Create crontab schedule - runs at 2 AM on the specified day of each month
+    # Create crontab schedule - runs at 2 AM on the specified day of each month.
+    # A lock day of 29-31 does not exist in every month, so it fires on days 28-31 and
+    # AttendanceLock.check_and_lock_attendance picks the clamped day.
     schedule, created = CrontabSchedule.objects.get_or_create(
         minute=0,
         hour=2,
         day_of_week='*',
-        day_of_month=lock_day,
+        day_of_month=str(lock_day) if lock_day <= 28 else '28-31',
         month_of_year='*'
     )
     
