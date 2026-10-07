@@ -58,6 +58,19 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
 
         return Response(builder.build(),status=status.HTTP_200_OK)
 
+    @require_permission(['salary-advance-management'],['create'])
+    @action(detail=False, methods=['get'])
+    def importable_emergency_records(self, request):
+        """Not-migrated Emergency Advance records the create modal can import."""
+        from ....utils.utils_emergency_advance_payout.emergency_advance_payout import (
+            EmergencyAdvancePayoutUtils,
+        )
+        try:
+            data = EmergencyAdvancePayoutUtils(request).fetch_all(importable=True)
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['salary-advance-management'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):

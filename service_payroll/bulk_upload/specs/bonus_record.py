@@ -285,7 +285,6 @@ class BonusRecordBulkUploadSpec(BulkUploadSpec):
             title=f"Bonus approval required - {count} bonus record{'s' if count != 1 else ''}",
             description=f"{count} bonus record{'s' if count != 1 else ''} uploaded in bulk "
                         f"{'are' if count != 1 else 'is'} pending your approval.",
-            exclude_username=getattr(ctx.job, 'requested_by_username', None),
         )
 
 

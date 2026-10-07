@@ -9,6 +9,9 @@ from signatory_bridge.client import ERPSignatoryClient
 from system_manager.utils.error_handler import flatten_error
 from django.db import transaction
 from employee.models import EmployeeBasicInformation
+from ..utils_emergency_advance_payout.emergency_advance_payout import (
+    migrate_into_advance, unmigrate_for_advance,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +36,7 @@ class SalaryAdvanceUtils:
 
         return builder.build()
 
+    @transaction.atomic
     def create_salary_advance_request(self):
         data = self.request.data
         employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=self.request.data.get('employee'))
@@ -40,6 +44,14 @@ class SalaryAdvanceUtils:
         serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
+            # Imported from Emergency Advance & Early Payouts: the placeholder becomes
+            # MIGRATED in the same transaction, so it cannot be imported twice.
+            source_record_id = data.get('source_emergency_record')
+            if source_record_id:
+                migrate_into_advance(
+                    source_record_id, instance,
+                    EmployeeBasicInformation.objects.filter(employee_id=self.request.user.username).first(),
+                )
             return SalaryAdvanceSerializer(instance, context={'request': self.request}).data
         else:
             raise ValidationError(serializer.errors)
@@ -145,7 +157,10 @@ class SalaryAdvanceUtils:
             PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             if instance.status != 'DRAFT':
                 raise ValidationError("Cannot delete, as not in draft status")    
-            instance.delete()
+            with transaction.atomic():
+                # An emergency advance imported into this draft goes back to the import list.
+                unmigrate_for_advance(instance)
+                instance.delete()
             return {'id':f'id:{salary_advance_pk} deleted'}
         except Exception as e:
             raise ValidationError(f"Error: {flatten_error(e)}")

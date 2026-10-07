@@ -48,6 +48,7 @@ from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
+from service_payroll import payroll_sync
 from service_payroll.utils.utils_payroll import attendance_rules
 from service_payroll.utils.utils_payroll.payroll_location import (
     annotate_payroll_location, payroll_location, payroll_location_name,
@@ -836,6 +837,7 @@ class PayrollUtils(AuditLogMixin):
         tax_details.delete()
 
     @staticmethod
+    @payroll_sync.suppress_tracking
     @transaction.atomic
     def recalculate_employees_on_run(payroll_run, employees):
         """
@@ -859,6 +861,7 @@ class PayrollUtils(AuditLogMixin):
         PayrollUtils._reset_calculation_state(payroll_run, employees=employees)
         records, errors = PayrollUtils.calculate_employees_on_run(payroll_run, employees)
         PayrollUtils.recalculate_run_totals(payroll_run)
+        payroll_sync.resolve_issues(payroll_run, employees)
         return records, errors
 
     def addable_employees(self, pk):
@@ -993,6 +996,7 @@ class PayrollUtils(AuditLogMixin):
             advance.save()
         advance_recoveries.delete()
 
+    @payroll_sync.suppress_tracking
     @transaction.atomic
     def calculate_payroll_run(self,pk):
         try:
@@ -1194,6 +1198,8 @@ class PayrollUtils(AuditLogMixin):
             payroll_run.include_loans = include_loans
             payroll_run.include_advances = include_advances
             payroll_run.save()
+            # Every record now reflects its inputs as they stand.
+            payroll_sync.resolve_issues(payroll_run)
 
             return payroll_run,calculation_summary,calc_data,errors
 
@@ -1287,6 +1293,7 @@ class PayrollUtils(AuditLogMixin):
         )
     
     
+    @payroll_sync.suppress_tracking
     @transaction.atomic
     def mark_as_paid(self, request, payroll_run, employee_ids, payment_date, send_emails,
                      disbursement=None, amounts=None):

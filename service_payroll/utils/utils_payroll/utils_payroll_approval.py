@@ -8,6 +8,7 @@ from service_payroll.models import (PayrollSignatoryApprovalLayer,
 from mess_fooding.models import MessFoodingHeader
 from mess_fooding.util.mess_fooding_payroll_collection_util import record_collections
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
+from service_payroll import payroll_sync
 from service_payroll.utils._utils_loan.utils_loan_schedule import settle_installment
 from decimal import Decimal
 from django.utils import timezone
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 class PayrollApprovalUtil:
 
+    @payroll_sync.suppress_tracking
     def _process_financial_updates(self, payroll_run):
         """Handle loan, advance, overtime and bonus updates after final approval.
 

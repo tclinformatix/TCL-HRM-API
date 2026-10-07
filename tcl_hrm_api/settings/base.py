@@ -168,6 +168,8 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # CRUD Logging Middleware for employee app
     'employee.audit_utils.AuditLogMiddleware',
+    # Lets payroll_sync record who changed a payroll input after calculation.
+    'service_payroll.payroll_sync.tracking.CurrentRequestMiddleware',
     
 ]
 

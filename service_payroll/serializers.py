@@ -3614,6 +3614,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
+    emergency_source = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
@@ -3624,9 +3625,23 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'remaining_balance', 'status', 'approved_by', 'approved_by_name',
             'approved_at', 'reason', 'purpose', 'purpose_display', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
-            'signatory_details','signatory_history','created_by_info','updated_by_info'
+            'signatory_details','signatory_history','created_by_info','updated_by_info',
+            'emergency_source',
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
+
+    def get_emergency_source(self, obj):
+        """The Emergency Advance record this advance was imported from, if any."""
+        try:
+            source = obj.emergency_source
+        except ObjectDoesNotExist:
+            return None
+        return {
+            'id': source.pk,
+            'amount': source.amount,
+            'pay_period_name': source.pay_period.period_name,
+            'created_at': source.created_at,
+        }
 
     def get_updated_by_info(self,obj):
         return actor_info(obj, 'updated_by')
@@ -5424,3 +5439,128 @@ class AttendancePayrollRuleSerializer(serializers.ModelSerializer):
                     "Edit that rule, or give this one a different effective date.")
 
         return attrs
+
+
+class EmergencyAdvancePayoutListSerializer(serializers.ModelSerializer):
+    """Row on the Emergency Advance & Early Payouts list, and in the advance import picker."""
+
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField()
+    pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
+    pay_period_start = serializers.DateField(source='pay_period.start_date', read_only=True)
+    payroll_run_name = serializers.CharField(source='payroll_run.run_name', read_only=True, default=None)
+    kind_display = serializers.CharField(source='get_kind_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    amount_source_display = serializers.CharField(source='get_amount_source_display', read_only=True)
+    migrated_advance_id = serializers.IntegerField(read_only=True)
+    #: Annotated by the list query: an open payroll sync issue points at this record.
+    has_sync_issue = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EmergencyAdvancePayout
+        fields = [
+            'id', 'employee_id', 'employee_name', 'pay_period', 'pay_period_name',
+            'pay_period_start', 'payroll_run', 'payroll_run_name', 'kind', 'kind_display',
+            'status', 'status_display', 'amount', 'amount_source', 'amount_source_display',
+            'default_amount', 'reason', 'remarks', 'payment_date', 'migrated_advance_id',
+            'has_sync_issue', 'can_edit', 'can_delete', 'created_at', 'updated_at',
+        ]
+
+    def get_employee_name(self, obj):
+        return obj.employee.employee_full_name() if obj.employee else None
+
+    def get_has_sync_issue(self, obj):
+        return bool(getattr(obj, 'has_sync_issue', False))
+
+    def get_can_edit(self, obj):
+        return obj.status == EmergencyAdvancePayout.STATUS_NOT_MIGRATED
+
+    def get_can_delete(self, obj):
+        return obj.status == EmergencyAdvancePayout.STATUS_NOT_MIGRATED
+
+
+class EmergencyAdvancePayoutDetailSerializer(EmergencyAdvancePayoutListSerializer):
+    employee_details = serializers.SerializerMethodField()
+    payroll_run_status = serializers.CharField(source='payroll_run.status', read_only=True, default=None)
+    migrated_advance = serializers.SerializerMethodField()
+    sync_issues = serializers.SerializerMethodField()
+    created_by_info = serializers.SerializerMethodField()
+    updated_by_info = serializers.SerializerMethodField()
+    disbursed_by_info = serializers.SerializerMethodField()
+    migrated_by_info = serializers.SerializerMethodField()
+
+    class Meta(EmergencyAdvancePayoutListSerializer.Meta):
+        fields = EmergencyAdvancePayoutListSerializer.Meta.fields + [
+            'employee_details', 'payroll_run_status', 'migrated_advance', 'sync_issues',
+            'disbursed_at', 'migrated_at', 'created_by_info', 'updated_by_info',
+            'disbursed_by_info', 'migrated_by_info',
+        ]
+
+    def get_employee_details(self, obj):
+        return employee_details(obj.employee)
+
+    def get_migrated_advance(self, obj):
+        advance = obj.migrated_advance
+        if not advance:
+            return None
+        return {
+            'id': advance.pk,
+            'advance_amount': advance.advance_amount,
+            'status': advance.status,
+            'status_display': advance.get_status_display(),
+            'recovery_period_name': advance.recovery_start_period.period_name
+            if advance.recovery_start_period_id else None,
+        }
+
+    def get_has_sync_issue(self, obj):
+        return bool(self.get_sync_issues(obj))
+
+    def get_sync_issues(self, obj):
+        if not hasattr(self, '_sync_issues_cache'):
+            self._sync_issues_cache = {}
+        if obj.pk not in self._sync_issues_cache:
+            from service_payroll.payroll_sync import open_issues
+            self._sync_issues_cache[obj.pk] = PayrollSyncIssueSerializer(
+                open_issues().filter(source='emergency_advance', object_id=str(obj.pk))
+                .select_related('payroll_run', 'changed_by'),
+                many=True,
+            ).data
+        return self._sync_issues_cache[obj.pk]
+
+    def get_created_by_info(self, obj):
+        return actor_info(obj, 'created_by')
+
+    def get_updated_by_info(self, obj):
+        return actor_info(obj, 'updated_by')
+
+    def get_disbursed_by_info(self, obj):
+        return actor_info(obj, 'disbursed_by')
+
+    def get_migrated_by_info(self, obj):
+        return actor_info(obj, 'migrated_by')
+
+
+class PayrollSyncIssueSerializer(serializers.ModelSerializer):
+    payroll_run_name = serializers.CharField(source='payroll_run.run_name', read_only=True)
+    payroll_run_status = serializers.CharField(source='payroll_run.status', read_only=True)
+    employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
+    employee_name = serializers.SerializerMethodField()
+    change_type_display = serializers.CharField(source='get_change_type_display', read_only=True)
+    changed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PayrollSyncIssue
+        fields = [
+            'id', 'payroll_run', 'payroll_run_name', 'payroll_run_status', 'employee_id',
+            'employee_name', 'pay_period', 'source', 'source_label', 'object_id',
+            'change_type', 'change_type_display', 'summary', 'changed_by_name',
+            'first_detected_at', 'last_detected_at',
+        ]
+
+    def get_employee_name(self, obj):
+        return obj.employee.employee_full_name() if obj.employee else None
+
+    def get_changed_by_name(self, obj):
+        return obj.changed_by.employee_full_name() if obj.changed_by_id and obj.changed_by else None

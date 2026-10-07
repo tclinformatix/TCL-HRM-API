@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 BONUS_RECORD_LIST_URL = 'salary/bonus-records'
 
 
-def notify_bonus_permission_holders(company, actions, title, description, url=BONUS_RECORD_LIST_URL, exclude_username=None):
+def notify_bonus_permission_holders(company, actions, title, description, url=BONUS_RECORD_LIST_URL):
     """
     Notify everyone in `company` who holds any of `actions` on bonus records.
 
@@ -51,8 +51,6 @@ def notify_bonus_permission_holders(company, actions, title, description, url=BO
                 action__name__in=actions,
             )
             users = ManagePermission.get_users_with_permission(permissions, company_id=company.pk)
-            if exclude_username:
-                users = {user for user in users if user.username != exclude_username}
             if not users:
                 return
             notification = notification_service.create_notification(
@@ -68,16 +66,14 @@ def notify_bonus_permission_holders(company, actions, title, description, url=BO
     transaction.on_commit(send)
 
 
-def notify_bonus_deciders(company, title, description, url=BONUS_RECORD_LIST_URL, exclude_username=None):
+def notify_bonus_deciders(company, title, description, url=BONUS_RECORD_LIST_URL):
     """Tell everyone who can approve or reject bonus records in `company` that one is waiting."""
-    notify_bonus_permission_holders(company, ['approve', 'reject'], title, description, url, exclude_username)
+    notify_bonus_permission_holders(company, ['approve', 'reject'], title, description, url)
 
 
-def notify_bonus_payers(company, title, description, url=BONUS_RECORD_LIST_URL, exclude_username=None):
+def notify_bonus_payers(company, title, description, url=BONUS_RECORD_LIST_URL):
     """Tell everyone who can mark bonus records as paid in `company` that one is ready for payment."""
-    notify_bonus_permission_holders(
-        company, [BONUS_RECORD_MARK_AS_PAID_ACTION], title, description, url, exclude_username
-    )
+    notify_bonus_permission_holders(company, [BONUS_RECORD_MARK_AS_PAID_ACTION], title, description, url)
 
 
 class BonusRecordUtils(AuditLogMixin):
@@ -309,7 +305,6 @@ class BonusRecordUtils(AuditLogMixin):
                     f"({bonus_record.pay_period.period_name}) is pending your approval."
                 ),
                 url=f'{BONUS_RECORD_LIST_URL}/{bonus_record.pk}',
-                exclude_username=self.request.user.username,
             )
             return data
         except Exception:
@@ -407,7 +402,6 @@ class BonusRecordUtils(AuditLogMixin):
                 f"has been approved and is ready to be marked as paid."
             ),
             url=f'{BONUS_RECORD_LIST_URL}/{bonus_record.pk}',
-            exclude_username=self.request.user.username,
         )
 
     @transaction.atomic
@@ -485,7 +479,6 @@ class BonusRecordUtils(AuditLogMixin):
                         f"{len(records)} bonus records have been approved and are ready to be marked as paid."
                     ),
                     url=f'{BONUS_RECORD_LIST_URL}?company_id={company.pk}&status=APPROVED',
-                    exclude_username=self.request.user.username,
                 )
 
         succeeded = sum(1 for result in results if result['success'])
