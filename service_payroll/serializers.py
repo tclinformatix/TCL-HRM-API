@@ -2425,7 +2425,7 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_calculated_amount(self, obj):
-        """The amount payroll would pay: the override, else what the bonus type works out to."""
+        """What the bonus type works out to from the employee's salary; `bonus_amount` is what the user entered."""
         try:
             return obj.calculate_bonus_amount()
         except ValueError:
@@ -2501,7 +2501,7 @@ class BonusRecordDetailSerializer(serializers.ModelSerializer):
         return actor_info(obj, 'approved_by')
 
     def get_calculated_amount(self, obj):
-        """The amount payroll would pay: the override, else what the bonus type works out to."""
+        """What the bonus type works out to from the employee's salary; `bonus_amount` is what the user entered."""
         try:
             return obj.calculate_bonus_amount()
         except ValueError:
@@ -2533,6 +2533,14 @@ class BonusRecordDetailSerializer(serializers.ModelSerializer):
 
     def get_can_mark_as_paid(self, obj):
         return obj.status == 'APPROVED' and self._has_permission('update')
+
+
+#: The user always states what to pay; `calculated_amount` is only the reference.
+BONUS_AMOUNT_REQUIRED = {
+    'required': True,
+    'allow_null': False,
+    'error_messages': {'required': "Bonus amount is required.", 'null': "Bonus amount is required."},
+}
 
 
 class BonusRecordWriteMixin(BlankToNoneMixin):
@@ -2608,7 +2616,7 @@ class BonusRecordCreateSerializer(BonusRecordWriteMixin, serializers.ModelSerial
         model = BonusRecord
         fields = ['id', 'employee', 'bonus_type', 'pay_period', 'bonus_amount', 'bonus_date', 'remarks']
         read_only_fields = ['id']
-        extra_kwargs = {'pay_period': {'required': True}}
+        extra_kwargs = {'pay_period': {'required': True}, 'bonus_amount': BONUS_AMOUNT_REQUIRED}
 
 
 class BonusRecordUpdateSerializer(BonusRecordWriteMixin, serializers.ModelSerializer):
@@ -2618,6 +2626,8 @@ class BonusRecordUpdateSerializer(BonusRecordWriteMixin, serializers.ModelSerial
         model = BonusRecord
         fields = ['id', 'employee', 'bonus_type', 'pay_period', 'bonus_amount', 'bonus_date', 'remarks']
         read_only_fields = ['id', 'employee']
+        # Partial updates may leave it out, but cannot clear it.
+        extra_kwargs = {'bonus_amount': BONUS_AMOUNT_REQUIRED}
 
 
 class BonusRecordDecisionSerializer(serializers.Serializer):

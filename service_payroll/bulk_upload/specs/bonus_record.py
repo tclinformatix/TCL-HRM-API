@@ -68,9 +68,9 @@ class BonusRecordBulkUploadSpec(BulkUploadSpec):
     description = 'Raise bonuses for employees — one row per bonus. Records are created pending approval.'
 
     instructions = (
-        'Employee ID, Bonus Type Code, Bonus Date and Pay Period are required.',
+        'Employee ID, Bonus Type Code, Bonus Amount, Bonus Date and Pay Period are required.',
         'Pick the employee, bonus type and pay period from the dropdowns.',
-        'Leave Bonus Amount blank to use what the bonus type works out to.',
+        'Bonus Amount is the amount paid. The calculated amount from the bonus type and salary is shown alongside it for reference.',
         'Dates use YYYY-MM-DD.',
         'An employee can have only one bonus of a type per pay period.',
         'Every uploaded bonus is created pending approval.',
@@ -83,8 +83,8 @@ class BonusRecordBulkUploadSpec(BulkUploadSpec):
                    reference='employees', width=30),
         ColumnSpec('bonus_type', 'Bonus Type Code', KIND_LOOKUP, required=True,
                    reference='bonus_types', width=30),
-        ColumnSpec('bonus_amount', 'Bonus Amount', KIND_DECIMAL, width=16, number_format='#,##0.00',
-                   help_text='Leave blank to use what the bonus type works out to.'),
+        ColumnSpec('bonus_amount', 'Bonus Amount', KIND_DECIMAL, required=True, width=16,
+                   number_format='#,##0.00', help_text='The amount to pay. Must be greater than zero.'),
         ColumnSpec('bonus_date', 'Bonus Date', KIND_DATE, required=True, width=16),
         ColumnSpec('pay_period', 'Pay Period', KIND_LOOKUP, required=True,
                    reference='pay_periods', width=24),
