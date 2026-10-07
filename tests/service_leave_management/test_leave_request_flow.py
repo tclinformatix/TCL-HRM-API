@@ -401,9 +401,9 @@ class ApprovalFlowTest(LeaveFlowTestBase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(leave_request.status, 'Rejected')
         self.assertEqual(self.balance().total_used_days, 0)
-        self.assertEqual(
-            set(AttendanceRecord.objects.filter(employee=self.subject).values_list('status', flat=True)), {'absent'},
-        )
+        # The days are in the future: the leave's on_leave records are removed and the
+        # engine decides each day when it comes, instead of cancelled leave staying on the calendar.
+        self.assertFalse(AttendanceRecord.objects.filter(employee=self.subject).exists())
 
     def test_a_lower_layer_cannot_override(self):
         leave_request = self.requested(0, 0)
@@ -414,16 +414,28 @@ class ApprovalFlowTest(LeaveFlowTestBase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(leave_request.status, 'Rejected')
 
-    def test_locked_attendance_blocks_the_approval(self):
-        leave_request = self.requested(0, 0)
+    def test_a_locked_day_is_left_alone_when_leave_is_approved(self):
+        leave_request = self.requested(0, 1)
         AttendanceRecord.objects.create(employee=self.subject, date=self.day(0), status='absent', is_locked=True)
 
         response = self.act(self.final_user, leave_request, self.final_approver, 'approve')
 
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.status, 'Approved')
+        self.assertEqual(AttendanceRecord.objects.get(employee=self.subject, date=self.day(0)).status, 'absent')
+        self.assertEqual(AttendanceRecord.objects.get(employee=self.subject, date=self.day(1)).status, 'on_leave')
+
+    def test_approved_leave_cannot_be_reversed_over_a_locked_day(self):
+        leave_request = self.fully_approved(0, 1)
+        AttendanceRecord.objects.filter(employee=self.subject, date=self.day(1)).update(is_locked=True)
+
+        response = self.act(self.final_user, leave_request, self.final_approver, 'override-reject', comments='Changed plans')
+
         self.assertEqual(response.status_code, 400)
-        self.assertIn('locked', str(response.data))
-        self.assertEqual(leave_request.status, 'Pending')
-        self.assertEqual(self.balance().total_used_days, 0)
+        self.assertIn(str(self.day(1)), str(response.data))
+        self.assertEqual(leave_request.status, 'Approved')
+        self.assertEqual(self.balance().total_used_days, 2)
+        self.assertEqual(self.approval(leave_request, self.final_approver).status, 'Approved')
 
 
 class HRLeaveManagementTest(LeaveFlowTestBase):

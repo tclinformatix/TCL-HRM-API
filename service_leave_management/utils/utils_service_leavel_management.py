@@ -355,6 +355,16 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         return False
         
     @staticmethod
+    def locked_attendance_dates(employee, start_date, end_date):
+        """Days in the range whose attendance payroll has already locked."""
+        from attendance.models import AttendanceRecord
+        return [
+            str(day) for day in AttendanceRecord.objects.filter(
+                employee=employee, date__range=(start_date, end_date), is_locked=True,
+            ).order_by('date').values_list('date', flat=True)
+        ]
+
+    @staticmethod
     def update_attendance_record_on_approval(status,leave_policy,employee,leave_start_date,leave_end_date):
 
         from attendance.models import AttendanceRecord, AttendanceStatus
@@ -389,16 +399,25 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 attendance_record.status = approved_status_for(current_date)
                 attendance_record.save()
             elif status in ['Cancelled', 'Rejected']:
-                # Only fall back to absent when there is nothing else to go on: no
-                # real punch, a working day, and not in the future. Blanket-marking
-                # absent destroyed genuine data and invented absences on days off.
-                is_day_off = (
-                    Holiday.is_date_off(employee.employee_company, current_date, employee.employee_working_location)
-                    or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee, current_date)
-                )
-                if not attendance_record.check_in_time and not is_day_off and current_date <= today:
-                    attendance_record.status = AttendanceStatus.ABSENT
-                    attendance_record.save()
+                # Never touch a real punch. A future day that the leave marked on_leave
+                # goes back to "nothing recorded" so the engine decides it when the day
+                # comes -- leaving on_leave there kept cancelled leave on the calendar
+                # and in payroll. A past empty day is a working-day absence, or a plain
+                # holiday when it was a day off.
+                if attendance_record.pk is not None and not attendance_record.check_in_time:
+                    is_day_off = (
+                        Holiday.is_date_off(employee.employee_company, current_date, employee.employee_working_location)
+                        or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee, current_date)
+                    )
+                    if current_date > today:
+                        if attendance_record.status == AttendanceStatus.ON_LEAVE:
+                            attendance_record.delete()
+                    elif not is_day_off:
+                        attendance_record.status = AttendanceStatus.ABSENT
+                        attendance_record.save()
+                    elif attendance_record.status == AttendanceStatus.ON_LEAVE:
+                        attendance_record.status = AttendanceStatus.HOLIDAY
+                        attendance_record.save()
 
             current_date += timedelta(days=1)
 

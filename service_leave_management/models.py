@@ -420,6 +420,16 @@ class LeaveRequest(models.Model):
                     self._update_leave_balance_with_action('Approved')
                 
                 # Restore balance: approved → cancelled OR approved -> Rejected
+                elif old_status == 'Approved' and self.status in ('Cancelled', 'Rejected') and (
+                        locked := ServiceLeaveManagementUtils.locked_attendance_dates(
+                            self.employee, self.leave_start_date, self.leave_end_date)):
+                    # Payroll has already used these days; reversing the leave would
+                    # leave the payslip and the balance disagreeing.
+                    raise ValidationError(
+                        "This leave cannot be reversed: attendance is locked (payroll has run) for "
+                        + ", ".join(locked) + ". Ask payroll to reopen the period first."
+                    )
+
                 elif old_status == 'Approved' and self.status == 'Cancelled':
                     self._update_leave_balance_with_action('Cancelled')
                 

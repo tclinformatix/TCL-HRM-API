@@ -186,3 +186,69 @@ class ChargedDaysSnapshotTest(LeaveFlowTestBase):
         self.act(self.final_user, leave_request, self.final_approver, 'override-reject', comments='x')
 
         self.assertEqual(self.balance().total_used_days, 0)
+
+
+class RegularizationReversalTest(LeaveFlowTestBase):
+
+    def revert(self, leave_request, requested_status='on_leave'):
+        from types import SimpleNamespace
+        from attendance.models import AttendanceRecord
+        from attendance.utils.utils_regularization.utils_regularization_signatory import (
+            AttendanceRegularizationSignatoryHandler,
+        )
+        record = AttendanceRecord.objects.get(employee=self.subject, date=leave_request.leave_start_date)
+        stub = SimpleNamespace(
+            id='stub', pk='stub', attendance_record=record, employee=self.subject, date=record.date,
+            current_check_in_time=None, current_check_out_time=None, current_status='absent',
+            current_workhours=0, current_overtime_hours=0,
+            approved_requested_status=requested_status, requested_status=requested_status,
+            requested_leave_type=self.casual, reason='forgot',
+        )
+        AttendanceRegularizationSignatoryHandler().revert_attendance_record(stub)
+
+    def test_reversing_an_approved_one_day_leave_cancels_it_instead_of_orphaning_it(self):
+        leave_request = self.fully_approved(0, 0)
+
+        self.revert(leave_request)
+
+        leave_request.refresh_from_db()
+        self.assertEqual(leave_request.status, 'Cancelled')
+        self.assertEqual(self.balance().total_used_days, 0)
+
+
+class EngineAgreesWithApprovalOnDaysOffTest(LeaveFlowTestBase):
+
+    def recompute(self, leave_request, offset):
+        import datetime as dt
+        from django.utils import timezone
+        from attendance.attendance_engine import recompute_days
+        recompute_days(self.alpha, [(self.subject.pk, leave_request.leave_start_date + dt.timedelta(days=offset))])
+        from attendance.models import AttendanceRecord
+        return AttendanceRecord.objects.filter(
+            employee=self.subject, date=leave_request.leave_start_date + dt.timedelta(days=offset),
+        ).values_list('status', flat=True).first()
+
+    def make_past_leave(self, include_holidays):
+        import datetime as dt
+        from django.utils import timezone
+        self.casual.include_holidays = include_holidays
+        self.casual.save()
+        monday = timezone.localdate() - dt.timedelta(days=21)
+        monday -= dt.timedelta(days=monday.weekday())
+        leave_request = LeaveRequest(
+            employee=self.subject, leave_policy=self.casual, leave_start_date=monday,
+            leave_end_date=monday + dt.timedelta(days=6), leave_days=5, status='Approved',
+        )
+        leave_request.save(skip_custom_logic=True)
+        return leave_request
+
+    def test_a_weekend_inside_leave_stays_a_holiday_when_the_policy_does_not_count_holidays(self):
+        leave_request = self.make_past_leave(include_holidays=False)
+
+        self.assertEqual(self.recompute(leave_request, 0), 'on_leave')   # Monday
+        self.assertEqual(self.recompute(leave_request, 4), 'holiday')    # Friday (weekend here)
+
+    def test_a_weekend_inside_leave_is_leave_when_the_policy_counts_holidays(self):
+        leave_request = self.make_past_leave(include_holidays=True)
+
+        self.assertEqual(self.recompute(leave_request, 4), 'on_leave')

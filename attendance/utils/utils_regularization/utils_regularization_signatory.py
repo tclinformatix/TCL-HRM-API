@@ -1,4 +1,5 @@
 import logging
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
@@ -189,7 +190,9 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
             ).first()
             if leave_request:
                 leave_policy = leave_request.leave_policy
-                leave_request.status = 'Pending'
+                # Cancelled, not Pending: a Pending request needs approval rows, and
+                # this one has none left, so nobody could ever act on it.
+                leave_request.status = 'Cancelled'
                 leave_request.save(skip_custom_logic=True)
 
                 current_year = regularization_request.date.year
@@ -223,7 +226,15 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
                     leave_reason=f"Regularization request for {regularization_request.date}. Reason: {regularization_request.reason}",
                     balance_already_updated=False
                 )
-                leave_request.save(skip_custom_logic=True)
+                try:
+                    # Full save so the request gets its approval rows; a request
+                    # saved without them would sit Pending with nobody able to act.
+                    leave_request.save()
+                except ValidationError as error:
+                    logger.warning(
+                        "Could not restore the leave request for rejected regularization %s: %s",
+                        regularization_request.pk, error,
+                    )
 
     def update_attendance_record(self, regularization_request):
         """

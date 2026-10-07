@@ -222,7 +222,7 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
     ).load_employee_specific(employees)
 
     punches_by_pair = _load_punches(company, employees, dates, windows)
-    leave_days = _load_leave_days(employees, start, end)
+    leave_days = _load_leave_days(employees, start, end, calendar)
     existing = _load_existing_records(employee_ids, start, end)
     # Locking is a per-row flag, so a closed day is recognised by the company's other
     # locked rows on that date. No new row may appear inside it.
@@ -537,21 +537,30 @@ def _load_punches(company, employees, dates, windows) -> dict:
     return by_pair
 
 
-def _load_leave_days(employees, start: dt.date, end: dt.date) -> dict:
-    """Approved leave, expanded to a per-employee set of dates, in one query."""
+def _load_leave_days(employees, start: dt.date, end: dt.date, calendar) -> dict:
+    """Approved leave, expanded to a per-employee set of dates, in one query.
+
+    A policy that does not count holidays does not charge them, so a day off inside
+    such a leave stays a holiday rather than turning into on_leave (the approval
+    writes it as a holiday too; the engine must agree).
+    """
     leave_days = defaultdict(set)
+    by_pk = {e.pk: e for e in employees}
     rows = LeaveRequest.objects.filter(
-        employee_id__in=[e.pk for e in employees],
+        employee_id__in=list(by_pk),
         leave_start_date__lte=end,
         leave_end_date__gte=start,
         status='Approved',
-    ).values_list('employee_id', 'leave_start_date', 'leave_end_date')
+    ).values_list('employee_id', 'leave_start_date', 'leave_end_date', 'leave_policy__include_holidays')
 
-    for employee_id, leave_start, leave_end in rows:
+    for employee_id, leave_start, leave_end, include_holidays in rows:
+        employee = by_pk[employee_id]
+        location = employee.employee_working_location
         cursor = max(leave_start, start)
         stop = min(leave_end, end)
         while cursor <= stop:
-            leave_days[employee_id].add(cursor)
+            if include_holidays or not calendar.is_off_for(employee, cursor, location):
+                leave_days[employee_id].add(cursor)
             cursor += dt.timedelta(days=1)
 
     return leave_days
