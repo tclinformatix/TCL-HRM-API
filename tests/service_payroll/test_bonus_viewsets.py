@@ -352,6 +352,7 @@ class BonusRecordViewSetTests(BonusAPITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertIsNone(response.data['calculated_amount'])
+        self.assertIsNone(response.data['breakdown']['salary'])
 
     def test_calculate_amount_validation(self):
         missing = self.client.get(f'{BONUS_RECORDS}calculate-amount/')
@@ -418,6 +419,14 @@ class BonusRecordViewSetTests(BonusAPITestCase):
             f'&bonus_type_id={percentage.id}'
         )
         self.assertEqual(Decimal(preview.data['calculated_amount']), Decimal('20000'))
+        salary = preview.data['breakdown']['salary']
+        self.assertEqual(salary['salary_structure_name'], 'Standard')
+        self.assertEqual(salary['salary_basis'], 'BASE_SALARY')
+        self.assertFalse(salary['is_custom'])
+        self.assertEqual(Decimal(salary['monthly_salary']), Decimal('40000'))
+        bonus_type = preview.data['breakdown']['bonus_type']
+        self.assertEqual(bonus_type['calculation_type'], 'PERCENTAGE')
+        self.assertEqual(Decimal(bonus_type['percentage']), Decimal('50'))
 
         response = self.client.post(
             f'{BONUS_RECORDS}create/',

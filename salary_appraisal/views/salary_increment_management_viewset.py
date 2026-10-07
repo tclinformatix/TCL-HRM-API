@@ -18,7 +18,7 @@ class SalaryIncrementManagementViewSet(viewsets.ViewSet):
     def _utils(self):
         return SalaryIncrementManagementUtils(self.request)
 
-    @require_permission([permission_name],['view_salary_requests'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=["GET"], url_path="utils")
     def fetch_utils(self, request):
         try:
@@ -28,7 +28,7 @@ class SalaryIncrementManagementViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['view_salary_requests'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=["GET"], url_path="current-salary")
     def fetch_current_salary(self, request):
         try:
@@ -38,7 +38,7 @@ class SalaryIncrementManagementViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['view_salary_requests'])
+    @require_permission([permission_name],['view'])
     @action(detail=False, methods=["GET"], url_path="fetch")
     def fetch_all(self, request):
         try:
@@ -48,7 +48,7 @@ class SalaryIncrementManagementViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['view_salary_requests'])
+    @require_permission([permission_name],['view'])
     @action(detail=True, methods=["GET"], url_path="details")
     def fetch_details(self, request, pk=None):
         try:
@@ -58,7 +58,7 @@ class SalaryIncrementManagementViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['create_salary_request'])
+    @require_permission([permission_name],['create'])
     @action(detail=False, methods=["POST"], url_path="create")
     def create_request(self, request):
         try:
@@ -68,7 +68,7 @@ class SalaryIncrementManagementViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['update_salary_request'])
+    @require_permission([permission_name],['update'])
     @action(detail=True, methods=["PATCH"], url_path="update")
     def update_request(self, request, pk=None):
         try:
@@ -78,7 +78,7 @@ class SalaryIncrementManagementViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['cancel_salary_request'])
+    @require_permission([permission_name],['cancel'])
     @action(detail=True, methods=["PATCH"], url_path="cancel")
     def cancel_request(self, request, pk=None):
         try:
@@ -88,7 +88,7 @@ class SalaryIncrementManagementViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['submit_salary_request'])
+    @require_permission([permission_name],['submit'])
     @action(detail=True, methods=["POST"], url_path="submit")
     def submit_request(self, request, pk=None):
         try:
