@@ -14,7 +14,8 @@ from django.shortcuts import get_object_or_404
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from notification.utils.service import notification_service
-from ...models import BonusRecord, BonusType
+from ...models import BonusRecord, BonusType, EmployeeSalaryStructure
+from ..utils_workhours import get_working_hours_per_month
 from ...serializers import (
     BonusRecordListSerializer,
     BonusRecordDetailSerializer,
@@ -199,14 +200,30 @@ class BonusRecordUtils(AuditLogMixin):
             if employee.employee_company_id != bonus_type.company_id:
                 raise ValidationError("Employee and bonus type must belong to the same company")
 
+            salary = self._salary_breakdown(employee)
             data = {
                 'employee_id': employee.employee_id,
                 'bonus_type_id': bonus_type.id,
                 'bonus_type_name': bonus_type.bonus_name,
                 'calculation_type': bonus_type.calculation_type,
+                'breakdown': {
+                    'salary': salary,
+                    'bonus_type': {
+                        'bonus_name': bonus_type.bonus_name,
+                        'bonus_code': bonus_type.bonus_code,
+                        'calculation_type': bonus_type.calculation_type,
+                        'calculation_type_display': bonus_type.get_calculation_type_display(),
+                        'percentage': bonus_type.percentage,
+                        'default_amount': bonus_type.default_amount,
+                        'is_taxable': bonus_type.is_taxable,
+                    },
+                },
             }
             try:
-                data['calculated_amount'] = BonusRecord(employee=employee, bonus_type=bonus_type).calculate_bonus_amount()
+                # Pass the salary already looked up so the breakdown and the amount use the same figure.
+                data['calculated_amount'] = BonusRecord(employee=employee, bonus_type=bonus_type).calculate_bonus_amount(
+                    employee_salary=salary['monthly_salary'] if salary else None
+                )
                 data['message'] = 'Calculated from the bonus type and salary, for reference. Enter the bonus amount to pay.'
             except ValueError as e:
                 data['calculated_amount'] = None
@@ -214,6 +231,42 @@ class BonusRecordUtils(AuditLogMixin):
             return data
         except Exception:
             raise
+
+    @staticmethod
+    def _salary_breakdown(employee):
+        """
+        The employee's active salary and where it comes from, mirroring
+        `EmployeeSalaryStructure.salary_amount`. None when no structure is assigned.
+        """
+        assignment = EmployeeSalaryStructure.objects.filter(
+            employee=employee, is_active=True
+        ).select_related('salary_structure').first()
+        if not assignment:
+            return None
+
+        structure = assignment.salary_structure
+        if assignment.custom_base_salary and assignment.custom_base_salary > 0:
+            basis, rate, is_custom = 'BASE_SALARY', assignment.custom_base_salary, True
+        elif assignment.custom_hourly_rate and assignment.custom_hourly_rate > 0:
+            basis, rate, is_custom = 'HOURLY_RATE', assignment.custom_hourly_rate, True
+        elif structure.base_salary:
+            basis, rate, is_custom = 'BASE_SALARY', structure.base_salary, False
+        elif structure.hourly_rate:
+            basis, rate, is_custom = 'HOURLY_RATE', structure.hourly_rate, False
+        else:
+            basis, rate, is_custom = None, None, False
+
+        return {
+            'salary_structure_id': structure.id,
+            'salary_structure_name': structure.structure_name,
+            'salary_basis': basis,
+            'rate': rate,
+            'is_custom': is_custom,
+            'working_hours_per_month': (
+                get_working_hours_per_month(employee.employee_company) if basis == 'HOURLY_RATE' else None
+            ),
+            'monthly_salary': assignment.salary_amount,
+        }
 
     @transaction.atomic
     def create(self):
