@@ -904,10 +904,16 @@ class BonusRecordBulkSpecTests(BonusFixtureMixin, TestCase):
 
         salary, amount = sheet['B5'], sheet['D5']
         self.assertIn('VLOOKUP(A5', salary.value)
-        self.assertTrue(salary.protection.locked)
         self.assertIn('"PERCENTAGE"', amount.value)
         self.assertIn('VLOOKUP(C5', amount.value)
-        self.assertFalse(amount.protection.locked)
+
+        guarded = {
+            str(cell_range)
+            for dv in sheet.data_validations.dataValidation if dv.formula1 == 'FALSE()'
+            for cell_range in dv.sqref.ranges
+        }
+        self.assertIn('B5:B1000', guarded)  # salary: read-only
+        self.assertFalse(any(r.startswith('D5') for r in guarded))  # bonus amount: editable
 
     def test_salary_column_is_not_read_back(self):
         self.assertFalse(bonus_record_bulk_spec.column('salary').is_input)

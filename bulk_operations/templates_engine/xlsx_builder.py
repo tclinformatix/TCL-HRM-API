@@ -7,8 +7,14 @@ so most rows are valid before they ever upload.
 
 Four techniques matter:
 
-1. **Locked sheet, unlocked data grid.** Headers, titles and reference data
-   cannot be edited, so a returning file always parses.
+1. **Guarded, not protected, data sheets.** Sheet protection would lock
+   headers best, but LibreOffice then refuses column resizing outright
+   (it ignores the "allow formatting columns" flag Excel honours). So data
+   sheets stay unprotected and their read-only cells — title, instructions,
+   headers, locked and computed columns — carry a validation that refuses
+   any typed value (`_guard_read_only`). Reference sheets are still
+   protected. Delete/paste can get past a validation, but the parser
+   re-checks headers and ignores computed columns, so nothing wrong gets in.
 
 2. **Reference sheets + defined names** driving `DataValidation(type='list')`,
    so a code column is a dropdown of that company's real values. The
@@ -146,6 +152,35 @@ def _protect(sheet, allow_filter_sort=True):
     protection.enable()
 
 
+def _guard_read_only(sheet, columns):
+    """
+    Refuse typing into a data sheet's read-only cells, without protecting it.
+
+    See point 1 of the module docstring for why this replaces `_protect`.
+    A cell takes one validation, and read-only columns never get another
+    (`_apply_validations` skips them), so this cannot clash with a dropdown.
+    """
+    last_letter = get_column_letter(max(len(columns), 1))
+    ranges = [f'A{TITLE_ROW}:{last_letter}{HEADER_ROW}']
+    for index, column in enumerate(columns, start=1):
+        if column.locked or column.computed:
+            letter = get_column_letter(index)
+            ranges.append(f'{letter}{DATA_START_ROW}:{letter}{DATA_END_ROW}')
+
+    validation = DataValidation(
+        type='custom', formula1='FALSE()', allow_blank=False,
+        showErrorMessage=True, errorStyle='stop',
+    )
+    validation.errorTitle = 'Read-only cell'
+    validation.error = (
+        'This cell is part of the template and cannot be changed. '
+        'You can still resize its column.'
+    )
+    sheet.add_data_validation(validation)
+    for cell_range in ranges:
+        validation.add(cell_range)
+
+
 def _defined_name(spec_key, reference_key):
     """A legal, collision-resistant Excel defined name for a reference list."""
     token = ''.join(
@@ -183,7 +218,7 @@ def build_xlsx_template(spec, ctx):
         _write_computed_formulas(sheet, columns)
 
         sheet.freeze_panes = f'A{DATA_START_ROW}'
-        _protect(sheet)
+        _guard_read_only(sheet, columns)
 
     buffer = BytesIO()
     workbook.save(buffer)
@@ -242,7 +277,7 @@ def _build_sectioned_workbook(workbook, spec, ctx, used_titles):
         _write_computed_formulas(sheet, columns)
 
         sheet.freeze_panes = f'A{DATA_START_ROW}'
-        _protect(sheet)
+        _guard_read_only(sheet, columns)
 
 
 def _write_section_header_block(sheet, spec, section, ctx, width, section_index, section_count):
