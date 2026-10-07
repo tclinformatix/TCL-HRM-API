@@ -14,7 +14,7 @@ User = get_user_model()
 class CompanyClearFieldsTest(APITestCase):
     def test_empty_values_clear_optional_fields(self):
         self.client.force_authenticate(
-            user=User.objects.create_superuser(username='clear_admin', password='x12345678', email='c@test.com')
+            user=User.objects.create_superuser(username='clear_admin', password='x', email='c@test.com')
         )
         group = CompanyGroup.objects.create(name='G')
         company = Company.objects.create(
