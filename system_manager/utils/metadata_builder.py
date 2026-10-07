@@ -638,3 +638,58 @@ class MetadataBuilder:
             search_fields=["deduction_name","deduction_code"],
             limit=20
         )
+
+    def add_bonus_type(self,key="bonus_type"):
+        from service_payroll.models import BonusType
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=BonusType.objects.filter(company__id=self.company_id,is_active=True).order_by('-created_at'),
+            values=["id","bonus_name","bonus_code","calculation_type","default_amount","percentage"],
+            search=self.request.query_params.get("bonus_type_search"),
+            search_fields=["bonus_name","bonus_code"],
+            limit=20
+        )
+
+    def add_mess_fooding(self,key="mess_fooding"):
+        from mess_fooding.models import MessFooding
+        self.require_company()
+        self.add_queryset(
+            key=key,
+            queryset=MessFooding.objects.filter(company__id=self.company_id,location__in=self.user_locations).order_by('-created_at'),
+            values=["id","company__name","location__name"],
+            search=self.request.query_params.get("mess_fooding_search"),
+            search_fields=["company__name","location__name"],
+            limit=20
+        )
+
+    def add_mess_fooding_header(self,key="mess_fooding_header"):
+        from mess_fooding.models import MessFoodingHeader
+        self.require_company()
+        mess_fooding_header_id = self.request.query_params.get("mess_fooding_header_id")
+        pay_period_id = self.request.query_params.get("pay_period_id")
+        queryset = MessFoodingHeader.objects.filter(mess_fooding__company__id=self.company_id,mess_fooding__location__in=self.user_locations).order_by('-created_at')
+        if pay_period_id:
+            queryset = queryset.filter(pay_period__id=pay_period_id)
+        if mess_fooding_header_id:
+            queryset = queryset.filter(id=mess_fooding_header_id)
+        self.add_queryset(
+            key=key,
+            queryset=queryset,
+            values=["id","mess_fooding__company__name","mess_fooding__location__name","status","pay_period__period_name"],
+            search=self.request.query_params.get("mess_fooding_header_search"),
+            search_fields=["mess_fooding__company__name","mess_fooding__location__name"],
+            limit=20
+        )
+
+    def add_salary_grade(self,key="salary_grade"):
+        from service_payroll.models import SalaryGrade
+        self.require_company()
+        self.add_queryset(
+            key="salary_grade",
+            queryset=SalaryGrade.objects.filter(company__id=self.company_id, is_active=True),
+            values=["id", "grade_name", "grade_code", "min_salary", "max_salary"],
+            search=self.request.query_params.get("salary_grade_search"),
+            search_fields=["grade_name", "grade_code"],
+            limit=20
+        )

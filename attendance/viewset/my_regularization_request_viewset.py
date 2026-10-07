@@ -7,7 +7,8 @@ from system_manager.utils.error_handler import flatten_error
 from manage_permissions.manage_permission_decorators import require_permission
 from ..utils.utils_regularization.my_regularization import MyRegularizationUtils
 from rest_framework.response import Response
-from system_manager.utils.audit_history_utils import get_instance_history,get_model_history,get_scoped_instance_history
+from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
 
 class MyRegularizationRequestViewSet(viewsets.ViewSet):
@@ -102,8 +103,10 @@ class MyRegularizationRequestViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):
         try:
-            history = get_scoped_instance_history(request,'AttendanceRegularizationRequest',pk,label='Attendance Regularization Request')
+            history = scoped_instance_history(request, 'attendance.AttendanceRegularizationRequest', owner='employee', model_name='AttendanceRegularizationRequest',record_id=pk,label='Attendance Regularization Request')
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": f"{flatten_error(e)}"},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 

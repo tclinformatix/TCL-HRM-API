@@ -6,6 +6,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 from service_payroll.utils._utils_tax.utils_tax_manual import ManualTaxUtils
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
 
 class ManualTaxViewSet(viewsets.ViewSet):
@@ -72,8 +73,10 @@ class ManualTaxViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['get'])
     def get_manual_tax_history(self, request, pk=None):
         try:
-            history = get_instance_history(model_name='EmployeeTax',record_id=pk,label='Employee Tax')
+            history = scoped_instance_history(request, 'service_payroll.EmployeeTax', company='company', location='employee__employee_working_location', model_name='EmployeeTax',record_id=pk,label='Employee Tax')
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {'error': f"Error fetching manual tax history: {flatten_error(e)}"},status=status.HTTP_400_BAD_REQUEST)

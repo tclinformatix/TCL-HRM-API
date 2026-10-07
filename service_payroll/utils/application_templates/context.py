@@ -31,6 +31,14 @@ SIGNATORY_TASK_TYPE = {
     MODULE_PAYMENT_COLLECTION: 'payroll_payment_collection',
 }
 
+#: Record statuses at which a loan / advance has cleared its approval chain.
+#: Anything earlier (Draft, Pending) or off the path (Rejected, Cancelled)
+#: prints no approvals at all.
+APPROVED_RECORD_STATUSES = {
+    MODULE_LOAN: ('APPROVED', 'DISBURSED', 'ACTIVE', 'COMPLETED'),
+    MODULE_ADVANCE: ('APPROVED', 'DISBURSED', 'PAID', 'RECOVERED'),
+}
+
 
 def _sequence_sort_key(key):
     """Order approval layers 1, 2, ... 10 rather than "1", "10", "2".
@@ -373,6 +381,10 @@ class ApplicationContextBuilder:
         """
         One box per approval layer, **including Pending and Rejected**.
 
+        Loans and salary advances are the exception: until the record itself is
+        approved they print no approvals at all, and once it is, only the
+        layers that were actually approved — see ``APPROVED_RECORD_STATUSES``.
+
         ``all_false=True`` is what asks the bridge for every layer rather than
         only the completed ones. That matters on a printed document: an
         application whose chain is half-finished must not read as approved just
@@ -382,6 +394,9 @@ class ApplicationContextBuilder:
         the applicant still needs their document, and a missing signature strip
         is obvious on sight in a way a 500 is not.
         """
+        approved = APPROVED_RECORD_STATUSES.get(self.module)
+        if approved is not None and self.record.status not in approved:
+            return []
         try:
             response = ERPSignatoryClient().get_signatory_details(
                 task_type=SIGNATORY_TASK_TYPE[self.module],
@@ -390,7 +405,11 @@ class ApplicationContextBuilder:
             )
         except Exception:
             return []
-        return self._flatten_signatories(response)
+        boxes = self._flatten_signatories(response)
+        if self.module in APPROVED_RECORD_STATUSES:
+            # Loans and advances print only the people who actually approved.
+            boxes = [box for box in boxes if box['status'] == 'Approved']
+        return boxes
 
     @staticmethod
     def _flatten_signatories(response):

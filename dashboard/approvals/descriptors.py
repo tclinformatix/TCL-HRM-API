@@ -1,13 +1,13 @@
 """
 The registered HRM approval workflows.
 
-Two, not eleven. The nine missing ones are deliberate and are the most
+One, not eleven. The ten missing ones are deliberate and are the most
 important thing in this file.
 
 `payroll_run`, `salary_advance`, `employee_loan`,
 `attendance_regularization_request`, `employee_resignation`,
 `employee_termination`, `employee_working_location_transfer`,
-`employee_investment` and `leave_encashment` are all
+`employee_investment`, `leave_encashment` and `salary_increment_request` are all
 registered ERP-bridge task types -- each has a
 `register_task_handler` call, and their approvals live in ERP's
 `ERPSignatoryApproval` against an `HRMTaskSnapshot`. They reach the Approval
@@ -23,7 +23,6 @@ Importing this module registers everything; `dashboard/approvals/__init__.py`
 does that, and the service imports the package.
 """
 from dashboard.core import features as F
-from salary_appraisal.models import SalaryIncrementSignatoryApprovalLayer
 from service_leave_management.models import LeaveRequestApproval
 
 from .registry import (
@@ -40,7 +39,6 @@ from .registry import (
 LEAVE_APPROVAL = 'leave-approval'
 # The feature the approve/reject endpoint the Approval Center calls actually enforces.
 LEAVE_MANAGEMENT = 'employee-leave-management'
-INCREMENT_APPROVAL = 'salary-increment-approval'
 
 
 def _seen_by(*features):
@@ -88,37 +86,5 @@ register(WorkflowDescriptor(
     ),
     subtitle=lambda row: (
         f"{row.leave_request.leave_start_date} to {row.leave_request.leave_end_date}"
-    ),
-))
-
-register(WorkflowDescriptor(
-    key='salary_increment',
-    label='Salary Increment',
-    module='Salary Appraisal',
-    model=SalaryIncrementSignatoryApprovalLayer,
-    parent_path='salary_increment_request',
-    subject_path='salary_increment_request__employee',
-    # `signatory` is nullable here: a department-lead-first layer has no
-    # signatory row, so the department lead column is the approver instead.
-    approver_paths=('signatory__signatory', 'department_lead'),
-    is_current_approver=layer_people_gate(
-        SalaryIncrementSignatoryApprovalLayer, 'salary_increment_request',
-    ),
-    deep_link='/salary-appraisal/salary-increment-approval?id={parent_pk}',
-    requires=_seen_by(INCREMENT_APPROVAL),
-    # Link-only, deliberately. `SalaryIncrementSignatoryApprovalLayerViewSet.approve`
-    # accepts a recommended salary structure, increment percentage, designation,
-    # working location and department. A dashboard button posting none of those
-    # would record an approval that threw the approver's recommendation away
-    # silently -- so this row opens the page that can collect them.
-    actions=WorkflowActions(requires_form=True),
-    select_related=(
-        'salary_increment_request', 'salary_increment_request__employee', 'signatory',
-    ),
-    title=lambda row: f"{_name(row.salary_increment_request.employee)} - Increment",
-    subtitle=lambda row: (
-        f"{row.salary_increment_request.increment_percentage}%"
-        if getattr(row.salary_increment_request, 'increment_percentage', None) is not None
-        else ''
     ),
 ))

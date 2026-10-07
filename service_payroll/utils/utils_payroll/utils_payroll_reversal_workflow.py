@@ -29,8 +29,9 @@ from decimal import Decimal
 
 from django.db import transaction
 
-from mess_fooding.models import MessFoodingHeader
+from mess_fooding.models import MessFoodingHeader, MessFoodingPayrollCollection
 from mess_fooding.util.mess_fooding_payroll_collection_util import clear_collections
+from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll.models import (
     AdvanceRecovery,
     BankAdvice,
@@ -310,30 +311,31 @@ class PayrollReversalUtils:
 
     def _reverse_mess_fooding(self, payroll_run):
         """
-        Put mess-fooding headers back to FINALIZED from COLLECTED.
+        Drop this run's collection rows, and put back to FINALIZED the headers no other run
+        still collects.
 
-        Matched exactly as approval matched them — same joins, same scoping — so a header
-        belonging to a different run in the same period is left alone, which was the whole
-        point of narrowing that query in the first place.
+        Matched exactly as approval matched them — the same ``headers_charged_by_run`` — so
+        a header belonging only to a different run in the same period is left alone. A header
+        can be collected by several runs (one sheet feeds employees from several sites), so
+        one that another approved run also collected stays COLLECTED: reversing this run
+        does not un-collect that run's share.
         """
-        header_ids = set(
-            MessFoodingHeader.objects.filter(
-                status='COLLECTED',
-                pay_period=payroll_run.pay_period,
-                mess_fooding__company=payroll_run.company,
-                mess_fooding__location__in=payroll_run.location.all(),
-                mess_fooding_debited__employee__in=payroll_run.employees.all(),
-            ).values_list('pk', flat=True)
-        )
+        header_ids = mess_fooding.headers_charged_by_run(payroll_run, statuses=('COLLECTED',))
         if not header_ids:
             return 0
-        MessFoodingHeader.objects.filter(pk__in=header_ids).update(status='FINALIZED')
-        # Drop the collection rows with them. The header is back to FINALIZED and the accrual
-        # voucher has been reversed, so a row still saying payroll collected this money would
-        # be the last place in the system claiming it did — and it is the one the mess fooding
-        # pages read.
+        # Drop the collection rows with them. The accrual voucher has been reversed, so a row
+        # still saying payroll collected this money would be the last place in the system
+        # claiming it did — and it is the one the mess fooding pages read.
         clear_collections(payroll_run, header_ids)
-        return len(header_ids)
+        still_collected = set(
+            MessFoodingPayrollCollection.objects
+            .filter(mess_fooding_header_id__in=header_ids)
+            .exclude(payroll_run=payroll_run)
+            .values_list('mess_fooding_header_id', flat=True)
+        )
+        reverted = header_ids - still_collected
+        MessFoodingHeader.objects.filter(pk__in=reverted).update(status='FINALIZED')
+        return len(reverted)
 
     # -------------------------------------------------------------- payments
 

@@ -1245,7 +1245,8 @@ class EmployeeLeaveBalance(models.Model):
     leave_balance = models.IntegerField(default=0, help_text="Number of leave days remaining")
     
     carry_forward_balance = models.IntegerField(default=0, help_text="Number of leave days carried forward from the previous year")
-    
+    earned_days = models.IntegerField(default=0, help_text="Earned leave: days earned from attendance so far this year, before the cap. The accrual credits only the increase over this.")
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1274,10 +1275,10 @@ class EmployeeLeaveBalance(models.Model):
 
     def save(self, *args, **kwargs):
         if self.leave_policy.include_earned_leave:
-            # Earned leave_balance is only recomputed by the monthly accrual task, so
-            # days charged or released in between (approval, cancellation, manual
-            # attendance, regularization) must move it here. Without this a used day
-            # leaves the balance untouched and the employee can exceed what they earned.
+            # The accrual task only adds newly earned days to an earned leave_balance,
+            # so days charged or released (approval, cancellation, manual attendance,
+            # regularization) must move it here. Without this a used day leaves the
+            # balance untouched and the employee can exceed what they earned.
             if self.pk:
                 previous_used = EmployeeLeaveBalance.objects.filter(pk=self.pk).values_list(
                     'total_used_days', flat=True

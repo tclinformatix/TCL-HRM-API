@@ -563,33 +563,40 @@ class PayrollUtils(AuditLogMixin):
             # itself uses. It listed APPROVED loans too, which since disbursement gating
             # means loans that are not being recovered: the skip-loan picker would offer a
             # deduction that was never going to happen.
-            employees_with_loans_remaining = EmployeeLoan.objects.filter(employee__employee_company__id=company_id,
-                                                                         remaining_balance__gt=0,status__in=EmployeeLoan.RECOVERABLE_STATUSES).select_related('employee','employee__employee_company','employee__employee_designation').distinct()
-            # Given a run, only the people that run will actually deduct a loan from: its
-            # own employees, with repayment already started by the end of its period.
+            # One row per employee, not per loan: skipping is decided per employee (the
+            # calculation checks employee_id against skip_loans_for_employees), and querying
+            # the loans listed anyone with two recoverable loans twice in the picker.
+            employees_with_loans_remaining = (
+                EmployeeBasicInformation.objects
+                .filter(
+                    employee_company__id=company_id,
+                    loans__remaining_balance__gt=0,
+                    loans__status__in=EmployeeLoan.RECOVERABLE_STATUSES,
+                )
+                .select_related(
+                    'employee_company', 'employee_designation',
+                    'employee_department', 'employee_working_location',
+                )
+                .distinct()
+                .order_by('employee_id')
+            )
+            # The Calculate modal passes its run, so the skip-loan picker only offers
+            # people that run will actually pay; skipping anyone else changes nothing.
             payroll_run_id = self.request.query_params.get('payroll_run_id')
             if payroll_run_id:
-                payroll_run = PayrollRun.objects.select_related('pay_period').get(
-                    pk=payroll_run_id, company_id=company_id)
                 employees_with_loans_remaining = employees_with_loans_remaining.filter(
-                    employee__in=payroll_run.employees.all(),
-                    repayment_start_date__lte=payroll_run.pay_period.end_date,
+                    payroll_runs__id=payroll_run_id,
+                    payroll_runs__company__id=company_id,
                 )
-            # One entry per employee, not per loan: the picker selects people.
-            seen = set()
-            employees_with_loans_remaining = [
-                loan for loan in employees_with_loans_remaining
-                if not (loan.employee_id in seen or seen.add(loan.employee_id))
-            ]
             employee_with_loans = {}
-            for i,v in enumerate(employees_with_loans_remaining):
+            for i,employee in enumerate(employees_with_loans_remaining):
                 employee_with_loans[i] = {
-                    'emloyee_id':v.employee.employee_id,
-                    'employee_full_name':v.employee.employee_full_name(),
-                    'employee_company_name':v.employee.employee_company.name,
-                    'employee_designation_name':v.employee.employee_designation.title,
-                    'employee_department_name':v.employee.employee_department.name,
-                    'employee_working_location_name':v.employee.employee_working_location.name,
+                    'emloyee_id':employee.employee_id,
+                    'employee_full_name':employee.employee_full_name(),
+                    'employee_company_name':employee.employee_company.name,
+                    'employee_designation_name':employee.employee_designation.title if employee.employee_designation else '',
+                    'employee_department_name':employee.employee_department.name if employee.employee_department else '',
+                    'employee_working_location_name':employee.employee_working_location.name if employee.employee_working_location else '',
                 }
             return employee_with_loans
         except Exception:
@@ -4029,10 +4036,12 @@ class PayrollUtils(AuditLogMixin):
             is_active=True
         )
         try:
+            # Inactive allowance types are switched off and are not paid.
+            structure_allowances = EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(is_active=True)
             if annual:
-                salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(is_taxable=True).all())
+                salary_structure_allowances = list(structure_allowances.filter(is_taxable=True))
             else:
-                salary_structure_allowances = list(EmployeeSalaryStructure.objects.get(employee=employee).salary_structure.allowances.filter(tax_filter_2).all())
+                salary_structure_allowances = list(structure_allowances.filter(tax_filter_2))
         except:
             return {
             'total_allowances': Decimal('0.00'),
@@ -4058,7 +4067,9 @@ class PayrollUtils(AuditLogMixin):
                     })
 
             for allowance in salary_structure_allowances:
-                amount = Decimal(allowance.default_amount * months_in_fiscal_year)
+                amount = PayrollCalculationUtils.calculate_annual_structure_allowance_amount(
+                    allowance, monthly_salary, months_in_fiscal_year
+                )
                 if amount > Decimal('0.00'):
                     total_allowances += amount
                     line_items.append({
@@ -4087,7 +4098,7 @@ class PayrollUtils(AuditLogMixin):
                     })
 
             for allowance in salary_structure_allowances:
-                amount = allowance.default_amount
+                amount = PayrollCalculationUtils.calculate_structure_type_amount(allowance, monthly_salary)
                 if amount > Decimal('0.00'):
                     total_allowances += amount
                     line_items.append({
@@ -4131,11 +4142,12 @@ class PayrollUtils(AuditLogMixin):
         # unresolvable structure only means there are no structure-level
         # deductions - the employee's own deductions and mess fooding below
         # must still be applied, so this must not short-circuit the function.
+        # Inactive deduction types are switched off and are not charged.
         salary_structure_assignment = get_salary_structure_for_period(employee, pay_period)
         salary_structure_deduction = []
         if salary_structure_assignment and salary_structure_assignment.salary_structure:
             salary_structure_deduction = list(
-                salary_structure_assignment.salary_structure.deductions.all()
+                salary_structure_assignment.salary_structure.deductions.filter(is_active=True)
             )
 
         if annual:
@@ -4151,7 +4163,9 @@ class PayrollUtils(AuditLogMixin):
                 )
 
             def structure_deduction_amount(deduction):
-                return Decimal(deduction.default_amount * months_in_fiscal_year)
+                return PayrollCalculationUtils.calculate_annual_structure_deduction_amount(
+                    deduction, monthly_salary, months_in_fiscal_year
+                )
         else:
             line_item_type = f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}'
             window_start, window_end = pay_period.start_date, pay_period.end_date
@@ -4165,7 +4179,7 @@ class PayrollUtils(AuditLogMixin):
                 )
 
             def structure_deduction_amount(deduction):
-                return Decimal(deduction.default_amount)
+                return PayrollCalculationUtils.calculate_structure_type_amount(deduction, monthly_salary)
 
         has_mess_fooding = mess_fooding_amount > Decimal('0.00')
 

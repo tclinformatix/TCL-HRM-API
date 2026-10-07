@@ -1074,31 +1074,34 @@ class BonusRecord(models.Model):
         ordering = ['-bonus_date']
 
     def calculate_bonus_amount(self, employee_salary=None):
-        """Calculate bonus amount based on bonus type"""
-        if self.bonus_amount:
-            return Decimal(self.bonus_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-        
-        if self.bonus_type.calculation_type == 'FIXED':
-            return Decimal(self.bonus_type.default_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-        
-        elif self.bonus_type.calculation_type == 'PERCENTAGE':
+        """
+        What the bonus type works out to for this employee — FIXED is the type's
+        amount, PERCENTAGE is that share of the employee's salary. Ignores
+        `bonus_amount`, the figure the user entered: this is the reference shown
+        next to it, not what gets paid (see `get_bonus_amount`).
+        """
+        calculation_type = self.bonus_type.calculation_type
+
+        if calculation_type == 'PERCENTAGE':
             if employee_salary is None:
-                # Try to get from employee's salary record
-                try:
-                    employee_salary = EmployeeSalaryStructure.objects.filter(employee=self.employee,is_active=True).first().salary_amount
-                except:
-                    raise ValueError("Employee salary required for percentage-based bonus calculation")
-            
-            percentage_amount = (Decimal(employee_salary) * Decimal(self.bonus_type.percentage)) / 100
+                assignment = EmployeeSalaryStructure.objects.filter(
+                    employee=self.employee, is_active=True
+                ).select_related('salary_structure').first()
+                employee_salary = assignment.salary_amount if assignment else None
+            if not employee_salary:
+                raise ValueError("Employee salary required for percentage-based bonus calculation")
+            percentage_amount = (Decimal(employee_salary) * Decimal(self.bonus_type.percentage or 0)) / 100
             return percentage_amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-        
-        elif self.bonus_type.calculation_type == 'PERFORMANCE':
-            if self.bonus_type.default_amount:
-                return Decimal(self.bonus_type.default_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-            return Decimal('0.00')
+
+        # FIXED, and PERFORMANCE with its optional base amount.
+        if self.bonus_type.default_amount:
+            return Decimal(self.bonus_type.default_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        return Decimal('0')
 
     def get_bonus_amount(self):
-        """Get the final bonus amount"""
+        """The amount payroll pays: the user's bonus amount, else what the bonus type works out to."""
+        if self.bonus_amount:
+            return Decimal(self.bonus_amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         return self.calculate_bonus_amount()
     
     def __str__(self):

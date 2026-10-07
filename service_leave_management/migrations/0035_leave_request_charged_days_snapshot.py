@@ -28,7 +28,7 @@ def backfill_snapshot(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('service_leave_management', '0034_schedule_earned_leave_accrual'),
+        ('service_leave_management', '0035_earned_leave_running_balance'),
     ]
 
     operations = [

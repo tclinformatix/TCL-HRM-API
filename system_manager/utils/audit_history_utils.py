@@ -2,6 +2,7 @@ from collections import defaultdict
 import calendar
 from django.utils.timezone import localtime
 from django.db.models import Q
+from django.http import Http404
 from django.db.models.functions import ExtractYear, ExtractMonth, ExtractDay
 from audit.models import CRUDLog
 
@@ -278,6 +279,85 @@ def _group_by_year(log_entries, label):
         }
         for year, entries in sorted(grouped.items(), reverse=True)
     ]
+
+
+class HistoryNotFound(Http404):
+    """The record is not one the caller may see -- or does not exist. Deliberately the same."""
+
+
+def _any_of(fields, values, allow_null=False):
+    """``Q`` matching when any of ``fields`` is in ``values`` (or, optionally, is NULL)."""
+    fields = (fields,) if isinstance(fields, str) else tuple(fields)
+    condition = Q()
+    for field in fields:
+        condition |= Q(**{f"{field}__in": values})
+        if allow_null:
+            condition |= Q(**{f"{field}__isnull": True})
+    return condition
+
+
+def scoped_instance_history(request, model, record_id, model_name, label=None, *,
+                            company=None, location=None, owner=None, lookup='pk'):
+    """
+    :func:`get_instance_history`, but only for a record inside the caller's grant.
+
+    ``get_instance_history`` reads the audit log by ``(model_name, record_id)`` alone, and the
+    log carries every changed field's old and new value. Served as-is, anyone holding a
+    feature's ``audit-view`` could read the history of any company's records by walking ids.
+    This resolves the record first, the way the module's own detail endpoints do, and raises
+    :class:`HistoryNotFound` when it is not in scope.
+
+    Args:
+        model: the model, or its ``"app_label.ModelName"``, that ``record_id`` identifies.
+        record_id: the URL ``pk`` -- matched against ``lookup`` on ``model``.
+        model_name / label: passed through to :func:`get_instance_history`.
+        company: field path(s) to the record's company; a tuple means any of them.
+        location: field path(s) to the record's location. NULL passes, as a record with no
+            location belongs to the whole company.
+        owner: field path to an employee; the record must be the caller's own. For
+            self-service endpoints.
+        lookup: the field ``record_id`` names, where the module keys its URLs on something
+            other than the primary key. A tuple means any of them -- for a module that logs
+            the same record under its own pk and under its employee's code.
+
+    A deleted record cannot be resolved, so its history is not served here; the module's
+    model-history endpoint still lists the deletion.
+    """
+    from django.apps import apps
+    from django.core.exceptions import ValidationError as DjangoValidationError
+    from system_manager.utils.private_user_data import PrivateUserData
+
+    if isinstance(model, str):
+        model = apps.get_model(model)
+    label = label or model_name
+
+    condition = Q()
+    if company or location:
+        company_ids, location_ids = PrivateUserData._get_user_company_and_location(
+            request, only_id=True)
+        if company:
+            condition &= _any_of(company, company_ids)
+        if location:
+            condition &= _any_of(location, location_ids, allow_null=True)
+    if owner:
+        employee = getattr(request.user, 'employee_profile', None)
+        if employee is None:
+            raise HistoryNotFound(f"No {label} with id {record_id} was found.")
+        condition &= Q(**{owner: employee})
+
+    found = False
+    for field in ((lookup,) if isinstance(lookup, str) else tuple(lookup)):
+        try:
+            found = model._default_manager.filter(Q(**{field: record_id}) & condition).exists()
+        except (ValueError, TypeError, DjangoValidationError):
+            # An id of the wrong shape for this field -- not a match, so try the next one.
+            continue
+        if found:
+            break
+    if not found:
+        raise HistoryNotFound(f"No {label} with id {record_id} was found.")
+
+    return get_instance_history(model_name=model_name, record_id=record_id, label=label)
 
 
 def get_model_history(model_class, request):

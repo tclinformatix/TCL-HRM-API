@@ -13,6 +13,7 @@ from system_manager.utils.audit_history_utils import (
     get_instance_history,
     get_model_history,
 )
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
 
 class CompanyDesignationViewset_(BulkJobActionsMixin, viewsets.ViewSet):
@@ -306,12 +307,15 @@ class CompanyDesignationViewset_(BulkJobActionsMixin, viewsets.ViewSet):
     @action(detail=True, methods=["GET"], url_path="history")
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'business_company.Designation', company='company',
                 model_name="Designation",
                 record_id=pk,
                 label="Designation",
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {"error": f"{flatten_error(e)}"},

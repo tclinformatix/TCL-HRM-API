@@ -29,6 +29,7 @@ from employee.utils.utils_employee_hierarchy.utils_hierarchy_bulk import Hierarc
 from employee.utils.utils_employee_hierarchy.utils_hierarchy_graph import HierarchyGraphBuilder
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
@@ -273,12 +274,15 @@ class EmployeeHierarchyViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['GET'], url_path='history')
     def get_history(self, request, pk=None):
         try:
-            history = get_instance_history(
+            history = scoped_instance_history(
+                request, 'employee.EmployeeReportingHierarchy', company='employee__employee_company', location='employee__employee_working_location',
                 model_name='EmployeeReportingHierarchy',
                 record_id=pk,
                 label='Reporting Line',
             )
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 

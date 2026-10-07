@@ -413,15 +413,100 @@ class MessFoodingTests(PayrollEngineTestCase):
         self.assertIsNotNone(warning)
         self.assertIn('Site A', warning)
 
-    def test_charge_from_another_location_is_not_swept_in(self):
-        """The join had no location scoping, so a second site's charge was added too."""
+    def test_charge_from_another_site_is_deducted_too(self):
+        """A Head Office employee who also ate at Ashulia owes both sheets.
+
+        The run covers Head Office only. Limiting the charge to the run's locations dropped
+        the Ashulia sheet here, and the Ashulia run never holds this employee — so nobody
+        ever collected it.
+        """
         self._mess_charge(self.employee_a, self.location_a, self.period_jan, '2500.00')
-        self._mess_charge(self.employee_a, self.location_b, self.period_jan, '9999.00')
+        self._mess_charge(self.employee_a, self.location_b, self.period_jan, '1200.00')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        amount = mess_fooding.amount_for_period(self.employee_a, self.period_jan, run)
+
+        self.assertEqual(amount, Decimal('3700.00'))
+
+    def test_charge_from_another_company_is_not_swept_in(self):
+        other_company = Company.objects.create(
+            name='Other Co', short_name='OC', company_type='LLC',
+            email='other@test.com', status='ACTIVE',
+        )
+        other_location = CompanyLocation.objects.create(
+            company=other_company, name='Other Site', short_name='OS',
+            location_id_prefix='O', address_line1='9 O Road', city='Dhaka', country='BD',
+        )
+        mess = MessFooding.objects.create(company=other_company, location=other_location)
+        header = MessFoodingHeader.objects.create(
+            mess_fooding=mess, pay_period=self.period_jan, status='FINALIZED',
+        )
+        MessFoodingDebited.objects.create(
+            mess_fooding_header=header, employee=self.employee_a,
+            date=self.period_jan.end_date, amount=Decimal('9999.00'),
+        )
+        self._mess_charge(self.employee_a, self.location_a, self.period_jan, '2500.00')
         run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
 
         amount = mess_fooding.amount_for_period(self.employee_a, self.period_jan, run)
 
         self.assertEqual(amount, Decimal('2500.00'))
+
+    def test_unready_sheet_at_another_site_is_reported(self):
+        """The cross-site charge must not go missing silently either."""
+        self._mess_charge(self.employee_a, self.location_b, self.period_jan, status='SUBMITTED')
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        warning = mess_fooding.unready_header_warning(run)
+
+        self.assertIsNotNone(warning)
+        self.assertIn('Site B', warning)
+
+    def test_a_sheet_shared_by_two_runs_is_collected_and_reversed_per_run(self):
+        """Site B's sheet charges a Site A employee (run A) and a Site B employee (run B).
+
+        Approving run A must not stop run B collecting the same sheet, and reversing run A
+        must not un-collect what run B took.
+        """
+        from mess_fooding.models import MessFoodingPayrollCollection
+        from service_payroll.utils.utils_payroll.utils_payroll_approval import (
+            PayrollApprovalUtil,
+        )
+        from service_payroll.utils.utils_payroll.utils_payroll_reversal_workflow import (
+            PayrollReversalUtils,
+        )
+
+        header_b = self._mess_charge(self.employee_a, self.location_b, self.period_jan, '1200.00')
+        self._mess_charge(self.employee_b, self.location_b, self.period_jan, '800.00')
+        run_a = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a],
+                                  name='Run A')
+        run_b = self._payroll_run(self.period_jan, [self.location_b], [self.employee_b],
+                                  name='Run B')
+        self._calculate(run_a, self.employee_a)
+        self._calculate(run_b, self.employee_b)
+
+        PayrollApprovalUtil()._process_financial_updates(run_a)
+        header_b.refresh_from_db()
+        self.assertEqual(header_b.status, 'COLLECTED')
+
+        PayrollApprovalUtil()._process_financial_updates(run_b)
+        self.assertEqual(
+            set(MessFoodingPayrollCollection.objects
+                .filter(mess_fooding_header=header_b)
+                .values_list('payroll_run_id', flat=True)),
+            {run_a.pk, run_b.pk},
+        )
+
+        PayrollReversalUtils()._reverse_mess_fooding(run_a)
+        header_b.refresh_from_db()
+        self.assertEqual(header_b.status, 'COLLECTED')
+        self.assertFalse(
+            MessFoodingPayrollCollection.objects.filter(payroll_run=run_a).exists()
+        )
+
+        PayrollReversalUtils()._reverse_mess_fooding(run_b)
+        header_b.refresh_from_db()
+        self.assertEqual(header_b.status, 'FINALIZED')
 
     def test_deduction_name_matching_tolerates_case_and_spacing(self):
         for name in ('Mess Fooding', 'mess fooding', '  MESS FOODING  '):

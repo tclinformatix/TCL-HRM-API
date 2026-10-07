@@ -118,6 +118,12 @@ def commit_rows(job, spec, ctx, skip_invalid=True):
     else:
         outcome = _commit_flat(job, spec, ctx, rows)
 
+    if outcome.get('created'):
+        try:
+            spec.after_commit(ctx, outcome['created'])
+        except Exception:
+            logger.exception('after_commit hook failed for job %s.', job.pk)
+
     return _finalise(
         job, spec,
         committed=outcome['committed'],

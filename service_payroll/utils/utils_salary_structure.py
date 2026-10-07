@@ -173,7 +173,35 @@ class PayrollCalculationUtils:
         elif deduction.deduction_type.calculation_type == "PERCENTAGE":
             one_month_deduction = Decimal(monthly_salary * (deduction.get_amount())) / 100
             return one_month_deduction * months_in_fiscal_year
-        
+
+    @staticmethod
+    def calculate_structure_type_amount(type_obj, monthly_salary: Decimal) -> Decimal:
+        """Monthly amount of an AllowanceType/DeductionType attached to a salary structure.
+
+        Priced like an employee's own allowance/deduction with no custom amount: a fixed
+        type is its default amount, a percentage type that share of the monthly salary.
+        These were once taken as a flat ``default_amount`` whatever the calculation type,
+        so a "40%" house rent on a structure paid 40.
+        """
+        if type_obj.calculation_type == 'PERCENTAGE':
+            return (Decimal(monthly_salary) * type_obj.default_amount) / 100
+        return Decimal(type_obj.default_amount)
+
+    @staticmethod
+    def calculate_annual_structure_allowance_amount(allowance_type, monthly_salary: Decimal,
+                                                    months_in_fiscal_year: int) -> Decimal:
+        """Annual twin of ``calculate_structure_type_amount``, rounded like ``calculate_annual_allowance_amount``."""
+        amount = PayrollCalculationUtils.calculate_structure_type_amount(allowance_type, monthly_salary)
+        if allowance_type.calculation_type == 'PERCENTAGE':
+            amount = amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        return amount * months_in_fiscal_year
+
+    @staticmethod
+    def calculate_annual_structure_deduction_amount(deduction_type, monthly_salary: Decimal,
+                                                    months_in_fiscal_year: int) -> Decimal:
+        """Annual twin of ``calculate_structure_type_amount``, as ``calculate_annual_deduction_amount``."""
+        return PayrollCalculationUtils.calculate_structure_type_amount(deduction_type, monthly_salary) * months_in_fiscal_year
+
     @staticmethod
     def get_salary_breakdown_for_employee(
         structure: SalaryStructure, 

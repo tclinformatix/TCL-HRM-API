@@ -17,6 +17,7 @@ from ....reports.advance_statement.utils import AdvanceStatementReport
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.audit_history_utils import get_instance_history, get_model_history
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 from system_manager.utils.error_handler import flatten_error
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -551,8 +552,10 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
     @action(detail=True, methods=['get'])
     def get_salary_advance_history(self, request, pk=None):
         try:
-            history = get_instance_history(model_name='SalaryAdvance',record_id=pk,label='Salary Advance')
+            history = scoped_instance_history(request, 'service_payroll.SalaryAdvance', company='employee__employee_company', location='employee__employee_working_location', model_name='SalaryAdvance',record_id=pk,label='Salary Advance')
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {'error': f"Error fetching salary advance history: {flatten_error(e)}"},

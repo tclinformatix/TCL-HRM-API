@@ -5,7 +5,8 @@ from system_manager.utils.error_handler import flatten_error
 from manage_permissions.manage_permission_decorators import require_permission
 from ..utils.utils_holiday.utils_company_holiday import HolidayUtils
 from rest_framework.response import Response
-from system_manager.utils.audit_history_utils import get_instance_history,get_model_history,get_scoped_instance_history
+from system_manager.utils.audit_history_utils import get_instance_history,get_model_history
+from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
 
 class CompanyHolidayViewSet(viewsets.ViewSet):
@@ -68,8 +69,10 @@ class CompanyHolidayViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['get'],url_path='history')
     def get_employee_loan_history(self, request, pk=None):
         try:
-            history = get_scoped_instance_history(request,'Holiday',pk,label='Holiday')
+            history = scoped_instance_history(request, 'business_company.Holiday', company='company', location='location', model_name='Holiday',record_id=pk,label='Holiday')
             return Response(history, status=status.HTTP_200_OK)
+        except HistoryNotFound as e:
+            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response(
                 {'error': f"Error fetching employee loan history: {flatten_error(e)}"},
