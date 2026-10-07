@@ -25,9 +25,10 @@ Four techniques matter:
    nothing downstream of the parser knows this happens.
 
 3. **Searchable dropdowns.** A lookup dropdown's list formula refers to
-   its own cell: empty, it lists everything; holding text, it lists only
-   the labels whose code or name starts with that text, sliced out of a
-   hidden, sorted search index. Works in any Excel, not just ones with
+   its own cell: empty or holding a completed pick, it lists everything;
+   holding partial text, it lists only the labels whose code or name
+   starts with that text, sliced out of a hidden, sorted search index.
+   Works in any Excel, not just ones with
    built-in dropdown search. The catch is that the cell must accept a
    half-typed search, so these validations never reject — a conditional
    format paints anything that isn't a real pick red instead.
@@ -746,8 +747,9 @@ def _reference_validation(workbook, sheet, spec, column, letter, reference_data,
     """
     A searchable dropdown over a reference list.
 
-    Empty cell: the dropdown lists everything. Cell holding text: it lists
-    only the labels whose code or name starts with that text. The formula
+    Empty cell, or one holding a completed pick: the dropdown lists
+    everything. Cell holding partial text: it lists only the labels whose
+    code or name starts with that text. The formula
     refers to its own cell, which is what makes the list react to typing.
     """
     info = reference_data.get(column.reference)
@@ -763,7 +765,9 @@ def _reference_validation(workbook, sheet, spec, column, letter, reference_data,
         # in the cell. `_highlight_unlisted` flags whatever isn't a pick.
         showErrorMessage=False,
         formula1=(
-            f'=IF({cell}="",{info["name"]},'
+            # A completed pick lists everything again, so the user can
+            # change their mind without clearing the cell first.
+            f'=IF(OR({cell}="",ISNUMBER(MATCH({cell},{info["name"]},0))),{info["name"]},'
             f'OFFSET({keys},MATCH({cell}&"*",{keys},0)-1,1,'
             f'COUNTIF({keys},{cell}&"*"),1))'
         ),
@@ -799,7 +803,9 @@ def _dependent_validation(workbook, sheet, spec, column, parent_column, letter,
         allow_blank=True,
         showErrorMessage=False,  # see `_reference_validation`
         formula1=(
-            f'=IF({cell}="",'
+            # As in `_reference_validation`: a completed pick (an exact key
+            # match — see below) lists all of the parent's children again.
+            f'=IF(OR({cell}="",ISNUMBER(MATCH({needle},{keys},0))),'
             f'OFFSET({parents},MATCH({parent},{parents},0)-1,1,COUNTIF({parents},{parent}),1),'
             f'OFFSET({keys},MATCH({needle}&"*",{keys},0)-1,1,COUNTIF({keys},{needle}&"*"),1))'
         ),
