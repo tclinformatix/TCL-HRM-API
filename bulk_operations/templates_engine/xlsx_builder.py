@@ -5,7 +5,7 @@ This is where most of the "make it easy to fill in correctly" value lives.
 The whole point is that a user picks from dropdowns instead of typing codes,
 so most rows are valid before they ever upload.
 
-Three techniques matter:
+Four techniques matter:
 
 1. **Locked sheet, unlocked data grid.** Headers, titles and reference data
    cannot be edited, so a returning file always parses.
@@ -18,7 +18,15 @@ Three techniques matter:
    `ColumnSpec.coerce` strips the label to the code on the way in, so
    nothing downstream of the parser knows this happens.
 
-3. **Dependent dropdowns** — pick a parent and the child dropdown shows only
+3. **Searchable dropdowns.** A lookup dropdown's list formula refers to
+   its own cell: empty, it lists everything; holding text, it lists only
+   the labels whose code or name starts with that text, sliced out of a
+   hidden, sorted search index. Works in any Excel, not just ones with
+   built-in dropdown search. The catch is that the cell must accept a
+   half-typed search, so these validations never reject — a conditional
+   format paints anything that isn't a real pick red instead.
+
+4. **Dependent dropdowns** — pick a parent and the child dropdown shows only
    that parent's children. Implemented with a sorted two-column map sheet
    and `OFFSET`/`MATCH`/`COUNTIF` rather than one defined name per parent,
    since a defined name would need the parent code mangled into a legal
@@ -37,7 +45,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from ..spec import KIND_CHOICE, KIND_DATE, KIND_DECIMAL, KIND_INT
+from ..spec import KIND_CHOICE, KIND_DATE, KIND_DECIMAL, KIND_INT, LOOKUP_LABEL_SEPARATOR
 from ..utils.filenames import company_short_label
 
 # ── Layout ───────────────────────────────────────────────────────────────────
@@ -91,6 +99,16 @@ NUMBER_FORMATS = {
 #: Excel refuses an inline list literal longer than this, so long choice sets
 #: get promoted to a hidden reference sheet instead.
 INLINE_LIST_LIMIT = 250
+
+#: Joins a parent label to a child's search key on a dependency map. Any
+#: text works for contiguity; this one just can't be confused with a label.
+MAP_KEY_SEPARATOR = '‖'
+
+#: Input prompt for every searchable dropdown.
+SEARCH_HINT = (
+    'To search, type the start of a code or name, press Enter, then open '
+    'this cell\'s dropdown again — it lists only the matches.'
+)
 
 
 def _safe_sheet_title(raw, used):
@@ -260,8 +278,10 @@ def _write_section_header_block(sheet, spec, section, ctx, width, section_index,
         )
     if section.references or any(column.reference for column in section.columns):
         lines.append(
-            'Dropdowns show "code — name": start typing any part of either to '
-            'filter the list, or open a "Ref - …" sheet and use its filter arrows.'
+            'Dropdowns show "code — name": to search, type the start of either, '
+            'press Enter and reopen the dropdown — it lists only the matches '
+            '(a value that is not a pick turns red), or open a "Ref - …" sheet '
+            'and use its filter arrows.'
         )
     lines.append(
         'Colour key — green: required · grey: optional · '
@@ -317,56 +337,15 @@ def _apply_section_validations(workbook, sheet, spec, section, columns, referenc
                 )
 
         elif column.depends_on and column.reference:
-            info = reference_data.get(column.reference)
-            parent_letter = letters.get(column.depends_on)
-            if info and parent_letter and info['reference'].parent_field:
-                parent_column = section.column(column.depends_on)
-                parent_info = reference_data.get(
-                    parent_column.reference if parent_column else None
-                )
-                mapping = _write_dependency_map(
-                    workbook, spec, info, parent_info, used_titles,
-                )
-                if mapping:
-                    quoted = f"'{mapping['sheet']}'"
-                    parent_cell = f'${parent_letter}{DATA_START_ROW}'
-                    validation = DataValidation(
-                        type='list',
-                        allow_blank=True,
-                        showErrorMessage=True,
-                        formula1=(
-                            f'=OFFSET({quoted}!$B$1,'
-                            f'MATCH({parent_cell},{quoted}!$A$2:$A${REF_MAX_ROW},0),0,'
-                            f'COUNTIF({quoted}!$A$2:$A${REF_MAX_ROW},{parent_cell}),1)'
-                        ),
-                    )
-                    validation.errorTitle = 'Not in the selected parent'
-                    validation.error = (
-                        f'Choose a {column.header} that belongs to the '
-                        f'{section.column(column.depends_on).header} on this row.'
-                    )
-                    validation.promptTitle = column.header
-                    validation.prompt = (
-                        column.help_text
-                        or f'Pick the {section.column(column.depends_on).header} first.'
-                    )
+            validation = _dependent_validation(
+                workbook, sheet, spec, column, section.column(column.depends_on),
+                letter, letters.get(column.depends_on), reference_data, used_titles,
+            )
 
         elif column.reference:
-            info = reference_data.get(column.reference)
-            if info and info['count']:
-                validation = DataValidation(
-                    type='list',
-                    allow_blank=not column.required,
-                    showErrorMessage=True,
-                    formula1=f'={info["name"]}',
-                )
-                validation.errorTitle = 'Not a known value'
-                validation.error = (
-                    f'Pick a {column.header} from the dropdown — it lists every '
-                    f'valid code with its name. To search, open the '
-                    f'"{info["sheet"]}" sheet, filter it, and copy the '
-                    f'"{REFERENCE_VALUE_HEADER}" column.'
-                )
+            validation = _reference_validation(
+                workbook, sheet, spec, column, letter, reference_data, used_titles,
+            )
 
         elif column.kind == KIND_CHOICE and column.choices:
             literal = ','.join(str(choice) for choice in column.choices)
@@ -432,9 +411,10 @@ def _write_header_block(sheet, spec, ctx, width, has_rules=False):
     ]
     if spec.references:
         lines.append(
-            'Dropdowns show "code — name": start typing any part of either to '
-            'filter the list, or open a "Ref - …" sheet and use its filter arrows '
-            'to search, then copy the "Value to paste" column'
+            'Dropdowns show "code — name": to search, type the start of either, '
+            'press Enter and reopen the dropdown — it lists only the matches '
+            '(a value that is not a pick turns red), or open a "Ref - …" sheet, '
+            'use its filter arrows and copy the "Value to paste" column'
         )
     colour_key = (
         'Colour key — green: required · grey: optional · '
@@ -574,48 +554,230 @@ def _write_reference_sheets(workbook, spec, ctx, used_titles):
     return result
 
 
+def _short_name(workbook, prefix):
+    """
+    A fresh, short defined name. Search formulas repeat their ranges several
+    times and Excel caps a validation formula at 255 characters, so these
+    can't afford `_defined_name`'s long, descriptive form.
+    """
+    index = 1
+    while f'{prefix}_{index}' in workbook.defined_names:
+        index += 1
+    return f'{prefix}_{index}'
+
+
+def _search_keys(reference, row):
+    """
+    The texts a typed search is matched against, as prefixes: the label
+    itself (`code — name`, so a code prefix finds it) and `name — code` (so
+    a name prefix does too). The label is always first.
+    """
+    label = reference.label_for(row)
+    keys = [label] if label else []
+    code = str(row.get(reference.value_field) or '').strip()
+    name = str(row.get('name') or '').strip() if 'name' in reference.columns else ''
+    if label and name and name != code:
+        keys.append(f'{name}{LOOKUP_LABEL_SEPARATOR}{code}')
+    return keys
+
+
+def _write_search_index(workbook, reference_info, used_titles):
+    """
+    A hidden (search key, label) sheet backing searchable dropdowns, sorted
+    by key. Written once per reference, however many columns use it.
+
+    Sorting is load-bearing: everything that starts with what the user typed
+    must be contiguous for OFFSET/MATCH/COUNTIF to slice it out. Excel
+    compares case-insensitively, hence `casefold`.
+    """
+    if reference_info.get('search_name'):
+        return reference_info['search_name']
+
+    reference = reference_info['reference']
+    entries = sorted(
+        (
+            (key, keys[0])
+            for keys in (_search_keys(reference, row) for row in reference_info['rows'])
+            for key in keys
+        ),
+        key=lambda entry: entry[0].casefold(),
+    )
+
+    title = _safe_sheet_title(f'Find {reference.key}', used_titles)
+    sheet = workbook.create_sheet(title=title)
+    sheet['A1'] = 'Search key'
+    sheet['B1'] = 'Value'
+    for index, (key, label) in enumerate(entries, start=2):
+        sheet.cell(row=index, column=1).value = key
+        sheet.cell(row=index, column=2).value = label
+    sheet.protection.sheet = True
+    sheet.protection.enable()
+    sheet.sheet_state = 'hidden'
+
+    name = _short_name(workbook, 'FIND')
+    workbook.defined_names.add(
+        DefinedName(name, attr_text=f"'{title}'!$A$2:$A${max(len(entries), 1) + 1}")
+    )
+    reference_info['search_name'] = name
+    return name
+
+
 def _write_dependency_map(workbook, spec, reference_info, parent_info, used_titles):
     """
-    A sorted two-column (parent, child) sheet backing a dependent dropdown.
+    A hidden sheet backing a dependent dropdown, holding two sorted tables.
 
-    Both columns hold **labels**, not codes: the formula matches column A
-    against whatever the parent cell contains, and that cell was filled from
-    the parent's own dropdown — which offers labels.
+    A:B — (parent, child), sorted by parent: what the dropdown lists while
+    the cell is empty. D:E — (parent‖search key, child), sorted by key:
+    what it lists once the user has typed part of a child's code or name.
 
-    Sorting by parent is load-bearing: the OFFSET/MATCH/COUNTIF formula
-    assumes every parent's children are contiguous.
+    Everything holds **labels**, not codes: the formula matches against
+    whatever the parent cell contains, and that cell was filled from the
+    parent's own dropdown — which offers labels.
+
+    Sorting is load-bearing: the OFFSET/MATCH/COUNTIF formulas assume every
+    parent's children, and every search prefix, are contiguous.
+
+    Returns the defined names of column A (`parents`) and column D (`keys`).
     """
     reference = reference_info['reference']
     parent_field = reference.parent_field
     parent_labels = (parent_info or {}).get('labels') or {}
 
-    pairs = []
+    pairs, entries = [], []
     for row in reference_info['rows']:
         parent = row.get(parent_field)
-        child = reference.label_for(row)
-        if parent and child:
+        keys = _search_keys(reference, row)
+        if parent and keys:
             parent = str(parent).strip()
-            pairs.append((parent_labels.get(parent.lower(), parent), child))
+            parent = parent_labels.get(parent.lower(), parent)
+            pairs.append((parent, keys[0]))
+            entries.extend((f'{parent}{MAP_KEY_SEPARATOR}{key}', keys[0]) for key in keys)
     if not pairs:
         return None
 
-    pairs.sort(key=lambda pair: (pair[0], pair[1]))
+    pairs.sort(key=lambda pair: (pair[0].casefold(), pair[1].casefold()))
+    entries.sort(key=lambda entry: entry[0].casefold())
 
     title = _safe_sheet_title(f'Map {reference.key}', used_titles)
     sheet = workbook.create_sheet(title=title)
-    sheet['A1'] = 'Parent'
-    sheet['B1'] = 'Value'
-    sheet['A1'].font = BOLD
-    sheet['B1'].font = BOLD
+    for cell, heading in (('A1', 'Parent'), ('B1', 'Value'), ('D1', 'Search key'), ('E1', 'Value')):
+        sheet[cell] = heading
+        sheet[cell].font = BOLD
     for index, (parent, child) in enumerate(pairs, start=2):
         sheet.cell(row=index, column=1).value = parent
         sheet.cell(row=index, column=2).value = child
+    for index, (key, child) in enumerate(entries, start=2):
+        sheet.cell(row=index, column=4).value = key
+        sheet.cell(row=index, column=5).value = child
 
     sheet.protection.sheet = True
     sheet.protection.enable()
     sheet.sheet_state = 'hidden'
 
-    return {'sheet': title, 'count': len(pairs)}
+    parents = _short_name(workbook, 'MAPP')
+    workbook.defined_names.add(
+        DefinedName(parents, attr_text=f"'{title}'!$A$2:$A${len(pairs) + 1}")
+    )
+    keys = _short_name(workbook, 'MAPK')
+    workbook.defined_names.add(
+        DefinedName(keys, attr_text=f"'{title}'!$D$2:$D${len(entries) + 1}")
+    )
+    return {'sheet': title, 'count': len(pairs), 'parents': parents, 'keys': keys}
+
+
+def _search_prompt(column, hint):
+    """Excel caps an input prompt at 255 characters."""
+    text = f'{column.help_text} {hint}' if column.help_text else hint
+    return text[:255]
+
+
+def _highlight_unlisted(sheet, letter, invalid):
+    """
+    Paint a filled cell red when `invalid` holds. Searchable dropdowns have
+    to accept a half-typed search, so this is what flags a value that never
+    got replaced by a pick.
+    """
+    cell = f'{letter}{DATA_START_ROW}'
+    sheet.conditional_formatting.add(
+        f'{letter}{DATA_START_ROW}:{letter}{DATA_END_ROW}',
+        FormulaRule(
+            formula=[f'AND({cell}<>"",{invalid})'],
+            fill=FILL_INVALID, font=INVALID_FONT, stopIfTrue=False,
+        ),
+    )
+
+
+def _reference_validation(workbook, sheet, spec, column, letter, reference_data, used_titles):
+    """
+    A searchable dropdown over a reference list.
+
+    Empty cell: the dropdown lists everything. Cell holding text: it lists
+    only the labels whose code or name starts with that text. The formula
+    refers to its own cell, which is what makes the list react to typing.
+    """
+    info = reference_data.get(column.reference)
+    if not (info and info['count']):
+        return None
+
+    keys = _write_search_index(workbook, info, used_titles)
+    cell = f'{letter}{DATA_START_ROW}'
+    validation = DataValidation(
+        type='list',
+        allow_blank=not column.required,
+        # Must stay off: the user has to be able to leave a partial search
+        # in the cell. `_highlight_unlisted` flags whatever isn't a pick.
+        showErrorMessage=False,
+        formula1=(
+            f'=IF({cell}="",{info["name"]},'
+            f'OFFSET({keys},MATCH({cell}&"*",{keys},0)-1,1,'
+            f'COUNTIF({keys},{cell}&"*"),1))'
+        ),
+    )
+    validation.promptTitle = column.header
+    validation.prompt = _search_prompt(column, SEARCH_HINT)
+    _highlight_unlisted(sheet, letter, f'ISNA(MATCH({cell},{info["name"]},0))')
+    return validation
+
+
+def _dependent_validation(workbook, sheet, spec, column, parent_column, letter,
+                          parent_letter, reference_data, used_titles):
+    """
+    A searchable dropdown narrowed to the children of the parent picked on
+    the same row. Search works as in `_reference_validation`, within those
+    children only.
+    """
+    info = reference_data.get(column.reference)
+    if not (info and parent_letter and info['reference'].parent_field):
+        return None
+
+    parent_info = reference_data.get(parent_column.reference if parent_column else None)
+    mapping = _write_dependency_map(workbook, spec, info, parent_info, used_titles)
+    if not mapping:
+        return None
+
+    parents, keys = mapping['parents'], mapping['keys']
+    parent = f'${parent_letter}{DATA_START_ROW}'
+    cell = f'{letter}{DATA_START_ROW}'
+    needle = f'{parent}&"{MAP_KEY_SEPARATOR}"&{cell}'
+    validation = DataValidation(
+        type='list',
+        allow_blank=True,
+        showErrorMessage=False,  # see `_reference_validation`
+        formula1=(
+            f'=IF({cell}="",'
+            f'OFFSET({parents},MATCH({parent},{parents},0)-1,1,COUNTIF({parents},{parent}),1),'
+            f'OFFSET({keys},MATCH({needle}&"*",{keys},0)-1,1,COUNTIF({keys},{needle}&"*"),1))'
+        ),
+    )
+    parent_header = parent_column.header if parent_column else 'parent'
+    validation.promptTitle = column.header
+    validation.prompt = _search_prompt(
+        column, f'Pick the {parent_header} first. {SEARCH_HINT}',
+    )
+    # A child's code-first key is exactly `parent‖label`, so an exact match
+    # on the keys is "this label belongs to this row's parent".
+    _highlight_unlisted(sheet, letter, f'ISNA(MATCH({needle},{keys},0))')
+    return validation
 
 
 # ── Data validation ──────────────────────────────────────────────────────────
@@ -634,56 +796,15 @@ def _apply_validations(workbook, sheet, spec, columns, reference_data, used_titl
         validation = None
 
         if column.depends_on and column.reference:
-            info = reference_data.get(column.reference)
-            parent_letter = letters.get(column.depends_on)
-            if info and parent_letter and info['reference'].parent_field:
-                parent_column = spec.column(column.depends_on)
-                parent_info = reference_data.get(
-                    parent_column.reference if parent_column else None
-                )
-                mapping = _write_dependency_map(
-                    workbook, spec, info, parent_info, used_titles,
-                )
-                if mapping:
-                    quoted = f"'{mapping['sheet']}'"
-                    parent_cell = f'${parent_letter}{DATA_START_ROW}'
-                    validation = DataValidation(
-                        type='list',
-                        allow_blank=True,
-                        showErrorMessage=True,
-                        formula1=(
-                            f'=OFFSET({quoted}!$B$1,'
-                            f'MATCH({parent_cell},{quoted}!$A$2:$A${REF_MAX_ROW},0),0,'
-                            f'COUNTIF({quoted}!$A$2:$A${REF_MAX_ROW},{parent_cell}),1)'
-                        ),
-                    )
-                    validation.errorTitle = 'Not in the selected parent'
-                    validation.error = (
-                        f'Choose a {column.header} that belongs to the '
-                        f'{spec.column(column.depends_on).header} on this row.'
-                    )
-                    validation.promptTitle = column.header
-                    validation.prompt = (
-                        column.help_text
-                        or f'Pick the {spec.column(column.depends_on).header} first.'
-                    )
+            validation = _dependent_validation(
+                workbook, sheet, spec, column, spec.column(column.depends_on),
+                letter, letters.get(column.depends_on), reference_data, used_titles,
+            )
 
         elif column.reference:
-            info = reference_data.get(column.reference)
-            if info and info['count']:
-                validation = DataValidation(
-                    type='list',
-                    allow_blank=not column.required,
-                    showErrorMessage=True,
-                    formula1=f'={info["name"]}',
-                )
-                validation.errorTitle = 'Not a known value'
-                validation.error = (
-                    f'Pick a {column.header} from the dropdown — it lists every '
-                    f'valid code with its name. To search, open the '
-                    f'"{info["sheet"]}" sheet, filter it, and copy the '
-                    f'"{REFERENCE_VALUE_HEADER}" column.'
-                )
+            validation = _reference_validation(
+                workbook, sheet, spec, column, letter, reference_data, used_titles,
+            )
 
         elif column.kind == KIND_CHOICE and column.choices:
             literal = ','.join(str(choice) for choice in column.choices)
@@ -860,14 +981,20 @@ def _write_rows(sheet, columns, rows, reference_data=None):
 
 def _write_computed_formulas(sheet, columns):
     """
-    Fill display-only helper columns (e.g. the name beside a picked code).
+    Fill display-only helper columns (e.g. the name beside a picked code),
+    and the starting formulas of input columns that have one.
 
-    These are never read back — the parser drops them by header.
+    Computed columns are never read back — the parser drops them by header.
+    An input column's formula is just a default: the cell stays unlocked,
+    and a pre-populated value wins over it.
     """
     for index, column in enumerate(columns, start=1):
-        if not (column.computed and column.formula):
+        if not column.formula:
             continue
         for row in range(DATA_START_ROW, DATA_END_ROW + 1):
             cell = sheet.cell(row=row, column=index)
-            cell.value = column.formula.format(row=row)
-            cell.font = MUTED
+            if column.computed:
+                cell.value = column.formula.format(row=row)
+                cell.font = MUTED
+            elif cell.value is None:
+                cell.value = column.formula.format(row=row)

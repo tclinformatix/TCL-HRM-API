@@ -869,3 +869,45 @@ class BonusRecordBulkSpecTests(BonusFixtureMixin, TestCase):
         with self.assertRaises(ValueError):
             bonus_record_bulk_spec.commit_row(self.ctx, self.row(employee_id='NOPE'))
         self.assertFalse(BonusRecord.objects.exists())
+
+    # ── Excel template: salary and auto-filled bonus amount ─────────────────
+
+    def template(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        from bulk_operations.templates_engine.xlsx_builder import build_xlsx_template
+
+        return load_workbook(BytesIO(build_xlsx_template(bonus_record_bulk_spec, self.ctx)))
+
+    def test_template_ships_salaries_and_bonus_type_rules(self):
+        structure = SalaryStructure.objects.create(
+            company=self.company, structure_name='Standard', base_salary=Decimal('40000'),
+        )
+        EmployeeSalaryStructure.objects.create(
+            employee=self.employee, salary_structure=structure, effective_from=date(2024, 1, 1),
+        )
+        workbook = self.template()
+
+        employees = {row[1]: row for row in workbook['Ref - Employees'].iter_rows(min_row=2, values_only=True)}
+        self.assertEqual(employees[self.employee.employee_id][3], '40000.00')
+        self.assertIsNone(employees[self.approver.employee_id][3])  # no salary structure
+
+        bonus_types = {row[1]: row for row in workbook['Ref - Bonus Types'].iter_rows(min_row=2, values_only=True)}
+        self.assertEqual(bonus_types['ANNUAL'][3:], ('FIXED', None, '5000.00'))
+
+    def test_template_salary_is_locked_and_bonus_amount_is_an_editable_default(self):
+        sheet = self.template()['Template']
+        headers = [cell.value for cell in sheet[4]]
+        self.assertEqual(headers[:4], ['Employee ID *', 'Salary', 'Bonus Type Code *', 'Bonus Amount *'])
+
+        salary, amount = sheet['B5'], sheet['D5']
+        self.assertIn('VLOOKUP(A5', salary.value)
+        self.assertTrue(salary.protection.locked)
+        self.assertIn('"PERCENTAGE"', amount.value)
+        self.assertIn('VLOOKUP(C5', amount.value)
+        self.assertFalse(amount.protection.locked)
+
+    def test_salary_column_is_not_read_back(self):
+        self.assertFalse(bonus_record_bulk_spec.column('salary').is_input)

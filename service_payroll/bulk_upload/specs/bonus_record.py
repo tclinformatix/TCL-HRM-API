@@ -29,7 +29,7 @@ from bulk_operations.spec import (
 )
 from bulk_operations.utils.audit import log_bulk_action
 from employee.models import EmployeeBasicInformation
-from service_payroll.models import BonusType, PayPeriod
+from service_payroll.models import BonusType, EmployeeSalaryStructure, PayPeriod
 from service_payroll.serializers import BonusRecordCreateSerializer
 from service_payroll.utils.utils_bonuses.utils_bonus_record import notify_bonus_deciders
 from system_manager.utils.private_user_data import PrivateUserData
@@ -40,6 +40,34 @@ FEATURE = 'bonus-records'
 
 #: `ctx.cache` key holding the requesting username during template builds.
 SCOPE_USERNAME_CACHE_KEY = 'scope_username'
+
+#: Template formulas look values up on these reference sheets by position:
+#: column A is the label a dropdown offers, then each `ReferenceSpec.columns`
+#: entry in order. Keep them in step with the references below.
+EMPLOYEE_SHEET = "'Ref - Employees'!$A:$D"           # D: salary
+BONUS_TYPE_SHEET = "'Ref - Bonus Types'!$A:$F"       # D: calc type, E: percentage, F: default amount
+
+#: Template column letters the formulas refer to — see `columns`.
+#: A: Employee ID · B: Salary · C: Bonus Type Code · D: Bonus Amount
+#: An employee without a salary has an empty reference cell, which a bare
+#: VLOOKUP turns into 0 — hence the explicit blank check.
+SALARY_FORMULA = (
+    '=IF(A{row}="","",IFERROR('
+    f'IF(VLOOKUP(A{{row}},{EMPLOYEE_SHEET},4,FALSE)="","",'
+    f'--VLOOKUP(A{{row}},{EMPLOYEE_SHEET},4,FALSE)),""))'
+)
+
+#: Mirrors `BonusRecord.calculate_bonus_amount`, as the UI's auto-fill does:
+#: PERCENTAGE is that share of the salary, anything else the type's default
+#: amount, both rounded to whole units. Blank when it can't be worked out
+#: (no salary, no default amount), leaving the user to type the amount.
+BONUS_AMOUNT_FORMULA = (
+    '=IF(OR(A{row}="",C{row}=""),"",IFERROR('
+    f'IF(VLOOKUP(C{{row}},{BONUS_TYPE_SHEET},4,FALSE)="PERCENTAGE",'
+    f'ROUND(B{{row}}*VLOOKUP(C{{row}},{BONUS_TYPE_SHEET},5,FALSE)/100,0),'
+    f'IF(--VLOOKUP(C{{row}},{BONUS_TYPE_SHEET},6,FALSE)>0,'
+    f'ROUND(--VLOOKUP(C{{row}},{BONUS_TYPE_SHEET},6,FALSE),0),"")),""))'
+)
 
 
 def _scoped_employees(ctx):
@@ -61,6 +89,26 @@ def _scoped_employees(ctx):
     )
 
 
+def _employee_rows(ctx):
+    """Active scoped employees with their monthly salary, as the UI's breakdown shows it."""
+    employees = list(_scoped_employees(ctx).filter(employee_status='Active').order_by('employee_id'))
+    salaries = {}
+    assignments = (
+        EmployeeSalaryStructure.objects
+        .filter(employee__in=employees, is_active=True)
+        .select_related('salary_structure', 'employee__employee_company')
+    )
+    for assignment in assignments:
+        salaries.setdefault(assignment.employee_id, assignment.salary_amount)
+    for employee in employees:
+        salary = salaries.get(employee.pk)
+        yield {
+            'code': employee.employee_id,
+            'name': employee.employee_full_name(),
+            'salary': f'{salary:.2f}' if salary else '',
+        }
+
+
 class BonusRecordBulkUploadSpec(BulkUploadSpec):
     key = 'bonus-record'
     feature = FEATURE
@@ -70,7 +118,8 @@ class BonusRecordBulkUploadSpec(BulkUploadSpec):
     instructions = (
         'Employee ID, Bonus Type Code, Bonus Amount, Bonus Date and Pay Period are required.',
         'Pick the employee, bonus type and pay period from the dropdowns.',
-        'Bonus Amount is the amount paid. The calculated amount from the bonus type and salary is shown alongside it for reference.',
+        'Salary fills in from the employee you pick and cannot be edited.',
+        'Bonus Amount fills in from the bonus type — a percentage of salary, or the type\'s fixed amount. Type over it to pay a different amount.',
         'Dates use YYYY-MM-DD.',
         'An employee can have only one bonus of a type per pay period.',
         'Every uploaded bonus is created pending approval.',
@@ -81,10 +130,14 @@ class BonusRecordBulkUploadSpec(BulkUploadSpec):
     columns = (
         ColumnSpec('employee_id', 'Employee ID', KIND_LOOKUP, required=True,
                    reference='employees', width=30),
+        ColumnSpec('salary', 'Salary', KIND_DECIMAL, computed=True, width=16,
+                   number_format='#,##0.00', formula=SALARY_FORMULA),
         ColumnSpec('bonus_type', 'Bonus Type Code', KIND_LOOKUP, required=True,
                    reference='bonus_types', width=30),
         ColumnSpec('bonus_amount', 'Bonus Amount', KIND_DECIMAL, required=True, width=16,
-                   number_format='#,##0.00', help_text='The amount to pay. Must be greater than zero.'),
+                   number_format='#,##0.00', formula=BONUS_AMOUNT_FORMULA,
+                   help_text='Filled in from the bonus type and salary. Type over it to '
+                             'pay a different amount. Must be greater than zero.'),
         ColumnSpec('bonus_date', 'Bonus Date', KIND_DATE, required=True, width=16),
         ColumnSpec('pay_period', 'Pay Period', KIND_LOOKUP, required=True,
                    reference='pay_periods', width=24),
@@ -93,18 +146,17 @@ class BonusRecordBulkUploadSpec(BulkUploadSpec):
 
     references = (
         ReferenceSpec(
-            'employees', 'Ref - Employees', columns=('code', 'name'),
-            loader=lambda ctx: (
-                {'code': employee.employee_id, 'name': employee.employee_full_name()}
-                for employee in _scoped_employees(ctx)
-                .filter(employee_status='Active')
-                .order_by('employee_id')
-            ),
+            'employees', 'Ref - Employees', columns=('code', 'name', 'salary'),
+            loader=_employee_rows,
         ),
         ReferenceSpec(
-            'bonus_types', 'Ref - Bonus Types', columns=('code', 'name'),
+            'bonus_types', 'Ref - Bonus Types',
+            columns=('code', 'name', 'calculation_type', 'percentage', 'default_amount'),
             loader=lambda ctx: (
-                {'code': bonus_type.bonus_code, 'name': bonus_type.bonus_name}
+                {'code': bonus_type.bonus_code, 'name': bonus_type.bonus_name,
+                 'calculation_type': bonus_type.calculation_type,
+                 'percentage': bonus_type.percentage,
+                 'default_amount': bonus_type.default_amount}
                 for bonus_type in BonusType.objects
                 .filter(company=ctx.company, is_active=True)
                 .order_by('bonus_code')

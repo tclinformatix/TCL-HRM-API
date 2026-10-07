@@ -71,7 +71,10 @@ class ColumnSpec:
     #: A display-only helper column. Written into the template, ignored
     #: entirely on the way back in.
     computed: bool = False
-    #: Excel formula template for a computed column; `{row}` is substituted.
+    #: Excel formula template; `{row}` is substituted. On a computed column
+    #: it is the column. On an input column it is only a starting value —
+    #: the cell stays editable, typing over it overrides it, and the parser
+    #: reads whichever the cell ends up holding (formulas by their result).
     formula: str = ''
 
     number_format: Optional[str] = None
