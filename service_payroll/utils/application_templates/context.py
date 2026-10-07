@@ -125,6 +125,7 @@ class ApplicationContextBuilder:
                 'payroll_run': getattr(payroll_run, 'run_name', '') or '—',
                 'pay_period': getattr(pay_period, 'period_name', '') or '—',
                 'amount': fmt_number(record.amount),
+                'bank_account': self.bank_account() or 'N/A',
                 'reason': record.reason or '—',
                 'remarks': record.remarks or '—',
                 'status': record.get_status_display(),
@@ -246,6 +247,13 @@ class ApplicationContextBuilder:
             'outstanding': _section_rows('outstanding_this_month'),
         }
 
+    def bank_account(self):
+        """The applicant's salary account number, or None if none is on file."""
+        try:
+            return self.employee.employeebankinformation.account_number or None
+        except Exception:
+            return None
+
     # ── salary context ──────────────────────────────────────────────────────
     def salary_context(self):
         """Monthly salary and what this request does to take-home pay.
@@ -277,14 +285,9 @@ class ApplicationContextBuilder:
         pct = (float(total / to_decimal(gross) * 100)
                if gross and to_decimal(gross) > ZERO else None)
 
-        try:
-            bank_account = self.employee.employeebankinformation.account_number or None
-        except Exception:
-            bank_account = None
-
         return {
             'monthly_gross': to_decimal(gross) if gross else None,
-            'bank_account': bank_account,
+            'bank_account': self.bank_account(),
             'existing_deduction': existing,
             'this_installment': this_installment,
             'total_deduction': total,
