@@ -16,7 +16,7 @@ from bulk_operations.spec import RowErrors
 from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
 from employee.models import EmployeeBasicInformation
 from service_payroll.bulk_upload.specs.bonus_record import bonus_record_bulk_spec
-from service_payroll.models import BonusType, BonusRecord, PayPeriod
+from service_payroll.models import BonusType, BonusRecord, PayPeriod, SalaryStructure, EmployeeSalaryStructure
 from service_payroll.serializers import BonusRecordDetailSerializer
 
 User = get_user_model()
@@ -374,13 +374,58 @@ class BonusRecordViewSetTests(BonusAPITestCase):
         log = CRUDLog.objects.last()
         self.assertEqual((log.action, log.model_name), ('CREATE', 'BonusRecord'))
 
-    def test_create_with_blank_amount_uses_bonus_type(self):
+    def test_bonus_amount_is_required(self):
+        missing = self.create_payload()
+        del missing['bonus_amount']
+        for label, payload in {
+            'blank': self.create_payload(bonus_amount=''),
+            'null': self.create_payload(bonus_amount=None),
+            'missing': missing,
+        }.items():
+            response = self.client.post(f'{BONUS_RECORDS}create/', payload, format='json')
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, label)
+            self.assertIn('Bonus amount is required', str(response.data), label)
+        self.assertFalse(BonusRecord.objects.exists())
+
+    def test_update_cannot_clear_bonus_amount(self):
+        record = self.create_record(bonus_amount=Decimal('100'))
+        response = self.client.patch(
+            f'{BONUS_RECORDS}{record.id}/update/', {'bonus_amount': ''}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_calculated_amount_ignores_the_entered_amount(self):
+        response = self.client.post(f'{BONUS_RECORDS}create/', self.create_payload(), format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(Decimal(response.data['bonus_amount']), Decimal('3000'))
+        self.assertEqual(Decimal(response.data['calculated_amount']), Decimal('5000'))
+        # Payroll pays what the user entered.
+        self.assertEqual(BonusRecord.objects.get(pk=response.data['id']).get_bonus_amount(), Decimal('3000'))
+
+    def test_percentage_bonus_is_calculated_from_salary(self):
+        structure = SalaryStructure.objects.create(
+            company=self.company, structure_name='Standard', base_salary=Decimal('40000')
+        )
+        EmployeeSalaryStructure.objects.create(
+            employee=self.employee, salary_structure=structure, effective_from=date(2024, 1, 1)
+        )
+        percentage = BonusType.objects.create(
+            company=self.company, bonus_name='Eid Bonus', bonus_code='EID',
+            calculation_type='PERCENTAGE', percentage=Decimal('50')
+        )
+        preview = self.client.get(
+            f'{BONUS_RECORDS}calculate-amount/?employee_id={self.employee.employee_id}'
+            f'&bonus_type_id={percentage.id}'
+        )
+        self.assertEqual(Decimal(preview.data['calculated_amount']), Decimal('20000'))
+
         response = self.client.post(
-            f'{BONUS_RECORDS}create/', self.create_payload(bonus_amount=''), format='json'
+            f'{BONUS_RECORDS}create/',
+            self.create_payload(bonus_type=percentage.id, bonus_amount='18000'), format='json'
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertIsNone(response.data['bonus_amount'])
-        self.assertEqual(Decimal(response.data['calculated_amount']), Decimal('5000'))
+        self.assertEqual(Decimal(response.data['bonus_amount']), Decimal('18000'))
+        self.assertEqual(Decimal(response.data['calculated_amount']), Decimal('20000'))
 
     def test_create_validation(self):
         cases = {
@@ -670,7 +715,11 @@ class BonusRecordBulkSpecTests(BonusFixtureMixin, TestCase):
         self.assertEqual(row['pay_period'], 'January 2025')
 
     def test_optional_columns_may_be_blank(self):
-        self.assertEqual(self.validate(self.row(bonus_amount=None, remarks=None)), [])
+        self.assertEqual(self.validate(self.row(remarks=None)), [])
+
+    def test_bonus_amount_is_required(self):
+        self.assertTrue(bonus_record_bulk_spec.column('bonus_amount').required)
+        self.assertIn('bonus_amount', self.validate(self.row(bonus_amount=None)))
 
     def test_pay_period_is_required(self):
         self.assertIn('pay_period', self.validate(self.row(pay_period=None)))

@@ -207,10 +207,10 @@ class BonusRecordUtils(AuditLogMixin):
             }
             try:
                 data['calculated_amount'] = BonusRecord(employee=employee, bonus_type=bonus_type).calculate_bonus_amount()
-                data['message'] = 'This amount can be overridden in the bonus record'
+                data['message'] = 'Calculated from the bonus type and salary, for reference. Enter the bonus amount to pay.'
             except ValueError as e:
                 data['calculated_amount'] = None
-                data['message'] = f'{e}. Please set the bonus amount manually.'
+                data['message'] = f'{e}. Enter the bonus amount to pay.'
             return data
         except Exception:
             raise
