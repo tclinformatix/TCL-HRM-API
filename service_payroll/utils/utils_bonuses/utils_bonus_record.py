@@ -4,13 +4,15 @@ from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.name_search import NameSearch
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from employee.models import EmployeeBasicInformation
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from manage_permissions.manage_permission_decorators import check_user_permission
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from notification.utils.service import notification_service
@@ -22,8 +24,11 @@ from ...serializers import (
     BonusRecordCreateSerializer,
     BonusRecordUpdateSerializer,
     BonusRecordDecisionSerializer,
+    BonusRecordBulkDecisionSerializer,
+    BONUS_RECORD_PERMISSION,
     BONUS_RECORD_EDITABLE_STATUSES,
     BONUS_RECORD_DELETABLE_STATUSES,
+    BONUS_RECORD_MARK_AS_PAID_ACTION,
 )
 
 logger = logging.getLogger(__name__)
@@ -31,19 +36,19 @@ logger = logging.getLogger(__name__)
 BONUS_RECORD_LIST_URL = 'salary/bonus-records'
 
 
-def notify_bonus_deciders(company, title, description, url=BONUS_RECORD_LIST_URL, exclude_username=None):
+def notify_bonus_permission_holders(company, actions, title, description, url=BONUS_RECORD_LIST_URL, exclude_username=None):
     """
-    Tell everyone who can approve or reject bonus records in `company` that one is waiting.
+    Notify everyone in `company` who holds any of `actions` on bonus records.
 
-    Sent after the surrounding transaction commits, so a rolled-back create
+    Sent after the surrounding transaction commits, so a rolled-back change
     notifies nobody, and a notification failure is logged rather than raised:
-    the bonus is already saved and must not turn into an error for the creator.
+    the bonus is already saved and must not turn into an error for the caller.
     """
     def send():
         try:
             permissions = Permission.objects.filter(
-                feature__name='bonus-records',
-                action__name__in=['approve', 'reject'],
+                feature__name=BONUS_RECORD_PERMISSION,
+                action__name__in=actions,
             )
             users = ManagePermission.get_users_with_permission(permissions, company_id=company.pk)
             if exclude_username:
@@ -58,9 +63,21 @@ def notify_bonus_deciders(company, title, description, url=BONUS_RECORD_LIST_URL
             )
             notification_service.send_to_multiple_users(notification=notification, users=users)
         except Exception:
-            logger.exception("Could not notify bonus record approvers (%s).", title)
+            logger.exception("Could not send bonus record notification (%s).", title)
 
     transaction.on_commit(send)
+
+
+def notify_bonus_deciders(company, title, description, url=BONUS_RECORD_LIST_URL, exclude_username=None):
+    """Tell everyone who can approve or reject bonus records in `company` that one is waiting."""
+    notify_bonus_permission_holders(company, ['approve', 'reject'], title, description, url, exclude_username)
+
+
+def notify_bonus_payers(company, title, description, url=BONUS_RECORD_LIST_URL, exclude_username=None):
+    """Tell everyone who can mark bonus records as paid in `company` that one is ready for payment."""
+    notify_bonus_permission_holders(
+        company, [BONUS_RECORD_MARK_AS_PAID_ACTION], title, description, url, exclude_username
+    )
 
 
 class BonusRecordUtils(AuditLogMixin):
@@ -341,7 +358,7 @@ class BonusRecordUtils(AuditLogMixin):
         except Exception:
             raise
 
-    def _decide(self, pk, new_status):
+    def _decide(self, pk, new_status, remarks=None):
         """Approve or reject a pending bonus. No signatory chain: whoever holds the permission decides."""
         bonus_record = self._get_bonus_record(pk, lock=True)
         if bonus_record.status != 'PENDING':
@@ -349,9 +366,6 @@ class BonusRecordUtils(AuditLogMixin):
                 f"Only a pending bonus record can be {new_status.lower()}. "
                 f"This one is {bonus_record.get_status_display().lower()}."
             )
-        serializer = BonusRecordDecisionSerializer(data=self.request.data)
-        serializer.is_valid(raise_exception=True)
-        remarks = serializer.validated_data.get('remarks')
 
         old_status = bonus_record.status
         bonus_record.status = new_status
@@ -375,21 +389,113 @@ class BonusRecordUtils(AuditLogMixin):
                 'remarks': remarks,
             }
         )
-        return self._detail(bonus_record)
+        return bonus_record
+
+    def _decision_remarks(self):
+        serializer = BonusRecordDecisionSerializer(data=self.request.data)
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data.get('remarks')
+
+    def _notify_approved(self, bonus_record):
+        employee = bonus_record.employee
+        period = f" ({bonus_record.pay_period.period_name})" if bonus_record.pay_period_id else ""
+        notify_bonus_payers(
+            company=employee.employee_company,
+            title=f"Bonus ready for payment - {employee.employee_id}",
+            description=(
+                f"The {bonus_record.bonus_type.bonus_name} bonus for {employee.employee_full_name()}{period} "
+                f"has been approved and is ready to be marked as paid."
+            ),
+            url=f'{BONUS_RECORD_LIST_URL}/{bonus_record.pk}',
+            exclude_username=self.request.user.username,
+        )
 
     @transaction.atomic
     def approve(self, pk):
         try:
-            return self._decide(pk, 'APPROVED')
+            bonus_record = self._decide(pk, 'APPROVED', self._decision_remarks())
+            self._notify_approved(bonus_record)
+            return self._detail(bonus_record)
         except Exception:
             raise
 
     @transaction.atomic
     def reject(self, pk):
         try:
-            return self._decide(pk, 'REJECTED')
+            return self._detail(self._decide(pk, 'REJECTED', self._decision_remarks()))
         except Exception:
             raise
+
+    def _can_decide(self, action):
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        company_id = getattr(getattr(user, 'employee_profile', None), 'employee_company_id', None)
+        return check_user_permission(user, BONUS_RECORD_PERMISSION, action, company_id)
+
+    def bulk_decide(self):
+        """
+        Approve or reject many pending bonus records in one call.
+
+        Each record is decided in its own savepoint, so one that is no longer
+        pending or out of the caller's scope is reported back and skipped
+        rather than failing the rest. Approvals are announced to the payers
+        once per company, not once per record.
+        """
+        serializer = BonusRecordBulkDecisionSerializer(data=self.request.data)
+        serializer.is_valid(raise_exception=True)
+        action = serializer.validated_data['action']
+        remarks = serializer.validated_data.get('remarks')
+        new_status = 'APPROVED' if action == 'approve' else 'REJECTED'
+        if not self._can_decide(action):
+            raise PermissionDenied(f"You do not have permission to {action} bonus records.")
+
+        bonus_record_ids = list(dict.fromkeys(serializer.validated_data['bonus_record_ids']))
+        results = []
+        approved_by_company = {}
+        with transaction.atomic():
+            for pk in bonus_record_ids:
+                try:
+                    with transaction.atomic():
+                        bonus_record = self._decide(pk, new_status, remarks)
+                except Exception as e:
+                    results.append({'bonus_record_id': pk, 'success': False, 'message': flatten_error(e)})
+                    continue
+                employee = bonus_record.employee
+                results.append({
+                    'bonus_record_id': pk,
+                    'employee_id': employee.employee_id,
+                    'employee_name': employee.employee_full_name(),
+                    'status': bonus_record.get_status_display(),
+                    'success': True,
+                    'message': f"Bonus record {new_status.lower()}.",
+                })
+                if new_status == 'APPROVED':
+                    company = employee.employee_company
+                    approved_by_company.setdefault(company.pk, (company, []))[1].append(bonus_record)
+
+            for company, records in approved_by_company.values():
+                if len(records) == 1:
+                    self._notify_approved(records[0])
+                    continue
+                notify_bonus_payers(
+                    company=company,
+                    title=f"{len(records)} bonuses ready for payment",
+                    description=(
+                        f"{len(records)} bonus records have been approved and are ready to be marked as paid."
+                    ),
+                    url=f'{BONUS_RECORD_LIST_URL}?company_id={company.pk}&status=APPROVED',
+                    exclude_username=self.request.user.username,
+                )
+
+        succeeded = sum(1 for result in results if result['success'])
+        return {
+            'action': action,
+            'total': len(results),
+            'succeeded': succeeded,
+            'failed': len(results) - succeeded,
+            'results': results,
+        }
 
     @transaction.atomic
     def mark_as_paid(self, pk):

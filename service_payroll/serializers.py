@@ -2399,10 +2399,13 @@ class BonusTypeUpdateSerializer(BonusTypeCreateSerializer):
 # ---------------------------------------------------------------------------
 
 BONUS_RECORD_PERMISSION = 'bonus-records'
-# Only a pending bonus can be edited, approved or rejected; an approved or paid one is
-# money already committed, so it cannot be deleted either.
+# Only a pending bonus can be edited, approved, rejected or deleted. Once it has been
+# decided it stays on record: an approved or paid one is money already committed, and a
+# rejected one is the trail of that decision.
 BONUS_RECORD_EDITABLE_STATUSES = ('PENDING',)
-BONUS_RECORD_DELETABLE_STATUSES = ('PENDING', 'REJECTED')
+BONUS_RECORD_DELETABLE_STATUSES = ('PENDING',)
+#: The grant `mark-as-paid` is gated on — the same action payroll runs and payment collections use.
+BONUS_RECORD_MARK_AS_PAID_ACTION = 'mark-as-pay'
 
 
 class BonusRecordListSerializer(serializers.ModelSerializer):
@@ -2532,7 +2535,7 @@ class BonusRecordDetailSerializer(serializers.ModelSerializer):
         return obj.status == 'PENDING' and self._has_permission('reject')
 
     def get_can_mark_as_paid(self, obj):
-        return obj.status == 'APPROVED' and self._has_permission('update')
+        return obj.status == 'APPROVED' and self._has_permission(BONUS_RECORD_MARK_AS_PAID_ACTION)
 
 
 #: The user always states what to pay; `calculated_amount` is only the reference.
@@ -2633,6 +2636,14 @@ class BonusRecordUpdateSerializer(BonusRecordWriteMixin, serializers.ModelSerial
 class BonusRecordDecisionSerializer(serializers.Serializer):
     """Body of an approve or reject call."""
     remarks = serializers.CharField(required=False, allow_blank=True)
+
+
+class BonusRecordBulkDecisionSerializer(BonusRecordDecisionSerializer):
+    """Body of a bulk approve or reject call."""
+    action = serializers.ChoiceField(choices=('approve', 'reject'))
+    bonus_record_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), allow_empty=False, max_length=500
+    )
 
 
 class LoanTypeSerializer(serializers.ModelSerializer):
