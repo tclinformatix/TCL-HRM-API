@@ -88,11 +88,14 @@ class EmployeeBulkUploadTest(TestCase):
         return load_workbook(BytesIO(build_xlsx_template(employee_bulk_spec, self.ctx)))['Template']
 
     def test_template_columns_and_rows_are_resizable(self):
-        protection = self.template().protection
-        self.assertTrue(protection.sheet)
-        self.assertFalse(protection.formatColumns)
-        self.assertFalse(protection.formatRows)
-        self.assertFalse(protection.formatCells)
+        # LibreOffice refuses any resize on a protected sheet, so the data
+        # sheet is left unprotected and its headers guarded by validation.
+        sheet = self.template()
+        self.assertFalse(sheet.protection.sheet)
+        guards = [dv for dv in sheet.data_validations.dataValidation if dv.formula1 == 'FALSE()']
+        self.assertEqual(len(guards), 1)
+        self.assertEqual(guards[0].errorStyle, 'stop')
+        self.assertTrue(any(str(r).startswith('A1:') and str(r).endswith('4') for r in guards[0].sqref.ranges))
 
     def test_template_highlights_employee_id_without_prefix(self):
         sheet = self.template()
