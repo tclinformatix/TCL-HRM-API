@@ -258,7 +258,7 @@ def poll_biotime_punches(company_id, lookback_seconds=None, source=BiotimePunch.
 
     # Skip rather than stack: if the previous poll is still running, this one has
     # nothing to add - the next tick covers the same window anyway.
-    lock_key = f"biotime-poll-{company_id}"
+    lock_key = f"biotime-poll-{company_id}-{source}"
     if not cache.add(lock_key, '1', timeout=REALTIME_HARD_LIMIT):
         return {'success': True, 'skipped': 'poll already running'}
 
@@ -320,6 +320,10 @@ def sweep_all_biotime_punches():
     return {'success': True, 'companies': len(company_ids)}
 
 
+#: A request that has failed this many times is dropped (and logged) instead of retried forever.
+RECOMPUTE_MAX_ATTEMPTS = 10
+
+
 @shared_task(soft_time_limit=REALTIME_SOFT_LIMIT, time_limit=REALTIME_HARD_LIMIT)
 def drain_attendance_recompute_queue(batch_size=2000):
     """
@@ -329,17 +333,28 @@ def drain_attendance_recompute_queue(batch_size=2000):
     tick instead of vanishing with the task that was holding it - the same durability
     property as ``sync_provider.SyncOutbox``.
     """
-    rows = list(
-        AttendanceRecomputeQueue.objects
-        .select_related('employee__employee_company')
-        .order_by('created_at')[:batch_size]
-    )
+    # Claim the rows by deleting them in the same transaction that reads them (skip_locked
+    # keeps two overlapping drains off the same rows). A punch that arrives while the
+    # recompute runs then inserts a fresh row instead of conflicting with one this drain
+    # is about to delete, which is how it used to be lost. A failure puts the rows back.
+    with transaction.atomic():
+        rows = list(
+            AttendanceRecomputeQueue.objects
+            .select_for_update(skip_locked=True, of=('self',))
+            .select_related('employee__employee_company')
+            .order_by('created_at')[:batch_size]
+        )
+        AttendanceRecomputeQueue.objects.filter(pk__in=[row.pk for row in rows]).delete()
     if not rows:
         return {'success': True, 'processed': 0}
 
     by_company = {}
     for row in rows:
         company = row.employee.employee_company
+        if company is None:
+            # Nothing to rebuild against; the row was claimed above, so it is dropped.
+            logger.warning("Dropping recompute request for %s: employee has no company", row.employee_id)
+            continue
         by_company.setdefault(company, []).append(row)
 
     processed = 0
@@ -368,16 +383,23 @@ def drain_attendance_recompute_queue(batch_size=2000):
                 # that did not, one per minute, which is how an audit trail stops being read.
                 run.delete()
             result.merge(batch)
-            AttendanceRecomputeQueue.objects.filter(
-                pk__in=[row.pk for row in company_rows]
-            ).delete()
             processed += len(company_rows)
             _broadcast_attendance_updated(company, {row.date for row in company_rows})
         except Exception as e:
             logger.error("Recompute failed for company %s: %s", company.pk, e, exc_info=True)
-            AttendanceRecomputeQueue.objects.filter(
-                pk__in=[row.pk for row in company_rows]
-            ).update(attempts=F('attempts') + 1, last_error=str(e)[:2000])
+            # Put the claimed rows back, with the failure recorded. A newer row for the
+            # same employee-day wins the conflict, which is the one to keep.
+            AttendanceRecomputeQueue.objects.bulk_create(
+                [
+                    AttendanceRecomputeQueue(
+                        employee_id=row.employee_id, date=row.date, reason=row.reason,
+                        attempts=row.attempts + 1, last_error=str(e)[:2000],
+                    )
+                    for row in company_rows
+                    if row.attempts + 1 < RECOMPUTE_MAX_ATTEMPTS
+                ],
+                ignore_conflicts=True,
+            )
 
     return {'success': True, 'processed': processed, **result.as_dict()}
 
@@ -588,7 +610,7 @@ def process_company_attendance(self,company_id: str, date: str = None, periodic_
         # Use provided date, else today - or yesterday for the night-shift end-of-day
         # run, which closes out the previous day's shift.
         if not date:
-            target_date = timezone.now().date()
+            target_date = timezone.localdate()
             if process_previous_day:
                 target_date = target_date - timedelta(days=1)
             date = target_date.strftime('%Y-%m-%d')
@@ -645,7 +667,8 @@ def process_company_attendance(self,company_id: str, date: str = None, periodic_
 
         # Prepare final result
         final_result = {
-            'success': True,
+            # A location that errored is not a success, however many others worked.
+            'success': not any(r.get('status') == 'error' for r in location_results),
             'company_id': company_id,
             'company_name': company.name,
             'date': date,
@@ -811,7 +834,7 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
         logger.info(f"Checking late arrivals for company {company_id}, workshift {workshift_id}")
         
         if not date:
-            date = timezone.now().date()
+            date = timezone.localdate()
         else:
             date = datetime.strptime(date, '%Y-%m-%d').date()
         
@@ -863,6 +886,8 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
             window = windows.get((record.employee_id, date))
             if window is None or window.workshift is None:
                 continue
+            if window.flexible:
+                continue  # a flexible shift has no lateness; the calculator never marks it late
             if workshift_id and str(window.workshift.id) != str(workshift_id):
                 continue
             if not record.check_in_time:
@@ -924,7 +949,7 @@ def generate_daily_attendance_report(company_id: str, date: str = None):
         logger.info(f"Generating daily attendance report for company {company_id}")
         
         if not date:
-            date = timezone.now().date()
+            date = timezone.localdate()
         else:
             date = datetime.strptime(date, '%Y-%m-%d').date()
         
@@ -1041,7 +1066,7 @@ def get_next_attendance_run_time(company_id: str):
         
         # Get current time
         now = timezone.now()
-        today = now.date()
+        today = timezone.localdate(now)
         current_weekday = now.strftime('%A').lower()
         
         # Find next working day that is not a holiday
@@ -1065,10 +1090,10 @@ def get_next_attendance_run_time(company_id: str):
                     
                     if earliest_shift:
                         # Add grace period to start time
-                        run_time = datetime.combine(
+                        run_time = timezone.make_aware(datetime.combine(
                             check_date,
                             earliest_shift.start_time
-                        ) + timedelta(minutes=earliest_shift.grace_period_minutes)
+                        )) + timedelta(minutes=earliest_shift.grace_period_minutes)
                         
                         # If the calculated time is in the past, move to next working day
                         if run_time <= now:
@@ -1079,7 +1104,7 @@ def get_next_attendance_run_time(company_id: str):
                         return run_time
                     else:
                         # Default to 9 AM if no shifts found
-                        run_time = datetime.combine(check_date, time(9, 0))
+                        run_time = timezone.make_aware(datetime.combine(check_date, time(9, 0)))
                         if run_time <= now:
                             days_ahead += 1
                             continue
@@ -1117,7 +1142,7 @@ def auto_lock_attendance(company_id: str = None):
             'success': True,
             'locked_companies': locked_count,
             'company_id': company_id,
-            'date': timezone.now().date().isoformat()
+            'date': timezone.localdate().isoformat()
         }
         
     except Exception as e:

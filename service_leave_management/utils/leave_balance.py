@@ -11,7 +11,10 @@ from system_manager.utils.name_search import NameSearch
 from system_manager.utils.private_user_data import PrivateUserData
 from business_company.serializers import CompanyListSerializer
 
-from ..models import EmployeeLeaveBalance, LeaveRequest
+from employee.models import EmployeeBasicInformation
+
+from ..models import CompanyLeavePolicy, EmployeeLeaveBalance, LeaveRequest
+from .utils_service_leavel_management import ServiceLeaveManagementUtils
 from ..serializer.leave_balance_serializer import (
     EmployeeLeaveBalanceListSerializer,
     EmployeeLeaveBalanceDetailSerializer,
@@ -72,7 +75,7 @@ class LeaveBalanceUtils(AuditLogMixin):
         if leave_policy_id:
             queryset = queryset.filter(leave_policy_id=leave_policy_id)
         if employee_id:
-            queryset = queryset.filter(employee_id=employee_id)
+            queryset = queryset.filter(employee__employee_id=employee_id)
         if search:
             queryset = NameSearch.annotate(
                 queryset,
@@ -217,6 +220,24 @@ class LeaveBalanceUtils(AuditLogMixin):
         if not company_id:
             raise ValidationError("Company ID is required")
         PrivateUserData.can_action(self.request,company_id)
+
+        year = int(year)
+        # An employee who never touched a policy has no row for it, and an untouched
+        # policy is a full entitlement (see calculate_leave_balance_for_year) -- the
+        # very people with the most unused days. Give them the row so they carry over.
+        carrying_policies = CompanyLeavePolicy.objects.filter(
+            company_id=company_id, is_active=True, include_earned_leave=False,
+            is_special_leave=False, max_carry_forward_days__gt=0,
+        )
+        employees = EmployeeBasicInformation.objects.filter(
+            employee_company_id=company_id, employee_status='Active',
+            employee_working_location__in=self.locations,
+            employee_joining_date__year__lte=year,
+        )
+        service = ServiceLeaveManagementUtils()
+        for policy in carrying_policies:
+            for employee in employees:
+                service.create_leave_balance(employee, year, policy)
 
         balances = self._scoped_queryset().filter(
             leave_policy__company_id=company_id,

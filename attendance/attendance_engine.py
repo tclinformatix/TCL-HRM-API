@@ -53,7 +53,7 @@ from .models import (
     AttendanceStatus,
     BiotimePunch,
 )
-from .shift_resolver import company_tz, ownership_window, resolve_windows
+from .shift_resolver import company_tz, ownership_window, owning_dates_for, resolve_windows
 
 logger = logging.getLogger(__name__)
 
@@ -222,8 +222,15 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
     ).load_employee_specific(employees)
 
     punches_by_pair = _load_punches(company, employees, dates, windows)
-    leave_days = _load_leave_days(employees, start, end)
+    leave_days = _load_leave_days(employees, start, end, calendar)
     existing = _load_existing_records(employee_ids, start, end)
+    # Locking is a per-row flag, so a closed day is recognised by the company's other
+    # locked rows on that date. No new row may appear inside it.
+    locked_dates = set(
+        AttendanceRecord.objects.filter(
+            employee__employee_company=company, date__in=dates, is_locked=True
+        ).values_list('date', flat=True)
+    )
 
     # One coverage read for the whole batch. Looking this up per record would reintroduce
     # exactly the per-employee-day query pattern the engine was built to remove, so the
@@ -234,6 +241,7 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
     to_create: list[AttendanceRecord] = []
     to_update: list[AttendanceRecord] = []
     overtime_rows: list[tuple] = []
+    no_overtime_pairs: list[tuple] = []
     pending_deltas: dict = {}
 
     for employee_id, date in sorted(normalised):
@@ -253,8 +261,16 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
             })
             continue
 
+        if record is None and date in locked_dates:
+            result.skipped_protected += 1
+            continue
+
         window = windows[(employee_id, date)]
         punches = punches_by_pair.get((employee_id, date), ())
+
+        if not punches and window.start_dt > now:
+            # The shift has not started (a future day, or later today): nobody is absent yet.
+            continue
 
         if not punches and not mark_absent:
             # ``mark_absent=False`` means "only rewrite days we can actually see punches
@@ -287,6 +303,8 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
 
         if overtime_enabled and day.overtime_hours > 0:
             overtime_rows.append((employee, date, day.overtime_hours))
+        else:
+            no_overtime_pairs.append((employee_id, date))
 
         confidence, reason = _confidence_for(window, day, coverage, now)
 
@@ -312,6 +330,20 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
         created_records = AttendanceRecord.objects.bulk_create(
             to_create, batch_size=500, ignore_conflicts=True,
         )
+        if any(r.pk is None for r in created_records):
+            # ignore_conflicts returns instances without primary keys, and the revisions
+            # written below are keyed on them. Look the rows up again by employee and date.
+            fresh = {
+                (r.employee_id, r.date): r
+                for r in AttendanceRecord.objects.filter(
+                    employee_id__in={r.employee_id for r in created_records},
+                    date__in={r.date for r in created_records},
+                )
+            }
+            created_records = [
+                fresh[(r.employee_id, r.date)] for r in created_records
+                if (r.employee_id, r.date) in fresh
+            ]
 
     safe: list[AttendanceRecord] = []
     if to_update:
@@ -337,6 +369,8 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
 
     if overtime_rows:
         _sync_overtime(company, overtime_rows)
+    if no_overtime_pairs:
+        _drop_stale_overtime(company, no_overtime_pairs)
 
     return result
 
@@ -489,36 +523,44 @@ def _load_punches(company, employees, dates, windows) -> dict:
 
     by_pair = defaultdict(list)
     for employee_id, punch_time, punch_state, area, terminal, biotime_id in rows:
-        for window in windows_by_employee.get(employee_id, ()):
-            lower, upper = ownership_window(window)
-            if lower <= punch_time < upper:
-                by_pair[(employee_id, window.date)].append(Punch(
-                    punch_time=punch_time,
-                    punch_state=punch_state,
-                    area_alias=area or '',
-                    terminal_alias=terminal or '',
-                    biotime_id=biotime_id,
-                ))
-                break
+        # Normally one window owns the punch; where adjacent windows overlap the
+        # resolver picks the shift the person is most plausibly working.
+        for window in owning_dates_for(punch_time, windows_by_employee.get(employee_id, ())):
+            by_pair[(employee_id, window.date)].append(Punch(
+                punch_time=punch_time,
+                punch_state=punch_state,
+                area_alias=area or '',
+                terminal_alias=terminal or '',
+                biotime_id=biotime_id,
+            ))
 
     return by_pair
 
 
-def _load_leave_days(employees, start: dt.date, end: dt.date) -> dict:
-    """Approved leave, expanded to a per-employee set of dates, in one query."""
+def _load_leave_days(employees, start: dt.date, end: dt.date, calendar) -> dict:
+    """Approved leave, expanded to a per-employee set of dates, in one query.
+
+    A policy that does not count holidays does not charge them, so a day off inside
+    such a leave stays a holiday rather than turning into on_leave (the approval
+    writes it as a holiday too; the engine must agree).
+    """
     leave_days = defaultdict(set)
+    by_pk = {e.pk: e for e in employees}
     rows = LeaveRequest.objects.filter(
-        employee_id__in=[e.pk for e in employees],
+        employee_id__in=list(by_pk),
         leave_start_date__lte=end,
         leave_end_date__gte=start,
         status='Approved',
-    ).values_list('employee_id', 'leave_start_date', 'leave_end_date')
+    ).values_list('employee_id', 'leave_start_date', 'leave_end_date', 'leave_policy__include_holidays')
 
-    for employee_id, leave_start, leave_end in rows:
+    for employee_id, leave_start, leave_end, include_holidays in rows:
+        employee = by_pk[employee_id]
+        location = employee.employee_working_location
         cursor = max(leave_start, start)
         stop = min(leave_end, end)
         while cursor <= stop:
-            leave_days[employee_id].add(cursor)
+            if include_holidays or not calendar.is_off_for(employee, cursor, location):
+                leave_days[employee_id].add(cursor)
             cursor += dt.timedelta(days=1)
 
     return leave_days
@@ -684,6 +726,25 @@ def _jsonable(value):
     if isinstance(value, (dt.datetime, dt.date)):
         return value.isoformat()
     return str(value)
+
+
+def _drop_stale_overtime(company, pairs: Sequence[tuple]) -> None:
+    """
+    A day that no longer has overtime must not keep the pending record an earlier
+    computation created for it. Approved or paid records are someone's decision and stay.
+    """
+    wanted = set(pairs)
+    # employee/date __in is a superset of the pairs; the exact match is made in Python
+    # rather than with one OR per pair, which does not scale to a month of a large company.
+    candidates = OvertimeRecord.objects.filter(
+        employee_id__in={e for e, _ in wanted},
+        overtime_date__in={d for _, d in wanted},
+        overtime_type__company=company, overtime_type__overtime_code=OVERTIME_TYPE_CODE,
+        status='PENDING',
+    ).values_list('pk', 'employee_id', 'overtime_date')
+    stale = [pk for pk, emp, day in candidates if (emp, day) in wanted]
+    if stale:
+        OvertimeRecord.objects.filter(pk__in=stale).delete()
 
 
 def _sync_overtime(company, rows: Sequence[tuple]) -> None:

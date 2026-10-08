@@ -99,9 +99,7 @@ class EmployeeLeaveRequestDetailSerializer(serializers.ModelSerializer):
         return False
 
     def get_can_cancel(self,obj):
-        # if obj.status == 'Pending':
-        #     return True
-        return False
+        return obj.can_be_cancelled_by_owner()
 
     def get_employee(self,obj):
         if obj.employee:

@@ -1,5 +1,6 @@
 from django.http import Http404
 from rest_framework import viewsets, status
+from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -30,6 +31,8 @@ class AttendanceSettingsViewSet(viewsets.ViewSet):
     def fetch_attendance_setting(self, request):
         try:
             return Response(self.attendance_settings_utils.fetch_company_attendance_settings(),status=status.HTTP_200_OK)
+        except NotFound as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
     

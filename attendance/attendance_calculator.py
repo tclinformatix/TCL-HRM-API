@@ -286,6 +286,9 @@ def compute_hours(total_minutes, sessions, window: ShiftWindow, check_out_time, 
     if ctx.overtime_enabled and check_out_time and check_out_time > window.end_dt:
         overtime = (check_out_time - window.end_dt).total_seconds() / 3600
 
+    # Overtime is a subset of work hours (it can never exceed them), even when the
+    # employee stays long after a late start.
+    overtime = min(overtime, worked)
     return round(worked, 2), round(max(0.0, overtime), 2), break_minutes
 
 

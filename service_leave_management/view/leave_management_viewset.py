@@ -98,6 +98,14 @@ class LeaveManagementViewset(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission([permission_name], ['view'])
+    @action(detail=False, methods=["GET"], url_path="pending-approvals")
+    def pending_approvals(self, request):
+        try:
+            return Response(self.leave_management.pending_approvals(), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission([permission_name], ['approve'])
     @action(detail=True, methods=["POST"], url_path="approve")
     def approve(self, request, pk=None):

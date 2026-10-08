@@ -203,7 +203,7 @@ class MyRegularizationUtils(AuditLogMixin):
                     employee=employee,
                     leave_start_date__lte=target_date,
                     leave_end_date__gte=target_date,
-                    ).exists():
+                    ).exclude(status__in=['Rejected', 'Cancelled']).exists():
                     raise ValidationError(f"You already has a leave request on {target_date}")
 
                 leave_request = LeaveRequest(
@@ -234,7 +234,7 @@ class MyRegularizationUtils(AuditLogMixin):
             except AttendanceRecord.DoesNotExist:
                 raise ValidationError( f"Attendance record not found for employee with ID: {employee_id} on {date_str}.")
             
-            if hasattr(attendance_record, 'attendance_regularization_request'):
+            if attendance_record.attendance_regularization_request.exclude(status='rejected').exists():
                 raise ValidationError("A regularization request already exists for this attendance record.")
             
             if attendance_record.is_regularized:
@@ -301,6 +301,8 @@ class MyRegularizationUtils(AuditLogMixin):
             regularization_request = AttendanceRegularizationRequest.objects.select_related(
                 'attendance_record', 'employee'
             ).get(id=pk)
+            if regularization_request.employee.employee_id != self.request.user.username:
+                raise ValidationError("Permission Denied")
             PrivateUserData.can_action(self.request,regularization_request.employee.employee_company.pk)
             if regularization_request.status != 'draft':
                 raise ValidationError(f"Cannot update regularization request. Current status is '{regularization_request.status}'. Only 'draft' requests can be updated.")
@@ -336,7 +338,8 @@ class MyRegularizationUtils(AuditLogMixin):
                         raise ValidationError("leave_type is required when requested_status is 'on leave'")
             
             leave_policy = None
-            if requested_status != 'on_leave':
+            # Omitted means unchanged: only a real switch away from leave drops the leave.
+            if requested_status and requested_status != 'on_leave':
                 leave_request = LeaveRequest.objects.filter(employee=regularization_request.employee,
                                                             leave_start_date=regularization_request.date,
                                                             leave_end_date=regularization_request.date,
@@ -395,7 +398,9 @@ class MyRegularizationUtils(AuditLogMixin):
                 requested_check_out = _parse_local(
                     requested_check_out_str, 'requested_check_out_time',
                 )
-                if timezone.localtime(requested_check_out).date() != regularization_request.date:
+                from attendance.shift_resolver import allowed_checkout_dates
+                if timezone.localtime(requested_check_out).date() not in allowed_checkout_dates(
+                        regularization_request.employee, regularization_request.date):
                     raise ValidationError("Requested check-out time must be on the same date as the original request.")
                 regularization_request.requested_check_out_time = requested_check_out
                 updated_fields['requested_check_out_time'] = requested_check_out_str
@@ -456,9 +461,21 @@ class MyRegularizationUtils(AuditLogMixin):
     def delete_request(self,pk):
         try:
             record =get_object_or_404(AttendanceRegularizationRequest,pk=pk)
+            if record.employee.employee_id != self.request.user.username:
+                raise ValidationError("Permission Denied")
             PrivateUserData.can_action(self.request,record.employee.employee_company.pk)
             if record.status != 'draft':
                 raise ValidationError("Request can only be deleted in draft status")
+            # The draft's own pending leave would otherwise be orphaned.
+            if record.requested_status == 'on_leave':
+                LeaveRequest.objects.filter(
+                    employee=record.employee,
+                    leave_start_date=record.date,
+                    leave_end_date=record.date,
+                    leave_days=1,
+                    status='Pending',
+                    balance_already_updated=False,
+                ).delete()
             record.delete()
             return {'successful':'Attendance Regularization Request deleted successfully'}
         except Exception:
@@ -467,6 +484,8 @@ class MyRegularizationUtils(AuditLogMixin):
     @transaction.atomic
     def submit(self,regularization_id,all_false=False):
         instance = AttendanceRegularizationRequest.objects.select_related('employee','employee__employee_company').get(pk=regularization_id)
+        if instance.employee.employee_id != self.request.user.username:
+            raise ValidationError("Permission Denied")
         PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
         if instance.status != 'draft':
             raise ValidationError('Only draft status can be submitted')

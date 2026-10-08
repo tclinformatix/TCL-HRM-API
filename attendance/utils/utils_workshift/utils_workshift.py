@@ -117,6 +117,11 @@ class WorkShiftUtils(AuditLogMixin):
             old_data = WorkShiftSerializer(workshift).data
             serializer = WorkShiftSerializer(workshift, data=self.request.data)
             serializer.is_valid(raise_exception=True)
+            PrivateUserData.can_action_bulk(
+                self.request,
+                [c.pk for c in serializer.validated_data.get('company', [])],
+                [l.pk for l in serializer.validated_data.get('location', [])],
+            )
             serializer.save()
             new_data = serializer.data
             changes = self._get_changes(old_data, new_data)
@@ -257,13 +262,19 @@ class WorkShiftUtils(AuditLogMixin):
             
             effective_from = datetime.datetime.strptime(effective_from, '%Y-%m-%d').date()
             effective_to = datetime.datetime.strptime(effective_to, '%Y-%m-%d').date()
+            if effective_from > effective_to:
+                raise ValidationError("Effective from date cannot be after the effective to date")
             try:
                 workshift = WorkShift.objects.get(id=workshift_id)
             except WorkShift.DoesNotExist:
                 raise ValidationError("WorkShift does not exists for this ID")
+            shift_company_ids = set(workshift.company.values_list('id', flat=True))
 
             for x in employee_list:
                 employee = EmployeeBasicInformation.objects.get(employee_id=x)
+                PrivateUserData.can_action(self.request, employee.employee_company_id)
+                if shift_company_ids and employee.employee_company_id not in shift_company_ids:
+                    raise ValidationError("This workshift does not belong to the employee's company")
                 try:
                     employee_workschedule,created = EmployeeWorkSchedule.objects.get_or_create(employee = employee)
                     employee_workschedule.workshift = workshift

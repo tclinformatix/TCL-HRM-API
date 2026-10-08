@@ -164,6 +164,18 @@ class RegularizationTestBase(TestCase):
         )
 
 
+class RegularizationReRequestTest(RegularizationTestBase):
+    """A rejected day can be requested again (R7): the record may hold several requests."""
+
+    def test_a_record_can_hold_a_new_request_after_a_rejection(self):
+        self.draft(status='rejected')
+        again = self.draft(status='draft')
+        self.assertEqual(self.record.attendance_regularization_request.count(), 2)
+        self.assertEqual(
+            self.record.attendance_regularization_request.exclude(status='rejected').get(), again
+        )
+
+
 class MyRegularizationRequestTest(RegularizationTestBase):
     """The employee's own draft -> submit path."""
 
@@ -490,21 +502,23 @@ class EmployeeRegularizationReviewTest(RegularizationTestBase):
     # -- listing -----------------------------------------------------------
 
     @patch(HR_SIGNATORY_CLIENT)
-    def test_the_list_shows_only_requests_this_user_signs_for(self, client):
+    def test_the_list_shows_every_submitted_request_in_the_users_scope(self, client):
         """
-        Who may see a request is the ERP's answer, not HRM's: the queryset is
-        filtered to the ids the signatory service returns for this employee.
+        The list is scoped by company and location, not by the ERP's task ids
+        (that filter was removed in ce055dd7): every submitted request shows.
         """
-        mine = self.draft(status='pending')
+        first = self.draft(status='pending')
         other_record = self.attendance_record(day=self.DAY + dt.timedelta(days=1))
-        self.draft(record=other_record, status='pending')
+        second = self.draft(record=other_record, status='pending')
 
-        self.allow(client, task_ids=[str(mine.pk)])
+        self.allow(client)
 
         response = self.client.get(self.fetch_all_url(), {'company_id': self.company.id})
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual([row['id'] for row in response.data['results']], [mine.pk])
+        self.assertEqual(
+            {row['id'] for row in response.data['results']}, {first.pk, second.pk}
+        )
 
     @patch(HR_SIGNATORY_CLIENT)
     def test_drafts_never_reach_a_reviewer(self, client):

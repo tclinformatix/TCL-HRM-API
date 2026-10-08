@@ -61,34 +61,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         
         return layer_statuses
 
-    def _is_employees_turn_in_sequence(self, approval, employee):
-        """Check if it's this employee's turn to approve in the sequence"""
-        from service_leave_management.models import LeaveRequestApproval,CompanyLeaveSignatoryLayer
-
-        all_layers = CompanyLeaveSignatoryLayer.objects.filter(
-            company_leave_policy=approval.leave_request.leave_policy
-        ).order_by('signatory_layer')
-        
-        employee_layer_num = approval.signatory.signatory_layer
-        
-        # Check if all previous layers have been approved
-        previous_layers = all_layers.filter(
-            signatory_layer__lt=employee_layer_num
-        )
-        
-        for prev_layer in previous_layers:
-            try:
-                prev_approval = LeaveRequestApproval.objects.get(
-                    leave_request=approval.leave_request,
-                    signatory=prev_layer
-                )
-                if prev_approval.status != 'Approved':
-                    return False
-            except LeaveRequestApproval.DoesNotExist:
-                return False
-        
-        return True
-    
     @staticmethod
     def check_previous_date_leave_eligibility(leave_policy_id):
         from service_leave_management.models import CompanyLeavePolicy
@@ -250,22 +222,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         return leave_balance_dict
 
     @staticmethod
-    def get_company_leave_policies(company):
-        from service_leave_management.models import CompanyLeavePolicy
-
-        leave_policy_dict={}
-        leave_policies=CompanyLeavePolicy.objects.filter(company=company,is_active=True)
-        for policy in leave_policies:
-            leave_policy_dict[policy.leave_type] = {
-                'leave_type':policy.leave_type,
-                'leave_days_per_year': policy.leave_days_per_year,
-                'max_carry_forward_days': policy.max_carry_forward_days,
-                'is_paid': policy.is_paid,
-                'terms_and_conditions': policy.terms_and_conditions,
-            }
-        return leave_policy_dict
-    
-    @staticmethod
     def resolve_year(value=None):
         """Year from a date/datetime, a 'YYYY-MM-DD' string, a year number, or now.
 
@@ -355,6 +311,16 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         return False
         
     @staticmethod
+    def locked_attendance_dates(employee, start_date, end_date):
+        """Days in the range whose attendance payroll has already locked."""
+        from attendance.models import AttendanceRecord
+        return [
+            str(day) for day in AttendanceRecord.objects.filter(
+                employee=employee, date__range=(start_date, end_date), is_locked=True,
+            ).order_by('date').values_list('date', flat=True)
+        ]
+
+    @staticmethod
     def update_attendance_record_on_approval(status,leave_policy,employee,leave_start_date,leave_end_date):
 
         from attendance.models import AttendanceRecord, AttendanceStatus
@@ -368,28 +334,19 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 return AttendanceStatus.HOLIDAY
             return AttendanceStatus.ON_LEAVE
 
-        # Pre-check the whole range before writing anything. A locked day (e.g.
-        # payroll has already run against it) must block the entire action, not
-        # just be silently skipped - the caller wraps this in a transaction, so
-        # raising here rolls back the approval/rejection/cancellation too.
-        locked_dates = []
+        # A locked (payroll has run) or regularized (HR corrected) day is never
+        # rewritten by a leave decision. It is skipped and reported; the rest of
+        # the span still updates, so the approval itself is not blocked.
+        skipped = []
+        today = timezone.localdate()
         current_date = leave_start_date
         while current_date <= leave_end_date:
             attendance_record = AttendanceRecord.objects.filter(employee=employee, date=current_date).first()
-            if attendance_record is not None and attendance_record.is_locked:
-                locked_dates.append(str(current_date))
-            current_date += timedelta(days=1)
 
-        if locked_dates:
-            action_verb = {'Approved': 'approve', 'Rejected': 'reject', 'Cancelled': 'cancel'}.get(status, status.lower())
-            return {
-                'error': f"Cannot {action_verb} this leave request: attendance for "
-                         f"{', '.join(locked_dates)} is locked."
-            }
-
-        current_date = leave_start_date
-        while current_date <= leave_end_date:
-            attendance_record = AttendanceRecord.objects.filter(employee=employee, date=current_date).first()
+            if attendance_record is not None and (attendance_record.is_locked or attendance_record.is_regularized):
+                skipped.append(str(current_date))
+                current_date += timedelta(days=1)
+                continue
 
             if attendance_record is None:
                 attendance_record = AttendanceRecord(employee=employee, date=current_date)
@@ -398,16 +355,32 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 attendance_record.status = approved_status_for(current_date)
                 attendance_record.save()
             elif status in ['Cancelled', 'Rejected']:
-                # Only fall back to absent when there is nothing else to go on. A day
-                # with a real punch keeps its punch-derived status - blanket-marking it
-                # absent destroyed genuine attendance data.
-                if not attendance_record.check_in_time:
-                    attendance_record.status = AttendanceStatus.ABSENT
-                    attendance_record.save()
+                # Never touch a real punch. A future day that the leave marked on_leave
+                # goes back to "nothing recorded" so the engine decides it when the day
+                # comes -- leaving on_leave there kept cancelled leave on the calendar
+                # and in payroll. A past empty day is a working-day absence, or a plain
+                # holiday when it was a day off.
+                if attendance_record.pk is not None and not attendance_record.check_in_time:
+                    is_day_off = (
+                        Holiday.is_date_off(employee.employee_company, current_date, employee.employee_working_location)
+                        or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee, current_date)
+                    )
+                    if current_date > today:
+                        if attendance_record.status == AttendanceStatus.ON_LEAVE:
+                            attendance_record.delete()
+                    elif not is_day_off:
+                        attendance_record.status = AttendanceStatus.ABSENT
+                        attendance_record.save()
+                    elif attendance_record.status == AttendanceStatus.ON_LEAVE:
+                        attendance_record.status = AttendanceStatus.HOLIDAY
+                        attendance_record.save()
 
             current_date += timedelta(days=1)
 
-        return {'success': 'Attendance updated for leave period.'}
+        result = {'success': 'Attendance updated for leave period.'}
+        if skipped:
+            result['skipped'] = skipped
+        return result
     
     @staticmethod
     def _approval_stage_index(approval):
@@ -467,6 +440,8 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 # A layer held by someone else (or nothing of ours) breaks the chain.
                 break
             for row in pending_rows:
+                if not row._can_user_act_now():
+                    continue
                 row.status = 'Approved'
                 row.comments = comments or 'Approved'
                 row.action_taker = True
@@ -477,17 +452,26 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             idx += 1
         return cascaded
 
+    @staticmethod
+    def _is_closed_to_this_user(leave_request, employee):
+        """A decided request is closed to everyone except the top layer of ITS OWN
+        approval chain, and only while it is Approved or Rejected (they may override).
+        A Cancelled request is closed to all."""
+        if leave_request.status == 'Pending':
+            return False
+        if leave_request.status in ('Approved', 'Rejected'):
+            return not leave_request.is_highest_signatory(employee)
+        return True
+
     def approve_leave(self,request,current_employee,pk):
         from ..models import (
             LeaveRequestApproval, 
             CompanyLeaveSignatoryLayer
         )
-        from ..serializers import (
+        from ..serializer.leave_approval_serializer import (
             LeaveRequestApprovalSerializer
         )
         try:
-            user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
-            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
             leave_request_data = {
                 'leave_request_id': approval.leave_request.pk,
@@ -497,12 +481,15 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 'end_date':approval.leave_request.leave_end_date
             }
 
-            if approval.leave_request.status in ['Approved','Rejected','Cancelled'] and not is_highest_in_any:
+            if self._is_closed_to_this_user(approval.leave_request, current_employee):
                 return ({'error':f"Leave Request already {approval.leave_request.status}. Only Highest layer can override now","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
             
             if approval.line_manager:
                 if approval.line_manager != current_employee:
                     return ({"error": "You are not authorized to approve this request","leave_request_data":leave_request_data},status.HTTP_403_FORBIDDEN)
+
+                if not approval._can_user_act_now():
+                    return ({"error": "You cannot approve this request at this time. Another line manager already decided it.","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
                 
                 approver_type = "Line Manager"
                 approver_name = approval.line_manager.employee_id
@@ -554,18 +541,14 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                     leave_request, current_employee, comments
                 )
 
-                # Check if ALL approvals are now complete
+                # The model decides when the request is final (every row approved, or
+                # the top layer of THIS request's chain approved); read its verdict.
+                leave_request.refresh_from_db()
                 all_approvals = LeaveRequestApproval.objects.filter(leave_request=leave_request)
                 pending_approvals = all_approvals.filter(status='Pending')
-                all_approvals_complete = not pending_approvals.exists()
-
-                user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
-                is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
+                all_approvals_complete = leave_request.status == 'Approved'
                 
-                # Refresh to get updated status
-                leave_request.refresh_from_db()
-                
-                if all_approvals_complete or is_highest_in_any:
+                if all_approvals_complete:
                     try:
                         self.bypass_leave_approvals(all_approvals)
                         link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
@@ -726,11 +709,9 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 LeaveRequestApproval, 
                 CompanyLeaveSignatoryLayer
             )
-            from ..serializers import (
+            from ..serializer.leave_approval_serializer import (
                 LeaveRequestApprovalSerializer
             )
-            user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
-            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
             approval = get_object_or_404(LeaveRequestApproval, pk=pk)
             leave_request_data = {
                 'leave_request_id': approval.leave_request.pk,
@@ -739,7 +720,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 'start_date':approval.leave_request.leave_start_date,
                 'end_date':approval.leave_request.leave_end_date
             }
-            if approval.leave_request.status in ['Approved','Rejected','Cancelled'] and not is_highest_in_any:
+            if self._is_closed_to_this_user(approval.leave_request, current_employee):
                 return ({'error':f"Leave Request already {approval.leave_request.status}. Only Highest layer can override now","leave_request_data":leave_request_data},status.HTTP_400_BAD_REQUEST)
             
             # Check if user is authorized to reject this request
@@ -852,7 +833,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             'start_date': approval.leave_request.leave_start_date,
             'end_date': approval.leave_request.leave_end_date,
         }
-        if not approval.signatory_layer or not approval.signatory_layer.is_highest_layer():
+        if not approval.signatory_layer or not approval.leave_request.is_highest_signatory(approval.signatory_employee):
             return None, ({"error": "Only the highest signatory layer can override a decision.",
                            "leave_request_data": leave_request_data}, status.HTTP_403_FORBIDDEN)
         if approval.signatory_employee != current_employee:
@@ -864,6 +845,18 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                            "leave_request_data": leave_request_data}, status.HTTP_400_BAD_REQUEST)
         return approval, None
 
+    @staticmethod
+    def _reset_then(approval, action):
+        """Reset the approval row to Pending and run `action` in one transaction, so a
+        refused or failed action does not leave the row reset."""
+        with transaction.atomic():
+            approval.status = 'Pending'
+            approval.save()
+            payload, http_status = action()
+            if http_status >= 400:
+                transaction.set_rollback(True)
+        return payload, http_status
+
     def override_approve_leave(self, request, current_employee, pk):
         """Highest layer approves a leave request that was already Rejected by a lower
         layer, or jumps the queue on a still-Pending request that lower layers
@@ -873,9 +866,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             return error
         # Reset this row to Pending so the highest-layer approval cascade
         # (_highest_layer_approve_override) runs through the normal approve_leave path.
-        approval.status = 'Pending'
-        approval.save()
-        return self.approve_leave(request, current_employee, pk)
+        return self._reset_then(approval, lambda: self.approve_leave(request, current_employee, pk))
 
     def override_reject_leave(self, request, current_employee, pk):
         """Highest layer rejects a leave request that was already fully Approved, or
@@ -893,9 +884,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                          'start_date': approval.leave_request.leave_start_date,
                          'end_date': approval.leave_request.leave_end_date,
                      }}, status.HTTP_400_BAD_REQUEST)
-        approval.status = 'Pending'
-        approval.save()
-        return self.reject_leave(request, current_employee, pk)
+        return self._reset_then(approval, lambda: self.reject_leave(request, current_employee, pk))
 
     def bypass_leave_approvals(self,leave_approval_requests):
         """Utility function to change status to bypass"""
@@ -945,90 +934,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 carry_forward_balance = 0
             )
 
-    def can_edit(self,current_employee,pk):
-        from ..models import LeaveRequestApproval
-        try:
-            approval = LeaveRequestApproval.objects.select_related('leave_request').get(pk=pk)
-            if approval.leave_request.status in ['Approved','Rejected','Cancelled']:
-                return False
-            if approval.line_manager:
-                if approval.line_manager != current_employee:
-                    return False
-            elif approval.department_lead:
-                if approval.department_lead != current_employee:
-                    return False
-                if not approval._can_user_act_now():
-                    return False
-            elif approval.signatory_layer:
-                if approval.signatory_employee != current_employee:
-                    return False
-                if not approval._can_user_act_now():
-                    return False
-            else:
-                return False
-            return True
-        except Exception as e:
-            return False
-
-    @transaction.atomic
-    def edit_leave(self,request,current_employee : EmployeeBasicInformation,pk):
-        from ..models import LeaveRequestApproval,CompanyLeaveSignatoryLayer
-        try:
-            payload = request.data
-
-            leave_start_date = datetime.strptime(payload.get('leave_start_date'), "%Y-%m-%d").date()
-            leave_end_date = datetime.strptime(payload.get('leave_end_date'), "%Y-%m-%d").date()
-
-            approval = LeaveRequestApproval.objects.select_related('leave_request').get(pk=pk)
-            leave_request = approval.leave_request
-            user_signatory_layers = CompanyLeaveSignatoryLayer.objects.filter(signatories=current_employee)
-            is_highest_in_any = any(layer.is_highest_layer() for layer in user_signatory_layers)
-
-            if leave_start_date > leave_end_date:
-                return ({'error':f'Leave start date cannot be greater than leave end date'},status.HTTP_400_BAD_REQUEST)
-
-            if approval.leave_request.status in ['Approved','Rejected','Cancelled'] and not is_highest_in_any:
-                return ({'error':f"Leave Request already {approval.leave_request.status}. Cannot edit now"},status.HTTP_400_BAD_REQUEST)
-            
-            if approval.line_manager:
-                if approval.line_manager != current_employee:
-                    return ({"error": "You cannot edit now"},status.HTTP_403_FORBIDDEN)
-                
-            elif approval.department_lead:
-                if approval.department_lead != current_employee:
-                    return ({"error": "You cannot edit now"},status.HTTP_403_FORBIDDEN)
-            
-                if not approval._can_user_act_now():
-                    return ({"error": "You cannot edit now"},status.HTTP_400_BAD_REQUEST)
-
-
-            elif approval.signatory_layer:
-                if approval.signatory_employee != current_employee:
-                    return ({"error": "You cannot edit now"},status.HTTP_403_FORBIDDEN)
-                
-                if not approval._can_user_act_now():
-                    return ({"error": "You cannot edit now"},status.HTTP_400_BAD_REQUEST)
-            else:
-                return ({"error": "Invalid approval record"},status.HTTP_400_BAD_REQUEST)
-            
-            title = "Leave Dates Adjusted"
-            description = f"Your leave request dates have been adjusted from ({leave_request.leave_start_date} - {leave_request.leave_end_date}) to ({leave_start_date} - {leave_end_date}) by {current_employee.employee_full_name()}({current_employee.employee_id})"
-            leave_request.leave_start_date = leave_start_date
-            leave_request.leave_end_date = leave_end_date
-            leave_request.save()
-            link = notification_service.generate_link(f'leave-management/my-leave-requests/{leave_request.id}')
-            notification = notification_service.create_notification(
-                title=title,
-                description=description,
-                link=link,
-                company=approval.leave_request.employee.employee_company
-            )
-            notification_service.send_to_user(notification, approval.leave_request.employee.employee_id)
-            return ({'success':'Updated'},status.HTTP_200_OK)
-        except Exception as e:
-            return ({'error':f'Error in editing leave: {str(e)}'},status.HTTP_400_BAD_REQUEST)
-
-    @staticmethod
     def get_employee_eligible_leave_policies(employee,year=None,include_details=False,allow_finished_leave_balance=False):
         from ..models import EmployeeLeaveBalance,CompanyLeavePolicy
 

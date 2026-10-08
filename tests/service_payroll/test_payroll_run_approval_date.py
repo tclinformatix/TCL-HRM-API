@@ -69,6 +69,30 @@ class ApprovalDateTests(_PartialFixture):
         self.assertIsNone(self.run.approved_by_id)
 
 
+class ApprovalAttendanceLockTests(_PartialFixture):
+    """Approval closes the period's attendance; unwinding the run reopens it."""
+
+    _quietly = ApprovalDateTests._quietly
+    _handle = ApprovalDateTests._handle
+
+    def _day_record(self, day):
+        from attendance.models import AttendanceRecord
+        return AttendanceRecord.objects.create(employee=self.ho_employee, date=day, status='present')
+
+    def test_approval_locks_the_periods_attendance_and_rejection_reopens_it(self):
+        period = self.run.pay_period
+        inside = self._day_record(period.start_date)
+        PayrollRun.objects.filter(pk=self.run.pk).update(status='FINALIZED')
+
+        self._handle('on_approved', {'actor': self.ho_employee.employee_id})
+        inside.refresh_from_db()
+        self.assertTrue(inside.is_locked)
+
+        self._handle('on_rejected', {})
+        inside.refresh_from_db()
+        self.assertFalse(inside.is_locked)
+
+
 class ApprovalDateBackfillTests(_PartialFixture):
 
     def _backfill(self):

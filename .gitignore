@@ -147,6 +147,7 @@ GitHub.sublime-settings
 # User Files
 Media_Files/
 employee_files/
+system_manager/management/commands/seed_user_guide_demo.py
 
 .vscode
 

@@ -665,6 +665,16 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         # request be created already Approved, skipping every signatory.
         read_only_fields = ('created_at', 'updated_at', 'leave_days', 'status', 'created_by')
 
+    def get_fields(self):
+        fields = super().get_fields()
+        # Who the request belongs to and how it was raised are fixed at creation: an
+        # approver editing the dates must not be able to move it to another employee.
+        if self.instance is not None:
+            for name in ('employee', 'created_by_hr'):
+                if name in fields:
+                    fields[name].read_only = True
+        return fields
+
     def get_employee_working_location(self,obj):
         if obj.employee:
             return {

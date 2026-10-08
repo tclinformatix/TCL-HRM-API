@@ -41,7 +41,10 @@ class HolidayUtils(AuditLogMixin):
                 PrivateUserData.can_action(self.request,company_id,location_id)
             else:
                 PrivateUserData.can_action(self.request,company_id)
-            queryset = Holiday.objects.filter(company__id=company_id,location__in=self.locations).order_by('-created_at')
+            queryset = Holiday.objects.filter(
+                Q(location__in=self.locations) | Q(location__isnull=True),
+                company__id=company_id,
+            ).order_by('-created_at')
             search = self.request.query_params.get("search")
 
             if location_id:
@@ -77,6 +80,9 @@ class HolidayUtils(AuditLogMixin):
         try:
             data = self.request.data.copy() 
             PrivateUserData.can_action(self.request,data.get('company'))
+            # Form posts send the string "false", which is truthy.
+            if str(data.get('is_recurring_weekly')).lower() in ('false', '0', ''):
+                data['is_recurring_weekly'] = False
             if data.get('is_recurring_weekly'):
                 if data.get('date') == '':
                     data['date'] = None
@@ -189,6 +195,8 @@ class HolidayUtils(AuditLogMixin):
                 except Exception as e:
                     raise ValidationError(f"End date parsing error: {str(e)}")
             
+            if str(data.get('is_recurring_weekly', True)).lower() in ('false', '0'):
+                data['is_recurring_weekly'] = False
             if data.get('is_recurring_weekly'):
                 # For weekly holidays, date and end_date are not required
                 if data.get('date') == '':
@@ -226,11 +234,14 @@ class HolidayUtils(AuditLogMixin):
                 except Exception as e:
                     raise ValidationError(f"Could not auto-populate non-working days: {str(e)}")
             
-            if holiday.is_recurring_weekly and data.get('is_recurring_weekly') == False:
+            if holiday.is_recurring_weekly and str(data.get('is_recurring_weekly', True)).lower() in ('false', '0'):
                 data['non_working_days'] = None
             
             serializer = HolidaySerializer(holiday, data=data, partial=True)
             serializer.is_valid(raise_exception=True)
+            new_company = serializer.validated_data.get('company')
+            if new_company:
+                PrivateUserData.can_action(self.request, new_company.pk)
             serializer.save(updated_by_id=self.request.user.username)
             
             # Log update operation
