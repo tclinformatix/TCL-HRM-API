@@ -44,13 +44,15 @@ class Command(BaseCommand):
                 hrm_status for hrm_status, erp_status in registration['mapping'].items()
                 if erp_status in status_sync.CLOSING_ERP_STATUSES
             ]
-            records = registration['model'].objects.filter(status__in=closing).order_by('pk')
+            records = registration['model'].objects.filter(
+                **{f"{registration['status_field']}__in": closing}
+            ).order_by('pk')
             if options.get('object_id'):
                 records = records.filter(pk=options['object_id'])
 
             for record in records:
                 data = status_sync.status_event_data(key, record)
-                line = f"{key}:{record.pk} {record.status} -> ERP '{data['status']}'"
+                line = f"{key}:{record.pk} {status_sync.status_of(key, record)} -> ERP '{data['status']}'"
                 if not options['apply']:
                     self.stdout.write(f"[dry-run] {line}")
                     planned += 1

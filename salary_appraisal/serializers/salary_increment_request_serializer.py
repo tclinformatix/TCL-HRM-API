@@ -132,7 +132,8 @@ class SalaryIncrementRequestDetailSerializer(EmployeeSummaryMixin, serializers.M
         return obj.status in EDITABLE_STATUSES
 
     def get_can_cancel(self, obj):
-        return obj.status in self.context.get('cancellable_statuses', EDITABLE_STATUSES)
+        # return obj.status in self.context.get('cancellable_statuses', EDITABLE_STATUSES)
+        return False
 
     def get_can_submit(self, obj):
         return obj.status == 'draft'

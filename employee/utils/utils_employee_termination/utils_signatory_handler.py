@@ -5,6 +5,7 @@ from django.utils import timezone
 from attendance.shift_resolver import resolve_window
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
+from signatory_bridge.status_sync import ERP_CANCELLED, register_status_sync
 from django_celery_beat.models import ClockedSchedule, PeriodicTask
 
 logger = logging.getLogger(__name__)
@@ -153,4 +154,18 @@ class EmployeeTerminationSignatoryHandler(SignatoryTaskHandler):
 
 
 def register():
+    from ...models import CompanyTermination
+
     register_task_handler(TASK_TYPE, EmployeeTerminationSignatoryHandler())
+    # A cancellation closes ERP's chain, so no signatory can act on it afterwards.
+    register_status_sync(
+        TASK_TYPE, CompanyTermination,
+        {
+            'draft': 'draft',
+            'pending': 'pending',
+            'approved': 'approved',
+            'rejected': 'rejected',
+            'cancelled': ERP_CANCELLED,
+        },
+        company_getter=lambda employee_termination: employee_termination.employee.employee_company_id,
+    )

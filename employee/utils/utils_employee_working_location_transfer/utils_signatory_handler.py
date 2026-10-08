@@ -191,4 +191,18 @@ class EmployeeWorkingLocationTransferSignatoryHandler(SignatoryTaskHandler):
 
 
 def register():
+    from ...models import EmployeeWorkingLocationTransferRequest
+
     register_task_handler(TASK_TYPE, EmployeeWorkingLocationTransferSignatoryHandler())
+    # A cancellation closes ERP's chain, so no signatory can act on it afterwards.
+    register_status_sync(
+        TASK_TYPE, EmployeeWorkingLocationTransferRequest,
+        {
+            'Draft': 'draft',
+            'Pending': 'pending',
+            'Approved': 'approved',
+            'Rejected': 'rejected',
+            'Cancelled': ERP_CANCELLED,
+        },
+        company_getter=lambda transfer_request: transfer_request.employee.employee_company_id,
+    )

@@ -41,21 +41,23 @@ CLOSING_ERP_STATUSES = frozenset({ERP_PAID, ERP_DISBURSED, ERP_COMPLETED, ERP_CA
 _registrations = {}
 
 
-def register_status_sync(task_type, model, mapping, company_getter):
+def register_status_sync(task_type, model, mapping, company_getter, status_field='status'):
     """
     Mirror ``model``'s closing statuses into ERP for ``task_type``.
 
     ``mapping`` is ``{hrm_status: erp_status}`` covering every HRM status the record can
     reach. Only transitions *into* or *out of* a closing status are pushed; everything
     else ERP already writes itself. ``company_getter(instance)`` returns the HRM company id.
+    ``status_field`` names the model field holding the status.
     """
     _registrations[task_type] = {
         'model': model,
         'mapping': dict(mapping),
         'company_getter': company_getter,
+        'status_field': status_field,
     }
     uid = f'signatory_status_sync:{task_type}'
-    pre_save.connect(_remember_previous_status, sender=model,
+    pre_save.connect(_remember_previous_status(status_field), sender=model,
                      dispatch_uid=f'{uid}:pre', weak=False)
     post_save.connect(_push_on_transition(task_type), sender=model,
                       dispatch_uid=f'{uid}:post', weak=False)
@@ -63,6 +65,13 @@ def register_status_sync(task_type, model, mapping, company_getter):
 
 def registered_task_types():
     return dict(_registrations)
+
+
+def status_of(task_type, instance):
+    """``instance``'s HRM status, read from the field its registration names."""
+    registration = _registrations.get(task_type)
+    status_field = registration['status_field'] if registration else 'status'
+    return getattr(instance, status_field, None)
 
 
 def erp_status_for(task_type, hrm_status):
@@ -81,7 +90,7 @@ def status_event_data(task_type, instance):
     registration = _registrations.get(task_type)
     if registration is None:
         return None
-    erp_status = registration['mapping'].get(getattr(instance, 'status', None))
+    erp_status = registration['mapping'].get(status_of(task_type, instance))
     if erp_status is None:
         return None
     return build_hrm_task_data(
@@ -102,20 +111,22 @@ def push_status(task_type, instance):
     return data['status']
 
 
-def _remember_previous_status(sender, instance, update_fields=None, **kwargs):
-    if not instance.pk:
-        instance._signatory_previous_status = None
-        return
-    if update_fields is not None and 'status' not in update_fields:
-        # The status is not being written, so it cannot be changing.
-        instance._signatory_previous_status = getattr(instance, 'status', None)
-        return
-    try:
-        instance._signatory_previous_status = (
-            sender.objects.filter(pk=instance.pk).values_list('status', flat=True).first()
-        )
-    except Exception:
-        instance._signatory_previous_status = None
+def _remember_previous_status(status_field):
+    def receiver(sender, instance, update_fields=None, **kwargs):
+        if not instance.pk:
+            instance._signatory_previous_status = None
+            return
+        if update_fields is not None and status_field not in update_fields:
+            # The status is not being written, so it cannot be changing.
+            instance._signatory_previous_status = getattr(instance, status_field, None)
+            return
+        try:
+            instance._signatory_previous_status = (
+                sender.objects.filter(pk=instance.pk).values_list(status_field, flat=True).first()
+            )
+        except Exception:
+            instance._signatory_previous_status = None
+    return receiver
 
 
 def _push_on_transition(task_type):
@@ -124,7 +135,7 @@ def _push_on_transition(task_type):
             # A new record has no ERP snapshot yet; create_approvals makes it.
             return
         previous = getattr(instance, '_signatory_previous_status', None)
-        current = getattr(instance, 'status', None)
+        current = status_of(task_type, instance)
         if previous == current:
             return
         if not (is_closing(task_type, current) or is_closing(task_type, previous)):
