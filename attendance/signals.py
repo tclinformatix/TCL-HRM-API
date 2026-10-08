@@ -1,7 +1,8 @@
 # signals.py
-from django.db.models.signals import post_save, post_delete, m2m_changed
+from django.db.models.signals import post_save, post_delete, m2m_changed, pre_save
 from django.dispatch import receiver
 from .models import AttendanceSettings, WorkShift
+from business_company.models import Holiday
 from celery.utils.log import get_task_logger
 from .celery_beat import update_company_attendance_schedule, disable_company_attendance_schedule,update_company_auto_lock_schedule,disable_company_auto_lock_schedule
 from django.core.exceptions import ValidationError
@@ -165,6 +166,24 @@ def workshift_invalidates_attendance(sender, instance, created, **kwargs):
     _enqueue_window_for(_employees_on_workshift(instance), reason='workshift-changed')
 
 
+#: Settings that feed the calculation. Lock day, geolocation and the like do not, and
+#: saving them used to requeue 62 days of every employee.
+_CALCULATION_SETTINGS = (
+    'standard_work_hours', 'overtime_enabled', 'strict_attendance', 'time_zone', 'working_days',
+)
+
+
+@receiver(pre_save, sender=AttendanceSettings)
+def remember_attendance_settings(sender, instance, **kwargs):
+    instance._previous_calculation_values = None
+    if instance.pk:
+        previous = AttendanceSettings.objects.filter(pk=instance.pk).first()
+        if previous is not None:
+            instance._previous_calculation_values = {
+                f: getattr(previous, f, None) for f in _CALCULATION_SETTINGS
+            }
+
+
 @receiver(post_save, sender=AttendanceSettings)
 def attendance_settings_invalidate_attendance(sender, instance, created, **kwargs):
     """
@@ -176,12 +195,38 @@ def attendance_settings_invalidate_attendance(sender, instance, created, **kwarg
     if created:
         return
 
+    previous = getattr(instance, '_previous_calculation_values', None)
+    if previous is not None and previous == {
+        f: getattr(instance, f, None) for f in _CALCULATION_SETTINGS
+    }:
+        return
+
     from employee.models import EmployeeBasicInformation
 
     _enqueue_window_for(
         EmployeeBasicInformation.objects.filter(employee_company=instance.company),
         reason='attendance-settings-changed',
     )
+
+
+@receiver([post_save, post_delete], sender=Holiday)
+def holiday_invalidates_attendance(sender, instance, **kwargs):
+    """A holiday added, moved or removed changes which days are owed, so rebuild them."""
+    from datetime import timedelta
+
+    from django.utils import timezone as dj_timezone
+    from employee.models import EmployeeBasicInformation
+
+    recurring = (instance.is_recurring_weekly or instance.is_recurring_monthly
+                 or instance.is_recurring_yearly)
+    last_day = instance.end_date or instance.date
+    if not recurring and last_day and last_day < dj_timezone.localdate() - timedelta(days=RECOMPUTE_WINDOW_DAYS):
+        return  # entirely outside the window that gets rebuilt
+
+    employees = EmployeeBasicInformation.objects.filter(employee_company_id=instance.company_id)
+    if instance.location_id:
+        employees = employees.filter(employee_working_location_id=instance.location_id)
+    _enqueue_window_for(employees, reason='holiday-changed')
 
 
 @receiver(post_save, sender=EmployeeWorkSchedule)

@@ -336,7 +336,9 @@ class AttendanceRegularizationRequest(models.Model):
         ('approved','Approved'),
         ('rejected','Rejected')
     ]
-    attendance_record=models.OneToOneField(AttendanceRecord,on_delete=models.CASCADE,related_name='attendance_regularization_request')
+    # A ForeignKey, not a OneToOne: a rejected day can be requested again. At most one
+    # request per record may be live (draft/pending/approved); see my_regularization.
+    attendance_record=models.ForeignKey(AttendanceRecord,on_delete=models.CASCADE,related_name='attendance_regularization_request')
     # new field
     requested_status=models.CharField(max_length=50,choices=ATTENDANCE_STATUS,default='',null=True,blank=True)
     employee=models.ForeignKey('employee.EmployeeBasicInformation',on_delete=models.CASCADE)

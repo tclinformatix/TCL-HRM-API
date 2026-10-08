@@ -1,6 +1,6 @@
 from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from django.db.models import Q
 from attendance.serializers.attendance_settings_serializer import AttendanceSettingsSerializer
 from attendance.models import AttendanceSettings,WorkShift
@@ -36,7 +36,9 @@ class AttendanceSettingsUtils(AuditLogMixin):
             PrivateUserData.can_action(self.request,company_id)
             attendance_Settings = AttendanceSettings.objects.filter(company_id=company_id).first()
             if not attendance_Settings:
-                raise ValidationError("No Attendance Settings configured for the given company.")
+                # 404, not 400: the page reads it as "not configured yet" and offers to
+                # create them; any other failure is shown as an error.
+                raise NotFound("No Attendance Settings configured for the given company.")
             return AttendanceSettingsSerializer(attendance_Settings).data
         except Exception:
             raise
@@ -68,6 +70,9 @@ class AttendanceSettingsUtils(AuditLogMixin):
             old_data = AttendanceSettingsSerializer(attendance_settings).data
             serializer = AttendanceSettingsSerializer(attendance_settings, data=self.request.data)
             serializer.is_valid(raise_exception=True)
+            new_company = serializer.validated_data.get('company')
+            if new_company:
+                PrivateUserData.can_action(self.request, new_company.pk)
             serializer.save()
             new_data = serializer.data
             changes = self._get_changes(old_data, new_data)
@@ -90,7 +95,11 @@ class AttendanceSettingsUtils(AuditLogMixin):
             workshifts_of_this_attendace_settings = WorkShift.objects.filter(company=attendance_settings.company)
             for workshift in workshifts_of_this_attendace_settings:
                 disable_company_attendance_schedule(attendance_settings.company.id, workshift.pk)
-                workshift.delete()
+                if workshift.company.exclude(pk=attendance_settings.company.pk).exists():
+                    # Still used by another company: only detach this one.
+                    workshift.company.remove(attendance_settings.company)
+                else:
+                    workshift.delete()
             attendance_settings_data = AttendanceSettingsSerializer(attendance_settings).data
             attendance_settings.delete()
             self.log_action(

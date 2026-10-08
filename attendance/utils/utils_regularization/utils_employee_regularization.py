@@ -152,9 +152,9 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                     final_approved_check_in = datetime.fromisoformat(approved_check_in_str)
                     if final_approved_check_in.tzinfo is None:
                         final_approved_check_in = timezone.make_aware(final_approved_check_in)
-                    if final_approved_check_in.date() != regularization_request.date:
+                    if timezone.localtime(final_approved_check_in).date() != regularization_request.date:
                         raise ValidationError("Approved check-in time must be on the same date as the original request.")
-                except Exception:
+                except ValueError:
                     raise ValidationError("Invalid approved_check_in_time format. Use YYYY-MM-DD HH:MM:SS or ISO format.")
             else:
                 final_approved_check_in = regularization_request.requested_check_in_time
@@ -165,7 +165,9 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                     if final_approved_check_out.tzinfo is None:
                         final_approved_check_out = timezone.make_aware(final_approved_check_out)
                     # Validate date matches the original request date
-                    if final_approved_check_out.date() != regularization_request.date:
+                    from attendance.shift_resolver import allowed_checkout_dates
+                    if timezone.localtime(final_approved_check_out).date() not in allowed_checkout_dates(
+                            regularization_request.employee, regularization_request.date):
                         raise ValidationError("Approved check-out time must be on the same date as the original request.")
                 except ValueError:
                     raise ValidationError("Invalid approved_check_out_time format. Use YYYY-MM-DD HH:MM:SS or ISO format.")
@@ -193,6 +195,16 @@ class EmployeeRegularizationUtils(AuditLogMixin):
                                                         leave_days=1,
                                                         status='Pending',
                                                         balance_already_updated=False).first()
+                    if leave_request is None:
+                        leave_request = LeaveRequest(
+                            employee=regularization_request.employee,
+                            leave_start_date=regularization_request.date,
+                            leave_end_date=regularization_request.date,
+                            leave_days=1,
+                            status='Pending',
+                            leave_reason=f"Regularization request for {regularization_request.date}. Reason: {regularization_request.reason}",
+                            balance_already_updated=False,
+                        )
                     leave_request.leave_policy = leave_policy
                     leave_request.save(skip_custom_logic=True)
 

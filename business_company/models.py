@@ -882,8 +882,9 @@ class Holiday(models.Model):
         # Get weekday name (lowercase)
         day_name = check_date.strftime('%A').lower()
 
+        # A company-wide holiday (no location) applies to every location as well.
         if location:
-            location_filter = Q(location=location)
+            location_filter = Q(location=location) | Q(location__isnull=True)
         else:
             location_filter = Q(location__isnull=True)
         

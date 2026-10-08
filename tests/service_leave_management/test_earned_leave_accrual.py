@@ -437,3 +437,49 @@ class EarnedLeaveScheduleTest(WorkspaceTestBase):
         self.assertEqual((task.task, task.enabled), (self.TASK, True))
         self.assertEqual(task.crontab.day_of_month, '*')
         task.crontab.schedule  # parses
+
+
+class EarnedLeaveScheduleIsolationTest(EarnedLeaveAccrualTest):
+    """B10/B11: unrelated policy edits must not stop accrual, and one employee's
+    database error must not roll back everybody else."""
+
+    def task(self):
+        return PeriodicTask.objects.filter(name=f'earned_leave_company_{self.alpha.pk}')
+
+    def test_editing_another_policy_keeps_the_earned_leave_schedule(self):
+        self.assertTrue(self.task().exists())
+        casual = CompanyLeavePolicy.objects.create(company=self.alpha, leave_type='Casual Leave', leave_days_per_year=10)
+        casual.leave_days_per_year = 12
+        casual.save()
+        casual.delete()
+
+        self.assertTrue(self.task().exists())
+
+    def test_schedule_goes_when_the_last_earned_policy_is_deactivated(self):
+        self.policy.is_active = False
+        self.policy.save()
+
+        self.assertFalse(self.task().exists())
+
+    def test_a_database_error_for_one_employee_does_not_lose_the_rest(self):
+        from django.db import IntegrityError
+        other = self.employee(self.alpha, self.alpha_hq)
+        other.employee_joining_date = dt.date(YEAR - 2, 1, 1)
+        other.save()
+        self.attend(37)
+        self.attend(37, employee=other)
+        real_get_or_create = EmployeeLeaveBalance.objects.get_or_create
+
+        def flaky(*args, **kwargs):
+            if kwargs.get('employee') == self.subject:
+                EmployeeLeaveBalance.objects.create(employee=self.subject, leave_policy=self.policy, year=YEAR)
+                EmployeeLeaveBalance.objects.create(employee=self.subject, leave_policy=self.policy, year=YEAR)  # IntegrityError
+            return real_get_or_create(*args, **kwargs)
+
+        with mock.patch.object(EmployeeLeaveBalance.objects, 'get_or_create', side_effect=flaky):
+            try:
+                self.run_on(dt.date(YEAR, 3, 31))
+            except IntegrityError:
+                self.fail('the error escaped the per-employee savepoint')
+
+        self.assertEqual(self.balance(employee=other).get_available_balance(), 2)

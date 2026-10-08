@@ -71,15 +71,17 @@ class ReportContext:
         """
         from business_company.models import Holiday
 
-        holiday = Holiday.objects.filter(
-            company=self.company, name=WEEKLY_HOLIDAYS, is_recurring_weekly=True,
-        ).first()
-        if holiday is None or not holiday.non_working_days:
-            return set()
-
+        # Any company-wide weekly recurring holiday counts, whatever it is called: the
+        # name was a convention, and a company that named its row differently lost
+        # every weekend from its reports.
+        days = ','.join(
+            Holiday.objects.filter(
+                company=self.company, is_recurring_weekly=True, location__isnull=True,
+            ).exclude(non_working_days__isnull=True).values_list('non_working_days', flat=True)
+        )
         return {
             _WEEKDAY_NUMBERS[name]
-            for name in (d.strip().lower() for d in holiday.non_working_days.split(','))
+            for name in (d.strip().lower() for d in days.split(','))
             if name in _WEEKDAY_NUMBERS
         }
 

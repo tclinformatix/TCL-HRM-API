@@ -96,7 +96,7 @@ def process_monthly_earned_leave_accrual(company_id):
             company=company,
             include_earned_leave=True,
             is_active=True
-        ).first()
+        ).order_by('-updated_at', '-pk').first()
 
         if not earned_leave_policy:
             logger.info(f"No earned leave policy found for company {company_id}")

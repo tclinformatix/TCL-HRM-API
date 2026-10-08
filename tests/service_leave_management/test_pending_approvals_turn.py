@@ -27,7 +27,7 @@ from service_leave_management.models import (
 
 User = get_user_model()
 
-QUEUE = '/api/service_leave_management/approvals/pending-approvals/'
+QUEUE = '/api/service_leave_management/leave-management/pending-approvals/'
 
 
 class PendingApprovalsTurnTests(APITestCase):

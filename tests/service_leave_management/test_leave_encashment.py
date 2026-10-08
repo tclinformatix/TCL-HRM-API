@@ -385,6 +385,28 @@ class SignatoryHandlerTest(LeaveEncashmentTestBase):
         self.assertEqual(self.encashment.total_amount_encashed, Decimal('5000'))
         self.assertEqual(self.balance_days(), 15)
 
+    def test_approval_deducts_from_the_year_the_request_was_raised(self):
+        # Raised last December, approved now: last year's balance pays, this year's is untouched.
+        last_year = EmployeeLeaveBalance.objects.create(
+            employee=self.subject, year=self.year - 1, leave_policy=self.policy, leave_balance=8,
+        )
+        EncashmentRequest.objects.filter(pk=self.encashment.pk).update(balance_year=self.year - 1)
+
+        self.handler.on_approved(self.encashment.pk, {})
+
+        last_year.refresh_from_db()
+        self.assertEqual(last_year.leave_balance, 3)
+        self.assertEqual(self.balance_days(), 20)
+
+    def test_approval_is_refused_when_the_balance_no_longer_covers_the_days(self):
+        self.balance.leave_balance = 2
+        self.balance.save()
+
+        self.handler.on_approved(self.encashment.pk, {})
+
+        self.assertEqual(self.refreshed().status, 'Pending')
+        self.assertEqual(self.balance_days(), 2)
+
     def test_a_repeated_approval_deducts_only_once(self):
         self.handler.on_approved(self.encashment.pk, {})
         self.handler.on_approved(self.encashment.pk, {})

@@ -17,6 +17,7 @@ page - presenting one page of a paginated list as a company-wide breakdown.
 """
 
 from __future__ import annotations
+from system_manager.utils.private_user_data import PrivateUserData
 
 import datetime as dt
 from decimal import Decimal
@@ -88,6 +89,10 @@ class AttendanceAnalyticsUtil:
         company_id = params.get('company_id')
         if not company_id:
             raise ValidationError("Company ID is required")
+
+        PrivateUserData.can_action(
+            self.request, company_id, params.get('location_id') or None
+        )
 
         trend_days = params.get('trend_days') or DEFAULT_TREND_DAYS
         try:

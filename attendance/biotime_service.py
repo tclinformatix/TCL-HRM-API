@@ -30,6 +30,7 @@ from employee.models import EmployeeBasicInformation
 
 from .attendance_engine import recompute_range
 from .biotime_client import BiotimeClient, resolve_emp_codes, store_punches
+from .ingest_coverage import record_fetch
 from .models import AttendanceSettings, BioTime, BiotimePunch
 
 logger = logging.getLogger(__name__)
@@ -61,13 +62,8 @@ class BiotimeService:
             self.logger.error("Authentication error: %s", e)
             return False
 
-    def fetch_all_records(self, date: str, page_size: int = None) -> List[Dict]:
-        """
-        Every punch for ``date``, widened by a day so overnight shifts stay whole.
-
-        Prefer ``attendance.tasks.ingest_range``: this returns raw dicts for display
-        only and does not persist anything.
-        """
+    def _day_window(self, date: str):
+        """The fetch window for ``date``, widened by a day so overnight shifts stay whole."""
         date_part = date.split(' ')[0] if ' ' in date else date
         day = datetime.datetime.strptime(date_part, '%Y-%m-%d').date()
 
@@ -76,12 +72,26 @@ class BiotimeService:
         until = timezone.make_aware(
             datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time.max), tz
         )
+        return since, until
+
+    def fetch_all_records(self, date: str, page_size: int = None) -> List[Dict]:
+        """
+        Every punch for ``date``, widened by a day so overnight shifts stay whole.
+
+        Prefer ``attendance.tasks.ingest_range``: this returns raw dicts for display
+        only and does not persist anything.
+        """
+        since, until = self._day_window(date)
         return self.client.fetch_transactions(since, until, page_size=page_size or 5000)
 
     def ingest_date(self, date: str, source: str = BiotimePunch.SOURCE_RECONCILE) -> int:
         """Fetch and persist one day's punches. Returns the number newly stored."""
-        raw = self.fetch_all_records(date)
-        return len(store_punches(self.company, raw, self.client, source=source))
+        since, until = self._day_window(date)
+        raw = self.client.fetch_transactions(since, until, page_size=5000)
+        stored = len(store_punches(self.company, raw, self.client, source=source))
+        # Without this the day looks never fetched, and coverage keeps flagging it.
+        record_fetch(self.company, since, until, punches_returned=len(raw), source=source)
+        return stored
 
     # -- processing -------------------------------------------------------
 

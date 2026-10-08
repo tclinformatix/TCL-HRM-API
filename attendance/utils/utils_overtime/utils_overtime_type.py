@@ -81,6 +81,9 @@ class OvertimeTypeUtils(AuditLogMixin):
             old_data = OvertimeTypeSerializer(overtime_type).data
             serializer = OvertimeTypeSerializer(overtime_type, data=self.request.data)
             serializer.is_valid(raise_exception=True)
+            new_company = serializer.validated_data.get('company')
+            if new_company:
+                PrivateUserData.can_action(self.request, new_company.pk)
             serializer.save()
             new_data = serializer.data
             changes = self._get_changes(old_data, new_data)

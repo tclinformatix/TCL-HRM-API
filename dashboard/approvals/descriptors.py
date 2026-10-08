@@ -37,6 +37,8 @@ from .registry import (
 # inline so the widening is auditable in one place: every slug below is a real
 # `Feature` row today, granted to the people who approve that kind of request.
 LEAVE_APPROVAL = 'leave-approval'
+# The feature the approve/reject endpoint the Approval Center calls actually enforces.
+LEAVE_MANAGEMENT = 'employee-leave-management'
 
 
 def _seen_by(*features):
@@ -69,10 +71,10 @@ register(WorkflowDescriptor(
     # `_can_user_act_now` already encodes all of it.
     is_current_approver=row_method_gate('_can_user_act_now'),
     deep_link='/leave-management/employee-leave-management/{parent_pk}',
-    requires=_seen_by(LEAVE_APPROVAL),
+    requires=_seen_by(LEAVE_APPROVAL, LEAVE_MANAGEMENT),
     actions=WorkflowActions(
-        approve='/api/service_leave_management/approvals/{approval_pk}/approve/',
-        reject='/api/service_leave_management/approvals/{approval_pk}/reject/',
+        approve='/api/service_leave_management/leave-management/{approval_pk}/approve/',
+        reject='/api/service_leave_management/leave-management/{approval_pk}/reject/',
     ),
     select_related=(
         'leave_request', 'leave_request__employee', 'leave_request__leave_policy',

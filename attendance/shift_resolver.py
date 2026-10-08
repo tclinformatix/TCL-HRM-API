@@ -344,3 +344,18 @@ def owning_dates_for(punch_time: dt.datetime, candidate_windows: Iterable[ShiftW
     if started:
         return [max(started, key=lambda w: w.start_dt)]
     return [min(matches, key=lambda w: w.start_dt)]
+
+
+def allowed_checkout_dates(employee, date):
+    """
+    Calendar dates a check-out for ``date`` may fall on: the date itself, plus the
+    next day when the employee's shift that day crosses midnight.
+    """
+    allowed = {date}
+    try:
+        window = resolve_window(employee, date)
+    except Exception:
+        return allowed
+    if window.workshift is not None and window.end_dt.date() > date:
+        allowed.add(window.end_dt.date())
+    return allowed

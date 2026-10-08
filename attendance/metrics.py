@@ -70,7 +70,9 @@ def attendance_rate(present=0, late=0, half_day=0, on_leave=0, exchanged_leave=0
     if not working_days:
         return None
     numerator = credited_days(present, late, half_day, on_leave, exchanged_leave)
-    return numerator / working_days * 100
+    # Days worked on a weekend or holiday are credited but not owed, so the numerator
+    # can pass the denominator; the rate is a share of owed days and stops at 100.
+    return min(100.0, numerator / working_days * 100)
 
 
 def format_rate(rate, decimals=1):

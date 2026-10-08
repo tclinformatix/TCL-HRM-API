@@ -981,11 +981,11 @@ class NotInTodayTest(HRBase):
         approval_id = row['approval_id']
         self.assertEqual(
             row['actions']['approve'],
-            f'/api/service_leave_management/approvals/{approval_id}/approve/',
+            f'/api/service_leave_management/leave-management/{approval_id}/approve/',
         )
         self.assertEqual(
             row['actions']['reject'],
-            f'/api/service_leave_management/approvals/{approval_id}/reject/',
+            f'/api/service_leave_management/leave-management/{approval_id}/reject/',
         )
         self.assertEqual(row['actions']['service'], 'hrm')
         self.assertEqual(self.body()['pending_actionable'], 1)

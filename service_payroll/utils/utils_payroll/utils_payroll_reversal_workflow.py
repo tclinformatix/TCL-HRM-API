@@ -24,6 +24,7 @@ the bug this fixes.
 """
 
 import logging
+from service_payroll.utils.utils_payroll.utils_payroll_attendance_lock import unlock_attendance_for_run
 from decimal import Decimal
 
 from django.db import transaction
@@ -110,6 +111,9 @@ class PayrollReversalUtils:
         overtime, bonuses = self._reverse_overtime_bonus(payroll_run)
         mess_headers = self._reverse_mess_fooding(payroll_run)
         payments = self._reverse_payments(payroll_run)
+
+        if set_status and set_status not in ('APPROVED', 'PAID'):
+            unlock_attendance_for_run(payroll_run)
 
         if set_status:
             payroll_run.status = set_status

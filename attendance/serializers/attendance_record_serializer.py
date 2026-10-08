@@ -67,7 +67,12 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'leave_details',
             'regularization_details'
         ]
-        read_only_fields = ['created_at', 'updated_at']
+        # Lock and regularization state is owned by AttendanceLock and the
+        # regularization handler; a client write here would unlock a closed period.
+        read_only_fields = [
+            'created_at', 'updated_at', 'is_locked', 'locked_at', 'locked_by',
+            'is_regularized', 'late_minutes', 'workhours', 'overtime_hours',
+        ]
 
     def get_created_by(self,obj):
         if obj.created_by:

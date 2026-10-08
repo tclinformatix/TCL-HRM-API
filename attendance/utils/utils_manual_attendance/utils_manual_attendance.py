@@ -2,7 +2,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.pagination import Pagination
 from rest_framework.exceptions import ValidationError
-from ...models import AttendanceRecord,AttendanceSettings
+from ...models import AttendanceRecord,AttendanceSettings,AttendanceStatus
 from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from django.db import transaction
@@ -269,6 +269,23 @@ class ManualAttendanceUtils(AuditLogMixin):
         except Exception:
             raise
 
+    @staticmethod
+    def _roll_night_checkout(employee, target_date, check_in_time, check_out_time):
+        """
+        Times arrive as HH:MM:SS on the record's date. On a shift that crosses
+        midnight a check-out earlier than the check-in belongs to the next day.
+        """
+        if not (check_in_time and check_out_time) or check_out_time > check_in_time:
+            return check_out_time
+        from attendance.shift_resolver import resolve_window
+        try:
+            window = resolve_window(employee, target_date)
+        except Exception:
+            return check_out_time
+        if window.workshift is not None and window.end_dt.date() > target_date:
+            return check_out_time + timedelta(days=1)
+        return check_out_time
+
     @transaction.atomic
     def create_attendance_record(self):
         try:
@@ -291,7 +308,9 @@ class ManualAttendanceUtils(AuditLogMixin):
             except ValueError:
                 raise ValidationError("Invalid date format. Use YYYY-MM-DD.")
 
-            employee = EmployeeBasicInformation.objects.get(employee_id=employee_id)
+            employee = EmployeeBasicInformation.objects.get(
+                employee_id=employee_id, employee_company_id=company_id
+            )
             existing_record = AttendanceRecord.objects.filter(
                 employee=employee,
                 date=target_date
@@ -299,6 +318,13 @@ class ManualAttendanceUtils(AuditLogMixin):
 
             if existing_record:
                 raise ValidationError(f"Attendance record already exists for {target_date}")
+
+            # Locking is a per-row flag, so a closed period is recognised by the
+            # company's other locked rows on that date.
+            if AttendanceRecord.objects.filter(
+                employee__employee_company_id=company_id, date=target_date, is_locked=True
+            ).exists():
+                raise ValidationError(f"Attendance for {target_date} is locked; no new record can be added.")
 
             # Parse times if provided
             check_in_time = None
@@ -328,6 +354,8 @@ class ManualAttendanceUtils(AuditLogMixin):
                 except ValueError:
                     raise ValidationError("Invalid check-out time format. Use HH:MM:SS")
 
+            check_out_time = self._roll_night_checkout(employee, target_date, check_in_time, check_out_time)
+
             # Validate check-in is before check-out
             if check_in_time and check_out_time and check_in_time >= check_out_time:
                 raise ValidationError("Check-out time must be after check-in time")
@@ -354,13 +382,17 @@ class ManualAttendanceUtils(AuditLogMixin):
                 overtime_hours = max(0, work_hours - standard_hours)
 
             attendance_status = self.request.data.get('status', 'present')
+            if attendance_status not in AttendanceStatus.values:
+                raise ValidationError(f"Invalid status. Must be one of: {', '.join(AttendanceStatus.values)}")
+            if target_date > timezone.localdate():
+                raise ValidationError("Attendance cannot be entered for a future date.")
             if attendance_status == 'on_leave':
 
                 leave_type_id = self.request.data.get('leave_id')
                 if not leave_type_id:
                     raise ValidationError("No leave type provided")
 
-                leave_type = CompanyLeavePolicy.objects.get(id=leave_type_id)
+                leave_type = CompanyLeavePolicy.objects.get(id=leave_type_id, company_id=company_id)
                 employee_leave_balance = self._validate_manual_leave_balance(
                     employee=employee,
                     leave_policy=leave_type,
@@ -499,6 +531,10 @@ class ManualAttendanceUtils(AuditLogMixin):
             
             # Validate times
             if attendance_record.check_in_time and attendance_record.check_out_time:
+                attendance_record.check_out_time = self._roll_night_checkout(
+                    attendance_record.employee, attendance_record.date,
+                    attendance_record.check_in_time, attendance_record.check_out_time,
+                )
                 if attendance_record.check_in_time >= attendance_record.check_out_time:
                     raise ValidationError("Check-out time must be after check-in time")
             
@@ -666,6 +702,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             attendance_record.is_regularized = True
             # Save the record
             attendance_record.save()
+            attendance_record.recompute_late_minutes()
             
             # Prepare changes for logging
             changes = {
@@ -821,6 +858,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                                 current_date += timedelta(days=1)
                                 continue
 
+                        check_out_time = self._roll_night_checkout(employee, current_date, check_in_time, check_out_time)
                         if check_in_time and check_out_time and check_in_time >= check_out_time:
                             errors.append({
                                 "employee_id": employee_id,
@@ -934,9 +972,12 @@ class ManualAttendanceUtils(AuditLogMixin):
                             attendance_record.workhours = work_hours
                             attendance_record.overtime_hours = overtime_hours
                             attendance_record.manually_attendance_notes = remarks
-                            attendance_record.created_by = self.request.user
+                            if attendance_record.created_by_id is None:
+                                attendance_record.created_by = self.request.user
+                            attendance_record.updated_by = self.request.user
                             attendance_record.is_regularized = True
                             attendance_record.save()
+                            attendance_record.recompute_late_minutes()
 
                         existing_records[current_date] = attendance_record
 
@@ -1322,6 +1363,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                             pytz.timezone(attendance_settings.time_zone)
                         )
 
+                    check_out_time = self._roll_night_checkout(employee, target_date, check_in_time, check_out_time)
                     if check_in_time and check_out_time and check_in_time >= check_out_time:
                         errors.append(self._row_error(index, "Check-out time must be after check-in time", employee_id))
                         continue
@@ -1404,6 +1446,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                         attendance_record.updated_by = self.request.user
                     attendance_record.is_regularized = True
                     attendance_record.save()
+                    attendance_record.recompute_late_minutes()
 
                     serializer = AttendanceRecordSerializer(attendance_record)
                     if created:

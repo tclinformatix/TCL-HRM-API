@@ -189,7 +189,8 @@ def get_candidates():
     ).values_list('employee_id', 'date')
     reverted_keys = set(reverted)
 
-    candidates = AttendanceRecord.objects.filter(is_regularized=False).filter(
+    # A locked day belongs to a closed payroll period; repair must not rewrite it.
+    candidates = AttendanceRecord.objects.filter(is_regularized=False, is_locked=False).filter(
         Q(manually_attendance_notes__isnull=False) & ~Q(manually_attendance_notes='')
         | Q(created_by__isnull=False)
         | Q(updated_by__isnull=False)

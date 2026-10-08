@@ -11,8 +11,8 @@ Covers the self-service flow (employee-leave-request), the HR / approver flow
   decision, and the balance and attendance follow the final status;
 * hand-edited balances and carry-forward stay within the policy.
 
-The legacy routes (policies/, hr/requests/, employee/...) are covered by
-test_leave_management_views.py.
+The legacy routes (policies/, hr/requests/, employee/...) were removed; everything
+here runs on the router.
 """
 import datetime as dt
 
@@ -282,24 +282,54 @@ class SelfServiceEditTest(LeaveFlowTestBase):
         self.assertEqual(response.status_code, 400)
         self.assertIn('already approved by signatory layers', str(response.data))
 
-    def test_employee_cannot_cancel_their_own_pending_request(self):
-        # Business rule: once submitted, only the approver whose turn it is can cancel
-        # (see HRLeaveManagementTest.test_only_the_approver_whose_turn_it_is_can_cancel).
+    def cancel(self, leave_request):
+        response = self.api(self.subject_user).patch(f'{SELF}{leave_request.pk}/cancel/', format='json')
+        leave_request.refresh_from_db()
+        return response
+
+    def test_employee_can_cancel_their_own_pending_request(self):
         leave_request = self.requested(0, 0)
 
-        response = self.api(self.subject_user).patch(f'{SELF}{leave_request.pk}/cancel/', format='json')
+        response = self.cancel(leave_request)
 
-        self.assertEqual(response.status_code, 400)
-        leave_request.refresh_from_db()
-        self.assertEqual(leave_request.status, 'Pending')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.status, 'Cancelled')
+        self.assertEqual(self.balance().total_used_days, 0)
 
-    def test_approved_request_cannot_be_cancelled_by_the_employee(self):
+    def test_employee_can_cancel_an_approved_request_before_the_day_it_starts(self):
+        leave_request = self.fully_approved(0, 1)
+        self.assertEqual(self.balance().total_used_days, 2)
+
+        response = self.cancel(leave_request)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.status, 'Cancelled')
+        self.assertEqual(self.balance().total_used_days, 0)
+        self.assertFalse(AttendanceRecord.objects.filter(employee=self.subject).exists())
+
+    def test_employee_cannot_cancel_an_approved_request_once_the_cutoff_has_passed(self):
         leave_request = self.fully_approved(0, 0)
+        LeaveRequest.objects.filter(pk=leave_request.pk).update(leave_start_date=timezone.localdate())
 
-        response = self.api(self.subject_user).patch(f'{SELF}{leave_request.pk}/cancel/', format='json')
+        response = self.cancel(leave_request)
 
         self.assertEqual(response.status_code, 400)
+        self.assertIn('Cancellation is only allowed until', str(response.data))
+        self.assertEqual(leave_request.status, 'Approved')
         self.assertEqual(self.balance().total_used_days, 1)
+
+    def test_employee_cannot_cancel_a_decided_request_twice(self):
+        leave_request = self.requested(0, 0)
+        self.cancel(leave_request)
+
+        self.assertEqual(self.cancel(leave_request).status_code, 400)
+
+    def test_can_cancel_flag_follows_the_same_rule(self):
+        leave_request = self.requested(0, 0)
+        detail = self.api(self.subject_user).get(f'{SELF}{leave_request.pk}/detail/')
+
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertTrue(detail.data['can_cancel'])
 
     def test_another_employees_request_is_not_visible(self):
         other = self.employee(self.alpha, self.alpha_hq)
@@ -401,9 +431,9 @@ class ApprovalFlowTest(LeaveFlowTestBase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(leave_request.status, 'Rejected')
         self.assertEqual(self.balance().total_used_days, 0)
-        self.assertEqual(
-            set(AttendanceRecord.objects.filter(employee=self.subject).values_list('status', flat=True)), {'absent'},
-        )
+        # The days are in the future: the leave's on_leave records are removed and the
+        # engine decides each day when it comes, instead of cancelled leave staying on the calendar.
+        self.assertFalse(AttendanceRecord.objects.filter(employee=self.subject).exists())
 
     def test_a_lower_layer_cannot_override(self):
         leave_request = self.requested(0, 0)
@@ -414,16 +444,28 @@ class ApprovalFlowTest(LeaveFlowTestBase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(leave_request.status, 'Rejected')
 
-    def test_locked_attendance_blocks_the_approval(self):
-        leave_request = self.requested(0, 0)
+    def test_a_locked_day_is_left_alone_when_leave_is_approved(self):
+        leave_request = self.requested(0, 1)
         AttendanceRecord.objects.create(employee=self.subject, date=self.day(0), status='absent', is_locked=True)
 
         response = self.act(self.final_user, leave_request, self.final_approver, 'approve')
 
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(leave_request.status, 'Approved')
+        self.assertEqual(AttendanceRecord.objects.get(employee=self.subject, date=self.day(0)).status, 'absent')
+        self.assertEqual(AttendanceRecord.objects.get(employee=self.subject, date=self.day(1)).status, 'on_leave')
+
+    def test_approved_leave_cannot_be_reversed_over_a_locked_day(self):
+        leave_request = self.fully_approved(0, 1)
+        AttendanceRecord.objects.filter(employee=self.subject, date=self.day(1)).update(is_locked=True)
+
+        response = self.act(self.final_user, leave_request, self.final_approver, 'override-reject', comments='Changed plans')
+
         self.assertEqual(response.status_code, 400)
-        self.assertIn('locked', str(response.data))
-        self.assertEqual(leave_request.status, 'Pending')
-        self.assertEqual(self.balance().total_used_days, 0)
+        self.assertIn(str(self.day(1)), str(response.data))
+        self.assertEqual(leave_request.status, 'Approved')
+        self.assertEqual(self.balance().total_used_days, 2)
+        self.assertEqual(self.approval(leave_request, self.final_approver).status, 'Approved')
 
 
 class HRLeaveManagementTest(LeaveFlowTestBase):
@@ -557,6 +599,27 @@ class LeaveBalanceRulesTest(LeaveFlowTestBase):
         next_year = self.balance(year=self.year + 1)
         self.assertEqual(next_year.carry_forward_balance, 3)
         self.assertEqual(next_year.get_available_balance(), 13)
+
+    def test_bulk_carry_forward_covers_employees_who_never_used_the_policy(self):
+        # subject has no balance row at all for this year: an untouched policy is a full entitlement.
+        self.assertFalse(EmployeeLeaveBalance.objects.filter(employee=self.subject, year=self.year).exists())
+
+        response = self.api(self.hr_user).post(
+            f'{BALANCES}bulk-carry-forward/', {'company_id': self.alpha.pk, 'year': self.year}, format='json',
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.balance(year=self.year + 1).carry_forward_balance, 3)
+
+    def test_balance_list_filters_by_employee_code(self):
+        self.seed_balance(used=1)
+
+        response = self.api(self.hr_user).get(
+            f'{BALANCES}fetch/', {'company_id': self.alpha.pk, 'employee_id': self.subject.employee_id},
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(len(response.data['results']), 1)
 
     def test_carry_forward_twice_does_not_reset_next_years_usage(self):
         balance = self.seed_balance(used=4)

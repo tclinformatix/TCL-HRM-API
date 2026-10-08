@@ -26,8 +26,8 @@ class AttendanceRegularizationRequestListSerializer(serializers.ModelSerializer)
         attendace_settings = AttendanceSettings.objects.filter(company=company).first()
         return {
             'date':obj.date,
-            'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.requested_check_in_time else None,
-            'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.requested_check_out_time else None,
+            'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S') if obj.requested_check_in_time else None,
+            'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S') if obj.requested_check_out_time else None,
             'requested_status':obj.requested_status,
             'status':obj.status,
             'requested_leave_type':{
@@ -54,8 +54,8 @@ class AttendanceRegularizationRequestListSerializer(serializers.ModelSerializer)
             attendace_settings = AttendanceSettings.objects.filter(company=company).first()
             return {
                 'date':obj.attendance_record.date,
-                'check_in_time':obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_in_time else None,
-                'check_out_time':obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_out_time else None,
+                'check_in_time':obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S') if obj.attendance_record.check_in_time else None,
+                'check_out_time':obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S') if obj.attendance_record.check_out_time else None,
                 'status':obj.attendance_record.status,
                 'check_in_location':obj.attendance_record.check_in_location,
                 'check_out_location':obj.attendance_record.check_out_location
@@ -149,8 +149,8 @@ class AttendanceRegularizationRequestDetailSerializer(serializers.ModelSerialize
         attendace_settings = AttendanceSettings.objects.filter(company=company).first()
         return {
             'date':obj.date,
-            'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.requested_check_in_time else None,
-            'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.requested_check_out_time else None,
+            'requested_check_in_time':obj.requested_check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S') if obj.requested_check_in_time else None,
+            'requested_check_out_time':obj.requested_check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S') if obj.requested_check_out_time else None,
             'requested_status':obj.requested_status,
             'status':obj.status,
             'reason':obj.reason,
@@ -189,8 +189,8 @@ class AttendanceRegularizationRequestDetailSerializer(serializers.ModelSerialize
             attendace_settings = AttendanceSettings.objects.filter(company=company).first()
             return {
                 'date':obj.attendance_record.date,
-                'check_in_time':obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_in_time else None,
-                'check_out_time':obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S') if obj.attendance_record.check_out_time else None,
+                'check_in_time':obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S') if obj.attendance_record.check_in_time else None,
+                'check_out_time':obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S') if obj.attendance_record.check_out_time else None,
                 'status':obj.attendance_record.status,
                 'check_in_location':obj.attendance_record.check_in_location,
                 'check_out_location':obj.attendance_record.check_out_location
@@ -273,7 +273,7 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
         company = obj.attendance_record.employee.employee_company
         attendace_settings = AttendanceSettings.objects.filter(company=company).first()
         if obj.attendance_record.check_in_time:
-            return obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S')
+            return obj.attendance_record.check_in_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S')
         else:
             return '--:--:--'
         
@@ -281,7 +281,7 @@ class AttendanceRegularizationRequestSerializer(serializers.ModelSerializer):
         company = obj.attendance_record.employee.employee_company
         attendace_settings = AttendanceSettings.objects.filter(company=company).first()
         if obj.attendance_record.check_out_time:
-            return obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone)).strftime('%H:%M:%S')
+            return obj.attendance_record.check_out_time.astimezone(pytz.timezone(attendace_settings.time_zone if attendace_settings else 'Asia/Dhaka')).strftime('%H:%M:%S')
         else:
             return '--:--:--'
     
