@@ -325,7 +325,9 @@ class SalaryIncrementManagementUtils(_SalaryIncrementRequestUtils):
     def _get_employee(self, employee_id):
         if not employee_id:
             raise ValidationError({'employee': 'Employee is required.'})
-        employee = EmployeeBasicInformation.objects.select_related('employee_company').filter(
+        employee = EmployeeBasicInformation.objects.select_related(
+            'employee_company', 'employee_department', 'employee_designation'
+        ).filter(
             employee_id=employee_id
         ).first()
         if employee is None:
@@ -356,7 +358,14 @@ class SalaryIncrementManagementUtils(_SalaryIncrementRequestUtils):
             assignment = current_salary_assignment(employee)
             if assignment is None:
                 raise ValidationError("No active salary structure found")
-            return EmployeeSalaryStructureDetailSerializer(assignment).data
+            data = EmployeeSalaryStructureDetailSerializer(assignment).data
+            data['employee_department'] = (
+                employee.employee_department.name if employee.employee_department else None
+            )
+            data['employee_designation'] = (
+                employee.employee_designation.title if employee.employee_designation else None
+            )
+            return data
         except Exception:
             raise
 
