@@ -11,8 +11,8 @@ logger = logging.getLogger(__name__)
 
 TASK_TYPE = 'salary_increment_request'
 
-MANAGEMENT_LINK = 'salary-appraisal/salary-increment-management/{pk}?company={company_id}'
-EMPLOYEE_LINK = 'salary-appraisal/employee-salary-increment-request/{pk}?company={company_id}'
+MANAGEMENT_LINK = 'salary-appraisal/employee-salary-increment-management/{pk}'
+EMPLOYEE_LINK = 'salary-appraisal/employee-salary-increment-request/{pk}'
 
 
 def schedule_increment(salary_increment_request):
@@ -135,4 +135,18 @@ class SalaryIncrementRequestSignatoryHandler(SignatoryTaskHandler):
 
 
 def register():
+    from ..models import SalaryIncrementRequest
+
     register_task_handler(TASK_TYPE, SalaryIncrementRequestSignatoryHandler())
+    # An HR cancellation of a pending request closes ERP's chain, so no signatory can act on it.
+    register_status_sync(
+        TASK_TYPE, SalaryIncrementRequest,
+        {
+            'draft': 'draft',
+            'pending': 'pending',
+            'approved': 'approved',
+            'rejected': 'rejected',
+            'cancelled': ERP_CANCELLED,
+        },
+        company_getter=lambda salary_increment_request: salary_increment_request.employee.employee_company_id,
+    )

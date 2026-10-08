@@ -4,6 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
+from signatory_bridge.status_sync import ERP_CANCELLED, register_status_sync
 from .utils_encashment_calculations import get_earned_leave_balance, get_earned_leave_policy, salary_per_day_for
 
 logger = logging.getLogger(__name__)
@@ -150,4 +151,18 @@ class LeaveEncashmentSignatoryHandler(SignatoryTaskHandler):
 
 
 def register():
+    from ...models import EncashmentRequest
+
     register_task_handler(TASK_TYPE, LeaveEncashmentSignatoryHandler())
+    # A cancellation closes ERP's chain, so no signatory can act on it afterwards.
+    register_status_sync(
+        TASK_TYPE, EncashmentRequest,
+        {
+            'Draft': 'draft',
+            'Pending': 'pending',
+            'Approved': 'approved',
+            'Rejected': 'rejected',
+            'Cancelled': ERP_CANCELLED,
+        },
+        company_getter=lambda encashment_request: encashment_request.employee.employee_company_id,
+    )

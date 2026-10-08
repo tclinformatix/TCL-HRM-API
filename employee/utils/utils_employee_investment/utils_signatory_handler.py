@@ -2,6 +2,7 @@ import logging
 from django.db import transaction
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
+from signatory_bridge.status_sync import ERP_CANCELLED, register_status_sync
 
 logger = logging.getLogger(__name__)
 
@@ -112,4 +113,19 @@ class EmployeeInvestmentSignatoryHandler(SignatoryTaskHandler):
 
 
 def register():
+    from ...models import EmployeeInvestments
+
     register_task_handler(TASK_TYPE, EmployeeInvestmentSignatoryHandler())
+    # A cancellation closes ERP's chain, so no signatory can act on it afterwards.
+    register_status_sync(
+        TASK_TYPE, EmployeeInvestments,
+        {
+            'Draft': 'draft',
+            'Pending': 'pending',
+            'Approved': 'approved',
+            'Rejected': 'rejected',
+            'Cancelled': ERP_CANCELLED,
+        },
+        company_getter=lambda employee_investment: employee_investment.employee.employee_company_id,
+        status_field='declaration_status',
+    )

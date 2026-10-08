@@ -328,6 +328,36 @@ class StatusSyncTests(engine.PayrollEngineTestCase):
         self.assertEqual(row.entity_id, f'employee_loan:{loan.pk}')
         self.assertEqual(row.payload['status'], 'completed')
 
+    def _investment(self, declaration_status):
+        from employee.models import EmployeeInvestments
+        return EmployeeInvestments.objects.create(
+            employee=self.employee_a, fiscal_year='2026-2027', investment_type='Bonds',
+            investment_amount=1000, investment_date=date(2026, 7, 1),
+            declaration_status=declaration_status,
+        )
+
+    def test_cancelling_a_pending_investment_pushes_cancelled(self):
+        """Investment keeps its status in ``declaration_status``, not ``status``."""
+        investment = self._investment('Pending')
+
+        investment.declaration_status = 'Cancelled'
+        investment.save(update_fields=['declaration_status'])
+
+        row = _hrm_task_rows().get()
+        self.assertEqual(row.entity_id, f'employee_investment:{investment.pk}')
+        self.assertEqual(row.payload['status'], 'cancelled')
+
+    def test_backfill_command_reads_a_custom_status_field(self):
+        investment = self._investment('Cancelled')
+        self._investment('Pending')
+
+        call_command('push_signatory_statuses', '--task-type', 'employee_investment', '--apply',
+                     stdout=StringIO())
+
+        row = _hrm_task_rows().get()
+        self.assertEqual(row.entity_id, f'employee_investment:{investment.pk}')
+        self.assertEqual(row.payload['status'], 'cancelled')
+
 
 class ReconcileSignatoryStatesTests(engine.PayrollEngineTestCase):
     """Catching up on a decision ERP made while HRM was not listening."""
