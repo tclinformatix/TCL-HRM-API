@@ -38,6 +38,14 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
             queryset = queryset.select_for_update(of=('self',))
         return queryset.filter(id=hrm_object_id).first()
 
+    def approval_refusal(self, hrm_object_id):
+        from .utils_advance_salary_paid import salary_paid_reason
+
+        salary_advance = self._get_salary_advance(hrm_object_id)
+        if not salary_advance or salary_advance.status in self.MONEY_MOVED_STATUSES:
+            return None
+        return salary_paid_reason(salary_advance)
+
     def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
         """
         ERP is the only place approval state lives now — no local mirror

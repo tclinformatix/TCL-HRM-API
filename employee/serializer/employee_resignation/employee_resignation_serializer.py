@@ -103,6 +103,7 @@ class EmployeeResignationDetailSerializer(EmployeeSummaryMixin,
                                           FileURLMixin,
                                           serializers.ModelSerializer):
 
+    company_id = serializers.CharField(source='employee.employee_company.pk',read_only=True)
     employee_details = serializers.SerializerMethodField()
     resignation_reason_display = serializers.CharField(source='get_resignation_reason_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
@@ -119,6 +120,7 @@ class EmployeeResignationDetailSerializer(EmployeeSummaryMixin,
         model = EmployeeResignation
         fields = [
             'id',
+            'company_id',
             'employee_details',
             'resignation_reason',
             'resignation_reason_display',

@@ -86,6 +86,10 @@ class DisbursementUtilsBase:
     def parent_company(self, parent):
         return parent.employee.employee_company
 
+    def assert_disbursable(self, parent):
+        """Refuse, with a ValidationError, a parent that may not be paid out for a reason of
+        its own. Runs after the status check; the default has none."""
+
     # --------------------------------------------------------------- helpers
 
     def _get_parent(self, pk):
@@ -122,6 +126,7 @@ class DisbursementUtilsBase:
                 f"This {self.label} is {parent.status}. Only an approved {self.label} can "
                 f"be disbursed."
             )
+        self.assert_disbursable(parent)
 
         amount = self._clean_amount(data.get('disbursed_amount'), parent)
         disbursement_date = data.get('disbursement_date') or timezone.localdate()
@@ -232,6 +237,7 @@ class DisbursementUtilsBase:
                     f"This {self.label} ({parent.pk}) is {parent.status}. Only an approved "
                     f"{self.label} can be disbursed, so the batch was not paid out."
                 )
+            self.assert_disbursable(parent)
 
             parent_company = self.parent_company(parent)
             if company is None:
@@ -689,6 +695,15 @@ class AdvanceDisbursementUtilsBase(DisbursementUtilsBase):
 
     def erp_post(self, client, payload):
         return client.post_advance_disbursement(payload)
+
+    def assert_disbursable(self, parent):
+        from service_payroll.utils.utils_salary_advance.utils_advance_salary_paid import (
+            salary_paid_reason,
+        )
+
+        reason = salary_paid_reason(parent)
+        if reason:
+            raise ValidationError(reason)
 
     def erp_post_batch(self, client, payload):
         return client.post_advance_disbursement_batch(payload)
