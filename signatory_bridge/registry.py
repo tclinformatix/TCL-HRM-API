@@ -43,6 +43,17 @@ class SignatoryTaskHandler:
         """Called once, when the task is rejected (at any layer)."""
         pass
 
+    def approval_refusal(self, hrm_object_id):
+        """
+        Why the task may not be approved right now, or None.
+
+        ERP asks this (``SignatoryApprovalPrecheckView``) before it records an approval or
+        an override-approve, so a refusal reaches the approver as an error instead of being
+        discovered after the decision already stands in ERP. Read-only: it must not change
+        the record.
+        """
+        return None
+
     # ------------------------------------------------------------------ helpers
 
     @staticmethod

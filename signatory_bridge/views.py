@@ -69,6 +69,32 @@ class SignatoryCallbackView(APIView):
         return Response({'success': True}, status=status.HTTP_200_OK)
 
 
+@method_decorator(csrf_exempt, name='dispatch')
+class SignatoryApprovalPrecheckView(APIView):
+    """
+    ERP asks, before recording an approval of an HRM task, whether HRM objects to it.
+
+    POST {task_type, hrm_object_id} -> {allowed, reason}. Always 200 when the question was
+    understood, so ERP can tell "refused" apart from "HRM unreachable". The decision is the
+    registered handler's ``approval_refusal``; a task type without one is always allowed.
+    """
+    authentication_classes = [ServiceAuthentication]
+    permission_classes = [IsVerifiedService]
+
+    def post(self, request):
+        task_type = request.data.get('task_type')
+        hrm_object_id = request.data.get('hrm_object_id')
+        if not task_type or not hrm_object_id:
+            return Response(
+                {'error': "'task_type' and 'hrm_object_id' are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        handler = get_task_handler(task_type)
+        reason = handler.approval_refusal(hrm_object_id) if handler else None
+        return Response({'allowed': not reason, 'reason': reason or ''}, status=status.HTTP_200_OK)
+
+
 class _SignatoryActionBaseView(APIView):
     """
     Shared base for the generic approve/reject/override endpoints — one
