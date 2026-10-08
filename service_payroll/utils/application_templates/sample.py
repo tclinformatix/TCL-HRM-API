@@ -123,6 +123,7 @@ def _payment_collection_sample_context(company):
         'payroll_run': ('Payroll Run', 'August 2026 Payroll'),
         'pay_period': ('Pay Period', 'August 2026'),
         'amount': ('Net Wage to Collect', fmt_number(net)),
+        'bank_account': ('Bank A/C', '1234567890123'),
         'reason': ('Reason', 'Salary not received in bank account'),
         'remarks': ('Remarks', '—'),
         'status': ('Status', 'Approved'),

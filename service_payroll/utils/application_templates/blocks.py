@@ -108,6 +108,7 @@ REQUEST_DETAIL_FIELDS = {
         ('payroll_run', 'Payroll Run'),
         ('pay_period', 'Pay Period'),
         ('amount', 'Net Wage to Collect'),
+        ('bank_account', 'Bank A/C'),
         ('reason', 'Reason'),
         ('remarks', 'Remarks'),
         ('status', 'Status'),
