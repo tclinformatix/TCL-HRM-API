@@ -93,6 +93,26 @@ class PayrollApprovalUtil:
             f'{payroll_run.pay_period.end_date.year}'
         )
 
+        # A loan deduction with no `loan` cannot be settled: the money leaves net salary but no
+        # repayment is written and no balance moves. Nothing below can recover from that, so
+        # at least make it loud instead of skipping it silently.
+        unlinked_loan_items = list(
+            PayrollLineItem.objects
+            .filter(
+                payroll_record__payroll_run=payroll_run,
+                line_item_type=loan_line_item_type,
+                loan__isnull=True,
+                amount__gt=0,
+            )
+            .values_list('pk', 'payroll_record__employee_id', 'amount')
+        )
+        if unlinked_loan_items:
+            logger.error(
+                "Payroll run %s has %d loan deduction(s) with no loan attached; no repayment "
+                "will be recorded for them: %s",
+                payroll_run.pk, len(unlinked_loan_items), unlinked_loan_items,
+            )
+
         for record in payroll_run.payroll_records.all():
             # Process loan deductions
             loan_line_items = record.line_items.filter(

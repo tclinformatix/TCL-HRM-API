@@ -1,3 +1,4 @@
+import logging
 from collections import Counter
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -84,6 +85,8 @@ from service_payroll.models import LoanRepayment
 from signatory_bridge.client import ERPSignatoryClient
 from django.utils.timezone import localtime, now
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 50
 CHUNK_STAGGER_SECONDS = 30
@@ -2695,14 +2698,42 @@ class PayrollUtils(AuditLogMixin):
                 # A description the schedule did not produce is the operator adding a recovery
                 # by hand; it keeps the old conversion so the loan FK is still resolved from
                 # the record's previous line items.
+                #
+                # The record's previous line items are not always enough: a loan whose
+                # `repayment_start_date` is after this period is never scheduled, so the record
+                # never held an item for it, and the hand-entered amount used to be saved with
+                # no `loan` at all. Approval only settles items that carry a loan, so the
+                # deduction left net salary but no repayment was written and the balance never
+                # moved. Fall back to the employee's oldest open loan of that type, ignoring
+                # the start date - the operator deducting it is the instruction to recover it.
                 scheduled_descriptions = {item['description'] for item in loan_stage_items}
+                manual_loan_deductions = {
+                    description: amount
+                    for description, amount in user_loan_deductions.items()
+                    if description not in scheduled_descriptions
+                }
+                manual_loan_references = dict(original_loan_references)
+                for description in manual_loan_deductions:
+                    if description in manual_loan_references:
+                        continue
+                    fallback_loan = EmployeeLoan.objects.filter(
+                        employee=employee,
+                        status__in=EmployeeLoan.RECOVERABLE_STATUSES,
+                        remaining_balance__gt=0,
+                        loan_type__loan_name=description,
+                    ).order_by('loan_date', 'pk').first()
+                    if fallback_loan:
+                        manual_loan_references[description] = fallback_loan
+                    else:
+                        logger.warning(
+                            "Payroll record %s: manual loan deduction '%s' matches no open loan "
+                            "for employee %s; it will be deducted but no repayment will be "
+                            "recorded at approval.",
+                            payroll_record.pk, description, employee.pk,
+                        )
                 loan_stage_items.extend(convert_dict_to_line_items(
-                    {
-                        description: amount
-                        for description, amount in user_loan_deductions.items()
-                        if description not in scheduled_descriptions
-                    },
-                    'MONTHLY-LOAN', original_loan_references, 'loan',
+                    manual_loan_deductions,
+                    'MONTHLY-LOAN', manual_loan_references, 'loan',
                 ))
 
                 # Nothing to deduct is not a line item: a zeroed override, or a loan wholly in
