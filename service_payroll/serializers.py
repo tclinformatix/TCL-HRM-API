@@ -2438,6 +2438,7 @@ class BonusRecordListSerializer(serializers.ModelSerializer):
 
 
 class BonusRecordDetailSerializer(serializers.ModelSerializer):
+    company_id = serializers.CharField(source='employee.employee_company.pk', read_only=True)
     employee_details = serializers.SerializerMethodField()
     bonus_type_details = serializers.SerializerMethodField()
     pay_period_details = serializers.SerializerMethodField()
@@ -2454,6 +2455,7 @@ class BonusRecordDetailSerializer(serializers.ModelSerializer):
         model = BonusRecord
         fields = [
             'id',
+            'company_id',
             'employee_details',
             'bonus_type_details',
             'pay_period_details',
