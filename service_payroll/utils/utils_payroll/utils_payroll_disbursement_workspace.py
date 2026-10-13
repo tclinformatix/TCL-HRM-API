@@ -30,7 +30,8 @@ from service_payroll.utils.utils_payroll.employee_bank_details import (
     EMPTY as BANK_EMPTY, bank_details,
 )
 from service_payroll.utils.utils_payroll.payroll_location import (
-    payroll_location, payroll_location_q,
+    RECORD_SNAPSHOT_SELECT, record_department_name, record_designation_title,
+    record_location, record_location_q,
 )
 from service_payroll.utils.utils_payroll.utils_payroll_disbursement import (
     PayrollDisbursementUtils, money,
@@ -203,16 +204,13 @@ class PayrollDisbursementWorkspaceUtils:
 
         base = PayrollRecord.objects.filter(payroll_run=run)
         queryset = (base.filter(self._state_q(state, held_q))
-                    .select_related('employee', 'employee__employee_designation',
-                                    'employee__employee_department',
-                                    'employee__employee_salary_location',
-                                    'employee__employee_working_location')
+                    .select_related('employee', *RECORD_SNAPSHOT_SELECT)
                     .order_by('employee__employee_id'))
         location_id = params.get('location_id')
         if location_id:
-            queryset = queryset.filter(payroll_location_q([location_id]))
+            queryset = queryset.filter(record_location_q([location_id]))
 
-        fuzzy = PayrollSearch.employee()
+        fuzzy = PayrollSearch.record()
         tiebreak = ('employee__employee_id',)
         paged = PayrollSearch.wants_page(self.request)
         if paged:
@@ -276,13 +274,13 @@ class PayrollDisbursementWorkspaceUtils:
     @staticmethod
     def _record_row(record, hold, state, preferred):
         employee = record.employee
-        location = payroll_location(employee)
+        location = record_location(record)
         return {
             'id': record.pk,
             'employee_id': employee.employee_id,
             'employee_full_name': employee.employee_full_name(),
-            'designation': getattr(employee.employee_designation, 'title', '') or '',
-            'department': getattr(employee.employee_department, 'name', '') or '',
+            'designation': record_designation_title(record),
+            'department': record_department_name(record),
             'location_id': getattr(location, 'id', None),
             'location_name': getattr(location, 'name', '') or 'Unassigned',
             'net_salary': _str(record.net_salary),

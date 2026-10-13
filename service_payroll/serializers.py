@@ -4187,8 +4187,10 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
-    # The location the employee is paid against (salary, else working). Every location
-    # filter and grouping on the record sheet reads these, never the working location.
+    # The location the employee was paid against (salary, else working) when this record was
+    # calculated. Every location filter and grouping on the record sheet reads these, never
+    # the working location. Read from the record's snapshot, not the employee: changing the
+    # employee's salary location must not rewrite runs already calculated.
     employee_payroll_location = serializers.SerializerMethodField()
     employee_payroll_location_id = serializers.SerializerMethodField()
     employee_location_short = serializers.SerializerMethodField()
@@ -4235,31 +4237,32 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'amount_paid',
         ]
     def get_employee_payroll_location(self, obj):
-        from service_payroll.utils.utils_payroll.payroll_location import payroll_location_name
-        return payroll_location_name(obj.employee)
+        from service_payroll.utils.utils_payroll.payroll_location import record_location_name
+        return record_location_name(obj)
 
     def get_employee_payroll_location_id(self, obj):
-        from service_payroll.utils.utils_payroll.payroll_location import payroll_location
-        return getattr(payroll_location(obj.employee), 'id', None)
+        return obj.payroll_location_id
 
     def get_employee_location_short(self, obj):
-        """The short name of the location this employee is being *paid* against.
+        """The short name of the location this record was *paid* against.
 
         Payroll resolves an employee's location as ``employee_salary_location`` falling
         back to ``employee_working_location`` — that is the rule every eligibility filter
-        uses to decide which run an employee belongs to. Reporting the working location
-        here instead would put someone in a column that contradicts the run they are in.
+        uses to decide which run an employee belongs to — and freezes the result onto the
+        record when it is calculated. Reporting the working location here instead would put
+        someone in a column that contradicts the run they are in.
         """
-        from service_payroll.utils.utils_payroll.payroll_location import payroll_location_short_name
-        return payroll_location_short_name(obj.employee)
+        from service_payroll.utils.utils_payroll.payroll_location import record_location_short_name
+        return record_location_short_name(obj)
 
+    # Department and designation as of the calculation, for the same reason as the location.
     def get_employee_department(self,obj):
-        if obj:
-            return obj.employee.employee_department.name if obj.employee.employee_department else ''
+        from service_payroll.utils.utils_payroll.payroll_location import record_department_name
+        return record_department_name(obj)
 
     def get_employee_designation(self,obj):
-        if obj:
-            return obj.employee.employee_designation.title if obj.employee.employee_designation else ''
+        from service_payroll.utils.utils_payroll.payroll_location import record_designation_title
+        return record_designation_title(obj)
         
     def get_employee_joining_date(self,obj):
         if obj:
@@ -4393,8 +4396,8 @@ class PayrollRecordDetailSerializer(PayrollRecordSerializer):
             'employee_id': obj.employee.employee_id,
             'full_name': f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}",
             'company': obj.employee.employee_company.name if obj.employee.employee_company else None,
-            'department': obj.employee.employee_department.name if obj.employee.employee_department else None,
-            'designation': obj.employee.employee_designation.title if obj.employee.employee_designation else None,
+            'department': obj.department.name if obj.department else None,
+            'designation': obj.designation.title if obj.designation else None,
         }
 
 
