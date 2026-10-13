@@ -3909,7 +3909,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'company', 'company_name', 'locations','location','employees',
             'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 'total_employees', 
-            'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
+            'total_gross_pay', 'total_earned_gross', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
             'include_overtime','include_bonuses','include_loans','include_advances',
             'override_rebate_requirement','apply_rebate_for_employees','skip_loan_for_employee','skip_loan_for_employees',
@@ -4218,7 +4218,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'employee_working_location','employee_payroll_location','employee_payroll_location_id','employee_location_short','employee_department','employee_designation','employee_joining_date','total_days_in_the_month',
             'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
             'days_late','days_half_day','days_on_leave','days_unrecorded','weekly_holidays','special_holidays','total_holidays','unpaid_days',
-            'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
+            'leave','total_allowances','benefits','gross_salary','earned_base_salary','earned_gross','attendance_deductions','total_income',
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
             'total','net_salary','outstanding_deductions_for_current_month','arrears_owed_at_period_start','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
@@ -5026,6 +5026,8 @@ class PayrollSummarySerializer(serializers.Serializer):
 
     total_employees = serializers.IntegerField()
     total_gross_pay = serializers.DecimalField(max_digits=18, decimal_places=2)
+    # Gross less the unearned attendance deductions - see ``PayrollRecord.earned_gross``.
+    total_earned_gross = serializers.DecimalField(max_digits=18, decimal_places=2)
     total_deductions = serializers.DecimalField(max_digits=18, decimal_places=2)
     total_net_pay = serializers.DecimalField(max_digits=18, decimal_places=2)
     total_allowances = serializers.DecimalField(max_digits=18, decimal_places=2)

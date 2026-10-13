@@ -1111,6 +1111,7 @@ class PayrollUtils(AuditLogMixin):
             calculation_summary = {
                 'total_employees': 0,
                 'total_gross_pay': Decimal('0.00'),
+                'total_earned_gross': Decimal('0.00'),
                 'total_deductions': Decimal('0.00'),
                 'total_net_pay': Decimal('0.00'),
                 # Per-employee failures: one entry means one person has no payroll record.
@@ -1179,6 +1180,7 @@ class PayrollUtils(AuditLogMixin):
                     if payroll_record:
                         calculation_summary['total_employees'] += 1
                         calculation_summary['total_gross_pay'] += payroll_record.gross_salary
+                        calculation_summary['total_earned_gross'] += payroll_record.earned_gross
                         calculation_summary['total_deductions'] += payroll_record.total_deductions
                         calculation_summary['total_net_pay'] += payroll_record.net_salary
 
@@ -1225,11 +1227,13 @@ class PayrollUtils(AuditLogMixin):
             # Update payroll run totals
             payroll_run.total_employees = calculation_summary['total_employees']
             payroll_run.total_gross_pay = calculation_summary['total_gross_pay']
+            payroll_run.total_earned_gross = calculation_summary['total_earned_gross']
             payroll_run.total_deductions = calculation_summary['total_deductions']
             payroll_run.total_net_pay = calculation_summary['total_net_pay']
             #storing system generated copy
             payroll_run.total_employees_system_generated = calculation_summary['total_employees']
             payroll_run.total_gross_pay_system_generated = calculation_summary['total_gross_pay']
+            payroll_run.total_earned_gross_system_generated = calculation_summary['total_earned_gross']
             payroll_run.total_deductions_system_generated = calculation_summary['total_deductions']
             payroll_run.total_net_pay_system_generated = calculation_summary['total_net_pay']
 
@@ -1858,6 +1862,7 @@ class PayrollUtils(AuditLogMixin):
 
         payroll_run.total_employees = records.count()
         payroll_run.total_gross_pay = Decimal(sum(record.gross_salary for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        payroll_run.total_earned_gross = Decimal(sum(record.earned_gross for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_deductions = Decimal(sum(record.total_deductions for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_net_pay = Decimal(sum(record.net_salary for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
@@ -1868,6 +1873,7 @@ class PayrollUtils(AuditLogMixin):
         system_records = payroll_run.payroll_records_system_generated.all()
         payroll_run.total_employees_system_generated = system_records.count()
         payroll_run.total_gross_pay_system_generated = Decimal(sum(record.gross_salary for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        payroll_run.total_earned_gross_system_generated = Decimal(sum(record.earned_gross for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_deductions_system_generated = Decimal(sum(record.total_deductions for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_net_pay_system_generated = Decimal(sum(record.net_salary for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 

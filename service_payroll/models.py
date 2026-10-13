@@ -13,6 +13,10 @@ from django.db import transaction
 from .utils.utils_payroll import attendance_rules
 # Create your models here.
 
+#: Derived on every payroll record save (see ``calculate_earned_amounts``), so a save
+#: restricted by ``update_fields`` must still write them.
+EARNED_AMOUNT_FIELDS = frozenset({'earned_base_salary', 'earned_gross'})
+
 class PayrollSettings(models.Model):
     """Company-specific payroll settings and configurations"""
     PAYROLL_FREQUENCY_CHOICES = [
@@ -1895,6 +1899,11 @@ class PayrollRun(models.Model):
     total_deductions_system_generated = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
     total_net_pay_system_generated = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
 
+    # Sums of the records' ``earned_gross`` - gross pay less the unearned attendance
+    # deductions. ``total_gross_pay`` stays the entitlement the sheet reconciles against.
+    total_earned_gross = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_earned_gross_system_generated = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+
     include_overtime = models.BooleanField(default=False)
     include_bonuses = models.BooleanField(default=False)
     include_loans = models.BooleanField(default=False)
@@ -1982,7 +1991,15 @@ class PayrollRecordSystemGenerated(models.Model):
     remaining_amount_after_company_tax_policy = models.JSONField(default=dict,null=True,blank=True)
     total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     
-    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    # What the period's attendance actually earned. ``gross_salary`` is the entitlement -
+    # the full contract base plus allowances - and stays that way because the record sheet
+    # and the payslip net the attendance deductions off it. These two take the unearned part
+    # of those deductions (absence, half days, unpaid leave, unrecorded and not-employed
+    # days; not the late penalty) off up front. Derived on every save; never written directly.
+    earned_base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
+    earned_gross = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
     
     # Deductions
     regular_deductions = models.JSONField(default=dict,null=True,blank=True)
@@ -2113,10 +2130,27 @@ class PayrollRecordSystemGenerated(models.Model):
         self.calculate_total_deductions()
         self.calculate_gross_salary()
         self.calculate_net_salary()
-    
+
+    def calculate_earned_amounts(self):
+        """Derive ``earned_base_salary`` and ``earned_gross`` from the stored fields.
+
+        Reads only - it never touches gross, deductions or net - so it is safe on the
+        ``skip_recalculate`` path, where those are the waterfall's and must stay as written.
+        """
+        unearned = attendance_rules.unearned_amount(self.attendance_deductions)
+        earned_base = max(Decimal('0'), Decimal(str(self.base_salary or 0)) - unearned)
+        self.earned_base_salary = earned_base.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        self.earned_gross = max(
+            Decimal('0'), earned_base + Decimal(str(self.total_allowances or 0)),
+        ).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
     def save(self, *args, **kwargs):
         if not kwargs.pop('skip_recalculate', False):
             self.recalculate_totals()
+        self.calculate_earned_amounts()
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = set(update_fields) | EARNED_AMOUNT_FIELDS
         snapshot_employee_on_insert(self)
         super().save(*args, **kwargs)
     
@@ -2153,7 +2187,15 @@ class PayrollRecord(models.Model):
     remaining_amount_after_company_tax_policy = models.JSONField(default=dict,null=True,blank=True)
     total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     
-    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    # What the period's attendance actually earned. ``gross_salary`` is the entitlement -
+    # the full contract base plus allowances - and stays that way because the record sheet
+    # and the payslip net the attendance deductions off it. These two take the unearned part
+    # of those deductions (absence, half days, unpaid leave, unrecorded and not-employed
+    # days; not the late penalty) off up front. Derived on every save; never written directly.
+    earned_base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
+    earned_gross = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
     
     # Deductions
     regular_deductions = models.JSONField(default=dict,null=True,blank=True)
@@ -2327,10 +2369,27 @@ class PayrollRecord(models.Model):
         self.calculate_total_deductions()
         self.calculate_gross_salary()
         self.calculate_net_salary()
-    
+
+    def calculate_earned_amounts(self):
+        """Derive ``earned_base_salary`` and ``earned_gross`` from the stored fields.
+
+        Reads only - it never touches gross, deductions or net - so it is safe on the
+        ``skip_recalculate`` path, where those are the waterfall's and must stay as written.
+        """
+        unearned = attendance_rules.unearned_amount(self.attendance_deductions)
+        earned_base = max(Decimal('0'), Decimal(str(self.base_salary or 0)) - unearned)
+        self.earned_base_salary = earned_base.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        self.earned_gross = max(
+            Decimal('0'), earned_base + Decimal(str(self.total_allowances or 0)),
+        ).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
     def save(self, *args, **kwargs):
         if not kwargs.pop('skip_recalculate', False):
             self.recalculate_totals()
+        self.calculate_earned_amounts()
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = set(update_fields) | EARNED_AMOUNT_FIELDS
         snapshot_employee_on_insert(self)
         super().save(*args, **kwargs)
 
@@ -4296,6 +4355,7 @@ class PayrollRunSimulation(models.Model):
 
     total_employees = models.IntegerField(default=0)
     total_gross_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_earned_gross = models.DecimalField(max_digits=18, decimal_places=2, default=0)
     total_deductions = models.DecimalField(max_digits=18, decimal_places=2, default=0)
     total_net_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
 

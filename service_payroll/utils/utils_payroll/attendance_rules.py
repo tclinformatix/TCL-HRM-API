@@ -111,6 +111,31 @@ ALL_ATTENDANCE_DESCRIPTIONS = (
     [UNPAID_DAYS_DESCRIPTION] + list(ATTENDANCE_DEDUCTION_DESCRIPTIONS.values())
 )
 
+#: Attendance deductions that are a *penalty* on a day that was paid, rather than pay for
+#: a day that was not earned. Everything else in ``attendance_deductions`` — absence, half
+#: days, unpaid leave, unrecorded days, days outside the employment window — is salary the
+#: employee never earned, and is what separates ``gross_salary`` (the contractual
+#: entitlement) from ``earned_gross`` (what the attendance actually earned).
+PENALTY_DESCRIPTIONS = frozenset({ATTENDANCE_DEDUCTION_DESCRIPTIONS[AttendanceStatus.LATE]})
+
+
+def unearned_amount(attendance_deductions):
+    """The part of a record's attendance deductions that is unearned salary, not a penalty.
+
+    Reads the stored dict, so an operator's override on any attendance deduction is
+    reflected. Invalid values are skipped, as ``calculate_total_deductions`` does.
+    """
+    total = ZERO
+    for description, value in (attendance_deductions or {}).items():
+        if description in PENALTY_DESCRIPTIONS:
+            continue
+        try:
+            total += Decimal(str(value))
+        except (ArithmeticError, ValueError, TypeError):
+            continue
+    return total
+
+
 #: Order the line items are emitted in. Absent then late first, because that is the
 #: order the hardcoded implementation emitted them in and the stored column order of
 #: every existing payroll run depends on it. New statuses are **appended** for the same
