@@ -748,6 +748,25 @@ class AddEmployeesToRunTests(PayrollEngineTestCase):
         )
         self.assertIn(newcomer, run.employees.all())
 
+    def test_an_employee_removed_from_the_run_can_be_added_back(self):
+        """The old delete removed only the live record and left its mirror behind, which
+        then failed the (payroll_run, employee) unique key when the employee came back."""
+        run = self._calculated_run(
+            [self.employee_a, self.employee_b], [self.location_a, self.location_b],
+        )
+        PayrollRecord.objects.filter(payroll_run=run, employee=self.employee_b).delete()
+        run.employees.remove(self.employee_b)
+        self.assertTrue(PayrollRecordSystemGenerated.objects.filter(
+            payroll_run=run, employee=self.employee_b).exists())
+
+        utils = self._utils({'employee_ids': [self.employee_b.pk]})
+        run, added, errors = utils.add_employees_to_run(run.pk)
+
+        self.assertEqual(errors, [])
+        self.assertEqual([record.employee_id for record in added], [self.employee_b.pk])
+        self.assertEqual(PayrollRecordSystemGenerated.objects.filter(
+            payroll_run=run, employee=self.employee_b).count(), 1)
+
     def test_the_existing_records_are_left_alone(self):
         """The whole point: a late addition must not rebuild the rest of the run."""
         run = self._calculated_run([self.employee_a])

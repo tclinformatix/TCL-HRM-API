@@ -712,6 +712,12 @@ class PayrollUtils(AuditLogMixin):
 
         payroll_run.employees.add(*candidates)
 
+        # A candidate has no live record in this run, but may still have leftovers from one
+        # that was removed before the delete cleaned up after itself - a system generated
+        # mirror, tax details, arrears this run consumed. The mirror alone fails the
+        # (payroll_run, employee) unique key, so clear them before calculating.
+        PayrollUtils._reset_calculation_state(payroll_run, employees=candidates)
+
         added, errors = PayrollUtils.calculate_employees_on_run(payroll_run, candidates)
 
         self._recalculate_payroll_run_totals(payroll_run)
