@@ -407,6 +407,28 @@ class RecoveryStartPeriodScopeTestCase(BaseSalaryAdvanceTestCase):
         response = self._create(self.employee, self.next_period)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, msg=response.data)
 
+    def test_ended_period_payroll_has_not_reached_is_offered(self):
+        # Last month is over but no run has been cut for it yet — the month before is
+        # still being processed. Its run will take the first installment.
+        PayrollRun.objects.filter(pay_period=self.ended).delete()
+        earlier_run = PayrollRun.objects.create(
+            company=self.company, pay_period=self._month_period(-2),
+            run_name='HO earlier run', status='CALCULATED')
+        earlier_run.location.add(self.location)
+        earlier_run.employees.add(self.employee)
+
+        self.assertIn(self.ended.pk, self._offered(self.employee.employee_id))
+        response = self._create(self.employee, self.ended)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, msg=response.data)
+
+    def test_ended_period_run_at_the_site_without_the_employee_is_rejected(self):
+        self.ho_run.location.add(self.location)
+        self.ho_run.employees.remove(self.employee)
+
+        self.assertNotIn(self.ended.pk, self._offered(self.employee.employee_id))
+        response = self._create(self.employee, self.ended)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_dropdown_is_scoped_to_the_employee(self):
         self.assertIn(self.ended.pk, self._offered(self.employee.employee_id))
         self.assertNotIn(self.ended.pk, self._offered(self.site_employee.employee_id))

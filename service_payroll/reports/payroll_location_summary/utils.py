@@ -86,7 +86,8 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
         sections.append(note_section(
             'Location is where the employee is paid against — the salary location, falling '
             'back to the working location — which is the same rule payroll uses to decide '
-            'which run an employee belongs to. "Unassigned" means neither is set, and those '
+            'which run an employee belongs to — as it stood when each record was calculated, '
+            'so later transfers do not move past pay. "Unassigned" means neither was set, and those '
             'employees are still paid; they simply cannot be attributed to a site.',
             header='Notes'))
 

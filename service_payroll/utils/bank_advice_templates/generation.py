@@ -36,7 +36,9 @@ from ...models import (
 from .._utils_erp_accounting.utils_bank_account_lookup import (
     fill_bank_block, resolve_bank_account,
 )
-from ..utils_payroll.payroll_location import payroll_location, payroll_location_q
+from ..utils_payroll.payroll_location import (
+    RECORD_SNAPSHOT_SELECT, record_designation_title, record_location, record_location_q,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,9 +112,9 @@ def render_reference(pattern, *, serial, company, bank_short, payroll_run, advic
     return f'SALARY/{advice_date.year}/{serial:04d}'
 
 
-def _effective_location(employee):
-    """Salary location falling back to working location — payroll's own rule."""
-    return payroll_location(employee)
+def _effective_location(record):
+    """The location the record was calculated against — salary, else working location."""
+    return record_location(record)
 
 
 def _primary_payment_methods(employee_ids):
@@ -244,16 +246,13 @@ def selection_options(payroll_run):
     """
     records = (PayrollRecord.objects
                .filter(payroll_run=payroll_run)
-               .select_related('employee',
-                               'employee__employee_designation',
-                               'employee__employee_salary_location',
-                               'employee__employee_working_location')
+               .select_related('employee', *RECORD_SNAPSHOT_SELECT)
                .order_by('employee__employee_id'))
     records = sorted(
         records,
         key=lambda record: (
-            (_effective_location(record.employee).name
-             if _effective_location(record.employee) else 'zzz'),
+            (_effective_location(record).name
+             if _effective_location(record) else 'zzz'),
             record.employee.employee_id or ''))
 
     methods = _primary_payment_methods([record.employee_id for record in records])
@@ -263,7 +262,7 @@ def selection_options(payroll_run):
     employees = []
     for record in records:
         employee = record.employee
-        location = _effective_location(employee)
+        location = _effective_location(record)
         method = methods.get(employee.pk, {})
         account_number = method.get('account_number', '')
         method_type = method.get('method_type', '')
@@ -294,7 +293,7 @@ def selection_options(payroll_run):
             'employee_id': employee.employee_id or '',
             'employee_pk': employee.pk,
             'name': employee.employee_full_name(),
-            'designation': getattr(employee.employee_designation, 'title', '') or '',
+            'designation': record_designation_title(record),
             'location_id': getattr(location, 'id', None),
             'location_name': getattr(location, 'name', '') or 'Unassigned',
             'location_short_name': getattr(location, 'short_name', '') or '',
@@ -416,10 +415,7 @@ def select_records(payroll_run, *, location_ids=None, employee_ids=None):
     """
     records = (PayrollRecord.objects
                .filter(payroll_run=payroll_run)
-               .select_related('employee',
-                               'employee__employee_designation',
-                               'employee__employee_salary_location',
-                               'employee__employee_working_location')
+               .select_related('employee', *RECORD_SNAPSHOT_SELECT)
                .order_by('employee__employee_id'))
 
     if employee_ids:
@@ -431,11 +427,10 @@ def select_records(payroll_run, *, location_ids=None, employee_ids=None):
             employee_id__in=resolve_employee_ids(payroll_run, employee_ids))
     elif location_ids:
         ids = [int(value) for value in location_ids]
-        # Salary location first: an employee who has one is paid against it, so
-        # the working location is only consulted for people with no salary
-        # location at all. Matching on both unconditionally would drag in people
-        # whose pay belongs to another site's advice.
-        records = records.filter(payroll_location_q(ids))
+        # The location each record was calculated against (salary, else working),
+        # not the employee's current one: moving someone after the run must not move
+        # their pay into another site's advice.
+        records = records.filter(record_location_q(ids))
     else:
         raise ValidationError(
             'Select the locations or the employees this advice covers. An advice '
@@ -445,8 +440,8 @@ def select_records(payroll_run, *, location_ids=None, employee_ids=None):
     return sorted(
         records,
         key=lambda record: (
-            (_effective_location(record.employee).name
-             if _effective_location(record.employee) else 'zzz'),
+            (_effective_location(record).name
+             if _effective_location(record) else 'zzz'),
             record.employee.employee_id or ''))
 
 
@@ -575,14 +570,14 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
     lines = []
     for serial, record in enumerate(payable, start=1):
         employee = record.employee
-        location = _effective_location(employee)
+        location = _effective_location(record)
         if location:
             locations.add(location.pk)
         lines.append(BankAdviceLine(
             advice=advice, employee=employee, serial=serial,
             employee_name=employee.employee_full_name(),
             employee_code=employee.employee_id or '',
-            designation=getattr(employee.employee_designation, 'title', '') or '',
+            designation=record_designation_title(record),
             account_number=accounts[employee.pk],
             project_code=(getattr(location, 'short_name', '') or
                           getattr(location, 'name', '') or ''),

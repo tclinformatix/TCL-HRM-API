@@ -24,11 +24,11 @@ from service_leave_management.models import LeaveRequest,CompanyLeavePolicy
 from manage_permissions.manage_permission_decorators import require_permission
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils
 from service_payroll.utils.utils_payroll.payroll_location import (
-    payroll_location, payroll_location_name, payroll_location_q,
+    RECORD_SNAPSHOT_SELECT, record_department_name, record_designation_title,
+    record_location, record_location_name, record_location_q,
 )
 from signatory_bridge.client import ERPSignatoryError
 from service_payroll.utils.utils_payroll.calculation.outstanding import carried_to_next_period
-from django.db.models.functions import Coalesce
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from system_manager.utils.error_handler import flatten_error
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -187,7 +187,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['payroll-run-management'], ['create'])
+    @require_permission(['payroll-run-management'], ['create', 'simulate'])
     @action(detail=False, methods=['get'])
     def verify_payroll_run(self,request):
         try:
@@ -204,7 +204,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['payroll-run-management'], ['create'])
+    @require_permission(['payroll-run-management'], ['create', 'simulate'])
     @action(detail=False, methods=['get'])
     def verify_payroll_run_excluded(self,request):
         try:
@@ -1208,16 +1208,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                                 status=status.HTTP_403_FORBIDDEN
                             )
                     
-                    query &= Q(
-                        employee__in=EmployeeBasicInformation.objects.annotate(
-                            effective_location=Coalesce(
-                                'employee_salary_location',
-                                'employee_working_location'
-                            )
-                        ).filter(
-                            effective_location__in=locations
-                        )
-                    )
+                    query &= record_location_q(locations)
                 except (ValueError, CompanyLocation.DoesNotExist):
                     return Response(
                         {"error": "Invalid location IDs"},
@@ -1273,9 +1264,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
-                    'employee__employee_department',
-                    'employee__employee_designation',
+                    *RECORD_SNAPSHOT_SELECT,
                     'payroll_run',
                     'payroll_run__pay_period'
                 ).order_by(
@@ -1287,9 +1276,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
-                    'employee__employee_department',
-                    'employee__employee_designation',
+                    *RECORD_SNAPSHOT_SELECT,
                     'payroll_run',
                     'payroll_run__pay_period'
                 ).order_by(
@@ -1366,7 +1353,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
 
                 # Location breakdowns follow the salary location, falling back to the
                 # working location - the same rule the location filter above applies.
-                effective_location = payroll_location(record.employee)
+                effective_location = record_location(record)
 
                 if effective_location and effective_location.short_name:
                     export_location_short_names[effective_location.name] = effective_location.short_name
@@ -1379,8 +1366,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'Employee Name': record.employee.employee_full_name(),
                     'Company': record.employee.employee_company.name if record.employee.employee_company else '',
                     'Location': effective_location.name if effective_location else '',
-                    'Department': record.employee.employee_department.name if record.employee.employee_department else '',
-                    'Designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
+                    'Department': record_department_name(record),
+                    'Designation': record_designation_title(record),
                     'Pay Period': record.payroll_run.pay_period.period_name if record.payroll_run.pay_period else '',
                     'Payroll Run': record.payroll_run.run_name,
                     'Base Salary': float(record.base_salary or 0)
@@ -1439,7 +1426,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'EMP.ID':record.employee.employee_id,
                     'Location':effective_location.name if effective_location else '',
                     'Name':record.employee.employee_full_name(),
-                    'Designation':record.employee.employee_designation.title if record.employee.employee_designation else '',
+                    'Designation':record_designation_title(record),
                     'J.Date': employee_joining_date,
                     'Gross Salary':record.base_salary,
                     'Work Days':record.total_working_days,
@@ -1535,7 +1522,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             location_wise_deduction_categories = {}
 
             for record in payroll_records:
-                record_location = payroll_location(record.employee)
+                record_location = record_location(record)
                 location_name = record_location.name if record_location else 'Unknown'
 
                 if location_name not in location_wise_deductions:
@@ -1765,7 +1752,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
 
             for payroll_run in payroll_runs:
                 records = record_model.objects.filter(payroll_run=payroll_run).select_related(
-                    'employee', 'employee__employee_working_location', 'employee__employee_salary_location'
+                    'employee', 'employee__employee_working_location', *RECORD_SNAPSHOT_SELECT,
                 )
                 if not records.exists():
                     continue
@@ -1784,7 +1771,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     # same rule `export_payroll_run` uses. Falling back to the working
                     # location only when no salary location is set keeps both exports on
                     # the same figures for every column.
-                    record_location = payroll_location(record.employee)
+                    record_location = record_location(record)
                     loc = record_location.name if record_location else 'Unknown'
                     run_locations.add(loc)
                     key = (payroll_run.id, loc)
@@ -2031,16 +2018,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                                 status=status.HTTP_403_FORBIDDEN
                             )
                     
-                    query &= Q(
-                        employee__in=EmployeeBasicInformation.objects.annotate(
-                            effective_location=Coalesce(
-                                'employee_salary_location',
-                                'employee_working_location'
-                            )
-                        ).filter(
-                            effective_location__in=locations
-                        )
-                    )
+                    query &= record_location_q(locations)
                 except (ValueError, CompanyLocation.DoesNotExist):
                     return Response(
                         {"error": "Invalid location IDs"},
@@ -2070,7 +2048,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             if department_id:
                 try:
                     department = CompanyDepartment.objects.get(id=department_id)
-                    query &= Q(employee__employee_department=department)
+                    query &= Q(department=department)
                 except CompanyDepartment.DoesNotExist:
                     return Response(
                         {"error": "Department not found"},
@@ -2080,7 +2058,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             if designation_id:
                 try:
                     designation = Designation.objects.get(pk=designation_id)
-                    query &= Q(employee__employee_designation=designation)
+                    query &= Q(designation=designation)
                 except Designation.DoesNotExist:
                     return Response(
                         {"error": "Designation not found"},
@@ -2114,9 +2092,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
-                    'employee__employee_department',
-                    'employee__employee_designation',
+                    *RECORD_SNAPSHOT_SELECT,
                     'payroll_run',
                     'payroll_run__pay_period'
                 ).prefetch_related(
@@ -2130,9 +2106,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
-                    'employee__employee_department',
-                    'employee__employee_designation',
+                    *RECORD_SNAPSHOT_SELECT,
                     'payroll_run',
                     'payroll_run__pay_period'
                 ).prefetch_related(
@@ -2303,16 +2277,16 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     # The payroll location — the same one the location filter above
                     # selected this record by.
                     'location': {
-                        'id': getattr(payroll_location(record.employee), 'id', None),
-                        'name': payroll_location_name(record.employee),
+                        'id': getattr(record_location(record), 'id', None),
+                        'name': record_location_name(record),
                     },
                     'department': {
-                        'id': record.employee.employee_department.id if record.employee.employee_department else None,
-                        'name': record.employee.employee_department.name if record.employee.employee_department else ''
+                        'id': record.department_id,
+                        'name': record_department_name(record)
                     },
                     'designation': {
-                        'id': record.employee.employee_designation.id if record.employee.employee_designation else None,
-                        'title': record.employee.employee_designation.title if record.employee.employee_designation else ''
+                        'id': record.designation_id,
+                        'title': record_designation_title(record)
                     },
                     'payroll_run': {
                         'id': record.payroll_run.id,
@@ -2731,16 +2705,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             
             # Build payroll records query
             query = Q(employee__employee_company=company)
-            query &= Q(
-                employee__in=EmployeeBasicInformation.objects.annotate(
-                    effective_location=Coalesce(
-                        'employee_salary_location',
-                        'employee_working_location'
-                    )
-                ).filter(
-                    effective_location__in=company_locations
-                )
-            )
+            query &= record_location_q(company_locations)
             
             # Filter by specific payroll run if provided
             payroll_run = None
@@ -2785,7 +2750,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
+                    'payroll_location',
                     'payroll_run',
                     'payroll_run__pay_period'
                 )
@@ -2794,7 +2759,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
+                    'payroll_location',
                     'payroll_run',
                     'payroll_run__pay_period'
                 )
@@ -2826,7 +2791,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
 
             for record in payroll_records:
                 # Determine effective location
-                effective_location = payroll_location(record.employee)
+                effective_location = record_location(record)
                 
                 if not effective_location:
                     continue
@@ -3290,15 +3255,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             # Build payroll records query
             query = Q(employee__employee_company=company)
             # query &= Q(employee__employee_working_location__in=target_locations)
-            query &= Q(employee__in=EmployeeBasicInformation.objects.annotate(
-                    effective_location=Coalesce(
-                        'employee_salary_location',
-                        'employee_working_location'
-                    )
-                    ).filter(
-                    effective_location__in=target_locations
-                    )
-                )
+            query &= record_location_q(target_locations)
             
             # Filter by specific payroll run if provided
             if payroll_run_id:
@@ -3323,7 +3280,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             if department_id:
                 try:
                     department = CompanyDepartment.objects.get(id=department_id)
-                    query &= Q(employee__employee_department=department)
+                    query &= Q(department=department)
                 except CompanyDepartment.DoesNotExist:
                     return Response(
                         {"error": "Department not found"},
@@ -3368,15 +3325,13 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
-                    'employee__employee_department',
-                    'employee__employee_designation',
+                    *RECORD_SNAPSHOT_SELECT,
                     'payroll_run',
                     'payroll_run__pay_period'
                 ).prefetch_related(
                     'line_items_system_generated'
                 ).order_by(
-                    'employee__employee_working_location__name',
+                    'payroll_location__name',
                     'payroll_run__pay_period__start_date',
                     'payroll_run__run_name',
                     'employee__employee_id'
@@ -3386,15 +3341,13 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
-                    'employee__employee_department',
-                    'employee__employee_designation',
+                    *RECORD_SNAPSHOT_SELECT,
                     'payroll_run',
                     'payroll_run__pay_period'
                 ).prefetch_related(
                     'line_items'
                 ).order_by(
-                    'employee__employee_working_location__name',
+                    'payroll_location__name',
                     'payroll_run__pay_period__start_date',
                     'payroll_run__run_name',
                     'employee__employee_id'
@@ -3424,8 +3377,11 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 monthly_tax = record.tax_deductions.get('Monthly Tax', 0) if isinstance(record.tax_deductions, dict) else record.tax_deductions
                 if not include_zero_tax and (monthly_tax is None or monthly_tax <= 0):
                     continue
-                location_id = record.employee.employee_working_location.id
-                location_name = record.employee.employee_working_location.name
+                # Grouped by the location the record was paid against — the one the
+                # location filter above selected on — not where the employee works.
+                record_loc = record_location(record)
+                location_id = getattr(record_loc, 'id', None)
+                location_name = record_loc.name if record_loc else 'Unassigned'
                 name_of_locations.add(location_name)
                 payroll_run_id = record.payroll_run.id
                 payroll_run_name = record.payroll_run.run_name
@@ -3436,8 +3392,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         'location_info': {
                             'id': location_id,
                             'name': location_name,
-                            'type': record.employee.employee_working_location.get_location_type_display(),
-                            'address': f"{record.employee.employee_working_location.address_line1}, {record.employee.employee_working_location.city}, {record.employee.employee_working_location.country}"
+                            'type': record_loc.get_location_type_display() if record_loc else '',
+                            'address': (f"{record_loc.address_line1}, {record_loc.city}, {record_loc.country}"
+                                        if record_loc else ''),
                         },
                         'payroll_runs': {},
                         'location_totals': {
@@ -3513,12 +3470,12 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'bank_name': bank_name, 
                     'account_number': account_number,
                     'department': {
-                        'id': record.employee.employee_department.id if record.employee.employee_department else None,
-                        'name': record.employee.employee_department.name if record.employee.employee_department else ''
+                        'id': record.department_id,
+                        'name': record_department_name(record)
                     },
                     'designation': {
-                        'id': record.employee.employee_designation.id if record.employee.employee_designation else None,
-                        'title': record.employee.employee_designation.title if record.employee.employee_designation else ''
+                        'id': record.designation_id,
+                        'title': record_designation_title(record)
                     },
                     'tax_details': {
                         'total_tax_deducted': float(record.tax_deductions['Monthly Tax'] or 0),
@@ -3796,9 +3753,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
-                    'employee__employee_department',
-                    'employee__employee_designation',
+                    *RECORD_SNAPSHOT_SELECT,
                     'payroll_run',
                     'payroll_run__pay_period'
                 )
@@ -3809,9 +3764,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee',
                     'employee__employee_company',
                     'employee__employee_working_location',
-                    'employee__employee_salary_location',
-                    'employee__employee_department',
-                    'employee__employee_designation',
+                    *RECORD_SNAPSHOT_SELECT,
                     'payroll_run',
                     'payroll_run__pay_period'
                 )
@@ -3853,9 +3806,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'employee_info': {
                         'id': record.employee.employee_id,
                         'name': f"{record.employee.employee_full_name()}",
-                        'department': record.employee.employee_department.name if record.employee.employee_department else '',
-                        'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
-                        'location': record.employee.employee_working_location.name if record.employee.employee_working_location else ''
+                        'department': record_department_name(record),
+                        'designation': record_designation_title(record),
+                        'location': record_location_name(record)
                     },
                     'salary_data': {
                         'gross_salary': record.gross_salary or Decimal('0.00'),
@@ -4251,7 +4204,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     # transferred employee's payslip under the site they stand at rather
                     # than the one paying them, so the same person appeared under two
                     # locations depending on which document you printed.
-                    query &= payroll_location_q([location])
+                    query &= record_location_q([location])
                 except CompanyLocation.DoesNotExist:
                     return Response(
                         {"error": "Location not found"},
@@ -4262,7 +4215,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             if department_id:
                 try:
                     department = CompanyDepartment.objects.get(id=department_id, company=company)
-                    query &= Q(employee__employee_department=department)
+                    query &= Q(department=department)
                 except CompanyDepartment.DoesNotExist:
                     return Response(
                         {"error": "Department not found"},
@@ -4913,8 +4866,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'month_year': record.payroll_run.pay_period.period_name,
                     'employee_id': record.employee.employee_id,
                     'employee_name': f"{record.employee.employee_full_name()}",
-                    'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
-                    'department': record.employee.employee_department.name if record.employee.employee_department else '',
+                    'designation': record_designation_title(record),
+                    'department': record_department_name(record),
                     'bank_name': bank_name,
                     'account_number': account_number,
                     'attendance': get_attendance_data(record),
@@ -5002,8 +4955,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             'month_year': record.payroll_run.pay_period.period_name,
                             'employee_id': record.employee.employee_id,
                             'employee_name': f"{record.employee.employee_full_name()}",
-                            'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
-                            'department': record.employee.employee_department.name if record.employee.employee_department else '',
+                            'designation': record_designation_title(record),
+                            'department': record_department_name(record),
                             'bank_name': bank_name,
                             'account_number': account_number,
                             'attendance': get_attendance_data(record),
@@ -5193,7 +5146,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     # transferred employee's payslip under the site they stand at rather
                     # than the one paying them, so the same person appeared under two
                     # locations depending on which document you printed.
-                    query &= payroll_location_q([location])
+                    query &= record_location_q([location])
                 except CompanyLocation.DoesNotExist:
                     return Response(
                         {"error": "Location not found"},
@@ -5204,7 +5157,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             if department_id:
                 try:
                     department = CompanyDepartment.objects.get(id=department_id, company=company)
-                    query &= Q(employee__employee_department=department)
+                    query &= Q(department=department)
                 except CompanyDepartment.DoesNotExist:
                     return Response(
                         {"error": "Department not found"},
@@ -5868,8 +5821,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'month_year': record.payroll_run.pay_period.period_name,
                     'employee_id': record.employee.employee_id,
                     'employee_name': f"{record.employee.employee_full_name()}",
-                    'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
-                    'department': record.employee.employee_department.name if record.employee.employee_department else '',
+                    'designation': record_designation_title(record),
+                    'department': record_department_name(record),
                     'bank_name': bank_name,
                     'account_number': account_number,
                     'attendance': get_attendance_data(record),
@@ -5957,8 +5910,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             'month_year': record.payroll_run.pay_period.period_name,
                             'employee_id': record.employee.employee_id,
                             'employee_name': f"{record.employee.employee_full_name()}",
-                            'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
-                            'department': record.employee.employee_department.name if record.employee.employee_department else '',
+                            'designation': record_designation_title(record),
+                            'department': record_department_name(record),
                             'bank_name': bank_name,
                             'account_number': account_number,
                             'attendance': get_attendance_data(record),
@@ -6078,7 +6031,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     # transferred employee's payslip under the site they stand at rather
                     # than the one paying them, so the same person appeared under two
                     # locations depending on which document you printed.
-                    query &= payroll_location_q([location])
+                    query &= record_location_q([location])
                 except CompanyLocation.DoesNotExist:
                     return Response(
                         {"error": "Location not found"},
@@ -6089,7 +6042,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             if department_id:
                 try:
                     department = CompanyDepartment.objects.get(id=department_id, company=company)
-                    query &= Q(employee__employee_department=department)
+                    query &= Q(department=department)
                 except CompanyDepartment.DoesNotExist:
                     return Response(
                         {"error": "Department not found"},
@@ -6453,8 +6406,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'month_year': record.payroll_run.pay_period.period_name,
                     'employee_id': record.employee.employee_id,
                     'employee_name': f"{record.employee.employee_full_name()}",
-                    'designation': record.employee.employee_designation.title if record.employee.employee_designation else '',
-                    'department': record.employee.employee_department.name if record.employee.employee_department else '',
+                    'designation': record_designation_title(record),
+                    'department': record_department_name(record),
                     'bank_name': bank_name,
                     'account_number': account_number,
                     'attendance': get_attendance_data(record),

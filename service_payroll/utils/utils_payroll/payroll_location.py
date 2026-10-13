@@ -11,6 +11,14 @@ It used to be restated wherever it was needed, and a handful of places restated 
 the records sheet and its export filtered on the working location while the advice picker
 grouped by the salary location, so the same run showed two different head counts for the
 same site. Every payroll surface now reads the location from here.
+
+There are two halves to it. The *employee* half (``payroll_location`` and friends) reads the
+employee's current location, and decides where someone goes next: which run they join, which
+holiday calendar and attendance rules they are calculated against. The *record* half
+(``record_*``) reads the location snapshotted onto a ``PayrollRecord`` when it was calculated,
+and is what every view of a run that already exists must use — reading the employee instead
+meant changing someone's salary location rewrote every run they had ever been paid in. The
+snapshot is only refreshed by recalculating the record.
 """
 
 from django.db.models import Q
@@ -19,8 +27,8 @@ from django.db.models.functions import Coalesce
 #: ``select_related`` paths that :func:`payroll_location` reads, for querysets of employees.
 EMPLOYEE_LOCATION_SELECT = ('employee_salary_location', 'employee_working_location')
 
-#: The same, for querysets of rows that point at an employee (``PayrollRecord`` and friends).
-RECORD_LOCATION_SELECT = tuple(f'employee__{path}' for path in EMPLOYEE_LOCATION_SELECT)
+#: ``select_related`` paths the ``record_*`` helpers read, for querysets of payroll records.
+RECORD_SNAPSHOT_SELECT = ('payroll_location', 'department', 'designation')
 
 
 def payroll_location(employee):
@@ -68,3 +76,84 @@ def annotate_payroll_location(employee_queryset, name='effective_location'):
     return employee_queryset.annotate(**{
         name: Coalesce('employee_salary_location', 'employee_working_location'),
     })
+
+
+# ── The record half: what a calculated record was paid against ──────────────────────────
+
+
+def snapshot_fields(employee):
+    """The employee facts a payroll record freezes when it is calculated."""
+    return {
+        'payroll_location': payroll_location(employee),
+        'department': employee.employee_department,
+        'designation': employee.employee_designation,
+    }
+
+
+def record_location(record):
+    """The ``CompanyLocation`` this record was calculated against, or ``None``."""
+    return record.payroll_location if record is not None else None
+
+
+def record_location_name(record, default=''):
+    location = record_location(record)
+    return location.name if location else default
+
+
+def record_location_short_name(record, default=''):
+    location = record_location(record)
+    if not location:
+        return default
+    return location.short_name or location.name
+
+
+def record_department_name(record, default=''):
+    return getattr(record.department, 'name', None) or default
+
+
+def record_designation_title(record, default=''):
+    return getattr(record.designation, 'title', None) or default
+
+
+def record_location_q(locations, prefix=''):
+    """
+    ``Q`` matching payroll records calculated against any of ``locations``.
+
+    ``prefix`` is the path from the queried model to the record — ``''`` for payroll records
+    themselves, ``'payroll_record__'`` for rows hanging off one.
+    """
+    return Q(**{f'{prefix}payroll_location__in': locations})
+
+
+def uncovered_employees(payroll_run, employees):
+    """
+    ``[(employee, location)]`` for the employees whose current payroll location the run does
+    not cover.
+
+    Calculating them would snapshot a location onto a record sitting in a run that is not for
+    that location — the sheet's location filter, its bank advice and every per-location report
+    would then disagree with the run about who belongs to it. Someone moved to another salary
+    location has to be taken off this run and added to one for their new location.
+
+    A run with no locations at all restricts nothing.
+    """
+    covered = set(payroll_run.location.values_list('pk', flat=True))
+    if not covered:
+        return []
+    return [
+        (employee, location)
+        for employee in employees
+        for location in [payroll_location(employee)]
+        if getattr(location, 'pk', None) not in covered
+    ]
+
+
+def uncovered_message(employee, location):
+    where = location.name if location else 'no salary location'
+    return (
+        f"{employee.employee_id} is now paid against {where}, which this payroll run does not "
+        f"cover. Remove them from this run and add them to a run for {where}."
+        if location else
+        f"{employee.employee_id} has no salary or working location set. Set one in their basic "
+        f"information before calculating."
+    )

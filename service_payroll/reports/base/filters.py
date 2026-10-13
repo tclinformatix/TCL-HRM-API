@@ -15,25 +15,31 @@ from business_company.models import CompanyDepartment, Designation
 DIRECT_EMPLOYEE = 'employee'
 
 
-def apply_workforce_filters(queryset, params, prefix=DIRECT_EMPLOYEE):
+def apply_workforce_filters(queryset, params, prefix=DIRECT_EMPLOYEE, snapshot=False):
     """
     Apply department / designation / employee search, and return
     ``(queryset, labels)`` where ``labels`` is what the info section should
     print for each — resolved to the real object's name, so a stale or
     cross-company id shows as "Unknown" rather than silently reading as "All".
+
+    ``snapshot`` is for payroll records, which freeze the employee's department and
+    designation when they are calculated: filter on those rather than on what the
+    employee holds today, so a report agrees with the columns it prints.
     """
+    department_field = 'department_id' if snapshot else f'{prefix}__employee_department_id'
+    designation_field = 'designation_id' if snapshot else f'{prefix}__employee_designation_id'
     labels = {'department': 'All departments', 'designation': 'All designations',
               'search': ''}
 
     department = (params.get('department') or '').strip()
     if department:
-        queryset = queryset.filter(**{f'{prefix}__employee_department_id': department})
+        queryset = queryset.filter(**{department_field: department})
         match = CompanyDepartment.objects.filter(pk=department).first()
         labels['department'] = match.name if match else f'Unknown ({department})'
 
     designation = (params.get('designation') or '').strip()
     if designation:
-        queryset = queryset.filter(**{f'{prefix}__employee_designation_id': designation})
+        queryset = queryset.filter(**{designation_field: designation})
         match = Designation.objects.filter(pk=designation).first()
         labels['designation'] = match.title if match else f'Unknown ({designation})'
 

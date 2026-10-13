@@ -21,7 +21,8 @@ from ...models import PayrollRecord
 from ...utils.utils_payroll import summary
 from ...utils.utils_payroll.deductions import ordering
 from ...utils.utils_payroll.payroll_location import (
-    payroll_location_name, payroll_location_short_name,
+    RECORD_SNAPSHOT_SELECT, record_department_name, record_designation_title,
+    record_location_name, record_location_short_name,
 )
 from .filters import apply_workforce_filters
 
@@ -31,10 +32,7 @@ EXCLUDED_RUN_STATUSES = ('CANCELLED',)
 
 SELECT_RELATED = (
     'employee',
-    'employee__employee_department',
-    'employee__employee_designation',
-    'employee__employee_salary_location',
-    'employee__employee_working_location',
+    *RECORD_SNAPSHOT_SELECT,
     'payroll_run',
     'payroll_run__pay_period',
 )
@@ -56,31 +54,32 @@ def records_for(run=None, period=None, params=None):
         queryset = queryset.filter(payroll_run__pay_period=period)
 
     queryset = queryset.exclude(payroll_run__status__in=EXCLUDED_RUN_STATUSES)
-    queryset, labels = apply_workforce_filters(queryset, params or {})
+    queryset, labels = apply_workforce_filters(queryset, params or {}, snapshot=True)
 
     return queryset.order_by('employee__employee_id'), labels
 
 
 def effective_location(record):
-    """The location an employee is *paid* against.
+    """The location an employee was *paid* against in this record.
 
     Salary location falling back to working location — the rule payroll's own eligibility
-    filters use to decide which run an employee belongs to. Reporting the working location
-    instead would place someone under a location that contradicts their run.
+    filters use to decide which run an employee belongs to — as it stood when the record was
+    calculated. Reading the employee instead would move past runs whenever someone is
+    transferred.
     """
-    return payroll_location_short_name(record.employee, 'Unassigned')
+    return record_location_short_name(record, 'Unassigned')
 
 
 def location_full_name(record):
-    return payroll_location_name(record.employee, 'Unassigned')
+    return record_location_name(record, 'Unassigned')
 
 
 def department_of(record):
-    return getattr(record.employee.employee_department, 'name', None) or 'Unassigned'
+    return record_department_name(record, 'Unassigned')
 
 
 def designation_of(record):
-    return getattr(record.employee.employee_designation, 'title', None) or '—'
+    return record_designation_title(record, '—')
 
 
 def total_income(record):

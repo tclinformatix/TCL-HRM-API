@@ -1,3 +1,4 @@
+import logging
 from collections import Counter
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -51,7 +52,9 @@ from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll import payroll_sync
 from service_payroll.utils.utils_payroll import attendance_rules
 from service_payroll.utils.utils_payroll.payroll_location import (
-    annotate_payroll_location, payroll_location, payroll_location_name,
+    RECORD_SNAPSHOT_SELECT, annotate_payroll_location, payroll_location, payroll_location_name,
+    record_department_name, record_designation_title, record_location, snapshot_fields,
+    uncovered_employees, uncovered_message,
 )
 from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
 from service_payroll.utils.utils_payroll.calculation import persistence, waterfall
@@ -84,6 +87,8 @@ from service_payroll.models import LoanRepayment
 from signatory_bridge.client import ERPSignatoryClient
 from django.utils.timezone import localtime, now
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 50
 CHUNK_STAGGER_SECONDS = 30
@@ -622,7 +627,7 @@ class PayrollUtils(AuditLogMixin):
         records = {
             record.employee_id: record
             for record in PayrollRecord.objects.filter(payroll_run=payroll_run)
-            .only('employee_id', 'net_salary', 'is_paid', 'payment_method', 'amount_paid')
+            .select_related(*RECORD_SNAPSHOT_SELECT)
         }
         # Held salaries, so the modal can show them and refuse to tick them.
         from service_payroll.utils.utils_payroll.utils_payroll_hold import PayrollHoldUtils
@@ -630,8 +635,16 @@ class PayrollUtils(AuditLogMixin):
 
         payroll_employee_data = {}
         for employee in employees:
-            location = payroll_location(employee)
             record = records.get(employee.pk)
+            # What the record was calculated against; the employee's current values only for
+            # someone on the run who has not been calculated yet.
+            if record:
+                location = record_location(record)
+                department, designation = record.department, record.designation
+            else:
+                location = payroll_location(employee)
+                department = employee.employee_department
+                designation = employee.employee_designation
             hold = holds.get(employee.pk)
             payroll_employee_data[employee.employee_id] = {
                 'net_salary': str(to_decimal(getattr(record, 'net_salary', 0))
@@ -651,12 +664,8 @@ class PayrollUtils(AuditLogMixin):
                 'payroll_run': payroll_run.run_name,
                 'pay_period': payroll_run.pay_period.period_name,
                 'employee_full_name': employee.employee_full_name(),
-                'employee_designation': (
-                    employee.employee_designation.title
-                    if employee.employee_designation else None),
-                'employee_department': (
-                    employee.employee_department.name
-                    if employee.employee_department else None),
+                'employee_designation': getattr(designation, 'title', None),
+                'employee_department': getattr(department, 'name', None),
                 'location_id': getattr(location, 'id', None),
                 'location_name': getattr(location, 'name', '') or 'Unassigned',
                 'location_short_name': getattr(location, 'short_name', '') or ''
@@ -708,6 +717,18 @@ class PayrollUtils(AuditLogMixin):
         )
 
         payroll_run.employees.add(*candidates)
+        # Taking people from a site the run did not cover makes it cover that site, so their
+        # records — which snapshot that location — fall inside the run's own location set,
+        # and its location filter, bank advice and reports all find them.
+        payroll_run.location.add(*{
+            location for location in map(payroll_location, candidates) if location
+        })
+
+        # A candidate has no live record in this run, but may still have leftovers from one
+        # that was removed before the delete cleaned up after itself - a system generated
+        # mirror, tax details, arrears this run consumed. The mirror alone fails the
+        # (payroll_run, employee) unique key, so clear them before calculating.
+        PayrollUtils._reset_calculation_state(payroll_run, employees=candidates)
 
         added, errors = PayrollUtils.calculate_employees_on_run(payroll_run, candidates)
 
@@ -757,8 +778,16 @@ class PayrollUtils(AuditLogMixin):
             payroll_run.skip_loan_for_employees.values_list('pk', flat=True)
         )
 
+        uncovered = {
+            employee.pk: uncovered_message(employee, location)
+            for employee, location in uncovered_employees(payroll_run, employees)
+        }
+
         records, errors = [], []
         for employee in employees:
+            if employee.pk in uncovered:
+                errors.append(uncovered[employee.pk])
+                continue
             payroll_settings = settings_by_company.get(employee.employee_company_id)
             if payroll_settings is None:
                 errors.append(
@@ -1048,6 +1077,19 @@ class PayrollUtils(AuditLogMixin):
             ineligible_employee_ids = {
                 employee.pk for employee, _ in ineligible_employees
             }
+
+            # Refused rather than skipped: skipping would delete the employee's record in the
+            # reset below and quietly drop them off the sheet. See uncovered_employees.
+            uncovered = uncovered_employees(payroll_run, [
+                employee for employee in employees if employee.pk not in ineligible_employee_ids
+            ])
+            if uncovered:
+                raise ValidationError({
+                    'error': 'Some employees are no longer paid against a location this run '
+                             'covers.',
+                    'details': [uncovered_message(employee, location)
+                                for employee, location in uncovered],
+                })
 
             # Clear everything a previous calculation of this run wrote — never what
             # another run did.
@@ -2695,14 +2737,42 @@ class PayrollUtils(AuditLogMixin):
                 # A description the schedule did not produce is the operator adding a recovery
                 # by hand; it keeps the old conversion so the loan FK is still resolved from
                 # the record's previous line items.
+                #
+                # The record's previous line items are not always enough: a loan whose
+                # `repayment_start_date` is after this period is never scheduled, so the record
+                # never held an item for it, and the hand-entered amount used to be saved with
+                # no `loan` at all. Approval only settles items that carry a loan, so the
+                # deduction left net salary but no repayment was written and the balance never
+                # moved. Fall back to the employee's oldest open loan of that type, ignoring
+                # the start date - the operator deducting it is the instruction to recover it.
                 scheduled_descriptions = {item['description'] for item in loan_stage_items}
+                manual_loan_deductions = {
+                    description: amount
+                    for description, amount in user_loan_deductions.items()
+                    if description not in scheduled_descriptions
+                }
+                manual_loan_references = dict(original_loan_references)
+                for description in manual_loan_deductions:
+                    if description in manual_loan_references:
+                        continue
+                    fallback_loan = EmployeeLoan.objects.filter(
+                        employee=employee,
+                        status__in=EmployeeLoan.RECOVERABLE_STATUSES,
+                        remaining_balance__gt=0,
+                        loan_type__loan_name=description,
+                    ).order_by('loan_date', 'pk').first()
+                    if fallback_loan:
+                        manual_loan_references[description] = fallback_loan
+                    else:
+                        logger.warning(
+                            "Payroll record %s: manual loan deduction '%s' matches no open loan "
+                            "for employee %s; it will be deducted but no repayment will be "
+                            "recorded at approval.",
+                            payroll_record.pk, description, employee.pk,
+                        )
                 loan_stage_items.extend(convert_dict_to_line_items(
-                    {
-                        description: amount
-                        for description, amount in user_loan_deductions.items()
-                        if description not in scheduled_descriptions
-                    },
-                    'MONTHLY-LOAN', original_loan_references, 'loan',
+                    manual_loan_deductions,
+                    'MONTHLY-LOAN', manual_loan_references, 'loan',
                 ))
 
                 # Nothing to deduct is not a line item: a zeroed override, or a loan wholly in
@@ -3502,6 +3572,9 @@ class PayrollUtils(AuditLogMixin):
                 shared = {
                     'payroll_run': payroll_run,
                     'employee': employee,
+                    # Frozen here, so a later change to the employee does not rewrite this
+                    # run. Recalculating the record is what picks up a new value.
+                    **snapshot_fields(employee),
                     'base_salary': Decimal(max(0, monthly_salary)).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     'allowances': allowance_dict,
                     'overtime': overtime_dict,
@@ -5158,8 +5231,8 @@ class PayrollUtils(AuditLogMixin):
             'month_year': payroll_record.payroll_run.pay_period.period_name,
             'employee_id': employee.employee_id,
             'employee_name': employee.employee_full_name(),
-            'designation': employee.employee_designation.title if employee.employee_designation else '',
-            'department': employee.employee_department.name if employee.employee_department else '',
+            'designation': record_designation_title(payroll_record),
+            'department': record_department_name(payroll_record),
             'bank_name': bank_name,
             'account_number': account_number,
             'attendance': {

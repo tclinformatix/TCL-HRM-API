@@ -40,8 +40,8 @@ class HolidayListSerializer(serializers.ModelSerializer):
             return {
                 'employee_id':obj.created_by.employee_id,
                 'employee_full_name':obj.created_by.employee_full_name(),
-                'employee_designation':obj.created_by.employee_designation.title,
-                'employee_department':obj.created_by.employee_department.name
+                'employee_designation':obj.created_by.employee_designation.title if obj.created_by.employee_designation else None,
+                'employee_department':obj.created_by.employee_department.name if obj.created_by.employee_department else None
             }
         return {}
 
