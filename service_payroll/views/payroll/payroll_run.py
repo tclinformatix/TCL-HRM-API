@@ -187,7 +187,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['payroll-run-management'], ['create'])
+    @require_permission(['payroll-run-management'], ['create', 'simulate'])
     @action(detail=False, methods=['get'])
     def verify_payroll_run(self,request):
         try:
@@ -204,7 +204,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @require_permission(['payroll-run-management'], ['create'])
+    @require_permission(['payroll-run-management'], ['create', 'simulate'])
     @action(detail=False, methods=['get'])
     def verify_payroll_run_excluded(self,request):
         try:

@@ -410,6 +410,7 @@ salary_advance_routes = [
 
 # PayrollRun routes
 from service_payroll.views.payroll.payroll_run import PayrollRunViewSet
+from service_payroll.views.payroll.payroll_run_simulation import PayrollRunSimulationViewSet
 payroll_run_routes = [
 
     path('utils/', PayrollRunViewSet.as_view({'get': 'utility'}), name='utils'),
@@ -418,6 +419,10 @@ payroll_run_routes = [
     path('<int:pk>/detail/', PayrollRunViewSet.as_view({'get': '_details'}), name='_fetch-all'),
     path('verify/', PayrollRunViewSet.as_view({'get': 'verify_payroll_run'}), name='verify-payroll-run'),
     path('verify/excluded/', PayrollRunViewSet.as_view({'get': 'verify_payroll_run_excluded'}), name='verify-payroll-run-excluded'),
+    # Simulations: calculated and rolled back, never a payroll run. See utils_payroll.simulation.
+    path('simulations/simulate/', PayrollRunSimulationViewSet.as_view({'post': 'simulate'}), name='payroll-run-simulate'),
+    path('simulations/', PayrollRunSimulationViewSet.as_view({'get': 'list_simulations', 'post': 'save_simulation'}), name='payroll-run-simulations'),
+    path('simulations/<int:pk>/', PayrollRunSimulationViewSet.as_view({'get': 'simulation_detail', 'delete': 'delete_simulation'}), name='payroll-run-simulation-detail'),
     path('create/', PayrollRunViewSet.as_view({'post': 'create_payroll_run'}), name='payroll-run-create'),
     path('<int:pk>/update/', PayrollRunViewSet.as_view({'patch': 'update_payroll_run'}), name='payroll-run-update'),
     path('<int:pk>/delete/', PayrollRunViewSet.as_view({'delete': 'delete_payroll_run'}), name='payroll-run-delete'),

@@ -4267,3 +4267,74 @@ class PayrollSyncIssue(models.Model):
 
     def __str__(self):
         return f'{self.source_label} #{self.object_id} — {self.employee_id} in run {self.payroll_run_id}'
+
+
+class PayrollRunSimulation(models.Model):
+    """
+    A saved "what would this run pay" preview. Never a payroll.
+
+    A simulation is calculated by the real payroll calculation inside a transaction that is
+    always rolled back (see ``utils_payroll.simulation``), so producing one writes nothing to
+    ``PayrollRun``, ``PayrollRecord`` or any table they read. Saving one writes only here and to
+    ``PayrollRunSimulationRecord`` — nothing in the payroll pipeline reads either table, so a
+    saved simulation cannot be finalized, paid, posted or reported as payroll.
+
+    The figures are frozen at the moment of saving; later changes to salaries, attendance or
+    loans do not update them.
+    """
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='payroll_run_simulations')
+    pay_period = models.ForeignKey(PayPeriod, on_delete=models.CASCADE, related_name='payroll_run_simulations')
+    location = models.ManyToManyField(CompanyLocation, blank=True, related_name='+')
+
+    name = models.CharField(max_length=100)
+    notes = models.TextField(blank=True)
+
+    #: The calculation options it was run with (include_overtime, the taxable flags, ...).
+    options = models.JSONField(default=dict, blank=True)
+    #: The employees selected for it, by employee_id — including any that failed to calculate.
+    employee_ids = models.JSONField(default=list, blank=True)
+
+    total_employees = models.IntegerField(default=0)
+    total_gross_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_deductions = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_net_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+
+    errors = models.JSONField(default=list, blank=True)
+    warnings = models.JSONField(default=list, blank=True)
+
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Payroll Run Simulation'
+        verbose_name_plural = 'Payroll Run Simulations'
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'pay_period', 'name'],
+                name='uniq_payroll_run_simulation_name',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.name} ({self.pay_period_id})'
+
+
+class PayrollRunSimulationRecord(models.Model):
+    """One employee's simulated pay, stored as the payroll record sheet's own row shape."""
+    simulation = models.ForeignKey(PayrollRunSimulation, on_delete=models.CASCADE, related_name='records')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name='+')
+
+    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    net_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    #: ``PayrollRecordSerializer`` output as it was at calculation time.
+    data = models.JSONField(default=dict)
+
+    class Meta:
+        verbose_name = 'Payroll Run Simulation Record'
+        verbose_name_plural = 'Payroll Run Simulation Records'
+        ordering = ['id']
