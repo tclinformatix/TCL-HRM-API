@@ -151,7 +151,13 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             employee = payroll_record.employee
 
             with transaction.atomic():
-                payroll_record.delete()
+                # Tear down everything the calculation wrote for this employee, not just
+                # the live record: the system generated mirror (left behind, it blocks
+                # adding the employee back on the (payroll_run, employee) unique key),
+                # tax details, and the loan, advance and arrears recoveries. Deleting the
+                # record alone cascaded the repayment rows away without crediting the
+                # balances back.
+                PayrollUtils._reset_calculation_state(payroll_run, employees=[employee])
 
                 # The employee is no longer part of this run, so drop them from the
                 # run's selected employees - otherwise a recalculation would bring
