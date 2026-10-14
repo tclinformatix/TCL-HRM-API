@@ -2,6 +2,9 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from django.http import FileResponse
+import mimetypes
+import os
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
 from ..utils.leave_management import LeaveManagement
@@ -71,6 +74,38 @@ class LeaveManagementViewset(viewsets.ViewSet):
     def get_details(self, request, pk=None):
         try:
             return Response(self.leave_management.get_leave_details(pk), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name], ['view'])
+    @action(detail=True, methods=["GET"], url_path=r"documents/(?P<document_id>\d+)/preview")
+    def preview_document(self, request, pk=None, document_id=None):
+        try:
+            document = self.leave_management.get_leave_document(pk, document_id)
+            file_name = os.path.basename(document.document.name)
+            content_type = mimetypes.guess_type(file_name)[0] or 'application/octet-stream'
+            response = FileResponse(document.document.open('rb'), content_type=content_type)
+            response['Content-Disposition'] = f'inline; filename="{file_name}"'
+            response['Cache-Control'] = 'no-store'
+            response['X-Content-Type-Options'] = 'nosniff'
+            response['Access-Control-Expose-Headers'] = 'Content-Disposition'
+            return response
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name], ['view'])
+    @action(detail=True, methods=["GET"], url_path="leave-history")
+    def leave_history(self, request, pk=None):
+        try:
+            return Response(self.leave_management.get_employee_leave_history(pk), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission([permission_name], ['view'])
+    @action(detail=True, methods=["GET"], url_path="leave-availability")
+    def leave_availability(self, request, pk=None):
+        try:
+            return Response(self.leave_management.get_employee_leave_availability(pk), status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 

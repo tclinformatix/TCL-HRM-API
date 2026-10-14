@@ -1389,6 +1389,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     row_data.update(record.advance_deductions)
                 row_data.update(record.outstanding_deductions)
                 row_data.update(record.attendance_deductions)
+                # Earned pay: the unpaid days (Absent Deduction, ...) are reported, not
+                # deducted - Total Deductions below does not include them.
+                row_data.update(record.unpaid_attendance or {})
                 row_data.update({'Total Deductions': float(record.total_deductions or 0) })
                 row_data.update({
                     'Net Salary': max(0,float(record.net_salary or 0)),
@@ -1462,6 +1465,19 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     - Decimal(str(row_data_pdf['Absent'] or 0)) - Decimal(str(row_data_pdf['Late'] or 0))
                 ))
                 row_data_pdf['Total Income'] = max(0,record.gross_salary - (PayrollRunExportUtils.generate_total(record.attendance_deductions) if PayrollRunExportUtils.generate_total(record.attendance_deductions) > 0 else 0))
+                if record.is_earned_basis:
+                    # Earned pay: Gross Pay is already rate x paid days, so Absent is shown
+                    # (from the display-only `unpaid_attendance`) but never subtracted - only
+                    # the penalties in `attendance_deductions` come off Total Income. The
+                    # flag tells the Excel builder to write these rows' formulas that way.
+                    attendance = record.attendance_deductions or {}
+                    late = Decimal(str(attendance.get('Late Deduction', 0) or 0))
+                    row_data_pdf['Absent'] = Decimal(str((record.unpaid_attendance or {}).get('Absent Deduction', 0) or 0))
+                    row_data_pdf['Late'] = late
+                    row_data_pdf['Other Att.'] = max(0, PayrollRunExportUtils.generate_total(attendance) - late)
+                    # A string, not True: both builders pick extra deduction columns by an
+                    # isinstance-number test, and a bool is an int.
+                    row_data_pdf['_earned_basis'] = 'yes'
                 # A dict, not a number, and that is load-bearing: both the PDF and Excel
                 # builders pick their dynamic deduction columns with an isinstance check on
                 # numbers, so a balance carried in from an earlier period cannot be swept

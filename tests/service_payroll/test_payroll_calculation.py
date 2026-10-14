@@ -1399,31 +1399,40 @@ class EchoedDeductionTests(PayrollEngineTestCase):
         record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
 
         record = self._mostly_absent(record)
-        self.assertTrue(record.attendance_deductions)
-        absent_deduction = Decimal(str(record.attendance_deductions['Absent Deduction']))
+        # Earned pay: absence is unpaid, reported for information - not a deduction.
+        self.assertNotIn('Absent Deduction', record.attendance_deductions or {})
+        absent_unpaid = Decimal(str(record.unpaid_attendance['Absent Deduction']))
         absent_pay = Decimal(str(record.net_salary))
 
-        # The reported edit: move the day counts and change nothing else. The old absence
-        # figure rides along in the payload, and used to overwrite the re-priced one.
-        record = self._edit(record, days_present=record.total_working_days, days_absent=0)
+        # The reported edit: move the day counts and change nothing else. The old figures
+        # ride along in the payload and must not survive the re-pricing.
+        record = self._edit(record, days_present=record.total_working_days, days_absent=0,
+                            unpaid_attendance=record.unpaid_attendance)
 
         self.assertLess(
-            Decimal(str(record.attendance_deductions.get('Absent Deduction', 0))),
-            absent_deduction,
+            Decimal(str((record.unpaid_attendance or {}).get('Absent Deduction', 0))),
+            absent_unpaid,
         )
         self.assertGreater(Decimal(str(record.net_salary)), absent_pay)
 
-    def test_a_differing_attendance_figure_is_still_honoured(self):
-        """The operator still owns this family — only the echo is ignored."""
+    def test_a_typed_absent_figure_is_ignored_and_a_late_override_honoured(self):
+        """Absence is derived from the day counts; the late penalty is still the operator's."""
         run = self._run_with_recoveries()
         self._calculate(run, self.employee_a)
         record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
         record = self._mostly_absent(record)
+        gross = record.gross_salary
 
-        record = self._edit(record, attendance_deductions={'Absent Deduction': 250.0})
+        # The day counts ride along, as the sheet sends them; only the money changes.
+        record = self._edit(record, days_present=record.days_present,
+                            days_absent=record.days_absent,
+                            attendance_deductions={'Absent Deduction': 250.0,
+                                                   'Late Deduction': 120.0})
 
-        self.assertEqual(Decimal(str(record.attendance_deductions['Absent Deduction'])),
-                         Decimal('250.00'))
+        self.assertNotIn('Absent Deduction', record.attendance_deductions)
+        self.assertEqual(Decimal(str(record.attendance_deductions['Late Deduction'])),
+                         Decimal('120.00'))
+        self.assertEqual(record.gross_salary, gross)
 
     def test_an_override_on_two_loans_of_one_type_is_split_across_both(self):
         """One column, two loans: the override is the column's total, not each loan's."""

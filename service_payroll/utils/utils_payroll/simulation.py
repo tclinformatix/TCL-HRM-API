@@ -181,6 +181,7 @@ class PayrollSimulationUtils:
                     'summary': {
                         'total_employees': summary['total_employees'],
                         'total_gross_pay': str(summary['total_gross_pay']),
+                        'total_earned_gross': str(summary['total_earned_gross']),
                         'total_deductions': str(summary['total_deductions']),
                         'total_net_pay': str(summary['total_net_pay']),
                     },
@@ -234,6 +235,7 @@ class PayrollSimulationUtils:
                 employee_ids=[employee.employee_id for employee in employees],
                 total_employees=result['summary']['total_employees'],
                 total_gross_pay=Decimal(result['summary']['total_gross_pay']),
+                total_earned_gross=Decimal(result['summary']['total_earned_gross']),
                 total_deductions=Decimal(result['summary']['total_deductions']),
                 total_net_pay=Decimal(result['summary']['total_net_pay']),
                 errors=result['errors'],
@@ -299,6 +301,7 @@ class PayrollSimulationUtils:
             'summary': {
                 'total_employees': simulation.total_employees,
                 'total_gross_pay': simulation.total_gross_pay,
+                'total_earned_gross': simulation.total_earned_gross,
                 'total_deductions': simulation.total_deductions,
                 'total_net_pay': simulation.total_net_pay,
             },

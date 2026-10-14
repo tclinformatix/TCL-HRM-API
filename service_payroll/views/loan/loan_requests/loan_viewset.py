@@ -68,7 +68,13 @@ class LoanViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
         employee_id = request.query_params.get('employee_id')
         start_date = request.query_params.get('start_date')
         end_date = request.query_params.get('end_date')
+        pay_period_id = request.query_params.get('pay_period_id')
         search = request.query_params.get('search')
+
+        if pay_period_id:
+            # A selected pay period overrides start/end dates, same as company_stats
+            period = get_object_or_404(PayPeriod, pk=pay_period_id, company_id=company_id)
+            start_date, end_date = period.start_date, period.end_date
 
         if status_filter:
             queryset = queryset.filter(status=status_filter)

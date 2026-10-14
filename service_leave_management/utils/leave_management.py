@@ -232,6 +232,102 @@ class LeaveManagement(AuditLogMixin):
         except Exception:
             raise
 
+    def _scoped_leave_request(self,pk):
+        leave_request = get_object_or_404(
+            LeaveRequest.objects.select_related('employee__employee_company','employee__employee_working_location'),
+            pk=pk,
+        )
+        PrivateUserData.can_action(self.request,leave_request.employee.employee_company.pk,leave_request.employee.employee_working_location_id)
+        return leave_request
+
+    def get_leave_document(self,pk,document_id):
+        """The stored file behind one of this request's documents, for streaming.
+
+        Scoped like the detail view; the document must belong to this request so an
+        id from another request cannot be fetched through it.
+        """
+        leave_request = self._scoped_leave_request(pk)
+        document = get_object_or_404(LeaveRequestDocuments,pk=document_id,leave_request=leave_request)
+        if not document.document or not os.path.isfile(document.document.path):
+            raise ValidationError("Document file not found")
+        self.log_action(
+            request=self.request,
+            action='READ',
+            model_name='LeaveRequestDocuments',
+            record_id=f'{document_id}'
+        )
+        return document
+
+    def get_employee_leave_history(self,pk):
+        """The employee's other leave requests, newest start date first.
+
+        `year` (default: current year) keeps requests that touch that year, so a
+        request crossing the year boundary shows under both years.
+        """
+        leave_request = self._scoped_leave_request(pk)
+        year = self.request.query_params.get("year")
+        try:
+            year = int(year) if year else timezone.now().year
+        except (TypeError, ValueError):
+            raise ValidationError("Year must be a valid four digit year")
+        queryset = LeaveRequest.objects.select_related('leave_policy').filter(
+            employee=leave_request.employee,
+            leave_start_date__year__lte=year,
+            leave_end_date__year__gte=year,
+        ).exclude(pk=leave_request.pk).order_by('-leave_start_date','-id')
+
+        paginator = Pagination()
+        page = paginator.paginate_queryset(queryset, self.request)
+        results = [
+            {
+                'id':item.id,
+                'leave_type':item.leave_policy.leave_type if item.leave_policy else None,
+                'leave_start_date':item.leave_start_date,
+                'leave_end_date':item.leave_end_date,
+                'leave_days':item.leave_days,
+                'status':item.status,
+            }
+            for item in page
+        ]
+        return paginator.get_paginated_response(results)
+
+    def get_employee_leave_availability(self,pk):
+        """Current-year figures for each active leave type the employee holds a balance for.
+
+        available_days is what a new request could still draw on: the balance less
+        the days already reserved by pending requests, the same rule
+        LeaveRequest.clean() validates against.
+        """
+        leave_request = self._scoped_leave_request(pk)
+        employee = leave_request.employee
+        year = timezone.now().year
+        balances = EmployeeLeaveBalance.objects.select_related('leave_policy').filter(
+            employee=employee,
+            year=year,
+            leave_policy__is_active=True,
+            leave_policy__company=employee.employee_company,
+        ).order_by('leave_policy__leave_type')
+
+        rows = []
+        for balance in balances:
+            policy = balance.leave_policy
+            available_balance = balance.get_available_balance()
+            pending_days = LeaveRequest.get_pending_days(employee, policy, year)
+            if policy.include_earned_leave:
+                # Earned leave has no yearly allowance; its total is what has accrued.
+                total_days = available_balance + balance.total_used_days
+            else:
+                total_days = policy.leave_days_per_year
+            rows.append({
+                'leave_policy_id':policy.id,
+                'leave_type':policy.leave_type,
+                'total_days':total_days,
+                'availed_days':balance.total_used_days,
+                'pending_days':pending_days,
+                'available_days':max(0, available_balance - pending_days),
+            })
+        return {'year':year,'results':rows}
+
     def _current_employee(self):
         return EmployeeBasicInformation.objects.get(employee_id=self.request.user.username)
 

@@ -58,6 +58,7 @@ from service_payroll.utils.utils_payroll.payroll_location import (
 )
 from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
 from service_payroll.utils.utils_payroll.calculation import persistence, waterfall
+from service_payroll.utils.utils_payroll.money import round_amounts, round_taka
 from reportlab.lib.units import inch
 from django.core.serializers.json import DjangoJSONEncoder
 import json
@@ -1111,6 +1112,7 @@ class PayrollUtils(AuditLogMixin):
             calculation_summary = {
                 'total_employees': 0,
                 'total_gross_pay': Decimal('0.00'),
+                'total_earned_gross': Decimal('0.00'),
                 'total_deductions': Decimal('0.00'),
                 'total_net_pay': Decimal('0.00'),
                 # Per-employee failures: one entry means one person has no payroll record.
@@ -1179,6 +1181,7 @@ class PayrollUtils(AuditLogMixin):
                     if payroll_record:
                         calculation_summary['total_employees'] += 1
                         calculation_summary['total_gross_pay'] += payroll_record.gross_salary
+                        calculation_summary['total_earned_gross'] += payroll_record.earned_gross
                         calculation_summary['total_deductions'] += payroll_record.total_deductions
                         calculation_summary['total_net_pay'] += payroll_record.net_salary
 
@@ -1225,11 +1228,13 @@ class PayrollUtils(AuditLogMixin):
             # Update payroll run totals
             payroll_run.total_employees = calculation_summary['total_employees']
             payroll_run.total_gross_pay = calculation_summary['total_gross_pay']
+            payroll_run.total_earned_gross = calculation_summary['total_earned_gross']
             payroll_run.total_deductions = calculation_summary['total_deductions']
             payroll_run.total_net_pay = calculation_summary['total_net_pay']
             #storing system generated copy
             payroll_run.total_employees_system_generated = calculation_summary['total_employees']
             payroll_run.total_gross_pay_system_generated = calculation_summary['total_gross_pay']
+            payroll_run.total_earned_gross_system_generated = calculation_summary['total_earned_gross']
             payroll_run.total_deductions_system_generated = calculation_summary['total_deductions']
             payroll_run.total_net_pay_system_generated = calculation_summary['total_net_pay']
 
@@ -1858,6 +1863,7 @@ class PayrollUtils(AuditLogMixin):
 
         payroll_run.total_employees = records.count()
         payroll_run.total_gross_pay = Decimal(sum(record.gross_salary for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        payroll_run.total_earned_gross = Decimal(sum(record.earned_gross for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_deductions = Decimal(sum(record.total_deductions for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_net_pay = Decimal(sum(record.net_salary for record in records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
@@ -1868,6 +1874,7 @@ class PayrollUtils(AuditLogMixin):
         system_records = payroll_run.payroll_records_system_generated.all()
         payroll_run.total_employees_system_generated = system_records.count()
         payroll_run.total_gross_pay_system_generated = Decimal(sum(record.gross_salary for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        payroll_run.total_earned_gross_system_generated = Decimal(sum(record.earned_gross for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_deductions_system_generated = Decimal(sum(record.total_deductions for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         payroll_run.total_net_pay_system_generated = Decimal(sum(record.net_salary for record in system_records)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
@@ -2203,7 +2210,10 @@ class PayrollUtils(AuditLogMixin):
         for key, value in (user_dict or {}).items():
             if key in stored_dict:
                 try:
-                    if Decimal(str(value)) == Decimal(str(stored_dict[key])):
+                    # Compared to the whole taka: the request is rounded on the way in (see
+                    # `_round_record_input`), so a figure stored with decimals before that
+                    # rule existed would otherwise never be recognised as its own echo.
+                    if round_taka(value) == round_taka(stored_dict[key]):
                         continue
                 except (InvalidOperation, TypeError, ValueError):
                     # Unparseable either side: not demonstrably an echo, so treat it as an
@@ -2213,11 +2223,90 @@ class PayrollUtils(AuditLogMixin):
 
         return edits
 
+    #: The money fields of a payroll record sheet row: what an operator can type an amount
+    #: into, on the sheet or through the Excel bulk update.
+    RECORD_INPUT_AMOUNT_FIELDS = ('base_salary', 'gross_salary')
+    RECORD_INPUT_AMOUNT_DICTS = (
+        'allowances', 'overtime', 'bonuses', 'remaining_amount_after_company_tax_policy',
+        'attendance_deductions', 'regular_deductions', 'tax_deductions', 'loan_deductions',
+        'advance_deductions', 'outstanding_deductions',
+    )
+
+    @staticmethod
+    def _earned_fields(earned):
+        """The record fields that describe earned pay, or FULL basis when there is none."""
+        if earned is None:
+            return {'salary_basis': attendance_rules.SALARY_BASIS_FULL,
+                    'unpaid_attendance': {}}
+        unpaid = {}
+        for item in earned['unpaid_items']:
+            unpaid[item['description']] = float(
+                Decimal(str(unpaid.get(item['description'], 0))) + Decimal(str(item['amount'])))
+        return {
+            'salary_basis': attendance_rules.SALARY_BASIS_EARNED,
+            'earned_base_salary': earned['earned_base'],
+            'per_day_rate': earned['per_day_rate'],
+            'attendance_pay_rates': earned['pay_rates'],
+            'unpaid_attendance': unpaid,
+        }
+
+    @staticmethod
+    def _earned_base_line_items(earned, payroll_run):
+        """The explanation lines for earned pay: the base it paid, then each unpaid day type.
+
+        Typed `MONTHLY-EARNED-` / `MONTHLY-UNPAID-`, deliberately outside every deduction
+        family prefix (deductions/ordering.py), so nothing ranks or sums them as deductions.
+        """
+        if earned is None:
+            return []
+        stamp = (f'{payroll_run.pay_period.start_date.strftime("%B")}-'
+                 f'{payroll_run.pay_period.end_date.year}')
+        now = timezone.now()
+        items = [{
+            'line_item_type': f'MONTHLY-EARNED-BASE-SALARY-{stamp}',
+            'description': 'Earned Base Salary',
+            'amount': earned['earned_base'],
+            'calculation_type': 'EARNED_BASE_SALARY',
+            'explanation': earned['explanation'],
+            'formula': earned['formula'],
+            'created_at': now,
+        }]
+        for item in earned['unpaid_items']:
+            items.append({
+                **item,
+                'line_item_type': item['line_item_type'].replace('MONTHLY-ATTENDANCE-', 'MONTHLY-UNPAID-', 1),
+                'calculation_type': 'UNPAID_ATTENDANCE',
+                'created_at': now,
+            })
+        return items
+
+    @staticmethod
+    def _round_record_input(record_data):
+        """A copy of ``record_data`` with every amount rounded to the whole taka.
+
+        Typed amounts follow the same rule as calculated ones (see ``utils_payroll.money``),
+        so a payroll record never stores a fraction. Done on the way in rather than in
+        ``PayrollRecord.save()``: saves also happen on approved and paid records (payment
+        status, holds), and rounding there would quietly rewrite historical amounts.
+        """
+        rounded = dict(record_data)
+        for field in PayrollUtils.RECORD_INPUT_AMOUNT_FIELDS:
+            if rounded.get(field) not in (None, ''):
+                try:
+                    rounded[field] = round_taka(rounded[field])
+                except (InvalidOperation, TypeError, ValueError):
+                    pass  # left for the normal conversion below to reject
+        for field in PayrollUtils.RECORD_INPUT_AMOUNT_DICTS:
+            if isinstance(rounded.get(field), dict):
+                rounded[field] = round_amounts(rounded[field])
+        return rounded
+
     @staticmethod
     def update_payroll_record_calculation(record_data):
 
         try:
             with transaction.atomic():
+                record_data = PayrollUtils._round_record_input(record_data)
                 pk = record_data.get('id')
                 if not pk:
                     raise serializers.ValidationError(f"Missing 'id' in record: {record_data}")
@@ -2378,11 +2467,21 @@ class PayrollUtils(AuditLogMixin):
                     'line_items': []
                 }
 
-                # Calculate attendance deductions
+                # Calculate attendance. A salaried record is priced as earned pay - rate x
+                # paid days, at the base salary on the sheet so an edited salary moves the
+                # rate - exactly as `_calculate_employee_payroll` does. Hourly stays FULL.
+                salary_structure = get_salary_structure_for_period(employee, payroll_run.pay_period)
+                is_hourly = bool(salary_structure) and salary_structure.salary_type[0] == 'HOURLY_RATE'
                 absent_and_late_data = get_employee_salary_for_the_month(
-                    employee, working_data, payroll_settings.allow_late_penalty, payroll_record.payroll_run
+                    employee, working_data, payroll_settings.allow_late_penalty, payroll_record.payroll_run,
+                    salary_override=None if is_hourly else base_salary,
                 )
-                monthly_salary_line_items = absent_and_late_data['line_items']['line_items']
+                earned = None if is_hourly else absent_and_late_data.get('earned')
+                if earned is not None:
+                    # Only the penalties are deductions; unpaid days were never earned.
+                    monthly_salary_line_items = earned['penalty_items']
+                else:
+                    monthly_salary_line_items = absent_and_late_data['line_items']['line_items']
 
                 # CAPTURE ORIGINAL DEDUCTION AMOUNTS
                 original_regular_deduction_dict = {}
@@ -2439,6 +2538,16 @@ class PayrollUtils(AuditLogMixin):
                 user_absent_late_deductions = PayrollUtils._operator_edits_only(
                     record_data.get('attendance_deductions', {}), stored_attendance_deductions,
                 )
+                if earned is not None:
+                    # Under earned pay an operator can override a penalty (late) and nothing
+                    # else: an unpaid day is derived from the day counts, and accepting an
+                    # "Absent Deduction" here would deduct pay that was never paid.
+                    overridable = ({item['description'] for item in earned['penalty_items']}
+                                   | set(attendance_rules.PENALTY_DESCRIPTIONS))
+                    user_absent_late_deductions = {
+                        key: value for key, value in user_absent_late_deductions.items()
+                        if key in overridable
+                    }
 
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
@@ -2463,10 +2572,15 @@ class PayrollUtils(AuditLogMixin):
 
                 # Tax is not part of gross salary: it is withheld through the deduction
                 # waterfall in STEP 4, exactly as calculate_payroll_run does it.
-                monthly_gross_salary = monthly_salary + total_allowances
+                if earned is not None:
+                    # The server prices the gross; a client's gross (the sheet's live figure,
+                    # an old export) is never taken over it.
+                    monthly_gross_salary = earned['earned_base'] + total_allowances
+                else:
+                    monthly_gross_salary = monthly_salary + total_allowances
 
-                if 'gross_salary' in record_data and record_data['gross_salary'] is not None:
-                    monthly_gross_salary = Decimal(str(record_data['gross_salary']))
+                    if 'gross_salary' in record_data and record_data['gross_salary'] is not None:
+                        monthly_gross_salary = Decimal(str(record_data['gross_salary']))
 
                 print(f"Monthly Gross Salary: {monthly_gross_salary}")
 
@@ -2946,6 +3060,8 @@ class PayrollUtils(AuditLogMixin):
                     payroll_record.tax_deductions = paid_tax_dict
                 
                 payroll_record.base_salary = base_salary
+                for field, value in PayrollUtils._earned_fields(earned).items():
+                    setattr(payroll_record, field, value)
                 payroll_record.total_allowances = Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
                 payroll_record.gross_salary = max(0, Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
                 
@@ -3030,7 +3146,8 @@ class PayrollUtils(AuditLogMixin):
                     )
                 
                 # Create all line items
-                all_line_items = (attendance_line_items + allowance_data['line_items'] + overtime_data['line_items'] +
+                all_line_items = (PayrollUtils._earned_base_line_items(earned, payroll_run)
+                                + attendance_line_items + allowance_data['line_items'] + overtime_data['line_items'] +
                                 bonus_data['line_items'] + deduction_line_items +
                                 tax_line_items + loan_line_items +
                                 advance_line_items + line_items)
@@ -3159,6 +3276,9 @@ class PayrollUtils(AuditLogMixin):
 
                 monthly_salary_line_items = None
                 total_salary_deduction_due_to_late_and_absent = Decimal('0.00')
+                # Earned pay (salaried): what the gross is built from, the unpaid days shown
+                # beside it, and the rules it was priced with. Hourly stays on FULL.
+                earned = None
                 
                 # Calculate actual base salary based on working hours/days
                 if salary_type == "HOURLY_RATE":
@@ -3185,7 +3305,14 @@ class PayrollUtils(AuditLogMixin):
                 else:
                     ground_truth_salary = Decimal(base_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
                     monthly_salary_data = get_employee_salary_for_the_month(employee, working_data, payroll_settings.allow_late_penalty, payroll_run)
-                    monthly_salary_line_items = monthly_salary_data['line_items']['line_items']
+                    earned = monthly_salary_data.get('earned')
+                    if earned is not None:
+                        # Gross pays rate x paid days; only the penalties (late) are
+                        # deducted. Absence and the rest were never earned - they are
+                        # reported in `unpaid_attendance`, not deducted a second time.
+                        monthly_salary_line_items = earned['penalty_items']
+                    else:
+                        monthly_salary_line_items = monthly_salary_data['line_items']['line_items']
                     total_salary_deduction_due_to_late_and_absent = monthly_salary_data['line_items']['total_salary_deduction_due_to_late_and_absent']
 
                 # Fiscal year details
@@ -3196,6 +3323,10 @@ class PayrollUtils(AuditLogMixin):
                 months_in_fiscal_year = fiscal_year_details['months_in_fiscal_year']
 
                 monthly_salary = ground_truth_salary
+                # The salary the gross is built from. `monthly_salary` stays the full
+                # contract salary: percentage allowances and deductions and the tax
+                # projection are priced on the contract, not on the days worked.
+                gross_base_salary = earned['earned_base'] if earned is not None else monthly_salary
 
                 # Calculate allowances, overtime, bonuses (these don't change)
                 allowance_data = PayrollUtils._calculate_allowances(
@@ -3219,7 +3350,7 @@ class PayrollUtils(AuditLogMixin):
 
 
                 # Calculate gross salary
-                monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
+                monthly_gross_salary = (gross_base_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
                 
 
                 # ============================================================================
@@ -3401,7 +3532,7 @@ class PayrollUtils(AuditLogMixin):
                         total_allowances += item['amount']
 
                 # Calculate gross salary
-                monthly_gross_salary = (monthly_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
+                monthly_gross_salary = (gross_base_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
 
                 tax_dict = {}
                 original_tax_dict = {}
@@ -3582,6 +3713,7 @@ class PayrollUtils(AuditLogMixin):
                     'remaining_amount_after_company_tax_policy': remaining_tax_amount_dict,
                     'total_allowances': Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     'gross_salary': max(0, Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                    **PayrollUtils._earned_fields(earned),
                     'regular_deductions': regular_deduction_dict,
                     'tax_deductions': tax_dict,
                     'loan_deductions': loan_dict,
@@ -3646,7 +3778,8 @@ class PayrollUtils(AuditLogMixin):
 
                 # Line items, in the order the engine produced them — which is the order the
                 # record sheet and the reports show the deductions in. See deductions/ordering.
-                earned_line_items = list(allowance_data['line_items'])
+                earned_line_items = PayrollUtils._earned_base_line_items(earned, payroll_run)
+                earned_line_items += list(allowance_data['line_items'])
                 if include_bonuses:
                     earned_line_items += bonus_data['line_items']
                 if include_overtime:
@@ -4233,9 +4366,9 @@ class PayrollUtils(AuditLogMixin):
         if annual:
             line_item_type = f'YEARLY-DEDUCTION-{fiscal_year_start.year}-{fiscal_year_end.year}'
             window_start, window_end = fiscal_year_start, fiscal_year_end
-            mess_fooding_amount = mess_fooding.amount_for_fiscal_year(
+            mess_fooding_amount = round_taka(mess_fooding.amount_for_fiscal_year(
                 employee, fiscal_year_start, fiscal_year_end, payroll_run
-            )
+            ))
 
             def employee_deduction_amount(deduction):
                 return PayrollCalculationUtils.calculate_annual_deduction_amount(
@@ -4249,9 +4382,9 @@ class PayrollUtils(AuditLogMixin):
         else:
             line_item_type = f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}'
             window_start, window_end = pay_period.start_date, pay_period.end_date
-            mess_fooding_amount = mess_fooding.amount_for_period(
+            mess_fooding_amount = round_taka(mess_fooding.amount_for_period(
                 employee, pay_period, payroll_run
-            )
+            ))
 
             def employee_deduction_amount(deduction):
                 return PayrollCalculationUtils.calculate_deduction_amount(
@@ -4548,12 +4681,14 @@ class PayrollUtils(AuditLogMixin):
             
             for overtime in overtime_records:
                 if overtime.total_amount > Decimal('0.00'):
-                    total_overtime += overtime.total_amount
+                    # The claim keeps its exact amount; payroll pays it to the whole taka.
+                    overtime_amount = round_taka(overtime.total_amount)
+                    total_overtime += overtime_amount
                     overtime_hours += overtime.hours_worked
                     line_items.append({
                         'line_item_type': f'YEARLY-OVERTIME-{fiscal_year_start.year}-{fiscal_year_end.year}',
                         'description': f"{overtime.overtime_type.overtime_name}",
-                        'amount': overtime.total_amount,
+                        'amount': overtime_amount,
                         'overtime_record': overtime,
                         'overtime_paid':True,
                         'explanation':f"Annual Overtime of Category - {overtime.overtime_type.overtime_name}, Calculated For Tax",
@@ -4568,12 +4703,14 @@ class PayrollUtils(AuditLogMixin):
 
             for overtime in overtime_records:
                 if overtime.total_amount > Decimal('0.00'):
-                    total_overtime += overtime.total_amount
+                    # The claim keeps its exact amount; payroll pays it to the whole taka.
+                    overtime_amount = round_taka(overtime.total_amount)
+                    total_overtime += overtime_amount
                     overtime_hours += overtime.hours_worked
                     line_items.append({
                         'line_item_type': f'MONTHLY-OVERTIME-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': f"{overtime.overtime_type.overtime_name}",
-                        'amount': overtime.total_amount,
+                        'amount': overtime_amount,
                         'overtime_record': overtime,
                         'overtime_paid':True,
                         'created_at':timezone.now()
@@ -4621,11 +4758,14 @@ class PayrollUtils(AuditLogMixin):
                     })
 
             employee_salary = EmployeeSalaryStructure.objects.filter(employee=employee).first().salary_amount
+            # Each Eid bonus is half a month's salary, to the whole taka (.5 rounds up). It was
+            # `salary // 2`, which always rounded down.
+            eid_bonus = round_taka(Decimal(str(employee_salary)) / 2)
             #two annual bonuses getting added to the tax calculation bonus
             line_items.append({
                         'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
                         'description': "Eid-Ul-Fitr",
-                        'amount': employee_salary//2,
+                        'amount': eid_bonus,
                         'bonus_record': None,
                         'explanation':f"Annual Bonus of Category - Eid-Ul-Fitr, Calculated For Tax",
                         'created_at':timezone.now()
@@ -4633,13 +4773,14 @@ class PayrollUtils(AuditLogMixin):
             line_items.append({
                         'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
                         'description': "Eid-Ul-Adha",
-                        'amount': employee_salary//2,
+                        'amount': eid_bonus,
                         'bonus_record': None,
                         'explanation':f"Annual Bonus of Category - Eid-Ul-Adha, Calculated For Tax",
                         'created_at':timezone.now()
                     })
             
-            total_bonuses += employee_salary
+            # The two line items, so the total always equals what they add up to.
+            total_bonuses += eid_bonus * 2
         else:
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,
@@ -8810,9 +8951,21 @@ class PayrollRunExportUtils:
                 for deduction_type in dynamic_deduction_cols:
                     row_values[deduction_type] = float(record_data.get(deduction_type, 0) or 0)
 
+                # Earned pay rows (see `_earned_basis` in the run export): Gross Pay is rate x
+                # paid days, not Gross Salary + Benefits, and Absent is display-only, so it is
+                # left out of the Total Income subtraction - Late and Other Att. only.
+                earned_row = bool(record_data.get('_earned_basis'))
                 for name in header_row_2:
-                    if name == 'Gross Pay':
+                    if name == 'Gross Pay' and earned_row:
+                        value = float(record_data.get('Gross Pay', 0) or 0)
+                    elif name == 'Gross Pay':
                         value = f"={col_letter['Gross Salary']}{row_num}+{col_letter['Benefits']}{row_num}"
+                    elif name == 'Total Income' and earned_row:
+                        value = (
+                            f"=MAX(0,{col_letter['Gross Pay']}{row_num}"
+                            f"-SUM({col_letter[absent_deduction_cols[1]]}{row_num}:"
+                            f"{col_letter[absent_deduction_cols[-1]]}{row_num}))"
+                        )
                     elif name == 'Total Income':
                         # The whole attendance block, as a range rather than two named
                         # columns. Naming Absent and Late individually meant any other

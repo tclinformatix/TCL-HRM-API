@@ -781,6 +781,9 @@ class ManualAttendanceUtils(AuditLogMixin):
             # Cache attendance settings per company so it is fetched once instead of
             # once per employee.
             attendance_settings_cache = {}
+            # Locked dates in the range, per company. Locking is a per-row flag, so a
+            # closed day is recognised by the company's other locked rows on that date.
+            locked_dates_cache = {}
 
             for employee_id in employee_ids:
                 try:
@@ -801,6 +804,16 @@ class ManualAttendanceUtils(AuditLogMixin):
                 if leave_policy and leave_policy.company_id != company_id:
                     errors.append({"employee_id": employee_id, "error": "Leave type does not belong to the employee's company"})
                     continue
+
+                if company_id not in locked_dates_cache:
+                    locked_dates_cache[company_id] = set(
+                        AttendanceRecord.objects.filter(
+                            employee__employee_company_id=company_id,
+                            date__range=(start_date, end_date),
+                            is_locked=True,
+                        ).values_list('date', flat=True).distinct()
+                    )
+                locked_dates = locked_dates_cache[company_id]
 
                 # Fetch existing attendance records and work schedules for the whole
                 # range in one query each, instead of once per date in the loop.
@@ -869,7 +882,9 @@ class ManualAttendanceUtils(AuditLogMixin):
                             continue
 
                         existing_record = existing_records.get(current_date)
-                        if existing_record and existing_record.is_locked:
+                        if (existing_record and existing_record.is_locked) or (
+                            existing_record is None and current_date in locked_dates
+                        ):
                             errors.append({
                                 "employee_id": employee_id,
                                 "date": str(current_date),
@@ -1268,6 +1283,14 @@ class ManualAttendanceUtils(AuditLogMixin):
             pending_logs = []
             holiday_overrides = []
 
+            # Locking is a per-row flag, so a closed day is recognised by the
+            # company's other locked rows on that date. No new row may appear inside it.
+            locked_dates = set(
+                AttendanceRecord.objects.filter(
+                    employee__employee_company_id=company_id, is_locked=True
+                ).values_list('date', flat=True).distinct()
+            )
+
             for index, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
                 if not row or all(cell in (None, '') for cell in row[1:6]):
                     continue
@@ -1369,7 +1392,9 @@ class ManualAttendanceUtils(AuditLogMixin):
                         continue
 
                     existing_record = AttendanceRecord.objects.filter(employee=employee, date=target_date).first()
-                    if existing_record and existing_record.is_locked:
+                    if (existing_record and existing_record.is_locked) or (
+                        existing_record is None and target_date in locked_dates
+                    ):
                         errors.append(self._row_error(index, "Attendance is Locked.", employee_id))
                         continue
 

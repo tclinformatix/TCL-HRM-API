@@ -1,3 +1,4 @@
+import os
 from rest_framework import serializers
 from django.db.models import Q
 from ..models import LeaveRequest,LeaveRequestDocuments,CompanyLeaveSignatoryLayer
@@ -87,11 +88,31 @@ class LeaveRequestDocumentSerializer(serializers.ModelSerializer):
         else:
             return None
 
+class LeaveRequestProtectedDocumentSerializer(serializers.ModelSerializer):
+    """Document metadata without the storage URL.
+
+    The HR detail page streams files through the authenticated
+    leave-management/<pk>/documents/<id>/preview/ endpoint, so the media path the
+    file actually lives at is never sent to the browser.
+    """
+    name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LeaveRequestDocuments
+        fields = [
+            'id',
+            'name',
+            'uploaded_at'
+        ]
+
+    def get_name(self,obj):
+        return os.path.basename(obj.document.name) if obj.document else None
+
 class LeaveRequestDetailSerializer(serializers.ModelSerializer):
     employee = serializers.SerializerMethodField()
     leave_policy = serializers.SerializerMethodField()
     approvals = serializers.SerializerMethodField()
-    documents = LeaveRequestDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
+    documents = LeaveRequestProtectedDocumentSerializer(source='leaverequestdocuments_set', many=True, read_only=True)
     created_by = serializers.SerializerMethodField()
     can_update = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
@@ -142,7 +163,8 @@ class LeaveRequestDetailSerializer(serializers.ModelSerializer):
                 'employee_id':obj.employee.employee_id,
                 'employee_full_name':obj.employee.employee_full_name(),
                 'employee_designation':obj.employee.employee_designation.title if obj.employee.employee_designation else None,
-                'employee_department':obj.employee.employee_department.name if obj.employee.employee_department else None
+                'employee_department':obj.employee.employee_department.name if obj.employee.employee_department else None,
+                'employee_working_location':obj.employee.employee_working_location.name if obj.employee.employee_working_location else None
             }
         return {}
 

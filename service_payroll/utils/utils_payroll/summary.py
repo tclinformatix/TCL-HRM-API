@@ -97,6 +97,7 @@ def summarise(queryset):
     records = list(queryset)
     scalars = queryset.aggregate(
         gross=Sum('gross_salary'),
+        earned_gross=Sum('earned_gross'),
         deductions=Sum('total_deductions'),
         net=Sum('net_salary'),
         allowances=Sum('total_allowances'),
@@ -107,6 +108,7 @@ def summarise(queryset):
     return {
         'total_employees': len(records),
         'total_gross_pay': scalars['gross'] or ZERO,
+        'total_earned_gross': scalars['earned_gross'] or ZERO,
         'total_deductions': scalars['deductions'] or ZERO,
         'total_net_pay': scalars['net'] or ZERO,
         'total_allowances': scalars['allowances'] or ZERO,

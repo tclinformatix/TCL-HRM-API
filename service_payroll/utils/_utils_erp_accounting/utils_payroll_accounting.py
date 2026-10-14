@@ -243,7 +243,11 @@ def _employee_accrual_row(record, payroll_run, line_items_by_type, mess_fooding_
     employee_id = record.employee.employee_id
 
     # ── Earnings ────────────────────────────────────────────────────────────
-    base_salary = money(record.base_salary)
+    # The salary the gross was built from. An EARNED record paid rate x paid days and never
+    # deducted its unpaid days (they are display-only `unpaid_attendance`), so posting the
+    # full contract salary would leave the employee unbalanced by exactly those days.
+    base_salary = money(record.earned_base_salary
+                        if getattr(record, 'is_earned_basis', False) else record.base_salary)
     overtime = _sum_json(record.overtime)
     bonus = _sum_json(record.bonuses)
 

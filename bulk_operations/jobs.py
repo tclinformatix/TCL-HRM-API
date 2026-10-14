@@ -84,6 +84,16 @@ def validate_job(job_id):
         status_message='Reading the uploaded file…',
     )
 
+    # Bound before parsing: a spec whose columns depend on its params has to be
+    # read against the same columns its template was built with.
+    try:
+        ctx = build_context(job)
+        spec = spec.for_context(ctx)
+    except Exception as exc:
+        logger.exception('Bulk validate: could not prepare job %s', job_id)
+        job.mark_failed(f'The upload could not be prepared. {exc}')
+        return
+
     try:
         with job.source_file.open('rb') as handle:
             parsed = parse_upload(spec, handle, job.upload_format)
@@ -96,7 +106,6 @@ def validate_job(job_id):
         return
 
     try:
-        ctx = build_context(job)
         return validate_job_rows(job, spec, ctx, parsed)
     except Exception as exc:
         logger.exception('Bulk validate: validation failed for job %s', job_id)
@@ -134,6 +143,7 @@ def commit_job(job_id, skip_invalid=True):
 
     try:
         ctx = build_context(job)
+        spec = spec.for_context(ctx)
         return commit_rows(job, spec, ctx, skip_invalid=skip_invalid)
     except Exception as exc:
         logger.exception('Bulk commit: failed for job %s', job_id)
@@ -167,6 +177,7 @@ def submit_job(job_id):
 
     try:
         ctx = build_context(job)
+        spec = spec.for_context(ctx)
         return submit_documents(job, spec, ctx, object_ids)
     except Exception as exc:
         logger.exception('Bulk submit: failed for job %s', job_id)
