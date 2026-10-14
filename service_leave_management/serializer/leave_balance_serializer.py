@@ -81,6 +81,7 @@ class EmployeeLeaveBalanceListSerializer(serializers.ModelSerializer):
             'year',
             'total_used_days',
             'carry_forward_balance',
+            'pending_leave_days',
             'leave_balance',
             'pending_leave_days',
             'available_balance',
