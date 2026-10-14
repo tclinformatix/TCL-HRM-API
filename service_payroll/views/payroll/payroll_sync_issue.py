@@ -34,8 +34,8 @@ class PayrollSyncIssueViewSet(viewsets.ViewSet):
                 .select_related('employee', 'payroll_run', 'changed_by')
                 .order_by('employee__employee_id', '-last_detected_at')
             )
-            # Waiting on something other than a recalculation (an emergency advance not yet
-            # migrated and disbursed): shown, but recalculating will not clear it.
+            # Waiting on something other than a recalculation: shown, but recalculating
+            # will not clear it.
             pending = pending_issue_ids(issues)
             record_ids = dict(
                 PayrollRecord.objects.filter(

@@ -19,3 +19,8 @@ class ServicePayrollConfig(AppConfig):
 
         from service_payroll import payroll_sync
         payroll_sync.setup()
+
+        from service_payroll.utils.utils_emergency_advance_payout.resolution import (
+            connect_signals as _connect_emergency_record_signals,
+        )
+        _connect_emergency_record_signals()

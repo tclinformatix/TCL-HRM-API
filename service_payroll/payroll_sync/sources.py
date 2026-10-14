@@ -26,7 +26,7 @@ def _money(value):
 def register_all():
     from mess_fooding.models import MessFoodingDebited, MessFoodingHeader
     from service_payroll.models import (
-        BonusRecord, EmergencyAdvancePayout, EmployeeAllowance, EmployeeDeduction,
+        BonusRecord, EmployeeAllowance, EmployeeDeduction,
         EmployeeLoan, EmployeeSalaryStructure, EmployeeTax, OvertimeRecord, SalaryAdvance,
     )
 
@@ -49,23 +49,6 @@ def register_all():
         describe=lambda l: f'Loan of {_money(l.loan_amount)}, installment '
                            f'{_money(l.installment_amount)}',
     ))
-    register_source(PayrollSource(
-        key='emergency_advance', label='Emergency Advance', model=EmergencyAdvancePayout,
-        # An early payout is payroll paying itself, not an input to it.
-        is_live=lambda e: e.kind == EmergencyAdvancePayout.KIND_EMERGENCY_ADVANCE,
-        tracked_fields=('employee_id', 'pay_period_id', 'amount', 'status'),
-        impacts=lambda e: [Impact(e.employee_id, pay_period_id=e.pay_period_id)],
-        describe=lambda e: f'Emergency advance of {_money(e.amount)} '
-                           f'({e.get_status_display()})',
-        # Payroll never reads the record itself, only the advance it becomes — and only once
-        # that advance is disbursed. Until then a recalculation still leaves it out.
-        pending=lambda e: e.status == EmergencyAdvancePayout.STATUS_NOT_MIGRATED or (
-            e.status == EmergencyAdvancePayout.STATUS_MIGRATED
-            and (e.migrated_advance is None
-                 or e.migrated_advance.status not in SalaryAdvance.RECOVERABLE_STATUSES)
-        ),
-    ))
-
     # --- earnings and deductions -------------------------------------------------------
     register_source(PayrollSource(
         key='employee_allowance', label='Allowance', model=EmployeeAllowance,

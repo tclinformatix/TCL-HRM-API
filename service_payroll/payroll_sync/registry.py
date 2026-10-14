@@ -20,8 +20,7 @@ A source answers three questions:
 
 Optionally, ``pending(obj)`` — the change is still not something payroll can pick up, so
 recalculating does not resolve it. Most inputs are read by the calculation, so a recalculation
-takes them in and the warning is done. An emergency advance is not: until it is migrated and
-the advance disbursed, recalculating leaves it out exactly as before.
+takes them in and the warning is done. No source uses it at present.
 """
 
 from dataclasses import dataclass

@@ -14,13 +14,18 @@ from system_manager.utils.error_handler import flatten_error
 
 from ....models import EmergencyAdvancePayout
 from ....utils._utils_erp_accounting.utils_erp_accounting_client import ERPAccountingError
+from ....utils.utils_payroll.utils_payroll_disbursement import DISBURSEMENT_FEATURES
 from ....utils.utils_emergency_advance_payout.emergency_advance_payout import (
     EmergencyAdvancePayoutUtils,
 )
 
 
 class EmergencyAdvancePayoutViewSet(AuditLogMixin, viewsets.ViewSet):
-    """Emergency Advance & Early Payouts — see ``emergency_advance_payout.py``."""
+    """Emergency Advance & Early Payouts — see ``emergency_advance_payout.py``.
+
+    ``create`` records a request; ``resolve`` acts on one, and each resolving action also
+    needs the permission of the flow it runs (payroll disbursement, salary advance).
+    """
 
     permission_classes = [IsAuthenticated]
     permission = 'emergency-advance-payout'
@@ -43,8 +48,8 @@ class EmergencyAdvancePayoutViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @require_permission([permission], ['view'])
     @action(detail=False, methods=['GET'])
-    def period_state(self, request):
-        return self._run(lambda: EmergencyAdvancePayoutUtils(request).period_state())
+    def creation_state(self, request):
+        return self._run(lambda: EmergencyAdvancePayoutUtils(request).creation_state())
 
     @require_permission([permission], ['view'])
     @action(detail=False, methods=['GET'])
@@ -52,33 +57,55 @@ class EmergencyAdvancePayoutViewSet(AuditLogMixin, viewsets.ViewSet):
         return self._run(lambda: EmergencyAdvancePayoutUtils(request).fetch_all())
 
     @require_permission([permission], ['view'])
+    @action(detail=False, methods=['GET'])
+    def summary(self, request):
+        return self._run(lambda: EmergencyAdvancePayoutUtils(request).summary())
+
+    @require_permission([permission, 'payroll-run-management', 'payroll-record-management'] + list(DISBURSEMENT_FEATURES), ['view'])
+    @action(detail=False, methods=['GET'])
+    def for_run(self, request):
+        """Emergency records a payroll run should warn about — read from the payroll screens."""
+        return self._run(lambda: EmergencyAdvancePayoutUtils(request).for_run())
+
+    @require_permission([permission], ['view'])
     @action(detail=True, methods=['GET'])
     def fetch(self, request, pk=None):
         return self._run(lambda: EmergencyAdvancePayoutUtils(request).fetch(pk))
+
+    @require_permission([permission], ['view'])
+    @action(detail=True, methods=['GET'])
+    def resolution(self, request, pk=None):
+        return self._run(lambda: EmergencyAdvancePayoutUtils(request).resolution(pk))
+
+    @require_permission([permission], ['resolve'])
+    @require_permission(DISBURSEMENT_FEATURES, ['mark-as-pay'])
+    @action(detail=True, methods=['POST'])
+    def resolve_via_payroll(self, request, pk=None):
+        """Pay the record from the approved payroll. Posts the disbursement voucher, so ERP
+        refusals are 400s with nothing paid."""
+        try:
+            return Response(EmergencyAdvancePayoutUtils(request).resolve_via_payroll(pk), status=status.HTTP_200_OK)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'Failed to pay from payroll: {flatten_error(e)}'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission([permission], ['resolve'])
+    @require_permission(['salary-advance-management'], ['create'])
+    @action(detail=True, methods=['POST'])
+    def start_advance(self, request, pk=None):
+        return self._run(lambda: EmergencyAdvancePayoutUtils(request).start_advance(pk), ok=status.HTTP_201_CREATED)
 
     @require_permission([permission], ['create'])
     @action(detail=False, methods=['POST'])
     def create_record(self, request):
         def create():
-            data = EmergencyAdvancePayoutUtils(request).create_not_migrated()
+            data = EmergencyAdvancePayoutUtils(request).create()
             self.log_action(request=request, action='CREATE',
                             model_name='EmergencyAdvancePayout', record_id=str(data['id']))
             return data
         return self._run(create, ok=status.HTTP_201_CREATED)
-
-    @require_permission([permission], ['disburse'])
-    @action(detail=False, methods=['POST'])
-    def disburse(self, request):
-        """Pay the approved salary now. Refusals (ERP, validation) are 400s: nothing was
-        paid and the message says what to fix."""
-        try:
-            data = EmergencyAdvancePayoutUtils(request).disburse()
-            return Response(data, status=status.HTTP_201_CREATED)
-        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
-            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'error': f'Failed to disburse: {flatten_error(e)}'},
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission([permission], ['update'])
     @action(detail=True, methods=['PATCH'])
@@ -108,7 +135,7 @@ class EmergencyAdvancePayoutViewSet(AuditLogMixin, viewsets.ViewSet):
                 request, 'service_payroll.EmergencyAdvancePayout',
                 company='employee__employee_company', location='employee__employee_working_location',
                 model_name='EmergencyAdvancePayout', record_id=pk,
-                label='Emergency Advance / Early Payout',
+                label='Emergency Record',
             )
             return Response(history, status=status.HTTP_200_OK)
         except HistoryNotFound as e:
