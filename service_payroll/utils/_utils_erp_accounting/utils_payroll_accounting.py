@@ -227,6 +227,11 @@ def _split_mess_fooding_by_mess(components, splits):
     return out
 
 
+def _payroll_location_ref(record):
+    """The record's snapshotted payroll location as ERP's reference id, or ``None``."""
+    return str(record.payroll_location_id) if record.payroll_location_id else None
+
+
 def _employee_accrual_row(record, payroll_run, line_items_by_type, mess_fooding_splits=()):
     """
     One employee's slice of the accrual voucher, balanced.
@@ -348,6 +353,11 @@ def _employee_accrual_row(record, payroll_run, line_items_by_type, mess_fooding_
         # accrual can name the HRM documents it covers, rather than being four hundred
         # employee-tagged lines with nothing to open behind them.
         'payroll_record_id': str(record.pk),
+        # The location this record was calculated against. ERP charges the cost centre from
+        # this rather than from its synced copy of the employee, which follows the employee's
+        # *current* salary location — a transfer between calculation and posting would
+        # otherwise charge one site in ERP while HRM shows the pay under another.
+        'payroll_location_id': _payroll_location_ref(record),
         'base_salary': str(base_salary),
         'overtime': str(overtime),
         'bonus': str(bonus),
@@ -496,6 +506,8 @@ def build_disbursement_payload(payroll_run, records, instruction, payment_date,
             # As on the accrual: the payslip behind this payment, so the voucher can name
             # the documents it settles.
             'payroll_record_id': str(record.pk),
+            # As on the accrual: the cost centre follows the record, not the employee.
+            'payroll_location_id': _payroll_location_ref(record),
             # This batch's amount: the whole net salary, or the part being paid now.
             'net_salary': str(money(amounts.get(str(employee_id), record.net_salary))),
             'payment_method': method,

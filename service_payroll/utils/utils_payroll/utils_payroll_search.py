@@ -39,16 +39,35 @@ class PayrollSearch:
         department and designation are matched by name through the small lookup tables, as
         the employee list does, so "rahim head office" narrows to one site.
         """
+        return cls._employee_search(prefix, extra_fields, {
+            f'{prefix}employee_salary_location_id': (CompanyLocation.objects.all(), ('name',)),
+            f'{prefix}employee_working_location_id': (CompanyLocation.objects.all(), ('name',)),
+            f'{prefix}employee_department_id': (CompanyDepartment.objects.all(), ('name',)),
+            f'{prefix}employee_designation_id': (Designation.objects.all(), ('title',)),
+        })
+
+    @classmethod
+    def record(cls, prefix='', extra_fields=()):
+        """
+        :meth:`employee`, for payroll records at ``prefix``.
+
+        Location, department and designation are matched against what the record snapshotted
+        when it was calculated, not the employee's current values — the same columns the sheet
+        shows, so a search never finds a row under a location it does not display.
+        """
+        return cls._employee_search(f'{prefix}employee__', extra_fields, {
+            f'{prefix}payroll_location_id': (CompanyLocation.objects.all(), ('name',)),
+            f'{prefix}department_id': (CompanyDepartment.objects.all(), ('name',)),
+            f'{prefix}designation_id': (Designation.objects.all(), ('title',)),
+        })
+
+    @classmethod
+    def _employee_search(cls, prefix, extra_fields, related_fields):
         return FuzzySearch(
             fields=[f'{prefix}search_full_name'],
             extra_fields=[f'{prefix}employee_id', *extra_fields],
             phonetic_field=f'{prefix}search_phonetic',
-            related_fields={
-                f'{prefix}employee_salary_location_id': (CompanyLocation.objects.all(), ('name',)),
-                f'{prefix}employee_working_location_id': (CompanyLocation.objects.all(), ('name',)),
-                f'{prefix}employee_department_id': (CompanyDepartment.objects.all(), ('name',)),
-                f'{prefix}employee_designation_id': (Designation.objects.all(), ('title',)),
-            },
+            related_fields=related_fields,
             threshold=cls.THRESHOLD,
             exact_field=f'{prefix}employee_id',
             # Every path above is a forward FK, so no join can duplicate a row.

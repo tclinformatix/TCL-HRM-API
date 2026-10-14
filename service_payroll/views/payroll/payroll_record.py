@@ -11,7 +11,9 @@ from system_manager.utils.private_user_data import PrivateUserData
 import pandas as pd
 from collections import OrderedDict
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils, PayrollUtils
-from service_payroll.utils.utils_payroll.payroll_location import payroll_location_q
+from service_payroll.utils.utils_payroll.payroll_location import (
+    RECORD_SNAPSHOT_SELECT, record_designation_title, record_location_q,
+)
 from service_payroll.utils.utils_payroll.utils_payroll_search import PayrollSearch
 from service_payroll.utils.utils_payroll.calculation.outstanding import (
     ARREARS_OWED_PREFIX, carried_to_next_period,
@@ -58,9 +60,8 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 PayrollRecord.objects
                 .filter(payroll_run__id=payroll_run_id)
                 .select_related(
-                    'employee', 'employee__employee_salary_location',
-                    'employee__employee_working_location',
-                    'employee__employee_department', 'employee__employee_designation',
+                    'employee', 'employee__employee_working_location',
+                    *RECORD_SNAPSHOT_SELECT,
                 )
                 .order_by('employee__employee_id')
             )
@@ -79,7 +80,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
             # pages (the Payroll Record page) gets one page, searched as the employee list is.
             if PayrollSearch.wants_page(request):
                 page, paginator = PayrollSearch.paginate(
-                    request, queryset, PayrollSearch.employee(),
+                    request, queryset, PayrollSearch.record(),
                     request.query_params.get('search', ''), tiebreak=('employee__employee_id',))
                 totals = paginator.matched.order_by().aggregate(
                     base_salary=Sum('base_salary'), gross_salary=Sum('gross_salary'),
@@ -1136,9 +1137,9 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                                 {"error": f"You don't have access to location: {location.name}"},
                                 status=status.HTTP_403_FORBIDDEN
                             )
-                    # The payroll location (salary, else working) — the rule the run,
-                    # the records sheet and the bank advice all group by.
-                    query &= payroll_location_q(locations)
+                    # The payroll location the record was calculated against — what the
+                    # run, the records sheet and the bank advice all group by.
+                    query &= record_location_q(locations)
                 except (ValueError, CompanyLocation.DoesNotExist):
                     return Response(
                         {"error": "Invalid location IDs"},
@@ -1190,8 +1191,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 'employee',
                 'employee__employee_company',
                 'employee__employee_working_location',
-                'employee__employee_department',
-                'employee__employee_designation',
+                *RECORD_SNAPSHOT_SELECT,
                 'payroll_run',
                 'payroll_run__pay_period'
             ).order_by(
@@ -1305,7 +1305,7 @@ class PayrollRecordViewSet(AuditLogMixin, viewsets.ViewSet):
                 row_data['S/N'] = s_n
                 row_data['Employee ID'] = record.employee.employee_id
                 row_data['Name'] = record.employee.employee_full_name()
-                row_data['Designation'] = record.employee.employee_designation.title if record.employee.employee_designation else ''
+                row_data['Designation'] = record_designation_title(record)
                 row_data['Joining Date'] = employee_obj.employee_joining_date
                 
                 # Gross Salary

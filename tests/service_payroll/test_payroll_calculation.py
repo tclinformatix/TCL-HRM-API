@@ -942,8 +942,11 @@ class AdminCalculationTests(PayrollEngineTestCase):
 
     def setUp(self):
         super().setUp()
+        # Both sites: employee_b, the latecomer these tests add, is paid at location_b, and an
+        # employee is only calculated into a run that covers their payroll location.
         self.run = self._payroll_run(
-            self.period_jan, [self.location_a], [self.employee_a], name='Admin Run',
+            self.period_jan, [self.location_a, self.location_b], [self.employee_a],
+            name='Admin Run',
         )
         # calculate_employees_on_run reads these off the run, so they have to be set on it
         # rather than passed — that is the whole point of the method.
@@ -1053,8 +1056,11 @@ class AdminHookWiringTests(PayrollEngineTestCase):
         from django.contrib import admin as django_admin
         from service_payroll.admin import PayrollRecordAdmin, PayrollRunAdmin
 
+        # Both sites: employee_b, the latecomer these tests add, is paid at location_b, and an
+        # employee is only calculated into a run that covers their payroll location.
         self.run = self._payroll_run(
-            self.period_jan, [self.location_a], [self.employee_a], name='Admin Run',
+            self.period_jan, [self.location_a, self.location_b], [self.employee_a],
+            name='Admin Run',
         )
         self.run.include_loans = True
         self.run.save()
@@ -2509,3 +2515,157 @@ class LoanArrearsAreNotReBilledTests(PayrollEngineTestCase):
         arrears.refresh_from_db()
         self.assertEqual(arrears.outstanding[carried_key], 15000.0)
         self.assertEqual(record.outstanding_deductions, {})
+
+
+class EmployeeSnapshotTests(PayrollEngineTestCase):
+    """
+    A calculated record freezes where, and as whom, the employee was paid.
+
+    Every payroll surface used to read location, department and designation off the employee,
+    so changing someone's salary location rewrote every run they had ever been paid in. The
+    record now keeps its own copy, refreshed only by recalculating it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from business_company.models import Designation
+        self.engineer = Designation.objects.create(company=self.company, title='Engineer')
+        self.manager = Designation.objects.create(company=self.company, title='Manager')
+        self.other_department = CompanyDepartment.objects.create(
+            company=self.company, name='Finance')
+        self.employee_a.employee_designation = self.engineer
+        self.employee_a.save()
+        self.run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        self._calculate(self.run, self.employee_a)
+
+    def _record(self):
+        return PayrollRecord.objects.get(payroll_run=self.run, employee=self.employee_a)
+
+    def _move_employee(self):
+        self.employee_a.employee_salary_location = self.location_b
+        self.employee_a.employee_department = self.other_department
+        self.employee_a.employee_designation = self.manager
+        self.employee_a.save()
+
+    def test_the_calculation_snapshots_location_department_and_designation(self):
+        record = self._record()
+        self.assertEqual(record.payroll_location, self.location_a)
+        self.assertEqual(record.department, self.department)
+        self.assertEqual(record.designation, self.engineer)
+
+    def test_the_mirror_holds_the_same_snapshot(self):
+        mirror = PayrollRecordSystemGenerated.objects.get(
+            payroll_run=self.run, employee=self.employee_a)
+        self.assertEqual(mirror.payroll_location, self.location_a)
+        self.assertEqual(mirror.department, self.department)
+        self.assertEqual(mirror.designation, self.engineer)
+
+    def test_changing_the_employee_does_not_rewrite_the_record(self):
+        from service_payroll.serializers import PayrollRecordSerializer
+        self._move_employee()
+
+        data = PayrollRecordSerializer(self._record()).data
+        self.assertEqual(data['employee_payroll_location'], self.location_a.name)
+        self.assertEqual(data['employee_payroll_location_id'], self.location_a.pk)
+        self.assertEqual(data['employee_department'], self.department.name)
+        self.assertEqual(data['employee_designation'], 'Engineer')
+
+    def test_the_location_filter_matches_the_snapshot_not_the_employee(self):
+        from service_payroll.utils.utils_payroll.payroll_location import record_location_q
+        self._move_employee()
+
+        records = PayrollRecord.objects.filter(payroll_run=self.run)
+        self.assertTrue(records.filter(record_location_q([self.location_a])).exists())
+        self.assertFalse(records.filter(record_location_q([self.location_b])).exists())
+
+    def test_a_report_groups_by_the_snapshot(self):
+        from service_payroll.reports.base import payroll_records as pr
+        self._move_employee()
+
+        record = self._record()
+        self.assertEqual(pr.location_full_name(record), self.location_a.name)
+        self.assertEqual(pr.department_of(record), self.department.name)
+        self.assertEqual(pr.designation_of(record), 'Engineer')
+
+    def test_recalculating_picks_up_the_new_values(self):
+        self._move_employee()
+        self.run.location.add(self.location_b)
+
+        records, errors = PayrollUtils.recalculate_employees_on_run(self.run, [self.employee_a])
+
+        self.assertEqual(errors, [])
+        record = self._record()
+        self.assertEqual(record.payroll_location, self.location_b)
+        self.assertEqual(record.department, self.other_department)
+        self.assertEqual(record.designation, self.manager)
+
+    def test_recalculating_into_a_location_the_run_does_not_cover_is_refused(self):
+        self._move_employee()
+
+        records, errors = PayrollUtils.recalculate_employees_on_run(self.run, [self.employee_a])
+
+        self.assertEqual(records, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn(self.location_b.name, errors[0])
+        self.assertIn('does not cover', errors[0])
+
+    def test_a_record_created_outside_the_calculation_still_gets_a_snapshot(self):
+        run = self._payroll_run(self.period_feb, [self.location_b], [self.employee_b])
+        record = PayrollRecord.objects.create(payroll_run=run, employee=self.employee_b)
+
+        self.assertEqual(record.payroll_location, self.location_b)
+        self.assertEqual(record.department, self.department)
+
+    def test_saving_an_existing_record_never_refreshes_the_snapshot(self):
+        self._move_employee()
+        record = self._record()
+        record.remarks = 'edited on the sheet'
+        record.save()
+
+        record.refresh_from_db()
+        self.assertEqual(record.payroll_location, self.location_a)
+
+    def test_the_erp_accrual_charges_the_snapshot_location(self):
+        """ERP picks the cost centre from this, not from its synced copy of the employee."""
+        from service_payroll.utils._utils_erp_accounting.utils_payroll_accounting import (
+            build_accrual_payload,
+        )
+        self._move_employee()
+
+        row = build_accrual_payload(self.run)['employees'][0]
+        self.assertEqual(row['payroll_location_id'], str(self.location_a.pk))
+
+    def _backfill(self):
+        from importlib import import_module
+
+        from django.apps import apps
+        import_module(
+            'service_payroll.migrations.0122_backfill_payroll_record_employee_snapshot'
+        ).backfill(apps, None)
+
+    def test_the_backfill_uses_a_single_location_runs_own_location(self):
+        """Eligibility only let people paid at that site in, so the run's location is exact."""
+        PayrollRecord.objects.update(payroll_location=None, department=None, designation=None)
+        self._move_employee()
+
+        self._backfill()
+
+        record = self._record()
+        self.assertEqual(record.payroll_location, self.location_a)
+        # Nothing recorded these at the time; the employee's current values are the best left.
+        self.assertEqual(record.department, self.other_department)
+        self.assertEqual(record.designation, self.manager)
+
+    def test_the_backfill_falls_back_to_the_employee_for_a_multi_location_run(self):
+        self.run.location.add(self.location_b)
+        PayrollRecord.objects.update(payroll_location=None)
+        PayrollRecordSystemGenerated.objects.update(payroll_location=None)
+        self._move_employee()
+
+        self._backfill()
+
+        self.assertEqual(self._record().payroll_location, self.location_b)
+        self.assertEqual(
+            PayrollRecordSystemGenerated.objects.get(payroll_run=self.run).payroll_location,
+            self.location_b,
+        )

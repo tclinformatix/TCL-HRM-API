@@ -4,7 +4,8 @@ What a payroll run's numbers say, beyond its totals — for the run page's chart
 Two views, each one grouped query:
 
 * **By location** — headcount, net pay and how much of it has been paid, per payroll
-  location (salary location, else working location — the rule in ``payroll_location``).
+  location (salary location, else working location — the rule in ``payroll_location``), as
+  snapshotted onto each record when it was calculated.
   The biggest sites first; the tail is folded into "Other" so a 20-site run stays readable.
 * **Salary bands** — how many people take home how much. A total says what the run costs;
   the spread says who it is paying, and a band that suddenly fills up is the first sign a
@@ -43,9 +44,7 @@ def _band_label(low, high):
 def by_location(records):
     rows = (records
             .annotate(location_name=Coalesce(
-                'employee__employee_salary_location__name',
-                'employee__employee_working_location__name',
-                Value('Unassigned')))
+                'payroll_location__name', Value('Unassigned')))
             .values('location_name')
             .annotate(headcount=Count('pk'), net=Sum('net_salary'),
                       paid=Sum(Coalesce(F('amount_paid'), Value(ZERO))))
