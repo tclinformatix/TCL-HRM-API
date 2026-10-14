@@ -4219,6 +4219,7 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
             'days_late','days_half_day','days_on_leave','days_unrecorded','weekly_holidays','special_holidays','total_holidays','unpaid_days',
             'leave','total_allowances','benefits','gross_salary','earned_base_salary','earned_gross','attendance_deductions','total_income',
+            'salary_basis','per_day_rate','attendance_pay_rates','unpaid_attendance',
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
             'total','net_salary','outstanding_deductions_for_current_month','arrears_owed_at_period_start','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
@@ -4235,6 +4236,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'arrears_owed_at_period_start',
             # Written only by disbursement, for the same reason.
             'amount_paid',
+            # Priced by the calculation (earned pay), never taken from a client.
+            'salary_basis', 'per_day_rate', 'attendance_pay_rates', 'unpaid_attendance',
         ]
     def get_employee_payroll_location(self, obj):
         from service_payroll.utils.utils_payroll.payroll_location import record_location_name
@@ -4687,6 +4690,12 @@ def payroll_collection_breakdown(collection):
     }
 
     gross_salary = _decimal(record.base_salary)
+    # EARNED records pay rate x paid days. Their unpaid days are reported for information
+    # and are not part of the ladder: Gross Pay is Earned Salary + Total Allowance.
+    earned_basis = getattr(record, 'is_earned_basis', False)
+    earned_salary = _decimal(record.earned_base_salary) if earned_basis else gross_salary
+    unpaid = _amount_rows(record.unpaid_attendance) if earned_basis else []
+    total_unpaid = _total_of(unpaid)
 
     benefits = _benefit_rows(record)
     total_allowance = _decimal(record.total_allowances)
@@ -4729,6 +4738,19 @@ def payroll_collection_breakdown(collection):
          'kind': 'amount', 'amount': gross_salary,
          'description': 'The employee\'s contractual base salary for the period.'},
 
+        *([
+            {'sequence': 1.1, 'key': 'earned_salary', 'label': 'Earned Salary',
+             'kind': 'amount', 'amount': earned_salary,
+             'formula': 'Daily Rate x Paid Days',
+             'description': 'The salary the attendance earned: present, late, paid leave and '
+                            'holidays at the daily rate, never more than the Gross Salary.'},
+            {'sequence': 1.2, 'key': 'unpaid_attendance', 'label': 'Unpaid Days',
+             'kind': 'lines', 'items': unpaid, 'informational': True,
+             'total_label': 'Not Paid (for information)', 'total': total_unpaid,
+             'description': 'Days not paid - absence and the like. Shown for information '
+                            'only: they were never earned, so nothing is deducted.'},
+        ] if earned_basis else []),
+
         {'sequence': 2, 'key': 'benefits', 'label': 'Benefits',
          'kind': 'lines', 'items': benefits,
          'total_label': 'Total Allowance', 'total': total_allowance,
@@ -4736,7 +4758,8 @@ def payroll_collection_breakdown(collection):
 
         {'sequence': 3, 'key': 'gross_pay', 'label': 'Gross Pay',
          'kind': 'amount', 'amount': gross_pay,
-         'formula': 'Gross Salary + Total Allowance',
+         'formula': ('Earned Salary + Total Allowance' if earned_basis
+                     else 'Gross Salary + Total Allowance'),
          'description': 'Total earnings before anything is deducted.'},
 
         {'sequence': 4, 'key': 'attendance_deduction', 'label': 'Attendance Deduction',
@@ -4783,6 +4806,9 @@ def payroll_collection_breakdown(collection):
 
         'totals': {
             'gross_salary': gross_salary,
+            'salary_basis': record.salary_basis,
+            'earned_salary': earned_salary,
+            'total_unpaid_attendance': total_unpaid,
             'total_allowance': total_allowance,
             'gross_pay': gross_pay,
             'total_attendance_deduction': total_attendance,

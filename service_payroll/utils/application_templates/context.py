@@ -218,6 +218,12 @@ class ApplicationContextBuilder:
         return {
             'summary': [
                 _row('Gross Salary', totals['gross_salary'], is_total=True),
+                # Earned pay: Gross Pay is built from the earned salary, and the unpaid
+                # days are stated, not subtracted - see payroll_collection_breakdown.
+                *([_row('Earned Salary', totals['earned_salary'], is_total=True),
+                   _row('Unpaid Days (not paid, for information)',
+                        totals['total_unpaid_attendance'], is_total=True)]
+                  if totals.get('salary_basis') == 'EARNED' else []),
                 _row('Total Allowance', totals['total_allowance'], is_total=True),
                 _row('Gross Pay', totals['gross_pay'], is_total=True),
                 _row('Total Attendance Deduction',

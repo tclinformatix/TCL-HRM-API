@@ -67,6 +67,10 @@ DEDUCTION_FAMILIES = (
     (ordering.ADVANCE_FAMILY, 'Advance', True),
 )
 ATTENDANCE_FAMILY = (ordering.ATTENDANCE_FAMILY, 'Attendance', True)
+#: Earned pay's unpaid days (Absent Deduction, ...): shown beside the attendance deductions
+#: as the sheet shows them, read-only - they are derived from the day counts and never
+#: deducted, so there is nothing to type.
+UNPAID_FAMILY = ('unpaid_attendance', 'Unpaid', False)
 
 #: Editable day counts: `(key, header, PayrollRecord field)`.
 DAY_COLUMNS = (
@@ -101,8 +105,11 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
         'One row per employee of this payroll run. Do not add or remove employees here - '
         'use Add Employees on the run.',
         'Grey columns are for reference and are ignored on upload: identity, Work Days, '
-        'Leave, Unrecorded, regular and tax deductions (recalculated by the system) and '
-        'the totals.',
+        'Leave, Unrecorded, the unpaid days (Absent Deduction and the like), regular and '
+        'tax deductions (recalculated by the system) and the totals.',
+        'Gross Pay is the daily rate x paid days (present, late, paid leave, holidays) plus '
+        'benefits. Unpaid days are shown for information, never deducted; only the late '
+        'penalty comes off Total Income. Change the day counts to change the pay.',
         'A blank cell keeps the current value. Type 0 to clear an amount.',
         'Present + Half Day + Late + Absent + Leave cannot exceed Work Days.',
         'Amounts are whole taka; a fraction of .5 or more rounds up.',
@@ -183,7 +190,7 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
             return ranked + sorted(held - set(ranked))
 
         base_headers = {column.header.lower() for column in self.columns}
-        all_families = EARNING_FAMILIES + (ATTENDANCE_FAMILY,) + DEDUCTION_FAMILIES
+        all_families = EARNING_FAMILIES + (UNPAID_FAMILY, ATTENDANCE_FAMILY) + DEDUCTION_FAMILIES
         name_count = {}
         for field, _label, _editable in all_families:
             for name in names_in(field):
@@ -223,7 +230,7 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
             identity + days
             + family_columns(EARNING_FAMILIES)
             + [base['gross_pay']]
-            + family_columns((ATTENDANCE_FAMILY,))
+            + family_columns((UNPAID_FAMILY, ATTENDANCE_FAMILY))
             + [base['total_income']]
             + family_columns(DEDUCTION_FAMILIES)
             + [base['net_salary'], base['remarks']]

@@ -2000,6 +2000,23 @@ class PayrollRecordSystemGenerated(models.Model):
     # days; not the late penalty) off up front. Derived on every save; never written directly.
     earned_base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
     earned_gross = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
+
+    # How `gross_salary` was built - see attendance_rules.SALARY_BASIS_*. FULL is every
+    # record calculated before earned pay existed (full salary, absence deducted), so they
+    # keep reading exactly as they were finalised. EARNED records pay rate x paid days
+    # (`earned_base_salary`), and their unpaid days live in `unpaid_attendance`.
+    salary_basis = models.CharField(
+        max_length=10, default=attendance_rules.SALARY_BASIS_FULL,
+        choices=[(attendance_rules.SALARY_BASIS_FULL, 'Full salary less attendance'),
+                 (attendance_rules.SALARY_BASIS_EARNED, 'Earned (rate x paid days)')])
+    #: The daily wage the record was priced at, whole taka.
+    per_day_rate = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    #: `{status: pay%}` as applied, so the record sheet recomputes earned pay live with the
+    #: same rules the calculation used.
+    attendance_pay_rates = models.JSONField(default=dict, null=True, blank=True)
+    #: EARNED only. `{description: amount}` of the days not paid - Absent Deduction, Unpaid
+    #: Days (Not Employed), ... Display only: never summed into any deduction or total.
+    unpaid_attendance = models.JSONField(default=dict, null=True, blank=True)
     
     # Deductions
     regular_deductions = models.JSONField(default=dict,null=True,blank=True)
@@ -2117,8 +2134,15 @@ class PayrollRecordSystemGenerated(models.Model):
         self.total_deductions = total_deductions
 
 
+    @property
+    def is_earned_basis(self):
+        return self.salary_basis == attendance_rules.SALARY_BASIS_EARNED
+
     def calculate_gross_salary(self):
-        self.gross_salary = max(0,Decimal(self.total_allowances + self.base_salary ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+        # EARNED: the salary the attendance earned, never the full contract salary - a
+        # re-save must not quietly pay the unpaid days back.
+        base = self.earned_base_salary if self.is_earned_basis else self.base_salary
+        self.gross_salary = max(0,Decimal(self.total_allowances + Decimal(str(base or 0))).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     
     def calculate_net_salary(self):
         """Calculate net salary after deductions"""
@@ -2137,9 +2161,13 @@ class PayrollRecordSystemGenerated(models.Model):
         Reads only - it never touches gross, deductions or net - so it is safe on the
         ``skip_recalculate`` path, where those are the waterfall's and must stay as written.
         """
-        unearned = attendance_rules.unearned_amount(self.attendance_deductions)
-        earned_base = max(Decimal('0'), Decimal(str(self.base_salary or 0)) - unearned)
-        self.earned_base_salary = earned_base.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        if self.is_earned_basis:
+            # Priced by the calculation (rate x paid days); nothing to derive.
+            earned_base = Decimal(str(self.earned_base_salary or 0))
+        else:
+            unearned = attendance_rules.unearned_amount(self.attendance_deductions)
+            earned_base = max(Decimal('0'), Decimal(str(self.base_salary or 0)) - unearned)
+            self.earned_base_salary = earned_base.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         self.earned_gross = max(
             Decimal('0'), earned_base + Decimal(str(self.total_allowances or 0)),
         ).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
@@ -2196,6 +2224,23 @@ class PayrollRecord(models.Model):
     # days; not the late penalty) off up front. Derived on every save; never written directly.
     earned_base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
     earned_gross = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
+
+    # How `gross_salary` was built - see attendance_rules.SALARY_BASIS_*. FULL is every
+    # record calculated before earned pay existed (full salary, absence deducted), so they
+    # keep reading exactly as they were finalised. EARNED records pay rate x paid days
+    # (`earned_base_salary`), and their unpaid days live in `unpaid_attendance`.
+    salary_basis = models.CharField(
+        max_length=10, default=attendance_rules.SALARY_BASIS_FULL,
+        choices=[(attendance_rules.SALARY_BASIS_FULL, 'Full salary less attendance'),
+                 (attendance_rules.SALARY_BASIS_EARNED, 'Earned (rate x paid days)')])
+    #: The daily wage the record was priced at, whole taka.
+    per_day_rate = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    #: `{status: pay%}` as applied, so the record sheet recomputes earned pay live with the
+    #: same rules the calculation used.
+    attendance_pay_rates = models.JSONField(default=dict, null=True, blank=True)
+    #: EARNED only. `{description: amount}` of the days not paid - Absent Deduction, Unpaid
+    #: Days (Not Employed), ... Display only: never summed into any deduction or total.
+    unpaid_attendance = models.JSONField(default=dict, null=True, blank=True)
     
     # Deductions
     regular_deductions = models.JSONField(default=dict,null=True,blank=True)
@@ -2356,8 +2401,15 @@ class PayrollRecord(models.Model):
         self.total_deductions = total_deductions
 
 
+    @property
+    def is_earned_basis(self):
+        return self.salary_basis == attendance_rules.SALARY_BASIS_EARNED
+
     def calculate_gross_salary(self):
-        self.gross_salary = max(0,Decimal(self.total_allowances + self.base_salary ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+        # EARNED: the salary the attendance earned, never the full contract salary - a
+        # re-save must not quietly pay the unpaid days back.
+        base = self.earned_base_salary if self.is_earned_basis else self.base_salary
+        self.gross_salary = max(0,Decimal(self.total_allowances + Decimal(str(base or 0))).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     
     def calculate_net_salary(self):
         """Calculate net salary after deductions"""
@@ -2376,9 +2428,13 @@ class PayrollRecord(models.Model):
         Reads only - it never touches gross, deductions or net - so it is safe on the
         ``skip_recalculate`` path, where those are the waterfall's and must stay as written.
         """
-        unearned = attendance_rules.unearned_amount(self.attendance_deductions)
-        earned_base = max(Decimal('0'), Decimal(str(self.base_salary or 0)) - unearned)
-        self.earned_base_salary = earned_base.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        if self.is_earned_basis:
+            # Priced by the calculation (rate x paid days); nothing to derive.
+            earned_base = Decimal(str(self.earned_base_salary or 0))
+        else:
+            unearned = attendance_rules.unearned_amount(self.attendance_deductions)
+            earned_base = max(Decimal('0'), Decimal(str(self.base_salary or 0)) - unearned)
+            self.earned_base_salary = earned_base.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
         self.earned_gross = max(
             Decimal('0'), earned_base + Decimal(str(self.total_allowances or 0)),
         ).quantize(Decimal('1'), rounding=ROUND_HALF_UP)

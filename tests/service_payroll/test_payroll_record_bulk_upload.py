@@ -126,6 +126,17 @@ class PayrollRecordBulkUploadTests(PayrollEngineTestCase):
         # The registered spec is untouched.
         self.assertEqual(payroll_record_bulk_spec.money_columns, {})
 
+    def test_unpaid_days_are_read_only_columns(self):
+        """Earned pay: Absent is shown beside the attendance deductions, never editable."""
+        PayrollRecord.objects.filter(pk=self.record_a.pk).update(
+            unpaid_attendance={'Absent Deduction': 968.0})
+        bound = payroll_record_bulk_spec.for_context(self._ctx())
+        key = next(k for k, (field, name) in bound.money_columns.items()
+                   if field == 'unpaid_attendance' and name == 'Absent Deduction')
+        self.assertTrue(bound.column(key).locked)
+        headers = [column.header for column in bound.columns]
+        self.assertLess(headers.index('Absent Deduction'), headers.index('Total Income'))
+
     def test_template_is_prefilled_with_every_record(self):
         sheet = self._template().worksheets[0]
         self.assertEqual(self._cell(sheet, 'EMP-A', 'House Rent').value, 5000)

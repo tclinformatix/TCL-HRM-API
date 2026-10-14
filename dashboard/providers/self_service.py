@@ -1210,13 +1210,18 @@ class MyPayForecastProvider(SelfServiceProvider):
             company, location, department, pay_period.start_date,
         )
         rate = attendance_rules.daily_rate(employee, structure, pay_period)
-        line_items = attendance_rules.build_attendance_line_items(
-            rate, working_data, rules, pay_period,
+        # Priced as payroll prices it: the daily rate for each paid day, with only the
+        # penalties (late) deducted. Unpaid days are reported, not deducted - they were
+        # never earned - so a forecast cannot disagree with the payslip it predicts.
+        earned = attendance_rules.earned_pay(
+            Decimal(structure.salary_amount or 0), rate, working_data, rules, pay_period,
+            unpaid_days=working_data.get('unpaid_days', 0),
         )
+        line_items = earned['penalty_items']
         attendance_total = sum((item['amount'] for item in line_items), Decimal('0'))
 
         recoveries = self._recoveries(PayrollUtils, employee, pay_period)
-        gross = Decimal(structure.salary_amount or 0)
+        gross = Decimal(earned['earned_base'])
 
         return {
             'pay_period': {
@@ -1256,6 +1261,13 @@ class MyPayForecastProvider(SelfServiceProvider):
                 for item in line_items
             ],
             'attendance_deduction_total': float(attendance_total),
+            # Days not paid this period (absence and the like): already left out of
+            # `gross`, listed so the gap to the full salary is explained.
+            'unpaid_days': [
+                {**item, 'amount': float(item['amount'])}
+                for item in earned['unpaid_items']
+            ],
+            'salary': float(structure.salary_amount or 0),
             'upcoming_recoveries': recoveries,
             'projected_before_tax': float(
                 gross - attendance_total - Decimal(str(recoveries['total']))
