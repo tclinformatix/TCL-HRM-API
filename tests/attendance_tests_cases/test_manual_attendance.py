@@ -422,6 +422,17 @@ class BulkUpdateManualAttendanceTest(ManualAttendanceTestBase):
         self.assertEqual(self.record(MONDAY).status, 'absent')
         self.assertEqual(self.record(MONDAY + dt.timedelta(days=1)).status, 'present')
 
+    def test_no_new_record_on_a_day_locked_for_the_company(self):
+        colleague = self.employee(self.alpha, self.alpha_hq)
+        AttendanceRecord.objects.create(employee=colleague, date=MONDAY, status='present', is_locked=True)
+
+        response = self.bulk_update(MONDAY, MONDAY + dt.timedelta(days=1), status='present')
+
+        self.assertEqual(response.data['summary']['errors_count'], 1)
+        self.assertEqual(response.data['errors'][0]['date'], str(MONDAY))
+        self.assertIsNone(self.record(MONDAY))
+        self.assertEqual(self.record(MONDAY + dt.timedelta(days=1)).status, 'present')
+
     def test_leave_type_from_another_company_is_refused_per_employee(self):
         foreign = CompanyLeavePolicy.objects.create(company=self.beta, leave_type='Casual Leave', leave_days_per_year=10)
 
@@ -473,6 +484,16 @@ class BulkUploadManualAttendanceTest(ManualAttendanceTestBase):
         self.assertEqual(response.status_code, 400)
         self.assertIn('Row 3', str(response.data))
         self.assertFalse(AttendanceRecord.objects.filter(employee=self.subject).exists())
+
+    def test_no_new_record_on_a_day_locked_for_the_company(self):
+        colleague = self.employee(self.alpha, self.alpha_hq)
+        AttendanceRecord.objects.create(employee=colleague, date=MONDAY, status='present', is_locked=True)
+
+        response = self.upload(self.row())
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Attendance is Locked', str(response.data))
+        self.assertIsNone(self.record())
 
     def test_on_leave_row_needs_a_leave_type(self):
         response = self.upload(self.row(status='On Leave'))
