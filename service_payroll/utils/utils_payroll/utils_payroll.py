@@ -58,6 +58,7 @@ from service_payroll.utils.utils_payroll.payroll_location import (
 )
 from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
 from service_payroll.utils.utils_payroll.calculation import persistence, waterfall
+from service_payroll.utils.utils_payroll.money import round_amounts, round_taka
 from reportlab.lib.units import inch
 from django.core.serializers.json import DjangoJSONEncoder
 import json
@@ -2209,7 +2210,10 @@ class PayrollUtils(AuditLogMixin):
         for key, value in (user_dict or {}).items():
             if key in stored_dict:
                 try:
-                    if Decimal(str(value)) == Decimal(str(stored_dict[key])):
+                    # Compared to the whole taka: the request is rounded on the way in (see
+                    # `_round_record_input`), so a figure stored with decimals before that
+                    # rule existed would otherwise never be recognised as its own echo.
+                    if round_taka(value) == round_taka(stored_dict[key]):
                         continue
                 except (InvalidOperation, TypeError, ValueError):
                     # Unparseable either side: not demonstrably an echo, so treat it as an
@@ -2219,11 +2223,42 @@ class PayrollUtils(AuditLogMixin):
 
         return edits
 
+    #: The money fields of a payroll record sheet row: what an operator can type an amount
+    #: into, on the sheet or through the Excel bulk update.
+    RECORD_INPUT_AMOUNT_FIELDS = ('base_salary', 'gross_salary')
+    RECORD_INPUT_AMOUNT_DICTS = (
+        'allowances', 'overtime', 'bonuses', 'remaining_amount_after_company_tax_policy',
+        'attendance_deductions', 'regular_deductions', 'tax_deductions', 'loan_deductions',
+        'advance_deductions', 'outstanding_deductions',
+    )
+
+    @staticmethod
+    def _round_record_input(record_data):
+        """A copy of ``record_data`` with every amount rounded to the whole taka.
+
+        Typed amounts follow the same rule as calculated ones (see ``utils_payroll.money``),
+        so a payroll record never stores a fraction. Done on the way in rather than in
+        ``PayrollRecord.save()``: saves also happen on approved and paid records (payment
+        status, holds), and rounding there would quietly rewrite historical amounts.
+        """
+        rounded = dict(record_data)
+        for field in PayrollUtils.RECORD_INPUT_AMOUNT_FIELDS:
+            if rounded.get(field) not in (None, ''):
+                try:
+                    rounded[field] = round_taka(rounded[field])
+                except (InvalidOperation, TypeError, ValueError):
+                    pass  # left for the normal conversion below to reject
+        for field in PayrollUtils.RECORD_INPUT_AMOUNT_DICTS:
+            if isinstance(rounded.get(field), dict):
+                rounded[field] = round_amounts(rounded[field])
+        return rounded
+
     @staticmethod
     def update_payroll_record_calculation(record_data):
 
         try:
             with transaction.atomic():
+                record_data = PayrollUtils._round_record_input(record_data)
                 pk = record_data.get('id')
                 if not pk:
                     raise serializers.ValidationError(f"Missing 'id' in record: {record_data}")
@@ -4239,9 +4274,9 @@ class PayrollUtils(AuditLogMixin):
         if annual:
             line_item_type = f'YEARLY-DEDUCTION-{fiscal_year_start.year}-{fiscal_year_end.year}'
             window_start, window_end = fiscal_year_start, fiscal_year_end
-            mess_fooding_amount = mess_fooding.amount_for_fiscal_year(
+            mess_fooding_amount = round_taka(mess_fooding.amount_for_fiscal_year(
                 employee, fiscal_year_start, fiscal_year_end, payroll_run
-            )
+            ))
 
             def employee_deduction_amount(deduction):
                 return PayrollCalculationUtils.calculate_annual_deduction_amount(
@@ -4255,9 +4290,9 @@ class PayrollUtils(AuditLogMixin):
         else:
             line_item_type = f'MONTHLY-DEDUCTION-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}'
             window_start, window_end = pay_period.start_date, pay_period.end_date
-            mess_fooding_amount = mess_fooding.amount_for_period(
+            mess_fooding_amount = round_taka(mess_fooding.amount_for_period(
                 employee, pay_period, payroll_run
-            )
+            ))
 
             def employee_deduction_amount(deduction):
                 return PayrollCalculationUtils.calculate_deduction_amount(
@@ -4554,12 +4589,14 @@ class PayrollUtils(AuditLogMixin):
             
             for overtime in overtime_records:
                 if overtime.total_amount > Decimal('0.00'):
-                    total_overtime += overtime.total_amount
+                    # The claim keeps its exact amount; payroll pays it to the whole taka.
+                    overtime_amount = round_taka(overtime.total_amount)
+                    total_overtime += overtime_amount
                     overtime_hours += overtime.hours_worked
                     line_items.append({
                         'line_item_type': f'YEARLY-OVERTIME-{fiscal_year_start.year}-{fiscal_year_end.year}',
                         'description': f"{overtime.overtime_type.overtime_name}",
-                        'amount': overtime.total_amount,
+                        'amount': overtime_amount,
                         'overtime_record': overtime,
                         'overtime_paid':True,
                         'explanation':f"Annual Overtime of Category - {overtime.overtime_type.overtime_name}, Calculated For Tax",
@@ -4574,12 +4611,14 @@ class PayrollUtils(AuditLogMixin):
 
             for overtime in overtime_records:
                 if overtime.total_amount > Decimal('0.00'):
-                    total_overtime += overtime.total_amount
+                    # The claim keeps its exact amount; payroll pays it to the whole taka.
+                    overtime_amount = round_taka(overtime.total_amount)
+                    total_overtime += overtime_amount
                     overtime_hours += overtime.hours_worked
                     line_items.append({
                         'line_item_type': f'MONTHLY-OVERTIME-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
                         'description': f"{overtime.overtime_type.overtime_name}",
-                        'amount': overtime.total_amount,
+                        'amount': overtime_amount,
                         'overtime_record': overtime,
                         'overtime_paid':True,
                         'created_at':timezone.now()
@@ -4627,11 +4666,14 @@ class PayrollUtils(AuditLogMixin):
                     })
 
             employee_salary = EmployeeSalaryStructure.objects.filter(employee=employee).first().salary_amount
+            # Each Eid bonus is half a month's salary, to the whole taka (.5 rounds up). It was
+            # `salary // 2`, which always rounded down.
+            eid_bonus = round_taka(Decimal(str(employee_salary)) / 2)
             #two annual bonuses getting added to the tax calculation bonus
             line_items.append({
                         'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
                         'description': "Eid-Ul-Fitr",
-                        'amount': employee_salary//2,
+                        'amount': eid_bonus,
                         'bonus_record': None,
                         'explanation':f"Annual Bonus of Category - Eid-Ul-Fitr, Calculated For Tax",
                         'created_at':timezone.now()
@@ -4639,13 +4681,14 @@ class PayrollUtils(AuditLogMixin):
             line_items.append({
                         'line_item_type': f'YEARLY-BONUS-{fiscal_start_year.year}-{fiscal_end_year.year}',
                         'description': "Eid-Ul-Adha",
-                        'amount': employee_salary//2,
+                        'amount': eid_bonus,
                         'bonus_record': None,
                         'explanation':f"Annual Bonus of Category - Eid-Ul-Adha, Calculated For Tax",
                         'created_at':timezone.now()
                     })
             
-            total_bonuses += employee_salary
+            # The two line items, so the total always equals what they add up to.
+            total_bonuses += eid_bonus * 2
         else:
             bonus_records = BonusRecord.objects.filter(
                 employee=employee,

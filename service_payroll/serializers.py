@@ -4376,6 +4376,11 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         """Custom update to handle calculated fields"""
+        # Typed amounts to the whole taka, as on the sheet's own save path. Imported here
+        # for the same circular-import reason as `get_total`.
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+        validated_data = PayrollUtils._round_record_input(validated_data)
+
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
 
