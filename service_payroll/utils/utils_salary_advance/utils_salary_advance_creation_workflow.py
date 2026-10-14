@@ -76,8 +76,26 @@ class SalaryAdvanceUtils:
         PrivateUserData.can_action(self.request,salary_advance.employee.employee_company.pk)
         if salary_advance.status != 'DRAFT':
             raise ValidationError("Only draft status can be submitted")
+        self._assert_within_headroom(salary_advance)
         self._push_erp_signatory(salary_advance.pk)
         return SalaryAdvanceSerializer(salary_advance, context={'request': self.request,'all_false':all_false}).data
+
+    @staticmethod
+    def _assert_within_headroom(salary_advance):
+        """A draft may have been saved days ago; the salary it is measured against moves."""
+        from .utils_advance_headroom import AdvanceHeadroom
+
+        if salary_advance.recovery_installments != 1:
+            raise ValidationError(
+                "This draft was raised with instalments. Salary advances are now repaid in "
+                "full from one pay period — edit and save it before submitting."
+            )
+        refusal = AdvanceHeadroom(
+            salary_advance.employee, salary_advance.recovery_start_period,
+            exclude_pk=salary_advance.pk,
+        ).refusal(salary_advance.advance_amount)
+        if refusal:
+            raise ValidationError({'advance_amount': [refusal]})
 
     def _push_erp_signatory(self, salary_advance_id):
         salary_advance = SalaryAdvance.objects.select_related(

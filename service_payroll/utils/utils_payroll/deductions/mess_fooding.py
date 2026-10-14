@@ -33,6 +33,7 @@ would have double-charged the employee: they would have paid both the configured
 the real one.
 """
 
+from contextvars import ContextVar
 from decimal import Decimal
 
 from django.db.models import Sum
@@ -45,6 +46,11 @@ DEDUCTION_NAME = 'Mess Fooding'
 #: reaches when it is ready to be charged; COLLECTED is the state payroll approval moves it
 #: to afterwards. Excluding COLLECTED made every recalculation lose the deduction.
 CHARGEABLE_HEADER_STATUSES = ('FINALIZED', 'COLLECTED')
+
+#: ``{(employee_pk, pay_period_pk): Decimal}`` set only by the net pay projection, inside
+#: its rolled-back transaction, to price a period whose sheet is not chargeable yet. Unset
+#: everywhere else, so a real run always charges exactly the chargeable sheets.
+PERIOD_OVERRIDES = ContextVar('mess_fooding_period_overrides', default=None)
 
 
 def is_mess_fooding_deduction(name):
@@ -95,6 +101,9 @@ def headers_charged_by_run(payroll_run, statuses=CHARGEABLE_HEADER_STATUSES):
 
 def amount_for_period(employee, pay_period, payroll_run=None):
     """What this employee owes for one pay period."""
+    overrides = PERIOD_OVERRIDES.get()
+    if overrides and (employee.pk, pay_period.pk) in overrides:
+        return Decimal(overrides[(employee.pk, pay_period.pk)])
     total = (_base_queryset(employee, payroll_run)
              .filter(mess_fooding_header__pay_period=pay_period)
              .aggregate(total=Sum('amount'))['total'])

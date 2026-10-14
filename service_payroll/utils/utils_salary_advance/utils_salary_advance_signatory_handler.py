@@ -44,7 +44,37 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         salary_advance = self._get_salary_advance(hrm_object_id)
         if not salary_advance or salary_advance.status in self.MONEY_MOVED_STATUSES:
             return None
-        return salary_paid_reason(salary_advance)
+        return salary_paid_reason(salary_advance) or self._headroom_refusal(salary_advance)
+
+    @staticmethod
+    def _headroom_refusal(salary_advance):
+        """Approval is the commitment point, so the caps are checked against a fresh
+        projection — attendance and other advances may have moved since submission.
+
+        Only a real cap violation refuses. A projection that cannot run, a period that has
+        moved on since submission, or a missing salary structure are not cap questions and
+        must not wedge the approval chain — the same stance ERP's own precheck takes when
+        HRM cannot be reached.
+        """
+        from .utils_advance_headroom import AdvanceHeadroom, is_capped_advance
+
+        if not is_capped_advance(salary_advance):
+            return None
+        try:
+            evaluation = AdvanceHeadroom(
+                salary_advance.employee, salary_advance.recovery_start_period,
+                exclude_pk=salary_advance.pk, use_cache=False,
+            ).evaluate()
+            if evaluation['headroom'] is None:
+                if evaluation['scenario'] == 'ERROR':
+                    logger.warning('Advance headroom unavailable for advance %s; allowing '
+                                   'approval', salary_advance.pk)
+                return None
+            return AdvanceHeadroom.refusal_message(evaluation, salary_advance.advance_amount)
+        except Exception:
+            logger.exception('Advance headroom check failed for advance %s; allowing approval',
+                             salary_advance.pk)
+            return None
 
     def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
         """

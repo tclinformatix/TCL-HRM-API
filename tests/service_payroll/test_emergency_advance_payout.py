@@ -20,12 +20,13 @@ from unittest import mock
 
 from rest_framework import status
 
+from attendance.models import AttendanceSettings
 from employee.models import EmployeeBasicInformation
 from service_payroll import payroll_sync
 from service_payroll.models import (
     AllowanceType, EmergencyAdvancePayout, EmployeeAllowance, EmployeeSalaryStructure,
     PayPeriod, PayrollPaymentCollection, PayrollRecord, PayrollRecordHold, PayrollRun,
-    PayrollSyncIssue, SalaryAdvance, SalaryStructure,
+    PayrollSettings, PayrollSyncIssue, SalaryAdvance, SalaryStructure,
 )
 
 from .test_partial_disbursement import POST, _erp_answer, _PartialFixture
@@ -55,6 +56,18 @@ class _EmergencyFixture(_PartialFixture):
             company=self.company, period_name='October 2026',
             start_date=date(2026, 10, 1), end_date=date(2026, 10, 31),
             payment_date=date(2026, 11, 5))
+        # Importing a row creates a salary advance, which is capped by the employee's
+        # projected net pay — so payroll has to be configured enough to project it.
+        AttendanceSettings.objects.get_or_create(company=self.company, defaults={
+            'tracking_methods': ['manual'],
+            'working_days': ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
+            'standard_work_hours': Decimal('8.00'),
+        })
+        PayrollSettings.objects.get_or_create(company=self.company, defaults={
+            'payroll_frequency': 'MONTHLY', 'currency': 'BDT', 'pay_period_start_day': 1,
+            'pay_period_end_day': 31, 'default_payment_date': 5,
+            'standard_working_hours_per_day': 8, 'tax_calculation_enabled': False,
+        })
 
     def _state(self, employee, period):
         return self.client.get(f'{BASE}period-state/', {

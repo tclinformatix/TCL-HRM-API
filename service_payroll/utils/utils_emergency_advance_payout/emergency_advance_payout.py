@@ -181,6 +181,21 @@ def resolve_period_state(employee, pay_period):
             f'({run.run_name}). This record will not be part of it until it is migrated to a '
             'salary advance and the employee is recalculated; the run will show it as out of sync.'
         )
+
+    # The placeholder becomes a salary advance on import, and the import is held to the
+    # advance caps. Offer an amount that will survive it rather than one that will not.
+    from service_payroll.utils.utils_salary_advance.utils_advance_headroom import AdvanceHeadroom
+    headroom = AdvanceHeadroom(employee, pay_period).evaluate().get('headroom')
+    state['headroom'] = headroom
+    if headroom is not None and default_amount is not None \
+            and default_amount > headroom['max_requestable']:
+        state['amount'] = _money(headroom['max_requestable'])
+        cap_note = (
+            f"The default was reduced to {headroom['max_requestable']:,.0f}: an advance may not "
+            "exceed the employee's basic salary less what they owe on other advances, nor "
+            f"their projected net pay for {pay_period.period_name}."
+        )
+        state['warning'] = f"{state['warning']} {cap_note}" if state['warning'] else cap_note
     return state
 
 

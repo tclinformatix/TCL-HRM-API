@@ -68,6 +68,16 @@ DOMAIN_MODELS = {
     'service_payroll.salaryadvance': (analytics_cache.DOMAIN_PAYROLL,),
     'service_payroll.attendancepayrollrule': (analytics_cache.DOMAIN_PAYROLL,),
     'service_payroll.payrollsettings': (analytics_cache.DOMAIN_PAYROLL,),
+    # What the net pay projection reads beyond the above.
+    'service_payroll.employeeallowance': (analytics_cache.DOMAIN_PAYROLL,),
+    'service_payroll.employeededuction': (analytics_cache.DOMAIN_PAYROLL,),
+    'service_payroll.overtimerecord': (analytics_cache.DOMAIN_PAYROLL,),
+    'service_payroll.bonusrecord': (analytics_cache.DOMAIN_PAYROLL,),
+    'service_payroll.employeetax': (analytics_cache.DOMAIN_PAYROLL,),
+    'service_payroll.taxbracket': (analytics_cache.DOMAIN_PAYROLL,),
+    'service_payroll.outstandingdeductions': (analytics_cache.DOMAIN_PAYROLL,),
+    'mess_fooding.messfoodingheader': (analytics_cache.DOMAIN_PAYROLL,),
+    'mess_fooding.messfoodingdebited': (analytics_cache.DOMAIN_PAYROLL,),
 
     # --- employee ---------------------------------------------------------
     'employee.employeebasicinformation': (

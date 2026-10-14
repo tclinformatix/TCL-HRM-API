@@ -705,5 +705,17 @@ class AdvanceDisbursementUtilsBase(DisbursementUtilsBase):
         if reason:
             raise ValidationError(reason)
 
+        # Basic-salary cap only: deterministic and cheap. Net pay was checked at approval,
+        # and attendance moving after approval must not strand money already approved.
+        from service_payroll.utils.utils_salary_advance.utils_advance_headroom import (
+            AdvanceHeadroom, is_capped_advance,
+        )
+        if is_capped_advance(parent):
+            refusal = AdvanceHeadroom(
+                parent.employee, parent.recovery_start_period, exclude_pk=parent.pk,
+            ).refusal(parent.advance_amount, check_net=False)
+            if refusal:
+                raise ValidationError(refusal)
+
     def erp_post_batch(self, client, payload):
         return client.post_advance_disbursement_batch(payload)

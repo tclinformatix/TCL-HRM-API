@@ -3683,9 +3683,15 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         return value
 
     def validate_recovery_installments(self, value):
-        """Validate recovery installments is positive"""
-        if value <= 0:
-            raise serializers.ValidationError("Recovery installments must be greater than zero.")
+        """A salary advance is repaid in full from one pay period's salary.
+
+        Instalment advances created before this rule keep recovering as they were; only a
+        write sets the count, and a write may only set it to one.
+        """
+        if value != 1:
+            raise serializers.ValidationError(
+                "Salary advances are repaid in full from a single pay period's salary."
+            )
         return value
 
     def validate_advance_date(self, value):
@@ -3754,7 +3760,35 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             # Multiple concurrent advances are allowed (advances have no "type", so there is
             # no allow_multiple flag to gate on). Only a still-pending request blocks a new
             # one. Payroll recovers them oldest-first, mirroring loans.
+
+        # Every write leaves a single-period advance, including an edit of a draft that
+        # was raised with instalments before the rule existed.
+        data['recovery_installments'] = 1
+        self._validate_headroom(data)
         return data
+
+    def _validate_headroom(self, data):
+        """Basic-salary and projected-net-pay caps. See utils_advance_headroom."""
+        from .utils.utils_salary_advance.utils_advance_headroom import AdvanceHeadroom
+
+        instance = self.instance
+        employee = data.get('employee') or getattr(instance, 'employee', None)
+        period = data.get('recovery_start_period') or getattr(instance, 'recovery_start_period', None)
+        amount = data.get('advance_amount', getattr(instance, 'advance_amount', None))
+        if employee is None or period is None or amount is None:
+            return  # required-field errors are reported by the fields themselves
+
+        evaluation = AdvanceHeadroom(
+            employee, period, exclude_pk=getattr(instance, 'pk', None),
+        ).evaluate()
+        if evaluation['headroom'] is None:
+            raise serializers.ValidationError({
+                'recovery_start_period': evaluation.get('reason')
+                or f'An advance cannot be raised against {period.period_name}.',
+            })
+        refusal = AdvanceHeadroom.refusal_message(evaluation, amount)
+        if refusal:
+            raise serializers.ValidationError({'advance_amount': refusal})
 
     def get_employee_details(self,obj):
         if obj.employee:
@@ -4669,11 +4703,20 @@ def payroll_collection_breakdown(collection):
     never disagree about a figure. Returns ``None`` when the run has no record
     for the employee.
     """
-    from service_payroll.utils.utils_payroll.deductions import ordering
-
     record = collection.payroll_record()
     if not record:
         return None
+    return payroll_record_breakdown(record)
+
+
+def payroll_record_breakdown(record, projected=False):
+    """The ``sections`` ladder of :func:`payroll_collection_breakdown`, for any record.
+
+    Also what the net pay projection renders its throwaway record with, so a forecast and
+    a calculated payslip are laid out by the same code. ``projected`` drops the payment
+    block, which a record that was never committed has nothing to say about.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
 
     order = ordering.record_deduction_order(record)
     shortfall = {
@@ -4773,7 +4816,7 @@ def payroll_collection_breakdown(collection):
     ]
 
     return {
-        'payroll_record_id': record.id,
+        'payroll_record_id': None if projected else record.id,
         'sections': sections,
 
         'totals': {
@@ -4792,7 +4835,7 @@ def payroll_collection_breakdown(collection):
             'recorded_net_salary': _decimal(record.net_salary),
         },
 
-        'payment': {
+        'payment': None if projected else {
             'is_paid': record.is_paid,
             'payment_date': record.payment_date,
             'amount_paid': _decimal(record.amount_paid),

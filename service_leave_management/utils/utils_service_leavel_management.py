@@ -20,6 +20,24 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+def approved_attendance_status(leave_policy, employee, date):
+    """The attendance status an approved leave writes on ``date``.
+
+    Leave on a day off is a holiday, not leave, unless the policy counts holidays. Shared
+    with the net pay projection, which treats pending leave as approved and must write
+    exactly what approval would.
+    """
+    from attendance.models import AttendanceStatus
+    from business_company.models import Holiday
+
+    if leave_policy.include_holidays:
+        return AttendanceStatus.ON_LEAVE
+    if (Holiday.is_date_off(employee.employee_company, date, employee.employee_working_location)
+            or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee, date)):
+        return AttendanceStatus.HOLIDAY
+    return AttendanceStatus.ON_LEAVE
+
+
 class ServiceLeaveManagementUtils(AuditLogMixin):
 
     def _get_all_layer_statuses(self, leave_request):
@@ -327,12 +345,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         from business_company.models import Holiday
 
         def approved_status_for(current_date):
-            if leave_policy.include_holidays:
-                return AttendanceStatus.ON_LEAVE
-            if (Holiday.is_date_off(employee.employee_company, current_date, employee.employee_working_location)
-                    or EmployeeSpecificHolidayUtil.employee_has_specific_holiday(employee, current_date)):
-                return AttendanceStatus.HOLIDAY
-            return AttendanceStatus.ON_LEAVE
+            return approved_attendance_status(leave_policy, employee, current_date)
 
         # A locked (payroll has run) or regularized (HR corrected) day is never
         # rewritten by a leave decision. It is skipped and reported; the rest of
