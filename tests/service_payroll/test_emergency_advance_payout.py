@@ -1,39 +1,44 @@
 """
-Emergency Advance & Early Payouts, and the payroll sync warnings.
+Emergency Advance & Early Payouts: record first, resolve after.
 
 The fixture's June 2026 run is APPROVED: ADV001 is owed 48,500. October 2026 has no run
 yet. These cases pin:
 
-* **the mode is decided by the employee's payroll** — approved means disburse the computed
-  net, anything earlier means a NOT_MIGRATED placeholder at the salary-structure default;
-* **disbursing pays through payroll's own mark-as-paid** and leaves a DISBURSED row, and
-  refuses rather than paying when the salary is held, paid, or under an open request;
-* **importing into Salary Advance** marks the row MIGRATED once, and deleting the draft
-  advance puts it back;
-* **sync issues** open when a payroll input changes under a CALCULATED/FINALIZED run, are
-  ignored for changes payroll does not read, and close when the employee is recalculated.
+* **recording moves no money** — the route (payroll or advance) and the amount it can pay
+  follow from the employee's own payroll, and the record starts UNRESOLVED;
+* **resolving via payroll** pays through payroll's own ``mark_as_paid`` (one voucher), in
+  full or in part, and an ERP refusal leaves the record unresolved;
+* **any payroll payment resolves an open record**, tagged by what paid it, and reversing
+  the payment reopens it;
+* **resolving via advance** raises the advance from the record, follows it through
+  submit → approve → disburse, and reopens when it is rejected, voided or deleted;
+* **the payroll warnings** group a run's open records by what they need;
+* **sync issues** for real payroll inputs still open and close as before.
 """
 
 from datetime import date
 from decimal import Decimal
 from unittest import mock
 
+from django.utils import timezone
 from rest_framework import status
 
 from attendance.models import AttendanceSettings
 from employee.models import EmployeeBasicInformation
 from service_payroll import payroll_sync
 from service_payroll.models import (
-    AllowanceType, EmergencyAdvancePayout, EmployeeAllowance, EmployeeSalaryStructure,
-    PayPeriod, PayrollPaymentCollection, PayrollRecord, PayrollRecordHold, PayrollRun,
-    PayrollSettings, PayrollSyncIssue, SalaryAdvance, SalaryStructure,
+    AllowanceType, EmergencyAdvancePayout as Record, EmergencyAdvancePayoutEvent as Event,
+    EmployeeAllowance, EmployeeSalaryStructure, PayPeriod, PayrollPaymentCollection, PayrollRecord,
+    PayrollRecordHold, PayrollRecordPayment, PayrollRun, PayrollSettings, PayrollSyncIssue,
+    SalaryAdvance, SalaryStructure,
 )
 
 from .test_partial_disbursement import POST, _erp_answer, _PartialFixture
 
 BASE = '/api/service_payroll/emergency-advance-payouts/'
-ADVANCE_CREATE = '/api/service_payroll/salary-advances/create/'
 SYNC_FOR_RUN = '/api/service_payroll/payroll-sync-issues/for-run/'
+SIGNATORY = ('service_payroll.utils.utils_salary_advance.utils_salary_advance_creation_workflow.'
+             'ERPSignatoryClient')
 
 
 class _EmergencyFixture(_PartialFixture):
@@ -70,26 +75,34 @@ class _EmergencyFixture(_PartialFixture):
         })
 
     def _state(self, employee, period):
-        return self.client.get(f'{BASE}period-state/', {
+        return self.client.get(f'{BASE}creation-state/', {
             'company_id': self.company.pk, 'employee_id': employee.employee_id,
             'pay_period_id': period.pk})
 
     def _create(self, employee, period, **extra):
         body = {'company_id': self.company.pk, 'employee': employee.employee_id,
-                'pay_period': period.pk, **extra}
+                'pay_period': period.pk, 'reason': 'Hospital bill', **extra}
         return self.client.post(f'{BASE}create/', body, format='json')
 
-    def _disburse(self, employee, period, **extra):
-        body = {'company_id': self.company.pk, 'employee': employee.employee_id,
-                'pay_period': period.pk, 'payment_date': '2026-07-05',
-                'disbursement': {'method': 'BANK'}, **extra}
+    def _record(self, employee, period, **extra):
+        response = self._create(employee, period, **extra)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        return Record.objects.get(pk=response.data['id'])
+
+    def _resolve_payroll(self, record, **extra):
+        body = {'payment_date': '2026-07-05', 'disbursement': {'method': 'BANK'}, **extra}
         with mock.patch(POST, side_effect=_erp_answer) as post:
-            response = self.client.post(f'{BASE}disburse/', body, format='json')
+            response = self.client.post(f'{BASE}{record.pk}/resolve/payroll/', body, format='json')
         return response, post
 
-    def _calculated_october_run(self, *employees):
+    def _start_advance(self, record, **extra):
+        with mock.patch(SIGNATORY) as signatory:
+            response = self.client.post(f'{BASE}{record.pk}/resolve/advance/', extra, format='json')
+        return response, signatory
+
+    def _calculated_october_run(self, *employees, run_status='CALCULATED'):
         run = PayrollRun.objects.create(
-            company=self.company, pay_period=self.october, status='CALCULATED',
+            company=self.company, pay_period=self.october, status=run_status,
             run_name='Regular Payroll - October 2026',
             fiscal_start_year=date(2026, 7, 1), fiscal_end_year=date(2027, 6, 30))
         for employee in employees:
@@ -98,198 +111,318 @@ class _EmergencyFixture(_PartialFixture):
                                          base_salary=Decimal('50000'))
         return run
 
+    def _events(self, record):
+        return list(Event.objects.filter(record=record).order_by('created_at', 'pk')
+                    .values_list('event', flat=True))
 
-class PeriodStateTests(_EmergencyFixture):
 
-    def test_an_approved_salary_is_disbursed_at_its_outstanding_net(self):
+class CreationStateTests(_EmergencyFixture):
+
+    def test_an_approved_salary_routes_to_payroll_at_its_outstanding_net(self):
         response = self._state(self.ho_employee, self.period)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(response.data['mode'], 'DISBURSE')
-        self.assertEqual(response.data['amount'], Decimal('48500.00'))
-        self.assertFalse(response.data['amount_editable'])
+        self.assertEqual(response.data['route'], 'PAYROLL')
+        self.assertEqual(response.data['suggested_amount'], Decimal('48500.00'))
+        self.assertEqual(response.data['max_amount'], Decimal('48500.00'))
+        self.assertIsNone(response.data['blocked_reason'])
 
-    def test_a_period_without_payroll_offers_the_structure_default(self):
+    def test_an_unapproved_period_routes_to_an_advance_within_the_caps(self):
         response = self._state(self.ho_employee, self.october)
-        self.assertEqual(response.data['mode'], 'NOT_MIGRATED')
-        self.assertEqual(response.data['payroll_status'], 'NO_RUN')
-        self.assertEqual(response.data['default_amount'], Decimal('50000.00'))
-        self.assertTrue(response.data['amount_editable'])
-        self.assertIsNone(response.data['warning'])
-
-    def test_the_custom_base_salary_wins_over_the_structure(self):
-        EmployeeSalaryStructure.objects.filter(employee=self.ho_employee).update(
-            custom_base_salary=Decimal('61000.00'))
-        response = self._state(self.ho_employee, self.october)
-        self.assertEqual(response.data['default_amount'], Decimal('61000.00'))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data['route'], 'ADVANCE')
+        self.assertEqual(response.data['payroll']['status'], 'NO_RUN')
+        headroom = response.data['headroom_evaluation']['headroom']
+        self.assertEqual(response.data['max_amount'], Decimal(str(headroom['max_requestable'])).quantize(Decimal('0.01')))
 
     def test_a_calculated_run_warns(self):
         self._calculated_october_run(self.ho_employee)
         response = self._state(self.ho_employee, self.october)
-        self.assertEqual(response.data['mode'], 'NOT_MIGRATED')
-        self.assertIn('already calculated', response.data['warning'])
+        self.assertEqual(response.data['route'], 'ADVANCE')
+        self.assertTrue(any('recalculated' in w for w in response.data['warnings']))
 
     def test_a_paid_salary_is_blocked(self):
         self._pay(['ADV001'])
         response = self._state(self.ho_employee, self.period)
-        self.assertEqual(response.data['mode'], 'BLOCKED')
+        self.assertIsNone(response.data['route'])
         self.assertIn('already been paid', response.data['blocked_reason'])
 
-    def test_a_held_salary_is_blocked(self):
-        PayrollRecordHold.objects.create(payroll_run=self.run, employee=self.ho_employee,
-                                         reason='Clearance')
+    def test_a_held_salary_can_be_recorded_with_a_warning(self):
+        PayrollRecordHold.objects.create(payroll_run=self.run, employee=self.ho_employee, reason='Clearance')
         response = self._state(self.ho_employee, self.period)
-        self.assertEqual(response.data['mode'], 'BLOCKED')
-        self.assertIn('on hold', response.data['blocked_reason'])
-
-    def test_an_open_early_payout_request_blocks(self):
-        PayrollPaymentCollection.objects.create(
-            payroll_run=self.run, employee=self.ho_employee, status='PENDING',
-            amount=Decimal('48500'))
-        response = self._state(self.ho_employee, self.period)
-        self.assertEqual(response.data['mode'], 'BLOCKED')
-        self.assertEqual(response.data['early_payout_request']['status'], 'PENDING')
+        self.assertEqual(response.data['route'], 'PAYROLL')
+        self.assertTrue(any('on hold' in w for w in response.data['warnings']))
 
 
-class DisburseTests(_EmergencyFixture):
+class RecordTests(_EmergencyFixture):
 
-    def test_disbursing_pays_the_salary_and_records_it(self):
-        response, post = self._disburse(self.ho_employee, self.period, reason='Hospital bill')
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(post.call_count, 1, 'one ERP voucher, posted by mark_as_paid')
-
-        record = PayrollRecord.objects.get(payroll_run=self.run, employee=self.ho_employee)
-        self.assertTrue(record.is_paid)
-
-        row = EmergencyAdvancePayout.objects.get(pk=response.data['id'])
-        self.assertEqual(row.kind, EmergencyAdvancePayout.KIND_EARLY_PAYOUT)
-        self.assertEqual(row.status, EmergencyAdvancePayout.STATUS_DISBURSED)
-        self.assertEqual(row.amount, Decimal('48500.00'))
-        self.assertEqual(row.payroll_run, self.run)
-        self.assertEqual(row.disbursed_by.employee_id, 'ADVTEST')
-
-    def test_a_second_disburse_is_refused(self):
-        self._disburse(self.ho_employee, self.period)
-        response, post = self._disburse(self.ho_employee, self.period)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+    def test_recording_moves_no_money(self):
+        with mock.patch(POST) as post:
+            record = self._record(self.ho_employee, self.period, amount='10000')
         self.assertEqual(post.call_count, 0)
-        self.assertEqual(EmergencyAdvancePayout.objects.count(), 1)
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+        self.assertEqual(record.amount_basis, Record.AMOUNT_BASIS_PAYROLL_OUTSTANDING)
+        self.assertFalse(PayrollRecord.objects.get(payroll_run=self.run, employee=self.ho_employee).amount_paid)
+        self.assertEqual(self._events(record), [Event.CREATED])
 
-    def test_an_unapproved_period_cannot_be_disbursed(self):
-        response, post = self._disburse(self.ho_employee, self.october)
+    def test_the_amount_is_held_to_what_the_route_can_pay(self):
+        response = self._create(self.ho_employee, self.period, amount='48500.01')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('not approved', response.data['error'])
-        self.assertEqual(post.call_count, 0)
 
-    def test_an_erp_refusal_leaves_nothing_behind(self):
-        from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
-            ERPAccountingError,
-        )
-        body = {'company_id': self.company.pk, 'employee': 'ADV001', 'pay_period': self.period.pk,
-                'payment_date': '2026-07-05', 'disbursement': {'method': 'BANK'}}
-        with mock.patch(POST, side_effect=ERPAccountingError('No bank account mapped')):
-            response = self.client.post(f'{BASE}disburse/', body, format='json')
+    def test_a_reason_is_required(self):
+        response = self._create(self.ho_employee, self.period, amount='1000', reason='')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertFalse(EmergencyAdvancePayout.objects.exists())
-        self.assertFalse(PayrollRecord.objects.get(
-            payroll_run=self.run, employee=self.ho_employee).is_paid)
 
-
-class NotMigratedTests(_EmergencyFixture):
-
-    def test_saving_at_the_default(self):
-        response = self._create(self.ho_employee, self.october, amount='50000')
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        row = EmergencyAdvancePayout.objects.get(pk=response.data['id'])
-        self.assertEqual(row.status, EmergencyAdvancePayout.STATUS_NOT_MIGRATED)
-        self.assertEqual(row.kind, EmergencyAdvancePayout.KIND_EMERGENCY_ADVANCE)
-        self.assertEqual(row.amount_source, EmergencyAdvancePayout.AMOUNT_SOURCE_SALARY_DEFAULT)
-
-    def test_an_edited_amount_is_manual(self):
-        response = self._create(self.ho_employee, self.october, amount='12000')
-        self.assertEqual(response.data['amount_source'], 'MANUAL')
-        self.assertEqual(Decimal(response.data['amount']), Decimal('12000.00'))
-
-    def test_one_open_placeholder_per_period(self):
-        self._create(self.ho_employee, self.october, amount='1000')
-        response = self._create(self.ho_employee, self.october, amount='2000')
+    def test_one_open_record_per_period(self):
+        self._record(self.ho_employee, self.period, amount='1000')
+        response = self._create(self.ho_employee, self.period, amount='2000')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('already exists', response.data['error'])
+        self.assertIn('already open', response.data['error'])
 
-    def test_an_approved_period_cannot_be_saved_as_not_migrated(self):
-        response = self._create(self.ho_employee, self.period, amount='1000')
+    def test_editing_logs_and_keeps_the_cap(self):
+        record = self._record(self.ho_employee, self.period, amount='1000')
+        response = self.client.patch(f'{BASE}{record.pk}/update/', {'amount': '2000'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self._events(record), [Event.CREATED, Event.EDITED])
+        response = self.client.patch(f'{BASE}{record.pk}/update/', {'amount': '90000'}, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('already approved', response.data['error'])
 
-    def test_only_not_migrated_rows_can_be_edited_or_deleted(self):
-        response, _ = self._disburse(self.ho_employee, self.period)
-        pk = response.data['id']
-        self.assertEqual(self.client.patch(f'{BASE}{pk}/update/', {'amount': '1'}, format='json')
+    def test_a_resolved_record_cannot_be_edited_or_deleted(self):
+        record = self._record(self.ho_employee, self.period, amount='1000')
+        self._resolve_payroll(record)
+        self.assertEqual(self.client.patch(f'{BASE}{record.pk}/update/', {'amount': '1'}, format='json')
                          .status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(self.client.delete(f'{BASE}{pk}/delete/').status_code,
+        self.assertEqual(self.client.delete(f'{BASE}{record.pk}/delete/').status_code,
                          status.HTTP_400_BAD_REQUEST)
 
-    def test_employee_context(self):
-        self._pay(['ADV001'])
-        self._create(self.ho_employee, self.october, amount='5000')
+    def test_employee_context_lists_open_records(self):
+        self._record(self.ho_employee, self.period, amount='5000')
         response = self.client.get(f'{BASE}employee-context/', {
             'company_id': self.company.pk, 'employee_id': 'ADV001'})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(response.data['last_salary_disbursement']['amount_paid'], Decimal('48500.00'))
-        self.assertIsNone(response.data['last_salary_advance'])
-        self.assertEqual(len(response.data['not_migrated']), 1)
+        self.assertEqual(len(response.data['open_records']), 1)
 
-
-class MigrationTests(_EmergencyFixture):
-
-    def _import(self, row, **overrides):
-        body = {'employee': row.employee_id, 'advance_amount': str(row.amount),
-                'advance_date': '2026-10-01', 'recovery_start_period': row.pay_period_id,
-                'recovery_installments': 1, 'source_emergency_record': row.pk, **overrides}
-        return self.client.post(ADVANCE_CREATE, body, format='json')
-
-    def _row(self):
-        response = self._create(self.ho_employee, self.october, amount='20000')
-        return EmergencyAdvancePayout.objects.get(pk=response.data['id'])
-
-    def test_importing_marks_the_row_migrated(self):
-        row = self._row()
-        response = self._import(row)
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        row.refresh_from_db()
-        self.assertEqual(row.status, EmergencyAdvancePayout.STATUS_MIGRATED)
-        self.assertEqual(row.migrated_advance_id, response.data['id'])
-        self.assertEqual(response.data['emergency_source']['id'], row.pk)
-
-    def test_a_row_is_imported_once(self):
-        row = self._row()
-        self._import(row)
-        SalaryAdvance.objects.update(status='APPROVED')  # let a second advance be raised
-        response = self._import(row)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(SalaryAdvance.objects.count(), 1, 'the second advance rolled back')
-
-    def test_the_employee_must_match(self):
-        row = self._row()
-        response = self._import(row, employee='ADV002')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertFalse(SalaryAdvance.objects.exists())
-
-    def test_deleting_the_draft_advance_puts_the_row_back(self):
-        row = self._row()
-        advance_id = self._import(row).data['id']
-        response = self.client.delete(f'/api/service_payroll/salary-advances/{advance_id}/delete/')
-        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-        row.refresh_from_db()
-        self.assertEqual(row.status, EmergencyAdvancePayout.STATUS_NOT_MIGRATED)
-        self.assertIsNone(row.migrated_advance_id)
-
-    def test_the_import_list_holds_only_not_migrated_rows(self):
-        row = self._row()
-        self._disburse(self.ho_employee, self.period)
-        response = self.client.get('/api/service_payroll/salary-advances/importable-emergency-records/',
-                                   {'company_id': self.company.pk})
+    def test_the_list_says_what_is_next(self):
+        self._record(self.ho_employee, self.period, amount='5000')
+        response = self.client.get(f'{BASE}fetch-all/', {'company_id': self.company.pk,
+                                                         'next_action': 'PAY_FROM_PAYROLL'})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual([r['id'] for r in response.data['results']], [row.pk])
+        self.assertEqual(len(response.data['results']), 1)
+        self.assertEqual(response.data['results'][0]['next_action']['key'], 'PAY_FROM_PAYROLL')
+        summary = self.client.get(f'{BASE}summary/', {'company_id': self.company.pk}).data
+        self.assertEqual((summary['unresolved'], summary['payable_now']), (1, 1))
+
+
+class PayrollResolutionTests(_EmergencyFixture):
+
+    def test_the_detail_offers_payment_from_payroll(self):
+        record = self._record(self.ho_employee, self.period, amount='10000')
+        data = self.client.get(f'{BASE}{record.pk}/fetch/').data
+        self.assertEqual(data['resolution']['next_action']['key'], 'PAY_FROM_PAYROLL')
+        self.assertEqual(data['resolution']['pay_amount'], Decimal('10000.00'))
+
+    def test_paying_the_record_part_pays_the_salary_through_mark_as_paid(self):
+        record = self._record(self.ho_employee, self.period, amount='10000')
+        response, post = self._resolve_payroll(record)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(post.call_count, 1, 'one voucher, posted by mark_as_paid')
+        payroll = PayrollRecord.objects.get(payroll_run=self.run, employee=self.ho_employee)
+        self.assertEqual(payroll.amount_paid, Decimal('10000.00'))
+        self.assertFalse(payroll.is_paid)
+        record.refresh_from_db()
+        self.assertEqual((record.status, record.resolution_route, record.resolution_source),
+                         (Record.STATUS_RESOLVED, Record.ROUTE_PAYROLL, Record.SOURCE_RECORD))
+        self.assertEqual(record.payroll_payment.amount, Decimal('10000.00'))
+        self.assertEqual(record.resolved_by.employee_id, 'ADVTEST')
+        self.assertEqual(self._events(record), [Event.CREATED, Event.PAYROLL_PAID, Event.RESOLVED])
+
+    def test_paying_the_whole_salary_from_the_record_is_tagged_as_the_record(self):
+        record = self._record(self.ho_employee, self.period, amount='48500')
+        response, _ = self._resolve_payroll(record)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        record.refresh_from_db()
+        self.assertEqual(record.resolution_source, Record.SOURCE_RECORD)
+        self.assertTrue(record.payroll_record.is_paid)
+
+    def test_an_erp_refusal_leaves_the_record_unresolved(self):
+        from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
+            ERPAccountingError,
+        )
+        record = self._record(self.ho_employee, self.period, amount='10000')
+        with mock.patch(POST, side_effect=ERPAccountingError('No bank account mapped')):
+            response = self.client.post(f'{BASE}{record.pk}/resolve/payroll/',
+                                        {'disbursement': {'method': 'BANK'}}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+        self.assertFalse(PayrollRecordPayment.objects.exists())
+
+    def test_an_advance_route_record_cannot_be_paid_from_payroll(self):
+        record = self._record(self.ho_employee, self.october, amount='1000')
+        response, post = self._resolve_payroll(record)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(post.call_count, 0)
+
+    def test_a_held_salary_is_blocked_at_resolution(self):
+        record = self._record(self.ho_employee, self.period, amount='1000')
+        PayrollRecordHold.objects.create(payroll_run=self.run, employee=self.ho_employee, reason='Clearance')
+        data = self.client.get(f'{BASE}{record.pk}/resolution/').data
+        self.assertEqual(data['next_action']['key'], 'BLOCKED')
+        self.assertIn('on hold', data['blocked_reason'])
+
+
+class AutomaticResolutionTests(_EmergencyFixture):
+
+    def test_paying_the_salary_from_payroll_disbursement_resolves_the_record(self):
+        record = self._record(self.ho_employee, self.period, amount='10000')
+        self._pay(['ADV001'])
+        record.refresh_from_db()
+        self.assertEqual((record.status, record.resolution_source),
+                         (Record.STATUS_RESOLVED, Record.SOURCE_PAYROLL_EXTERNAL))
+        self.assertIn(Event.AUTO_RESOLVED, self._events(record))
+
+    def test_a_part_payment_elsewhere_only_notes_it(self):
+        record = self._record(self.ho_employee, self.period, amount='10000')
+        self._pay(['ADV001'], amounts={'ADV001': '1000.00'})
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+        self.assertEqual(self._events(record), [Event.CREATED, Event.PAYROLL_PAID])
+
+    def test_an_early_payout_request_is_named_as_the_source(self):
+        record = self._record(self.ho_employee, self.period, amount='10000')
+        PayrollPaymentCollection.objects.create(payroll_run=self.run, employee=self.ho_employee,
+                                                status='PAID', amount=Decimal('48500'))
+        self._pay(['ADV001'])
+        record.refresh_from_db()
+        self.assertEqual(record.resolution_source, Record.SOURCE_EARLY_PAYOUT_REQUEST)
+
+    def test_reversing_the_payment_reopens_the_record(self):
+        from service_payroll.utils.utils_payroll.utils_payroll_disbursement import PayrollDisbursementUtils
+        record = self._record(self.ho_employee, self.period, amount='10000')
+        self._resolve_payroll(record)
+        PayrollDisbursementUtils.reverse_payments(self.run)
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+        self.assertIsNone(record.payroll_payment_id)
+        self.assertEqual(self._events(record)[-2:], [Event.PAYROLL_REVERSED, Event.REOPENED])
+
+
+class AdvanceResolutionTests(_EmergencyFixture):
+
+    def _advance_record(self):
+        state = self._state(self.ho_employee, self.october).data
+        amount = min(Decimal('5000'), state['max_amount'])
+        return self._record(self.ho_employee, self.october, amount=str(amount))
+
+    def test_the_detail_offers_an_advance(self):
+        record = self._advance_record()
+        data = self.client.get(f'{BASE}{record.pk}/resolution/').data
+        self.assertEqual(data['next_action']['key'], 'START_ADVANCE')
+        self.assertEqual(data['route'], 'ADVANCE')
+
+    def test_raising_the_advance_submits_it_and_follows_it_to_disbursement(self):
+        record = self._advance_record()
+        response, signatory = self._start_advance(record)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertIsNone(response.data['submit_error'])
+        signatory.return_value.create_approvals.assert_called_once()
+        record.refresh_from_db()
+        advance = record.salary_advance
+        self.assertEqual((advance.status, advance.advance_amount, advance.recovery_start_period_id),
+                         ('PENDING', record.amount, self.october.pk))
+        self.assertEqual(record.status, Record.STATUS_IN_PROGRESS)
+        self.assertEqual(response.data['resolution']['next_action']['key'], 'AWAIT_APPROVAL')
+
+        advance.status = 'APPROVED'
+        advance.save()
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_IN_PROGRESS)
+
+        advance.status = 'DISBURSED'
+        advance.save()
+        record.refresh_from_db()
+        self.assertEqual((record.status, record.resolution_route, record.resolution_source),
+                         (Record.STATUS_RESOLVED, Record.ROUTE_ADVANCE, Record.SOURCE_ADVANCE))
+        self.assertEqual(self._events(record), [
+            Event.CREATED, Event.ADVANCE_CREATED, Event.ADVANCE_SUBMITTED, Event.ADVANCE_APPROVED,
+            Event.ADVANCE_DISBURSED, Event.RESOLVED])
+
+    def test_a_failed_submission_keeps_the_draft(self):
+        record = self._advance_record()
+        with mock.patch(SIGNATORY) as signatory:
+            signatory.return_value.create_approvals.side_effect = RuntimeError('ERP down')
+            response = self.client.post(f'{BASE}{record.pk}/resolve/advance/', {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertIn('ERP down', response.data['submit_error'])
+        record.refresh_from_db()
+        self.assertEqual(record.salary_advance.status, 'DRAFT')
+        self.assertEqual(response.data['resolution']['next_action']['key'], 'SUBMIT_ADVANCE')
+
+    def test_a_rejected_advance_reopens_and_a_new_one_can_be_raised(self):
+        record = self._advance_record()
+        self._start_advance(record)
+        record.refresh_from_db()
+        first = record.salary_advance
+        first.status = 'REJECTED'
+        first.save()
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+        data = self.client.get(f'{BASE}{record.pk}/resolution/').data
+        self.assertEqual(data['next_action']['key'], 'START_ADVANCE')
+        self.assertEqual(data['steps'][3]['state'], 'failed')
+
+        response, _ = self._start_advance(record)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        record.refresh_from_db()
+        self.assertNotEqual(record.salary_advance_id, first.pk)
+
+    def test_voiding_the_disbursement_reopens_it_in_progress(self):
+        record = self._advance_record()
+        self._start_advance(record)
+        advance = SalaryAdvance.objects.get(emergency_source=record)
+        for step in ('APPROVED', 'DISBURSED', 'APPROVED'):
+            advance.status = step
+            advance.save()
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_IN_PROGRESS)
+        self.assertEqual(self._events(record)[-2:], [Event.ADVANCE_VOIDED, Event.REOPENED])
+
+    def test_deleting_the_draft_advance_reopens_the_record(self):
+        record = self._advance_record()
+        with mock.patch(SIGNATORY):
+            self.client.post(f'{BASE}{record.pk}/resolve/advance/', {'submit_now': False}, format='json')
+        record.refresh_from_db()
+        advance_id = record.salary_advance_id
+        response = self.client.delete(f'/api/service_payroll/salary-advances/{advance_id}/delete/')
+        self.assertIn(response.status_code, (status.HTTP_200_OK, status.HTTP_204_NO_CONTENT))
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+        self.assertIsNone(record.salary_advance_id)
+        self.assertIn(Event.ADVANCE_REMOVED, self._events(record))
+
+
+class PayrollWarningTests(_EmergencyFixture):
+
+    def test_an_approved_run_lists_records_payable_from_it(self):
+        record = self._record(self.ho_employee, self.period, amount='1000')
+        data = self.client.get(f'{BASE}for-run/', {'payroll_run_id': self.run.pk}).data
+        self.assertEqual([g['key'] for g in data['groups']], ['payable_now'])
+        self.assertEqual(data['by_employee']['ADV001'][0]['record_id'], record.pk)
+
+    def test_an_unapproved_run_lists_records_needing_an_advance_then_in_flight(self):
+        run = self._calculated_october_run(self.ho_employee)
+        state = self._state(self.ho_employee, self.october).data
+        record = self._record(self.ho_employee, self.october, amount=str(min(Decimal('1000'), state['max_amount'])))
+        data = self.client.get(f'{BASE}for-run/', {'payroll_run_id': run.pk}).data
+        self.assertEqual([g['key'] for g in data['groups']], ['needs_advance'])
+        self._start_advance(record)
+        data = self.client.get(f'{BASE}for-run/', {'payroll_run_id': run.pk}).data
+        self.assertEqual([g['key'] for g in data['groups']], ['advance_in_flight'])
+
+    def test_records_no_longer_raise_sync_issues(self):
+        run = self._calculated_october_run(self.ho_employee)
+        state = self._state(self.ho_employee, self.october).data
+        self._record(self.ho_employee, self.october, amount=str(min(Decimal('1000'), state['max_amount'])))
+        self.assertFalse(PayrollSyncIssue.objects.filter(payroll_run=run).exists())
 
 
 class PayrollSyncTests(_EmergencyFixture):
@@ -316,12 +449,6 @@ class PayrollSyncTests(_EmergencyFixture):
         self.assertEqual(issue.source, 'employee_allowance')
         self.assertEqual(issue.object_id, str(allowance.pk))
         self.assertEqual(issue.change_type, 'CREATED')
-
-    def test_an_emergency_advance_under_a_calculated_run_is_flagged(self):
-        response = self._create(self.ho_employee, self.october, amount='3000')
-        issue = self._issues().get()
-        self.assertEqual(issue.source, 'emergency_advance')
-        self.assertTrue(self.client.get(f"{BASE}{response.data['id']}/fetch/").data['has_sync_issue'])
 
     def test_an_inactive_input_is_not_flagged(self):
         self._allowance(self.ho_employee, is_active=False)
@@ -378,68 +505,6 @@ class PayrollSyncTests(_EmergencyFixture):
         payroll_sync.resolve_issues(self.october_run)
         self.assertFalse(self._issues().exists())
 
-    def test_the_run_endpoint_groups_by_employee_and_source(self):
-        self._allowance(self.ho_employee)
-        self._create(self.ho_employee, self.october, amount='3000')
-        response = self.client.get(SYNC_FOR_RUN, {'payroll_run_id': self.october_run.pk})
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(response.data['issue_count'], 2)
-        self.assertEqual(response.data['employee_count'], 1)
-        self.assertEqual({s['source'] for s in response.data['by_source']},
-                         {'employee_allowance', 'emergency_advance'})
-        employee = response.data['employees'][0]
-        self.assertEqual(employee['employee_id'], 'ADV001')
-        self.assertIsNotNone(employee['payroll_record_id'])
-
-    def _emergency_issue(self, row):
-        return PayrollSyncIssue.objects.filter(
-            payroll_run=self.october_run, source='emergency_advance', object_id=str(row.pk)).first()
-
-    def test_recalculating_leaves_a_not_migrated_record_flagged(self):
-        response = self._create(self.ho_employee, self.october, amount='3000')
-        self._allowance(self.ho_employee)
-        payroll_sync.resolve_issues(self.october_run, [self.ho_employee])
-        open_now = self._issues()
-        self.assertEqual(list(open_now.values_list('source', flat=True)), ['emergency_advance'],
-                         'the allowance is in the payroll now; the emergency advance is not')
-        self.assertEqual(open_now.get().object_id, str(response.data['id']))
-
-    def test_a_migrated_record_stays_flagged_until_its_advance_is_disbursed(self):
-        row = EmergencyAdvancePayout.objects.get(
-            pk=self._create(self.ho_employee, self.october, amount='3000').data['id'])
-        advance = SalaryAdvance.objects.create(
-            employee=self.ho_employee, advance_amount=Decimal('3000'),
-            advance_date=date(2026, 10, 1), recovery_start_period=self.october,
-            recovery_installments=1, installment_amount=Decimal('3000'),
-            remaining_balance=Decimal('3000'), status='APPROVED')
-        row.status = EmergencyAdvancePayout.STATUS_MIGRATED
-        row.migrated_advance = advance
-        row.save()
-
-        payroll_sync.resolve_issues(self.october_run)
-        self.assertIsNotNone(self._emergency_issue(row), 'approved is not yet recovered by payroll')
-
-        advance.status = 'DISBURSED'
-        advance.save()
-        payroll_sync.resolve_issues(self.october_run)
-        self.assertFalse(self._issues().exists(), 'disbursed: payroll recovers it, both resolve')
-
-    def test_a_deleted_record_resolves_on_recalculation(self):
-        pk = self._create(self.ho_employee, self.october, amount='3000').data['id']
-        self.client.delete(f'{BASE}{pk}/delete/')
-        payroll_sync.resolve_issues(self.october_run)
-        self.assertFalse(self._issues().exists())
-
-    def test_the_run_endpoint_says_what_recalculating_will_clear(self):
-        self._create(self.ho_employee, self.october, amount='3000')
-        self._allowance(self.site_employee)
-        data = self.client.get(SYNC_FOR_RUN, {'payroll_run_id': self.october_run.pk}).data
-        self.assertEqual(data['pending_count'], 1)
-        by_employee = {e['employee_id']: e for e in data['employees']}
-        self.assertFalse(by_employee['ADV001']['recalculable'])
-        self.assertFalse(by_employee['ADV001']['issues'][0]['clears_on_recalculate'])
-        self.assertTrue(by_employee['ADV002']['recalculable'])
-
     def test_an_advance_becoming_recoverable_is_flagged(self):
         with payroll_sync.suppressed():
             advance = SalaryAdvance.objects.create(
@@ -451,3 +516,70 @@ class PayrollSyncTests(_EmergencyFixture):
         advance.status = 'DISBURSED'
         advance.save()
         self.assertEqual(self._issues().get().source, 'salary_advance')
+
+
+class DataMigrationTests(_EmergencyFixture):
+    """0124–0126 carry the old NOT_MIGRATED / MIGRATED / DISBURSED rows over.
+
+    Runs the three migrations backwards and forwards inside the test's transaction —
+    Postgres DDL is transactional, so the rollback at the end puts the schema back.
+    """
+
+    BEFORE = ('service_payroll', '0123_payroll_run_simulation')
+    AFTER = ('service_payroll', '0126_emergency_record_resolution_cleanup')
+
+    def _migrate(self, target):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        with connection.cursor() as cursor:
+            # Fire the deferred FK checks the fixture queued, or ALTER TABLE refuses to run.
+            cursor.execute('SET CONSTRAINTS ALL IMMEDIATE')
+        executor = MigrationExecutor(connection)
+        executor.migrate([target])
+        return executor.loader.project_state([target]).apps
+
+    def test_old_rows_are_carried_over(self):
+        response, _ = self._pay(['ADV002'])  # ADV002's June salary is paid, under an old placeholder
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        old = self._migrate(self.BEFORE).get_model('service_payroll', 'EmergencyAdvancePayout')
+        november = PayPeriod.objects.create(
+            company=self.company, period_name='November 2026',
+            start_date=date(2026, 11, 1), end_date=date(2026, 11, 30), payment_date=date(2026, 12, 5))
+
+        def advance(advance_status, period):
+            return SalaryAdvance.objects.create(
+                employee=self.ho_employee, advance_amount=Decimal('1000'), advance_date=date(2026, 10, 1),
+                recovery_start_period=period, recovery_installments=1, installment_amount=Decimal('1000'),
+                remaining_balance=Decimal('1000'), status=advance_status)
+
+        common = dict(amount=Decimal('1000'), amount_source='SALARY_DEFAULT', default_amount=Decimal('50000'))
+        placeholder = old.objects.create(employee_id=self.ho_employee.pk, pay_period_id=self.october.pk,
+                                         kind='EMERGENCY_ADVANCE', status='NOT_MIGRATED', **common)
+        in_flight = old.objects.create(employee_id=self.ho_employee.pk, pay_period_id=november.pk,
+                                       kind='EMERGENCY_ADVANCE', status='MIGRATED',
+                                       migrated_advance_id=advance('PENDING', november).pk, **common)
+        disbursed = old.objects.create(employee_id=self.ho_employee.pk, pay_period_id=self.october.pk,
+                                       kind='EMERGENCY_ADVANCE', status='MIGRATED',
+                                       migrated_advance_id=advance('DISBURSED', self.october).pk, **common)
+        early = old.objects.create(employee_id=self.ho_employee.pk, pay_period_id=self.period.pk,
+                                   payroll_run_id=self.run.pk, kind='EARLY_PAYOUT', status='DISBURSED',
+                                   amount=Decimal('48500'), amount_source='PAYROLL_NET',
+                                   disbursed_at=timezone.now())
+        paid_meanwhile = old.objects.create(employee_id=self.site_employee.pk, pay_period_id=self.period.pk,
+                                            kind='EMERGENCY_ADVANCE', status='NOT_MIGRATED', **common)
+
+        self._migrate(self.AFTER)
+
+        def row(old_row):
+            return Record.objects.get(pk=old_row.pk)
+        self.assertEqual(row(placeholder).status, Record.STATUS_UNRESOLVED)
+        self.assertEqual((row(in_flight).status, row(in_flight).resolution_route),
+                         (Record.STATUS_IN_PROGRESS, Record.ROUTE_ADVANCE))
+        self.assertEqual((row(disbursed).status, row(disbursed).resolution_source),
+                         (Record.STATUS_RESOLVED, Record.SOURCE_ADVANCE))
+        self.assertEqual((row(early).status, row(early).resolution_source, row(early).amount_basis),
+                         (Record.STATUS_RESOLVED, Record.SOURCE_RECORD, Record.AMOUNT_BASIS_PAYROLL_OUTSTANDING))
+        self.assertEqual((row(paid_meanwhile).status, row(paid_meanwhile).resolution_source),
+                         (Record.STATUS_RESOLVED, Record.SOURCE_PAYROLL_EXTERNAL))
+        self.assertTrue(all(Event.objects.filter(record_id=r.pk, event=Event.CREATED).exists()
+                            for r in (placeholder, in_flight, disbursed, early, paid_meanwhile)))

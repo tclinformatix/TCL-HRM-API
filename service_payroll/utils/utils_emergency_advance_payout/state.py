@@ -1,0 +1,346 @@
+"""
+What the screens show about an emergency record: what can be raised (the create modal), and
+where an existing record stands and what its next step is (the detail page, the list, the
+payroll warnings). Read-only — nothing here writes.
+
+The route is never the client's choice. It follows from the employee's own payroll for the
+period:
+
+* payroll **APPROVED**, salary not fully paid → it can be paid from that payroll (PAYROLL);
+* anything earlier (no run, DRAFT, CALCULATED, FINALIZED) → there is no salary to pay yet,
+  so it has to be a salary advance (ADVANCE), held to the advance caps.
+"""
+
+from decimal import Decimal, ROUND_HALF_UP
+
+from service_payroll.models import (
+    EmergencyAdvancePayout as Record, PayrollPaymentCollection, PayrollRun,
+)
+from service_payroll.reports.base.recovery import SETTLED_PERIOD_STATUSES
+
+from .resolution import (
+    ADVANCE_DEAD, ADVANCE_IN_FLIGHT, employee_record_for_period,
+)
+
+ROUTE_PAYROLL = Record.ROUTE_PAYROLL
+ROUTE_ADVANCE = Record.ROUTE_ADVANCE
+
+# next_action keys
+PAY_FROM_PAYROLL = 'PAY_FROM_PAYROLL'
+START_ADVANCE = 'START_ADVANCE'
+SUBMIT_ADVANCE = 'SUBMIT_ADVANCE'
+AWAIT_APPROVAL = 'AWAIT_APPROVAL'
+DISBURSE_ADVANCE = 'DISBURSE_ADVANCE'
+BLOCKED = 'BLOCKED'
+NONE = 'NONE'
+
+NEXT_ACTION_CHOICES = [
+    (PAY_FROM_PAYROLL, 'Pay from payroll'),
+    (START_ADVANCE, 'Raise salary advance'),
+    (SUBMIT_ADVANCE, 'Submit advance'),
+    (AWAIT_APPROVAL, 'Awaiting approval'),
+    (DISBURSE_ADVANCE, 'Disburse advance'),
+    (BLOCKED, 'Blocked'),
+    (NONE, 'Resolved'),
+]
+
+LIVE_COLLECTION_STATUSES = ('PENDING', 'APPROVED')
+ZERO = Decimal('0.00')
+
+
+def money(value):
+    return Decimal(value or 0).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+def _run_for(employee, pay_period, record=None):
+    if record is not None:
+        return record.payroll_run
+    return (
+        PayrollRun.objects.filter(pay_period=pay_period, employees=employee)
+        .exclude(status='CANCELLED').order_by('-created_at').first()
+    )
+
+
+def payroll_snapshot(employee, pay_period):
+    """The employee's own payroll for the period, as every screen here describes it."""
+    from service_payroll.utils.utils_payroll.utils_payroll_hold import PayrollHoldUtils
+
+    payroll = employee_record_for_period(employee, pay_period)
+    run = _run_for(employee, pay_period, payroll)
+    on_hold = bool(run and payroll and payroll.employee_id in PayrollHoldUtils.active_hold_employee_ids(run))
+    collection = None
+    if run and payroll and run.status == 'APPROVED':
+        collection = PayrollPaymentCollection.objects.filter(
+            payroll_run=run, employee=employee, status__in=LIVE_COLLECTION_STATUSES,
+        ).first()
+    return payroll, run, {
+        'status': run.status if run else 'NO_RUN',
+        'status_display': run.get_status_display() if run else 'Not calculated',
+        'run': {'id': run.pk, 'run_name': run.run_name} if run else None,
+        'payroll_record_id': payroll.pk if payroll else None,
+        'net_salary': money(payroll.net_salary) if payroll else None,
+        'amount_paid': money(payroll.paid_to_date) if payroll else None,
+        'outstanding': money(payroll.outstanding) if payroll else None,
+        'payment_status': payroll.payment_status if payroll else None,
+        'is_paid': bool(payroll and (payroll.is_paid or run.status == 'PAID')),
+        'on_hold': on_hold,
+        'early_payout_request': (
+            {'id': collection.pk, 'status': collection.status,
+             'status_display': collection.get_status_display()} if collection else None
+        ),
+    }
+
+
+def _period(pay_period):
+    return {
+        'id': pay_period.pk, 'period_name': pay_period.period_name,
+        'start_date': pay_period.start_date, 'end_date': pay_period.end_date,
+        'status': pay_period.status,
+    }
+
+
+def creation_state(employee, pay_period, exclude_record_id=None):
+    """What the create modal may record for this employee and period, and how much.
+
+    ``route`` says which flow will resolve it; ``suggested_amount`` and ``max_amount`` are
+    what that flow can pay: the outstanding net salary for PAYROLL, the advance headroom
+    (basic-salary and projected-net-pay caps) for ADVANCE. ``blocked_reason`` set means
+    nothing can be recorded.
+    """
+    from service_payroll.utils.utils_salary_advance.utils_advance_headroom import headroom_for
+    from service_payroll.utils.utils_salary_advance.utils_advance_recovery_period import (
+        is_valid_recovery_start,
+    )
+
+    payroll, run, snapshot = payroll_snapshot(employee, pay_period)
+    state = {
+        'pay_period': _period(pay_period),
+        'payroll': snapshot,
+        'route': None,
+        'suggested_amount': None,
+        'max_amount': None,
+        'amount_basis': None,
+        'headroom_evaluation': None,
+        'warnings': [],
+        'blocked_reason': None,
+        'existing_record_id': None,
+    }
+
+    def block(reason):
+        state.update(route=None, suggested_amount=None, max_amount=None, blocked_reason=reason)
+        return state
+
+    if snapshot['is_paid']:
+        return block(f'The salary for {pay_period.period_name} has already been paid — there is '
+                     'nothing to pay early.')
+    existing = Record.objects.filter(
+        employee=employee, pay_period=pay_period, status__in=Record.OPEN_STATUSES,
+    ).exclude(pk=exclude_record_id).first()
+    if existing:
+        state['existing_record_id'] = existing.pk
+        return block(f'Emergency record #{existing.pk} is already open for {pay_period.period_name}. '
+                     'Work from that one instead.')
+
+    if run and payroll and run.status == 'APPROVED':
+        outstanding = money(payroll.outstanding)
+        if outstanding <= ZERO:
+            return block('Nothing is left to pay on this salary.')
+        state.update(route=ROUTE_PAYROLL, suggested_amount=outstanding, max_amount=outstanding,
+                     amount_basis=Record.AMOUNT_BASIS_PAYROLL_OUTSTANDING)
+        if snapshot['on_hold']:
+            state['warnings'].append('This salary is on hold. It can be recorded, but it cannot be '
+                                     'paid from payroll until HR releases the hold.')
+        if snapshot['early_payout_request']:
+            request = snapshot['early_payout_request']
+            state['warnings'].append(f'An early payout request (#{request["id"]}, '
+                                     f'{request["status_display"].lower()}) is already open for this '
+                                     'salary. Paying it there will resolve this record too.')
+        return state
+
+    if pay_period.status in SETTLED_PERIOD_STATUSES:
+        return block(f'{pay_period.period_name} is {pay_period.status.lower()}.')
+    if not is_valid_recovery_start(pay_period, employee):
+        return block(f'Payroll for {pay_period.period_name} is not approved, so this would have to be '
+                     'a salary advance — and an advance cannot recover from this period for this '
+                     'employee any more. Choose a later period.')
+
+    evaluation = headroom_for(employee, pay_period.pk)
+    state['headroom_evaluation'] = evaluation
+    headroom = evaluation.get('headroom')
+    if headroom is None:
+        return block(evaluation.get('reason') or 'No salary advance can be raised against this period.')
+    cap = money(headroom['max_requestable'])
+    if cap <= ZERO:
+        return block("The employee has no advance headroom left for this period: their basic salary "
+                     "or projected net pay is already taken by other advances.")
+    state.update(route=ROUTE_ADVANCE, suggested_amount=cap, max_amount=cap,
+                 amount_basis=Record.AMOUNT_BASIS_ADVANCE_HEADROOM)
+    if run and run.status in ('CALCULATED', 'FINALIZED'):
+        state['warnings'].append(
+            f'Payroll for {pay_period.period_name} is already {run.get_status_display().lower()} '
+            f'({run.run_name}). If this is resolved by an advance, the run has to be recalculated '
+            'for it to be recovered.')
+    return state
+
+
+# --- an existing record ----------------------------------------------------------------------
+
+def _advance_block(advance):
+    if advance is None:
+        return None
+    return {
+        'id': advance.pk,
+        'status': advance.status,
+        'status_display': advance.get_status_display(),
+        'advance_amount': money(advance.advance_amount),
+        'advance_date': advance.advance_date,
+        'approved_at': advance.approved_at,
+        'recovery_period_name': advance.recovery_start_period.period_name
+        if advance.recovery_start_period_id else None,
+        'remaining_balance': money(advance.remaining_balance),
+    }
+
+
+def _step(key, label, state, at=None, by=None, note=None):
+    return {'key': key, 'label': label, 'state': state, 'at': at, 'by': by, 'note': note}
+
+
+def _who(employee):
+    return employee.employee_full_name() if employee else None
+
+
+def _steps(record, route, payroll_status, advance):
+    created = _step('RECORDED', 'Recorded', 'done', record.created_at, _who(record.created_by))
+    resolved = record.status == Record.STATUS_RESOLVED
+    if route == ROUTE_PAYROLL:
+        approved = payroll_status in ('APPROVED', 'PAID') or resolved
+        return [
+            created,
+            _step('PAYROLL_APPROVED', 'Payroll approved', 'done' if approved else 'current'),
+            _step('PAID', 'Paid from payroll', 'done' if resolved else ('current' if approved else 'todo'),
+                  record.resolved_at if resolved else None, _who(record.resolved_by) if resolved else None),
+        ]
+    status = advance.status if advance else None
+    order = ['DRAFT', 'PENDING', 'APPROVED', 'DISBURSED']
+    failed = status in ADVANCE_DEAD
+    if failed:
+        reached = 1  # drafted and submitted, then turned down
+    elif status in order:
+        reached = order.index(status)
+    else:
+        reached = 3 if status in ('PAID', 'RECOVERED') else -1
+
+    def state_for(index):
+        if reached >= index:
+            return 'done'
+        if failed and index == 2:
+            return 'failed'
+        return 'current' if reached + 1 == index and not failed else 'todo'
+
+    return [
+        created,
+        _step('ADVANCE_CREATED', 'Advance raised', state_for(0),
+              record.route_started_at, _who(record.route_started_by)),
+        _step('ADVANCE_SUBMITTED', 'Submitted', state_for(1)),
+        _step('ADVANCE_APPROVED', 'Approved', state_for(2),
+              advance.approved_at if advance and reached >= 2 else None,
+              note=advance.get_status_display() if failed else None),
+        _step('ADVANCE_DISBURSED', 'Disbursed', state_for(3),
+              record.resolved_at if resolved else None),
+    ]
+
+
+def resolution_state(record):
+    """Where ``record`` stands and the one thing to do next. The detail page renders this."""
+    from service_payroll.utils.utils_salary_advance.utils_advance_salary_paid import salary_paid_reason
+
+    payroll, run, snapshot = payroll_snapshot(record.employee, record.pay_period)
+    advance = record.salary_advance
+    action = {'key': NONE, 'label': 'Resolved', 'hint': None}
+    blocked_reason = None
+    headroom_evaluation = None
+    available_route = None
+
+    def act(key, hint=None):
+        action.update(key=key, label=dict(NEXT_ACTION_CHOICES)[key], hint=hint)
+
+    if record.status == Record.STATUS_RESOLVED:
+        route = record.resolution_route
+    elif advance is not None and advance.status in ADVANCE_IN_FLIGHT:
+        route = ROUTE_ADVANCE
+        available_route = ROUTE_ADVANCE
+        paid_reason = salary_paid_reason(advance)
+        if advance.status == 'DRAFT':
+            act(SUBMIT_ADVANCE, f'Salary advance #{advance.pk} is a draft. Submit it so it goes to '
+                                'the approvers.')
+        elif advance.status == 'PENDING':
+            act(AWAIT_APPROVAL, f'Salary advance #{advance.pk} is with the approvers. It moves on '
+                                'here as soon as it is approved.')
+        else:
+            act(DISBURSE_ADVANCE, f'Salary advance #{advance.pk} is approved. Disburse it to pay the '
+                                  'employee and resolve this record.')
+        if paid_reason:
+            act(BLOCKED)
+            blocked_reason = paid_reason
+    elif run and payroll and run.status == 'APPROVED' and not snapshot['is_paid']:
+        route = available_route = ROUTE_PAYROLL
+        if snapshot['on_hold']:
+            act(BLOCKED)
+            blocked_reason = 'The salary is on hold. Release the hold in Payroll Disbursement to pay it.'
+        elif snapshot['outstanding'] is not None and snapshot['outstanding'] <= ZERO:
+            act(BLOCKED)
+            blocked_reason = 'Nothing is left to pay on this salary.'
+        elif snapshot['early_payout_request']:
+            req = snapshot['early_payout_request']
+            act(BLOCKED)
+            blocked_reason = (f'Early payout request #{req["id"]} ({req["status_display"].lower()}) is '
+                              'open for this salary. Pay or reject it there; paying it resolves this '
+                              'record.')
+        else:
+            act(PAY_FROM_PAYROLL, f'{run.run_name} is approved. Pay the employee from it now '
+                                  'through payroll disbursement.')
+    else:
+        route = ROUTE_ADVANCE
+        from service_payroll.utils.utils_salary_advance.utils_advance_recovery_period import (
+            is_valid_recovery_start,
+        )
+        if record.pay_period.status in SETTLED_PERIOD_STATUSES or not is_valid_recovery_start(
+                record.pay_period, record.employee):
+            act(BLOCKED)
+            blocked_reason = (f'Payroll for {record.pay_period.period_name} is not approved yet and an '
+                              'advance can no longer recover from it. Wait for payroll to be approved '
+                              'and pay it from there, or delete this record.')
+        else:
+            available_route = ROUTE_ADVANCE
+            dead = advance is not None and advance.status in ADVANCE_DEAD
+            act(START_ADVANCE,
+                (f'Salary advance #{advance.pk} was {advance.get_status_display().lower()}. '
+                 if dead else '')
+                + f'Payroll for {record.pay_period.period_name} is not approved, so the money has to '
+                  'go out as a salary advance: raise it, get it approved, then disburse it.')
+            if run and run.status in ('CALCULATED', 'FINALIZED'):
+                action['hint'] += (f' {run.run_name} is {run.get_status_display().lower()}; '
+                                   'recalculate it once the advance is disbursed.')
+            from service_payroll.utils.utils_salary_advance.utils_advance_headroom import headroom_for
+            headroom_evaluation = headroom_for(record.employee, record.pay_period_id)
+
+    return {
+        'status': record.status,
+        'route': route,
+        'available_route': available_route,
+        'next_action': action,
+        'blocked_reason': blocked_reason,
+        'payroll': snapshot,
+        'advance': _advance_block(advance),
+        'pay_amount': (
+            min(money(record.amount), snapshot['outstanding'])
+            if available_route == ROUTE_PAYROLL and snapshot['outstanding'] is not None else None
+        ),
+        'steps': _steps(record, route, snapshot['status'], advance),
+        # The advance caps, when the next step is to raise one: the modal shows them.
+        'headroom_evaluation': headroom_evaluation,
+    }
+
+
+def next_action_key(record):
+    return resolution_state(record)['next_action']['key']

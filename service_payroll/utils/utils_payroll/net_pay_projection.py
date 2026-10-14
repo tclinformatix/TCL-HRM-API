@@ -219,7 +219,7 @@ class NetPayProjection:
 
     def _resolve_scenario(self):
         """The states in which there is nothing to project, or ``None`` to go ahead."""
-        from service_payroll.utils.utils_emergency_advance_payout.emergency_advance_payout import (
+        from service_payroll.utils.utils_emergency_advance_payout.resolution import (
             employee_record_for_period,
         )
         from .utils_payroll_hold import PayrollHoldUtils
@@ -849,7 +849,7 @@ class PayrollStatement(NetPayProjection):
     """
 
     def run(self):
-        from service_payroll.utils.utils_emergency_advance_payout.emergency_advance_payout import (
+        from service_payroll.utils.utils_emergency_advance_payout.resolution import (
             employee_record_for_period,
         )
         from .utils_payroll_hold import PayrollHoldUtils
