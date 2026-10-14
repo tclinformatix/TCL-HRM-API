@@ -353,6 +353,8 @@ salary_advance_routes = [
 
     #employee
     path('employee/fetch-employee-utils/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
+    # The two advance caps (basic salary, projected net pay) for the apply form.
+    path('employee/advance-headroom/',EmployeeSalaryAdvanceViewSet.as_view({'get':'advance_headroom'}),name='employee-advance-headroom'),
     # The self-service portal at /salary/my-advances.
     path('employee/my-portfolio/',EmployeeSalaryAdvanceViewSet.as_view({'get':'my_portfolio'}),name='my-advance-portfolio'),
     path('employee/<int:pk>/fetch_advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_advance'}),name='fetch-advance'),
@@ -364,6 +366,7 @@ salary_advance_routes = [
 
     # Basic CRUD operations
     path('utils/',SalaryAdvanceViewSet.as_view({'get':'fetch_utils'}),name='fetch-utils'),
+    path('advance-headroom/',SalaryAdvanceViewSet.as_view({'get':'advance_headroom'}),name='salary-advance-headroom'),
     path('fetch-all/', SalaryAdvanceViewSet.as_view({'get': 'fetch_all'}), name='salary-advance-fetch-all'),
     path('importable-emergency-records/', SalaryAdvanceViewSet.as_view({'get': 'importable_emergency_records'}), name='salary-advance-importable-emergency-records'),
     path('<int:pk>/fetch-advance/', SalaryAdvanceViewSet.as_view({'get': 'fetch_advance'}),name='salary-advance-fetch'),

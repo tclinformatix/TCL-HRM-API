@@ -10,7 +10,11 @@ from datetime import date, timedelta
 from audit.models import CRUDLog
 from business_company.models import Company, CompanyLocation, CompanyDepartment, Designation
 from employee.models import EmployeeBasicInformation
-from service_payroll.models import SalaryAdvance, PayPeriod, PayrollRun, PayrollRecord
+from attendance.models import AttendanceSettings
+from service_payroll.models import (
+    EmployeeSalaryStructure, PayPeriod, PayrollRecord, PayrollRun, PayrollSettings,
+    SalaryAdvance, SalaryStructure,
+)
 
 User = get_user_model()
 
@@ -86,6 +90,24 @@ class BaseSalaryAdvanceTestCase(APITestCase):
             employee_joining_date=date.today() - timedelta(days=730)
         )
 
+        # An advance is capped by the employee's basic salary and the projected net pay of
+        # the period it is repaid from, so the employee needs a salary to project.
+        AttendanceSettings.objects.create(
+            company=self.company, tracking_methods=['manual'],
+            working_days=['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
+            standard_work_hours=Decimal('8.00'),
+        )
+        PayrollSettings.objects.create(
+            company=self.company, payroll_frequency='MONTHLY', currency='BDT',
+            pay_period_start_day=1, pay_period_end_day=31, default_payment_date=5,
+            standard_working_hours_per_day=8, tax_calculation_enabled=False,
+        )
+        self.salary_structure = SalaryStructure.objects.create(
+            company=self.company, structure_name='Standard',
+            base_salary=Decimal('50000.00'), is_active=True,
+        )
+        self._give_salary(self.employee)
+
         # Pay periods relative to today: recovery may not start in a month that has
         # already ended unless a pending payroll run still covers it, so fixed dates
         # would turn every create/update case into a rejection as the calendar moves on.
@@ -94,6 +116,12 @@ class BaseSalaryAdvanceTestCase(APITestCase):
 
         # Clear any existing audit logs from setup
         CRUDLog.objects.all().delete()
+
+    def _give_salary(self, employee):
+        EmployeeSalaryStructure.objects.create(
+            employee=employee, salary_structure=self.salary_structure,
+            effective_from=employee.employee_joining_date, is_active=True,
+        )
 
     def _month_period(self, offset):
         """The calendar month ``offset`` months from today, as an OPEN pay period."""
@@ -218,7 +246,7 @@ class SalaryAdvanceViewSetTestCase(BaseSalaryAdvanceTestCase):
             'advance_amount': '5000.00',
             'advance_date': date(2025, 1, 15).isoformat(),
             'recovery_start_period': self.next_period.pk,
-            'recovery_installments': 2,
+            'recovery_installments': 1,
             'reason': 'Medical emergency'
         }
 
@@ -227,7 +255,9 @@ class SalaryAdvanceViewSetTestCase(BaseSalaryAdvanceTestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, msg=response.data)
         advance = SalaryAdvance.objects.get(employee=self.employee)
         self.assertEqual(advance.advance_amount, Decimal('5000.00'))
-        self.assertEqual(advance.installment_amount, Decimal('2500.00'))
+        # Repaid in full from one period's salary.
+        self.assertEqual(advance.recovery_installments, 1)
+        self.assertEqual(advance.installment_amount, Decimal('5000.00'))
         self.assertEqual(advance.remaining_balance, Decimal('5000.00'))
         # DRAFT, not PENDING: an advance becomes PENDING when it is *submitted* into the
         # signatory chain, which is a separate deliberate step.
@@ -264,13 +294,15 @@ class SalaryAdvanceViewSetTestCase(BaseSalaryAdvanceTestCase):
             'advance_amount': '4000.00',
             'advance_date': date(2025, 1, 15).isoformat(),
             'recovery_start_period': self.next_period.pk,
-            'recovery_installments': 2,
+            'recovery_installments': 1,
             'reason': 'Revised',
         }, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, msg=response.data)
         advance.refresh_from_db()
         self.assertEqual(advance.advance_amount, Decimal('4000.00'))
+        # A draft raised with instalments becomes single-period when it is saved.
+        self.assertEqual(advance.recovery_installments, 1)
 
     def test_delete_advance(self):
         advance = self._advance(status='DRAFT')
@@ -344,6 +376,7 @@ class RecoveryStartPeriodScopeTestCase(BaseSalaryAdvanceTestCase):
             employee_department=self.department, employee_designation=self.designation,
             employee_joining_date=date.today() - timedelta(days=365),
         )
+        self._give_salary(self.site_employee)
         self.site_run = PayrollRun.objects.create(
             company=self.company, pay_period=self.ended, run_name='Site run', status='PAID')
         self.site_run.employees.add(self.site_employee)
@@ -357,7 +390,7 @@ class RecoveryStartPeriodScopeTestCase(BaseSalaryAdvanceTestCase):
             'advance_amount': '5000.00',
             'advance_date': date.today().isoformat(),
             'recovery_start_period': period.pk,
-            'recovery_installments': 2,
+            'recovery_installments': 1,
             'reason': 'Medical',
         }, format='json')
 
