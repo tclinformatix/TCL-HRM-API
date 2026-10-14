@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from ..models import EmployeeLeaveBalance
+from ..models import EmployeeLeaveBalance, LeaveRequest
 
 
 def validate_balance_figures(leave_policy, total_used_days, carry_forward_balance):
@@ -70,6 +70,7 @@ class EmployeeLeaveBalanceListSerializer(serializers.ModelSerializer):
     leave_policy = serializers.SerializerMethodField()
     available_balance = serializers.SerializerMethodField()
     leave_balance = serializers.SerializerMethodField()
+    pending_leave_days = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeLeaveBalance
@@ -80,6 +81,7 @@ class EmployeeLeaveBalanceListSerializer(serializers.ModelSerializer):
             'year',
             'total_used_days',
             'carry_forward_balance',
+            'pending_leave_days',
             'leave_balance',
             'available_balance',
             'created_at',
@@ -113,6 +115,9 @@ class EmployeeLeaveBalanceListSerializer(serializers.ModelSerializer):
 
     def get_available_balance(self, obj):
         return obj.get_available_balance()
+
+    def get_pending_leave_days(self, obj):
+        return LeaveRequest.get_pending_days(obj.employee, obj.leave_policy, obj.year)
 
 
 class EmployeeLeaveBalanceDetailSerializer(serializers.ModelSerializer):
