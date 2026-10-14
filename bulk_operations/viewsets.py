@@ -532,6 +532,9 @@ class BulkJobActionsMixin:
             requested = None
 
         try:
+            # The report lists the job's own columns, so it is bound to the job's params.
+            from .jobs import build_context
+            spec = spec.for_context(build_context(job))
             payload, extension = build_error_report(job, spec, upload_format=requested)
         except Exception as exc:
             logger.exception('Bulk error report failed for job %s', job.pk)

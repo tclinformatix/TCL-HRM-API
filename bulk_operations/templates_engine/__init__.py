@@ -9,6 +9,8 @@ def build_template(spec, ctx, upload_format):
     """Dispatch to the builder for a format. Returns (bytes, extension)."""
     from ..constants import UploadFormat
 
+    # Bound here so every builder reads the columns this request resolves to.
+    spec = spec.for_context(ctx)
     fmt = str(upload_format)
     if fmt == UploadFormat.XLSX.value:
         return build_xlsx_template(spec, ctx), 'xlsx'

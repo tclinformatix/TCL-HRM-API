@@ -490,8 +490,20 @@ payroll_record_routes = [
     path('update/', PayrollRecordViewSet.as_view({'patch': 'update_payroll_record'}),name='payroll-record-update'),
     path('recalculate/', PayrollRecordViewSet.as_view({'post': 'recalculate_payroll_record'}),name='payroll-record-recalculate'),
     path('<int:pk>/delete/', PayrollRecordViewSet.as_view({'delete': 'delete_payroll_record'}),name='payroll-record-delete'),
-    path('export-template/', PayrollRecordViewSet.as_view({'get': 'export_template'}), name='export-template'),
-    path('bulk-update/', PayrollRecordViewSet.as_view({'post': 'bulk_update_from_excel'}), name='bulk-update-from-excel'),
+    # Bulk update (bulk_operations engine) - replaces export-template/ and bulk-update/
+    path('bulk/options/', PayrollRecordViewSet.as_view({'get': 'bulk_options'}), name='payroll-record-bulk-options'),
+    path('bulk/template/excel/', PayrollRecordViewSet.as_view({'get': 'bulk_template_excel'}), name='payroll-record-bulk-template-excel'),
+    path('bulk/template/csv/', PayrollRecordViewSet.as_view({'get': 'bulk_template_csv'}), name='payroll-record-bulk-template-csv'),
+    path('bulk/template/json/', PayrollRecordViewSet.as_view({'get': 'bulk_template_json'}), name='payroll-record-bulk-template-json'),
+    path('bulk/upload/excel/', PayrollRecordViewSet.as_view({'post': 'bulk_upload_excel'}), name='payroll-record-bulk-upload-excel'),
+    path('bulk/upload/csv/', PayrollRecordViewSet.as_view({'post': 'bulk_upload_csv'}), name='payroll-record-bulk-upload-csv'),
+    path('bulk/upload/json/', PayrollRecordViewSet.as_view({'post': 'bulk_upload_json'}), name='payroll-record-bulk-upload-json'),
+    path('bulk/history/', PayrollRecordViewSet.as_view({'get': 'bulk_history'}), name='payroll-record-bulk-history'),
+    path('bulk/<uuid:pk>/status/', PayrollRecordViewSet.as_view({'get': 'bulk_job_status'}), name='payroll-record-bulk-status'),
+    path('bulk/<uuid:pk>/rows/', PayrollRecordViewSet.as_view({'get': 'bulk_job_rows'}), name='payroll-record-bulk-rows'),
+    path('bulk/<uuid:pk>/error-report/', PayrollRecordViewSet.as_view({'get': 'bulk_job_error_report'}), name='payroll-record-bulk-error-report'),
+    path('bulk/<uuid:pk>/commit/', PayrollRecordViewSet.as_view({'post': 'bulk_job_commit'}), name='payroll-record-bulk-commit'),
+    path('bulk/<uuid:pk>/cancel/', PayrollRecordViewSet.as_view({'post': 'bulk_job_cancel'}), name='payroll-record-bulk-cancel'),
 ]
 
 # PaymentMethod routes
