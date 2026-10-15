@@ -2552,6 +2552,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
 
     def _move_employee(self):
         self.employee_a.employee_salary_location = self.location_b
+        self.employee_a.employee_working_location = self.location_b
         self.employee_a.employee_department = self.other_department
         self.employee_a.employee_designation = self.manager
         self.employee_a.save()
@@ -2559,6 +2560,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
     def test_the_calculation_snapshots_location_department_and_designation(self):
         record = self._record()
         self.assertEqual(record.payroll_location, self.location_a)
+        self.assertEqual(record.working_location, self.location_a)
         self.assertEqual(record.department, self.department)
         self.assertEqual(record.designation, self.engineer)
 
@@ -2566,6 +2568,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
         mirror = PayrollRecordSystemGenerated.objects.get(
             payroll_run=self.run, employee=self.employee_a)
         self.assertEqual(mirror.payroll_location, self.location_a)
+        self.assertEqual(mirror.working_location, self.location_a)
         self.assertEqual(mirror.department, self.department)
         self.assertEqual(mirror.designation, self.engineer)
 
@@ -2578,6 +2581,8 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
         self.assertEqual(data['employee_payroll_location_id'], self.location_a.pk)
         self.assertEqual(data['employee_department'], self.department.name)
         self.assertEqual(data['employee_designation'], 'Engineer')
+        # The sheet's Working Location column, printed as it always has been.
+        self.assertEqual(data['employee_working_location'], str(self.location_a))
 
     def test_the_location_filter_matches_the_snapshot_not_the_employee(self):
         from service_payroll.utils.utils_payroll.payroll_location import record_location_q
@@ -2605,6 +2610,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
         self.assertEqual(errors, [])
         record = self._record()
         self.assertEqual(record.payroll_location, self.location_b)
+        self.assertEqual(record.working_location, self.location_b)
         self.assertEqual(record.department, self.other_department)
         self.assertEqual(record.designation, self.manager)
 
@@ -2623,6 +2629,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
         record = PayrollRecord.objects.create(payroll_run=run, employee=self.employee_b)
 
         self.assertEqual(record.payroll_location, self.location_b)
+        self.assertEqual(record.working_location, self.location_b)
         self.assertEqual(record.department, self.department)
 
     def test_saving_an_existing_record_never_refreshes_the_snapshot(self):
@@ -2633,6 +2640,18 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
 
         record.refresh_from_db()
         self.assertEqual(record.payroll_location, self.location_a)
+        self.assertEqual(record.working_location, self.location_a)
+
+    def test_searching_the_sheet_matches_the_snapshot_working_location(self):
+        from service_payroll.utils.utils_payroll.utils_payroll_search import PayrollSearch
+        self._move_employee()
+        # Only the working-location snapshot still says Site A: the employee has moved,
+        # and the payroll location is pointed elsewhere so it cannot be what matches.
+        PayrollRecord.objects.filter(pk=self._record().pk).update(payroll_location=self.location_b)
+
+        records = PayrollRecord.objects.filter(payroll_run=self.run)
+        found = PayrollSearch.filter(records, PayrollSearch.record(), self.location_a.name)
+        self.assertIn(self._record().pk, [record.pk for record in found])
 
     def test_the_erp_accrual_charges_the_snapshot_location(self):
         """ERP picks the cost centre from this, not from its synced copy of the employee."""

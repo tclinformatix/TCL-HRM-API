@@ -6,15 +6,26 @@ manual-method; an 'on_leave' day is always backed by a one-day Approved leave re
 charged to the balance -- and refused when the balance, pending requests or an
 existing leave say it cannot be taken; moving a day off 'on_leave' gives the day back;
 holidays always win over the requested status in the bulk flows; locked days are never
-touched; and the Excel upload is all-or-nothing.
+touched -- including by the bulk upload, at validation and again at commit.
 """
 import datetime as dt
 import io
+import shutil
+import tempfile
 from decimal import Decimal
 
-from openpyxl import Workbook
+from django.core.files.base import ContentFile
+from django.test import override_settings
+from openpyxl import load_workbook
 
+from attendance.bulk_upload.specs.manual_attendance import attendance_bulk_spec
 from attendance.models import AttendanceRecord, AttendanceSettings
+from bulk_operations import jobs
+from bulk_operations.constants import BulkJobKind, BulkJobStatus, RowCommitState
+from bulk_operations.models import BulkUploadJob, BulkUploadJobRow
+from bulk_operations.spec import SpecContext
+from bulk_operations.templates_engine import build_template
+from bulk_operations.templates_engine.xlsx_builder import DATA_START_ROW, HEADER_ROW
 from business_company.models import Holiday
 from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance, LeaveRequest
 
@@ -23,6 +34,7 @@ from ..dashboard_test_cases.test_workspace_foundation import WorkspaceTestBase
 BASE = '/api/service_attendance/manual-attendance/'
 MONDAY = dt.date(2026, 7, 6)
 FRIDAY = MONDAY + dt.timedelta(days=4)
+MEDIA_ROOT = tempfile.mkdtemp(prefix='manual-attendance-bulk-tests-')
 
 
 class ManualAttendanceTestBase(WorkspaceTestBase):
@@ -450,78 +462,157 @@ class BulkUpdateManualAttendanceTest(ManualAttendanceTestBase):
         self.assertEqual(response.data['errors'], [{'employee_id': 'NOPE', 'error': 'Employee not found'}])
 
 
+@override_settings(MEDIA_ROOT=MEDIA_ROOT)
 class BulkUploadManualAttendanceTest(ManualAttendanceTestBase):
+    """The Excel upload, driven through the bulk_operations engine: validate, then commit."""
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(MEDIA_ROOT, ignore_errors=True)
 
     def upload(self, *rows):
-        workbook = Workbook()
-        sheet = workbook.active
-        sheet.title = 'Bulk Attendance Upload'
-        sheet.append(['S/N', 'Employee ID*', 'Date (DD/MM/YYYY)*', 'Check In', 'Check Out', 'Status*', 'Leave Type', 'Remarks'])
-        for row in rows:
-            sheet.append([None, *row])
+        """Fill the engine's own template with `rows` and run the validate phase."""
+        workbook = load_workbook(io.BytesIO(
+            build_template(attendance_bulk_spec, SpecContext(company=self.alpha), 'xlsx')[0]
+        ))
+        sheet = workbook.worksheets[0]
+        headers = {
+            str(sheet.cell(row=HEADER_ROW, column=col).value or '').removesuffix(' *'): col
+            for col in range(1, sheet.max_column + 1)
+        }
+        columns = {column.key: headers[column.template_header] for column in attendance_bulk_spec.input_columns}
+        for offset, row in enumerate(rows):
+            for key, value in row.items():
+                sheet.cell(row=DATA_START_ROW + offset, column=columns[key]).value = value
         buffer = io.BytesIO()
         workbook.save(buffer)
-        buffer.seek(0)
-        buffer.name = 'attendance.xlsx'
-        return self.client.post(
-            f'{BASE}bulk-upload/', {'company_id': self.alpha.pk, 'file': buffer}, format='multipart',
+
+        job = BulkUploadJob.objects.create(
+            feature=attendance_bulk_spec.feature, spec_key=attendance_bulk_spec.key,
+            kind=BulkJobKind.UPLOAD, upload_format='xlsx', company=self.alpha,
+            original_filename='attendance.xlsx', status=BulkJobStatus.QUEUED,
+            requested_by_username=self.hr.username,
+        )
+        job.source_file.save('attendance.xlsx', ContentFile(buffer.getvalue()), save=True)
+        jobs.validate_job(job.pk)
+        job.refresh_from_db()
+        return job
+
+    def commit(self, job):
+        jobs.commit_job(job.pk)
+        job.refresh_from_db()
+        return job
+
+    def errors(self, job):
+        return [
+            error['message']
+            for row in BulkUploadJobRow.objects.filter(job=job, is_valid=False)
+            for error in row.errors
+        ]
+
+    def commit_errors(self, job):
+        return list(
+            BulkUploadJobRow.objects.filter(job=job, commit_state=RowCommitState.FAILED)
+            .values_list('commit_error', flat=True)
         )
 
-    def row(self, day=MONDAY, status='Present', leave='', check_in='09:00:00', check_out='18:00:00'):
-        return [self.subject.employee_id, day.strftime('%d/%m/%Y'), check_in, check_out, status, leave, '']
+    def row(self, day=MONDAY, status='Present', leave=None, check_in='09:00:00', check_out='18:00:00', employee=None):
+        return {
+            'employee_id': (employee or self.subject).employee_id,
+            'date': day,
+            'check_in': check_in,
+            'check_out': check_out,
+            'status': status,
+            'leave_type': leave,
+        }
 
-    def test_valid_rows_are_saved(self):
-        response = self.upload(self.row(), self.row(MONDAY + dt.timedelta(days=1), status='Absent', check_in='', check_out=''))
+    def test_template_downloads_through_the_api(self):
+        response = self.client.get(f'{BASE}bulk/template/excel/', {'company_id': self.alpha.pk})
 
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data['summary']['total_created'], 2)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('spreadsheetml', response['Content-Type'])
+
+    def test_valid_rows_are_created_and_existing_ones_updated(self):
+        AttendanceRecord.objects.create(employee=self.subject, date=MONDAY, status='absent')
+
+        job = self.upload(self.row(), self.row(MONDAY + dt.timedelta(days=1), status='Absent', check_in=None, check_out=None))
+        self.assertEqual(job.status, BulkJobStatus.VALIDATED, job.status_message)
+        self.assertEqual(job.valid_rows, 2, self.errors(job))
+        job = self.commit(job)
+
+        self.assertEqual(job.status, BulkJobStatus.COMPLETED, job.status_message)
         self.assertEqual(self.record().status, 'present')
+        self.assertTrue(self.record().is_regularized)
+        self.assertEqual(self.record().updated_by, self.hr)
         self.assertEqual(self.record(MONDAY + dt.timedelta(days=1)).status, 'absent')
+        self.assertEqual(self.record(MONDAY + dt.timedelta(days=1)).created_by, self.hr)
 
-    def test_one_bad_row_fails_the_whole_upload(self):
-        response = self.upload(self.row(), self.row(MONDAY + dt.timedelta(days=1), status='Sleeping'))
+    def test_an_invalid_status_is_a_row_error(self):
+        job = self.upload(self.row(), self.row(MONDAY + dt.timedelta(days=1), status='Sleeping'))
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('Row 3', str(response.data))
-        self.assertFalse(AttendanceRecord.objects.filter(employee=self.subject).exists())
+        self.assertEqual(job.invalid_rows, 1)
+        self.assertTrue(any('Sleeping' in message for message in self.errors(job)))
 
     def test_no_new_record_on_a_day_locked_for_the_company(self):
         colleague = self.employee(self.alpha, self.alpha_hq)
         AttendanceRecord.objects.create(employee=colleague, date=MONDAY, status='present', is_locked=True)
 
-        response = self.upload(self.row())
+        job = self.upload(self.row())
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('Attendance is Locked', str(response.data))
+        self.assertEqual(job.valid_rows, 0)
+        self.assertIn('Attendance is Locked.', self.errors(job))
+        self.assertIsNone(self.record())
+
+    def test_a_locked_record_cannot_be_overwritten(self):
+        AttendanceRecord.objects.create(employee=self.subject, date=MONDAY, status='absent', is_locked=True)
+
+        job = self.upload(self.row())
+
+        self.assertIn('Attendance is Locked.', self.errors(job))
+        self.assertEqual(self.record().status, 'absent')
+
+    def test_a_day_locked_after_validation_is_refused_at_commit(self):
+        job = self.upload(self.row())
+        self.assertEqual(job.valid_rows, 1, self.errors(job))
+
+        colleague = self.employee(self.alpha, self.alpha_hq)
+        AttendanceRecord.objects.create(employee=colleague, date=MONDAY, status='present', is_locked=True)
+        job = self.commit(job)
+
+        self.assertEqual(job.status, BulkJobStatus.FAILED)
+        self.assertTrue(any('Attendance is Locked' in message for message in self.commit_errors(job)))
         self.assertIsNone(self.record())
 
     def test_on_leave_row_needs_a_leave_type(self):
-        response = self.upload(self.row(status='On Leave'))
+        job = self.upload(self.row(status='On Leave'))
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('Leave Type is required', str(response.data))
+        self.assertIn('Leave Type is required when Status is On Leave.', self.errors(job))
 
     def test_on_leave_row_is_charged_to_the_named_leave_type(self):
-        response = self.upload(self.row(status='On Leave', leave='casual leave', check_in='', check_out=''))
+        job = self.commit(self.upload(self.row(status='On Leave', leave='casual leave', check_in=None, check_out=None)))
 
-        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(job.status, BulkJobStatus.COMPLETED, self.commit_errors(job))
         self.assertEqual(self.leave_on().status, 'Approved')
         self.assertEqual(self.balance().total_used_days, 1)
 
     def test_a_holiday_row_is_saved_as_holiday_without_charging_leave(self):
-        response = self.upload(self.row(day=FRIDAY, status='On Leave', leave='Casual Leave'))
+        job = self.commit(self.upload(self.row(day=FRIDAY, status='On Leave', leave='Casual Leave')))
 
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data['summary']['holiday_overrides_count'], 1)
+        self.assertEqual(job.status, BulkJobStatus.COMPLETED, self.commit_errors(job))
+        self.assertIn('(saved as Holiday)', job.result_summary['created'][0]['label'])
         self.assertEqual(self.record(FRIDAY).status, 'holiday')
         self.assertIsNone(self.leave_on(FRIDAY))
 
-    def test_employee_from_another_company_fails_the_upload(self):
+    def test_employee_from_another_company_is_a_row_error(self):
         outsider = self.employee(self.beta, self.beta_hq)
-        row = self.row()
-        row[0] = outsider.employee_id
 
-        response = self.upload(row)
+        job = self.upload(self.row(employee=outsider))
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('not found in this company', str(response.data))
+        self.assertTrue(any('not found in this company' in message for message in self.errors(job)))
+
+    def test_the_same_employee_and_day_twice_in_one_file_is_refused(self):
+        job = self.upload(self.row(), self.row(status='Absent'))
+
+        self.assertEqual(job.invalid_rows, 1)
+        self.assertTrue(any('Duplicate' in message for message in self.errors(job)))

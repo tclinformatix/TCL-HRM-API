@@ -139,6 +139,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             status_filter = request.query_params.get('status')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
+            pay_period_id = request.query_params.get('pay_period_id')
 
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
@@ -148,6 +149,9 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
             if end_date:
                 queryset = queryset.filter(advance_date__lte=end_date)
+
+            if pay_period_id:
+                queryset = queryset.filter(recovery_start_period_id=pay_period_id)
 
             # Order by most recent first
             queryset = queryset.order_by('-created_at')

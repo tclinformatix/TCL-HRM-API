@@ -1236,7 +1236,7 @@ class MyPayForecastProvider(SelfServiceProvider):
         line_items = earned['penalty_items']
         attendance_total = sum((item['amount'] for item in line_items), Decimal('0'))
 
-        projection =net_pay_projection.NetPayProjection(employee, pay_period).run()
+        projection = net_pay_projection.NetPayProjection(employee, pay_period).run()
         scenario = projection.get('scenario')
         if scenario in (net_pay_projection.EARLY_PAYOUT, net_pay_projection.BLOCKED):
             # The salary is calculated (or paid): there is nothing left to forecast, and
@@ -1248,14 +1248,14 @@ class MyPayForecastProvider(SelfServiceProvider):
                 'early_payout_link': projection.get('early_payout_link'),
             }
 
-        gross = Decimal(earned['earned_base'])
         if scenario in net_pay_projection.FORECAST_SCENARIOS:
-            return self._projected(projection, pay_period, gross, rate, location, department,
-                                   working_data, rules)
+            return self._projected(projection, pay_period, Decimal(structure.salary_amount or 0),
+                                   rate, location, department, working_data, rules)
 
         # The projection could not run (it logged why). Fall back to the attendance-only
         # estimate this widget always showed, rather than to nothing.
         recoveries = self._recoveries(PayrollUtils, employee, pay_period)
+        gross = Decimal(earned['earned_base'])
 
         return {
             'pay_period': {
@@ -1327,13 +1327,14 @@ class MyPayForecastProvider(SelfServiceProvider):
             'status': pay_period.status,
         }
 
-    def _projected(self, projection, pay_period, gross, rate, location, department,
+    def _projected(self, projection, pay_period, salary, rate, location, department,
                    working_data, rules):
         """The full forecast: the payroll engine's own figure for this employee.
 
         Every key the attendance-only version returned is still here, with the same shape,
         so an older client keeps working; ``net``, ``tax``, ``deductions``, ``breakdown``
-        and ``assumptions`` are what it adds.
+        and ``assumptions`` are what it adds. ``salary`` is the contract salary; ``gross``
+        is what the engine says was earned of it (rate x paid days on an EARNED record).
         """
         from service_payroll.models import EmployeeLoan, SalaryAdvance
         from service_payroll.utils.utils_payroll import attendance_rules
@@ -1384,7 +1385,9 @@ class MyPayForecastProvider(SelfServiceProvider):
             'pay_period': self._period_payload(pay_period),
             'has_forecast': True,
             'scenario': projection.get('scenario'),
-            'gross': float(gross),
+            # Earned of the contract salary: unpaid days were never earned, so they are
+            # left out here and listed under `unpaid_days`, not deducted below.
+            'gross': amount(projection.get('earned_base', salary)),
             'gross_pay': amount(projection.get('gross_pay')),
             'daily_wage': float(rate),
             'scope': {
@@ -1413,6 +1416,17 @@ class MyPayForecastProvider(SelfServiceProvider):
                 for row in attendance
             ],
             'attendance_deduction_total': amount(totals.get('attendance')),
+            'unpaid_days': [
+                {
+                    'description': row['label'],
+                    'explanation': row.get('explanation'),
+                    'formula': row.get('formula'),
+                    'amount': amount(row['amount']),
+                    'line_item_type': row.get('line_item_type'),
+                }
+                for row in projection.get('unpaid') or []
+            ],
+            'salary': float(salary),
             'upcoming_recoveries': {
                 'loans': loans,
                 'advances': advances,

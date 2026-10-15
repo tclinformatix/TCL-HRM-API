@@ -1975,6 +1975,12 @@ class PayrollRecordSystemGenerated(models.Model):
     payroll_location = models.ForeignKey(
         CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
         related_name='+')
+    #: Where the employee worked, as of this calculation. Display only - every payroll
+    #: grouping and filter uses ``payroll_location`` - but frozen like the rest, so moving
+    #: someone to another site does not rewrite the runs they were paid in.
+    working_location = models.ForeignKey(
+        CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
+        related_name='+')
     department = models.ForeignKey(
         CompanyDepartment, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
         related_name='+')
@@ -2197,6 +2203,12 @@ class PayrollRecord(models.Model):
     # every run they had ever been paid in. ``payroll_location`` is the resolved location —
     # salary location, else working location — see ``payroll_location.payroll_location``.
     payroll_location = models.ForeignKey(
+        CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
+        related_name='+')
+    #: Where the employee worked, as of this calculation. Display only - every payroll
+    #: grouping and filter uses ``payroll_location`` - but frozen like the rest, so moving
+    #: someone to another site does not rewrite the runs they were paid in.
+    working_location = models.ForeignKey(
         CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
         related_name='+')
     department = models.ForeignKey(

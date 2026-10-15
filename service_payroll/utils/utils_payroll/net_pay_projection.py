@@ -762,7 +762,7 @@ class NetPayProjection:
         record = PayrollRecord.objects.get(pk=record.pk)
         estimated_mess = any(a['code'].startswith('MESS_ESTIMATED') for a in self.assumptions)
 
-        earnings, deductions = [], []
+        earnings, deductions, unpaid = [], [], []
         for item in record.line_items.all().order_by('pk'):
             family = ordering.family_for_line_item_type(item.line_item_type)
             row = {
@@ -771,6 +771,15 @@ class NetPayProjection:
                 'explanation': item.explanation,
                 'formula': item.formula,
             }
+            line_item_type = str(item.line_item_type or '')
+            if line_item_type.startswith('MONTHLY-EARNED-'):
+                continue  # the earned base itself: reported as `earned_base`, not an earning
+            if line_item_type.startswith('MONTHLY-UNPAID-'):
+                # Days not paid on an EARNED record: never earned, so neither an earning
+                # nor a deduction - listed so the gap to the full salary is explained.
+                row['line_item_type'] = item.line_item_type
+                unpaid.append(row)
+                continue
             if family is None:
                 earnings.append(row)
                 continue
@@ -799,6 +808,11 @@ class NetPayProjection:
             scenario,
             basic=_money(self.structure.salary_amount if self.structure is not None
                          else record.base_salary),
+            salary_basis=record.salary_basis,
+            earned_base=_money(record.earned_base_salary if record.is_earned_basis
+                               else record.base_salary),
+            unpaid=unpaid,
+            unpaid_total=sum((row['amount'] for row in unpaid), ZERO),
             gross_pay=_money(record.gross_salary),
             total_allowances=_money(record.total_allowances),
             total_deductions=_money(record.total_deductions),

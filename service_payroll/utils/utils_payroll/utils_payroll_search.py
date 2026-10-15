@@ -57,6 +57,7 @@ class PayrollSearch:
         """
         return cls._employee_search(f'{prefix}employee__', extra_fields, {
             f'{prefix}payroll_location_id': (CompanyLocation.objects.all(), ('name',)),
+            f'{prefix}working_location_id': (CompanyLocation.objects.all(), ('name',)),
             f'{prefix}department_id': (CompanyDepartment.objects.all(), ('name',)),
             f'{prefix}designation_id': (Designation.objects.all(), ('title',)),
         })
