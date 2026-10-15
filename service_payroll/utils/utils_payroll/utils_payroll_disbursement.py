@@ -207,8 +207,9 @@ class PayrollDisbursementUtils:
                        is_final=False):
         """Write the ledger row for one record's share of a batch."""
         from service_payroll.models import PayrollRecordPayment
+        from service_payroll.utils.utils_emergency_advance_payout.resolution import on_payment_recorded
 
-        return PayrollRecordPayment.objects.create(
+        payment = PayrollRecordPayment.objects.create(
             payroll_run_id=record.payroll_run_id,
             employee_id=record.employee_id,
             payroll_record=record,
@@ -221,15 +222,22 @@ class PayrollDisbursementUtils:
             is_final=is_final,
             paid_by=paid_by,
         )
+        # An emergency record waiting on this salary resolves (or notes a part payment).
+        on_payment_recorded(payment)
+        return payment
 
     @staticmethod
     def reverse_payments(payroll_run):
         """Mark every live payment of a run reversed. Returns how many."""
         from service_payroll.models import PayrollRecordPayment
+        from service_payroll.utils.utils_emergency_advance_payout.resolution import on_payments_reversed
 
-        return PayrollRecordPayment.objects.filter(
+        reversed_count = PayrollRecordPayment.objects.filter(
             payroll_run=payroll_run, status=PayrollRecordPayment.STATUS_POSTED,
         ).update(status=PayrollRecordPayment.STATUS_REVERSED, reversed_at=timezone.now())
+        # Emergency records those payments resolved are open again.
+        on_payments_reversed(payroll_run)
+        return reversed_count
 
     # ------------------------------------------------------------------ reading
 

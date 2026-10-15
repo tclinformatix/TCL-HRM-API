@@ -3633,7 +3633,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
     def get_emergency_source(self, obj):
-        """The Emergency Advance record this advance was imported from, if any."""
+        """The emergency record this advance was raised to resolve, if any."""
         try:
             source = obj.emergency_source
         except ObjectDoesNotExist:
@@ -3642,6 +3642,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'id': source.pk,
             'amount': source.amount,
             'pay_period_name': source.pay_period.period_name,
+            'status': source.status,
+            'status_display': source.get_status_display(),
             'created_at': source.created_at,
         }
 
@@ -3683,9 +3685,15 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         return value
 
     def validate_recovery_installments(self, value):
-        """Validate recovery installments is positive"""
-        if value <= 0:
-            raise serializers.ValidationError("Recovery installments must be greater than zero.")
+        """A salary advance is repaid in full from one pay period's salary.
+
+        Instalment advances created before this rule keep recovering as they were; only a
+        write sets the count, and a write may only set it to one.
+        """
+        if value != 1:
+            raise serializers.ValidationError(
+                "Salary advances are repaid in full from a single pay period's salary."
+            )
         return value
 
     def validate_advance_date(self, value):
@@ -3754,7 +3762,35 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             # Multiple concurrent advances are allowed (advances have no "type", so there is
             # no allow_multiple flag to gate on). Only a still-pending request blocks a new
             # one. Payroll recovers them oldest-first, mirroring loans.
+
+        # Every write leaves a single-period advance, including an edit of a draft that
+        # was raised with instalments before the rule existed.
+        data['recovery_installments'] = 1
+        self._validate_headroom(data)
         return data
+
+    def _validate_headroom(self, data):
+        """Basic-salary and projected-net-pay caps. See utils_advance_headroom."""
+        from .utils.utils_salary_advance.utils_advance_headroom import AdvanceHeadroom
+
+        instance = self.instance
+        employee = data.get('employee') or getattr(instance, 'employee', None)
+        period = data.get('recovery_start_period') or getattr(instance, 'recovery_start_period', None)
+        amount = data.get('advance_amount', getattr(instance, 'advance_amount', None))
+        if employee is None or period is None or amount is None:
+            return  # required-field errors are reported by the fields themselves
+
+        evaluation = AdvanceHeadroom(
+            employee, period, exclude_pk=getattr(instance, 'pk', None),
+        ).evaluate()
+        if evaluation['headroom'] is None:
+            raise serializers.ValidationError({
+                'recovery_start_period': evaluation.get('reason')
+                or f'An advance cannot be raised against {period.period_name}.',
+            })
+        refusal = AdvanceHeadroom.refusal_message(evaluation, amount)
+        if refusal:
+            raise serializers.ValidationError({'advance_amount': refusal})
 
     def get_employee_details(self,obj):
         if obj.employee:
@@ -3764,7 +3800,10 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
 
     def to_internal_value(self, data):
         request = self.context.get('request')
-        if not request.data.get('employee'):
+        # The serializer's own data first: an advance raised from an emergency record is
+        # built server-side, and the request body there names no employee.
+        employee_ref = data.get('employee') or request.data.get('employee')
+        if not employee_ref:
             if request and request.user.is_authenticated:
                 try:
                     employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
@@ -3774,7 +3813,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
                     raise serializers.ValidationError({'employee': 'No employee matching query'})
         else:
             try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_ref)
                 data = data.copy()
                 data['employee'] = employee.pk
             except EmployeeBasicInformation.DoesNotExist:
@@ -3818,7 +3857,10 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
 
     def to_internal_value(self, data):
         request = self.context.get('request')
-        if not request.data.get('employee'):
+        # The serializer's own data first: an advance raised from an emergency record is
+        # built server-side, and the request body there names no employee.
+        employee_ref = data.get('employee') or request.data.get('employee')
+        if not employee_ref:
             if request and request.user.is_authenticated:
                 try:
                     employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
@@ -3828,7 +3870,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError({'employee': 'No employee matching query'})
         else:
             try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_ref)
                 data = data.copy()
                 data['employee'] = employee.pk
             except EmployeeBasicInformation.DoesNotExist:
@@ -4686,11 +4728,20 @@ def payroll_collection_breakdown(collection):
     never disagree about a figure. Returns ``None`` when the run has no record
     for the employee.
     """
-    from service_payroll.utils.utils_payroll.deductions import ordering
-
     record = collection.payroll_record()
     if not record:
         return None
+    return payroll_record_breakdown(record)
+
+
+def payroll_record_breakdown(record, projected=False):
+    """The ``sections`` ladder of :func:`payroll_collection_breakdown`, for any record.
+
+    Also what the net pay projection renders its throwaway record with, so a forecast and
+    a calculated payslip are laid out by the same code. ``projected`` drops the payment
+    block, which a record that was never committed has nothing to say about.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
 
     order = ordering.record_deduction_order(record)
     shortfall = {
@@ -4810,7 +4861,7 @@ def payroll_collection_breakdown(collection):
     ]
 
     return {
-        'payroll_record_id': record.id,
+        'payroll_record_id': None if projected else record.id,
         'sections': sections,
 
         'totals': {
@@ -4832,7 +4883,7 @@ def payroll_collection_breakdown(collection):
             'recorded_net_salary': _decimal(record.net_salary),
         },
 
-        'payment': {
+        'payment': None if projected else {
             'is_paid': record.is_paid,
             'payment_date': record.payment_date,
             'amount_paid': _decimal(record.amount_paid),
@@ -5489,92 +5540,136 @@ class AttendancePayrollRuleSerializer(serializers.ModelSerializer):
 
 
 class EmergencyAdvancePayoutListSerializer(serializers.ModelSerializer):
-    """Row on the Emergency Advance & Early Payouts list, and in the advance import picker."""
+    """Row on the Emergency Advance & Early Payouts list."""
 
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_name = serializers.SerializerMethodField()
+    company_id = serializers.IntegerField(source='employee.employee_company_id', read_only=True)
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     pay_period_start = serializers.DateField(source='pay_period.start_date', read_only=True)
-    payroll_run_name = serializers.CharField(source='payroll_run.run_name', read_only=True, default=None)
-    kind_display = serializers.CharField(source='get_kind_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
-    amount_source_display = serializers.CharField(source='get_amount_source_display', read_only=True)
-    migrated_advance_id = serializers.IntegerField(read_only=True)
-    #: Annotated by the list query: an open payroll sync issue points at this record.
-    has_sync_issue = serializers.SerializerMethodField()
+    resolution_route_display = serializers.CharField(source='get_resolution_route_display', read_only=True,
+                                                     default=None)
+    resolution_source_display = serializers.CharField(source='get_resolution_source_display', read_only=True,
+                                                      default=None)
+    amount_basis_display = serializers.CharField(source='get_amount_basis_display', read_only=True, default=None)
+    salary_advance_id = serializers.IntegerField(read_only=True)
+    salary_advance_status = serializers.CharField(source='salary_advance.status', read_only=True, default=None)
+    payroll = serializers.SerializerMethodField()
+    next_action = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = EmergencyAdvancePayout
         fields = [
-            'id', 'employee_id', 'employee_name', 'pay_period', 'pay_period_name',
-            'pay_period_start', 'payroll_run', 'payroll_run_name', 'kind', 'kind_display',
-            'status', 'status_display', 'amount', 'amount_source', 'amount_source_display',
-            'default_amount', 'reason', 'remarks', 'payment_date', 'migrated_advance_id',
-            'has_sync_issue', 'can_edit', 'can_delete', 'created_at', 'updated_at',
+            'id', 'employee_id', 'employee_name', 'company_id', 'pay_period', 'pay_period_name',
+            'pay_period_start', 'status', 'status_display', 'resolution_route', 'resolution_route_display',
+            'resolution_source', 'resolution_source_display', 'amount', 'suggested_amount',
+            'amount_basis', 'amount_basis_display', 'reason', 'remarks', 'salary_advance_id',
+            'salary_advance_status', 'payroll', 'next_action', 'resolved_at', 'can_edit', 'can_delete',
+            'created_at', 'updated_at',
         ]
 
     def get_employee_name(self, obj):
         return obj.employee.employee_full_name() if obj.employee else None
 
-    def get_has_sync_issue(self, obj):
-        return bool(getattr(obj, 'has_sync_issue', False))
+    def get_payroll(self, obj):
+        """The employee's payroll for the period, from the list query's annotations."""
+        if not hasattr(obj, 'live_payroll_status'):
+            return None
+        return {
+            'run_id': obj.live_payroll_run_id,
+            'run_name': obj.live_payroll_run_name,
+            'status': obj.live_payroll_status or 'NO_RUN',
+            'is_paid': bool(obj.live_payroll_is_paid),
+        }
+
+    def get_next_action(self, obj):
+        from service_payroll.utils.utils_emergency_advance_payout.emergency_advance_payout import (
+            quick_next_action,
+        )
+        from service_payroll.utils.utils_emergency_advance_payout.state import NEXT_ACTION_CHOICES
+        key = quick_next_action(obj)
+        return {'key': key, 'label': dict(NEXT_ACTION_CHOICES)[key]}
+
+    def _editable(self, obj):
+        advance = obj.salary_advance
+        return obj.status == EmergencyAdvancePayout.STATUS_UNRESOLVED and (
+            advance is None or advance.status in ('REJECTED', 'CANCELLED'))
 
     def get_can_edit(self, obj):
-        return obj.status == EmergencyAdvancePayout.STATUS_NOT_MIGRATED
+        return self._editable(obj)
 
     def get_can_delete(self, obj):
-        return obj.status == EmergencyAdvancePayout.STATUS_NOT_MIGRATED
+        return self._editable(obj)
 
 
 class EmergencyAdvancePayoutDetailSerializer(EmergencyAdvancePayoutListSerializer):
+    """The record page: the row, plus where it stands (``resolution``) and how it got there."""
+
     employee_details = serializers.SerializerMethodField()
-    payroll_run_status = serializers.CharField(source='payroll_run.status', read_only=True, default=None)
-    migrated_advance = serializers.SerializerMethodField()
-    sync_issues = serializers.SerializerMethodField()
+    resolution = serializers.SerializerMethodField()
+    payroll_payment = serializers.SerializerMethodField()
+    events = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
-    disbursed_by_info = serializers.SerializerMethodField()
-    migrated_by_info = serializers.SerializerMethodField()
+    resolved_by_info = serializers.SerializerMethodField()
+    route_started_by_info = serializers.SerializerMethodField()
 
     class Meta(EmergencyAdvancePayoutListSerializer.Meta):
         fields = EmergencyAdvancePayoutListSerializer.Meta.fields + [
-            'employee_details', 'payroll_run_status', 'migrated_advance', 'sync_issues',
-            'disbursed_at', 'migrated_at', 'created_by_info', 'updated_by_info',
-            'disbursed_by_info', 'migrated_by_info',
+            'employee_details', 'resolution', 'payroll_payment', 'events', 'route_started_at',
+            'created_by_info', 'updated_by_info', 'resolved_by_info', 'route_started_by_info',
         ]
 
     def get_employee_details(self, obj):
         return employee_details(obj.employee)
 
-    def get_migrated_advance(self, obj):
-        advance = obj.migrated_advance
-        if not advance:
+    def get_resolution(self, obj):
+        from service_payroll.utils.utils_emergency_advance_payout.state import resolution_state
+        cache = getattr(self, '_resolution_cache', None)
+        if cache is None:
+            cache = self._resolution_cache = {}
+        if obj.pk not in cache:
+            cache[obj.pk] = resolution_state(obj)
+        return cache[obj.pk]
+
+    def get_next_action(self, obj):
+        return self.get_resolution(obj)['next_action']
+
+    def get_payroll(self, obj):
+        return self.get_resolution(obj)['payroll']
+
+    def get_payroll_payment(self, obj):
+        payment = obj.payroll_payment
+        if payment is None:
             return None
         return {
-            'id': advance.pk,
-            'advance_amount': advance.advance_amount,
-            'status': advance.status,
-            'status_display': advance.get_status_display(),
-            'recovery_period_name': advance.recovery_start_period.period_name
-            if advance.recovery_start_period_id else None,
+            'id': payment.pk,
+            'amount': payment.amount,
+            'payment_date': payment.payment_date,
+            'payment_method': payment.payment_method,
+            'status': payment.status,
+            'is_final': payment.is_final,
+            'payroll_run_id': payment.payroll_run_id,
+            'payroll_run_name': payment.payroll_run.run_name,
         }
 
-    def get_has_sync_issue(self, obj):
-        return bool(self.get_sync_issues(obj))
-
-    def get_sync_issues(self, obj):
-        if not hasattr(self, '_sync_issues_cache'):
-            self._sync_issues_cache = {}
-        if obj.pk not in self._sync_issues_cache:
-            from service_payroll.payroll_sync import open_issues
-            self._sync_issues_cache[obj.pk] = PayrollSyncIssueSerializer(
-                open_issues().filter(source='emergency_advance', object_id=str(obj.pk))
-                .select_related('payroll_run', 'changed_by'),
-                many=True,
-            ).data
-        return self._sync_issues_cache[obj.pk]
+    def get_events(self, obj):
+        return [
+            {
+                'id': event.pk,
+                'event': event.event,
+                'event_display': event.get_event_display(),
+                'message': event.message,
+                'actor': event.actor.employee_full_name() if event.actor else None,
+                'actor_id': event.actor.employee_id if event.actor else None,
+                'payload': event.payload,
+                'created_at': event.created_at,
+            }
+            for event in obj.events.select_related('actor').order_by('-created_at', '-pk')
+        ]
 
     def get_created_by_info(self, obj):
         return actor_info(obj, 'created_by')
@@ -5582,11 +5677,11 @@ class EmergencyAdvancePayoutDetailSerializer(EmergencyAdvancePayoutListSerialize
     def get_updated_by_info(self, obj):
         return actor_info(obj, 'updated_by')
 
-    def get_disbursed_by_info(self, obj):
-        return actor_info(obj, 'disbursed_by')
+    def get_resolved_by_info(self, obj):
+        return actor_info(obj, 'resolved_by')
 
-    def get_migrated_by_info(self, obj):
-        return actor_info(obj, 'migrated_by')
+    def get_route_started_by_info(self, obj):
+        return actor_info(obj, 'route_started_by')
 
 
 class PayrollSyncIssueSerializer(serializers.ModelSerializer):

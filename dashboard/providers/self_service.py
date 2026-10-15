@@ -1157,16 +1157,18 @@ class MyPayForecastProvider(SelfServiceProvider):
     # from `values` directly and turns into prose, not a number a person
     # would read as a standalone fact.
     ai_summary = (
-        "The caller's own attendance-based pay estimate for the pay period "
-        'covering today: gross, attendance deductions, committed loan/advance '
-        'recoveries, and the projected pre-tax total -- explicitly excluding '
-        'tax, statutory deductions, allowances and bonuses.'
+        "The caller's own projected pay for the pay period covering today, from "
+        'the payroll calculation itself: gross, attendance deductions, regular '
+        'deductions (incl. mess fooding), tax, loan/advance recoveries and the '
+        'projected net, with the assumptions it rests on (pending leave counted '
+        'as approved, remaining days worked, estimated mess fooding).'
     )
     ai_metrics = (
         AIMetric(name='gross', unit='currency'),
         AIMetric(name='daily_wage', unit='currency'),
         AIMetric(name='attendance_deduction_total', unit='currency'),
         AIMetric(name='projected_before_tax', unit='currency'),
+        AIMetric(name='net', unit='currency'),
     )
 
     key = 'me.pay_forecast'
@@ -1175,11 +1177,6 @@ class MyPayForecastProvider(SelfServiceProvider):
 
     def build(self):
         from service_payroll.models import PayPeriod
-        from service_payroll.utils.utils_payroll import attendance_rules
-        from service_payroll.utils.utils_payroll.employment_period import (
-            get_salary_structure_for_period,
-        )
-        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
 
         employee = self.employee
         company = employee.employee_company
@@ -1187,11 +1184,30 @@ class MyPayForecastProvider(SelfServiceProvider):
             raise BadParameter('Your profile has no company, so no pay can be forecast.')
 
         pay_period = self._pay_period(PayPeriod, company)
+        payload = self._build_for(employee, company, pay_period)
+        payload.setdefault('mode', 'FORECAST')
+        payload['periods'] = self._periods(PayPeriod, company, employee, pay_period)
+        return payload
+
+    def _build_for(self, employee, company, pay_period):
+        from service_payroll.utils.utils_payroll import attendance_rules
+        from service_payroll.utils.utils_payroll.employment_period import (
+            get_salary_structure_for_period,
+        )
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+        from service_payroll.utils.utils_payroll import net_pay_projection
+
         if pay_period is None:
             return self._nothing_to_forecast(
                 'No pay period covers this date yet, so there is nothing to '
                 'forecast against. Your payroll team opens these in advance.'
             )
+
+        # Approved or paid: the period's figures are facts now, so show the payslip itself
+        # rather than a forecast of it — or, as this used to, nothing at all.
+        statement = net_pay_projection.PayrollStatement(employee, pay_period).run()
+        if statement is not None:
+            return self._actual(statement, employee, pay_period)
 
         structure = get_salary_structure_for_period(employee, pay_period)
         if structure is None:
@@ -1220,6 +1236,24 @@ class MyPayForecastProvider(SelfServiceProvider):
         line_items = earned['penalty_items']
         attendance_total = sum((item['amount'] for item in line_items), Decimal('0'))
 
+        projection = net_pay_projection.NetPayProjection(employee, pay_period).run()
+        scenario = projection.get('scenario')
+        if scenario in (net_pay_projection.EARLY_PAYOUT, net_pay_projection.BLOCKED):
+            # The salary is calculated (or paid): there is nothing left to forecast, and
+            # the figure that matters is on the payslip / early payout.
+            return {
+                **self._nothing_to_forecast(projection.get('reason'), pay_period=pay_period),
+                'scenario': scenario,
+                'net': projection.get('net'),
+                'early_payout_link': projection.get('early_payout_link'),
+            }
+
+        if scenario in net_pay_projection.FORECAST_SCENARIOS:
+            return self._projected(projection, pay_period, Decimal(structure.salary_amount or 0),
+                                   rate, location, department, working_data, rules)
+
+        # The projection could not run (it logged why). Fall back to the attendance-only
+        # estimate this widget always showed, rather than to nothing.
         recoveries = self._recoveries(PayrollUtils, employee, pay_period)
         gross = Decimal(earned['earned_base'])
 
@@ -1280,6 +1314,152 @@ class MyPayForecastProvider(SelfServiceProvider):
             ),
         }
 
+    @staticmethod
+    def _period_payload(pay_period):
+        return {
+            'id': pay_period.pk,
+            'name': pay_period.period_name,
+            'from': pay_period.start_date.isoformat(),
+            'to': pay_period.end_date.isoformat(),
+            'payment_date': (
+                pay_period.payment_date.isoformat() if pay_period.payment_date else None
+            ),
+            'status': pay_period.status,
+        }
+
+    def _projected(self, projection, pay_period, salary, rate, location, department,
+                   working_data, rules):
+        """The full forecast: the payroll engine's own figure for this employee.
+
+        Every key the attendance-only version returned is still here, with the same shape,
+        so an older client keeps working; ``net``, ``tax``, ``deductions``, ``breakdown``
+        and ``assumptions`` are what it adds. ``salary`` is the contract salary; ``gross``
+        is what the engine says was earned of it (rate x paid days on an EARNED record).
+        """
+        from service_payroll.models import EmployeeLoan, SalaryAdvance
+        from service_payroll.utils.utils_payroll import attendance_rules
+        from service_payroll.utils.utils_payroll.deductions import ordering
+
+        def amount(value):
+            return float(value or 0)
+
+        deductions = projection.get('deductions') or []
+        attendance = [row for row in deductions if row['family'] == ordering.ATTENDANCE_FAMILY]
+
+        loan_ids = [row['loan_id'] for row in deductions if row.get('loan_id')]
+        advance_ids = [row['advance_id'] for row in deductions if row.get('advance_id')]
+        balances = {
+            ('loan', pk): balance for pk, balance in
+            EmployeeLoan.objects.filter(pk__in=loan_ids).values_list('pk', 'remaining_balance')
+        }
+        balances.update({
+            ('advance', pk): balance for pk, balance in
+            SalaryAdvance.objects.filter(pk__in=advance_ids).values_list('pk', 'remaining_balance')
+        })
+
+        def recovery_rows(family, kind, id_key, base_link):
+            rows = []
+            for row in deductions:
+                if row['family'] != family:
+                    continue
+                record_id = row.get(id_key)
+                balance = balances.get((kind, record_id))
+                rows.append({
+                    'kind': kind,
+                    'description': row['label'],
+                    'amount': amount(row['amount']),
+                    'record_id': record_id,
+                    'remaining_balance': float(balance) if balance is not None else None,
+                    'deep_link': f'{base_link}/{record_id}' if record_id else base_link,
+                })
+            return rows
+
+        loans = recovery_rows(ordering.LOAN_FAMILY, 'loan', 'loan_id', '/loan/my-loans')
+        advances = recovery_rows(ordering.ADVANCE_FAMILY, 'advance', 'advance_id',
+                                 '/salary/my-advances')
+        totals = projection.get('totals') or {}
+        tax = projection.get('tax') or {}
+        net = amount(projection.get('net'))
+
+        return {
+            'pay_period': self._period_payload(pay_period),
+            'has_forecast': True,
+            'scenario': projection.get('scenario'),
+            # Earned of the contract salary: unpaid days were never earned, so they are
+            # left out here and listed under `unpaid_days`, not deducted below.
+            'gross': amount(projection.get('earned_base', salary)),
+            'gross_pay': amount(projection.get('gross_pay')),
+            'daily_wage': float(rate),
+            'scope': {
+                'location': location.name if location else None,
+                'department': department.name if department else None,
+            },
+            'day_counts': (attendance_rules.counts_for_rules(working_data)
+                           if working_data is not None else {}),
+            'rules_in_force': [
+                {
+                    'status': status,
+                    'summary': getattr(rule, 'summary', None) or str(rule),
+                    'mode': rule.mode,
+                    'is_active': rule.is_active,
+                }
+                for status, rule in rules.items()
+            ],
+            'attendance_deductions': [
+                {
+                    'description': row['label'],
+                    'explanation': row.get('explanation'),
+                    'formula': row.get('formula'),
+                    'amount': amount(row['amount']),
+                    'line_item_type': row.get('line_item_type'),
+                }
+                for row in attendance
+            ],
+            'attendance_deduction_total': amount(totals.get('attendance')),
+            'unpaid_days': [
+                {
+                    'description': row['label'],
+                    'explanation': row.get('explanation'),
+                    'formula': row.get('formula'),
+                    'amount': amount(row['amount']),
+                    'line_item_type': row.get('line_item_type'),
+                }
+                for row in projection.get('unpaid') or []
+            ],
+            'salary': float(salary),
+            'upcoming_recoveries': {
+                'loans': loans,
+                'advances': advances,
+                'loan_total': amount(totals.get('loan')),
+                'advance_total': amount(totals.get('advance')),
+                'total': amount(totals.get('loan')) + amount(totals.get('advance')),
+            },
+            'projected_before_tax': net + amount(tax.get('paid')),
+            'net': net,
+            'tax': {
+                'due': amount(tax.get('due')),
+                'paid': amount(tax.get('paid')),
+                'unavailable': bool(tax.get('unavailable')),
+            },
+            'regular_deduction_total': amount(totals.get('regular')),
+            'arrears_total': amount(totals.get('arrears')),
+            'carried_forward_total': amount(projection.get('carried_forward_total')),
+            'deductions': [
+                {**row, 'amount': amount(row['amount'])} for row in deductions
+            ],
+            'earnings': [
+                {**row, 'amount': amount(row['amount'])} for row in projection.get('earnings') or []
+            ],
+            'breakdown': projection.get('breakdown'),
+            'assumptions': projection.get('assumptions') or [],
+            'warnings': projection.get('warnings') or [],
+            'excludes': ['tax'] if tax.get('unavailable') else [],
+            'disclaimer': (
+                'An estimate from the payroll calculation as things stand today, on the '
+                'assumptions listed. Your payslip is the final figure.'
+            ),
+        }
+
     def _pay_period(self, PayPeriod, company):
         """
         The period being forecast: the one asked for, else the one we are in.
@@ -1289,23 +1469,127 @@ class MyPayForecastProvider(SelfServiceProvider):
         pk is exactly the kind of thing that turns a self-service endpoint into
         somebody else's payroll calendar.
         """
+        as_of = self.context.as_of or dt.date.today()
         requested = param_utils.get_int(self.context.request.query_params, 'pay_period_id')
         if requested is not None:
             period = PayPeriod.objects.filter(pk=requested, company=company).first()
             if period is None:
                 raise BadParameter('That pay period does not exist for your company.')
+            if period.start_date > as_of:
+                # Not one day of it has been worked: there is no attendance to project.
+                raise BadParameter('That pay period has not started yet.')
             return period
 
-        as_of = self.context.as_of or dt.date.today()
         return (
             PayPeriod.objects.filter(
                 company=company, start_date__lte=as_of, end_date__gte=as_of,
             ).order_by('-start_date').first()
-            # Nothing covers today -- a gap between periods, or the next one not
-            # opened yet. Fall back to the most recent, so the section shows the
-            # last thing that WAS true rather than an empty card.
-            or PayPeriod.objects.filter(company=company).order_by('-start_date').first()
+            # Nothing covers today -- a gap between periods. Fall back to the most
+            # recent one that has started, so the section shows the last thing that
+            # WAS true rather than an empty card -- never one not begun yet.
+            or PayPeriod.objects.filter(company=company, start_date__lte=as_of)
+            .order_by('-start_date').first()
         )
+
+    #: How far back the period switcher reaches.
+    PERIOD_HISTORY = 12
+
+    def _periods(self, PayPeriod, company, employee, selected):
+        """
+        The periods the switcher offers, newest first, each with where its payroll is.
+
+        Only periods that have started: a month not begun has no attendance to
+        project from, and would show the full salary as if it had been earned. Nor
+        anything that ended before the employee joined. ``state`` is the same one
+        the section renders by -- PAID / APPROVED / ON_HOLD are payslips,
+        CALCULATED and FORECAST are projections.
+        """
+        from service_payroll.utils.utils_payroll.utils_payroll_hold import PayrollHoldUtils
+
+        as_of = self.context.as_of or dt.date.today()
+        queryset = PayPeriod.objects.filter(company=company, start_date__lte=as_of)
+        if employee.employee_joining_date:
+            queryset = queryset.filter(end_date__gte=employee.employee_joining_date)
+        periods = list(queryset.order_by('-start_date')[:self.PERIOD_HISTORY])
+        if selected is not None and selected not in periods:
+            periods.append(selected)
+
+        # The latest live run's record per period -- the one the payroll answers with.
+        records = {}
+        for record in (
+            PayrollRecord.objects
+            .filter(employee=employee, payroll_run__pay_period__in=periods)
+            .exclude(payroll_run__status='CANCELLED')
+            .select_related('payroll_run')
+            .order_by('payroll_run__created_at')
+        ):
+            records[record.payroll_run.pay_period_id] = record
+
+        rows = []
+        for period in periods:
+            record = records.get(period.pk)
+            run = record.payroll_run if record else None
+            if record is not None and (record.is_paid or run.status == 'PAID'):
+                state = 'PAID'
+            elif run is not None and run.status == 'APPROVED':
+                state = ('ON_HOLD' if employee.pk in PayrollHoldUtils.active_hold_employee_ids(run)
+                         else 'APPROVED')
+            elif run is not None and run.status in ('CALCULATED', 'FINALIZED'):
+                state = 'CALCULATED'
+            else:
+                state = 'FORECAST'
+            actual = state in ('PAID', 'APPROVED', 'ON_HOLD')
+            rows.append({
+                'id': period.pk,
+                'name': period.period_name,
+                'from': period.start_date.isoformat(),
+                'to': period.end_date.isoformat(),
+                'state': state,
+                'is_current': period.start_date <= as_of <= period.end_date,
+                'is_selected': selected is not None and period.pk == selected.pk,
+                'net': float(record.net_salary) if actual else None,
+            })
+        return rows
+
+    def _actual(self, statement, employee, pay_period):
+        """The payslip of an approved or paid period, in the forecast's shape.
+
+        Built by the same ``_projected`` so every key the section reads is there,
+        then marked ``mode='ACTUAL'``: the day counts are the record's own (what the
+        run saw), not today's attendance, and nothing is assumed or excluded.
+        """
+        from service_payroll.utils.utils_payroll import attendance_rules
+        from service_payroll.utils.utils_payroll.employment_period import (
+            get_salary_structure_for_period,
+        )
+
+        location, department = attendance_rules.scope_for_employee(employee)
+        rules = attendance_rules.resolve_rules(
+            employee.employee_company, location, department, pay_period.start_date,
+        )
+        structure = get_salary_structure_for_period(employee, pay_period)
+        rate = (attendance_rules.daily_rate(employee, structure, pay_period)
+                if structure is not None else Decimal('0'))
+        payload = self._projected(
+            statement, pay_period, Decimal(str(statement.get('basic') or 0)), rate,
+            location, department, None, rules,
+        )
+        statement_info = statement.get('statement') or {}
+        state = statement_info.get('state')
+        payload.update({
+            'mode': 'ACTUAL',
+            'day_counts': statement.get('day_counts') or {},
+            'statement': statement_info,
+            'early_payout_link': statement.get('early_payout_link'),
+            'assumptions': [],
+            'warnings': [],
+            'excludes': [],
+            'disclaimer': None if state == 'PAID' else (
+                'Approved and waiting for payday. These are the final figures unless HR '
+                'reopens the payroll.'
+            ),
+        })
+        return payload
 
     @staticmethod
     def _recoveries(PayrollUtils, employee, pay_period):

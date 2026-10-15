@@ -58,15 +58,25 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
 
         return Response(builder.build(),status=status.HTTP_200_OK)
 
-    @require_permission(['salary-advance-management'],['create'])
+    @require_permission(['salary-advance-management'], ['create', 'update'])
     @action(detail=False, methods=['get'])
-    def importable_emergency_records(self, request):
-        """Not-migrated Emergency Advance records the create modal can import."""
-        from ....utils.utils_emergency_advance_payout.emergency_advance_payout import (
-            EmergencyAdvancePayoutUtils,
-        )
+    def advance_headroom(self, request):
+        """How much ``?employee=`` may advance against ``?recovery_start_period=``."""
+        from employee.models import EmployeeBasicInformation
+        from ....utils.utils_salary_advance.utils_advance_headroom import headroom_for
+
         try:
-            data = EmergencyAdvancePayoutUtils(request).fetch_all(importable=True)
+            employee = EmployeeBasicInformation.objects.select_related('employee_company').filter(
+                employee_id=request.query_params.get('employee'),
+            ).first()
+            if employee is None:
+                return Response({'error': 'Choose an employee.'}, status=status.HTTP_400_BAD_REQUEST)
+            PrivateUserData.can_action(request, employee.employee_company_id)
+            data = headroom_for(
+                employee,
+                request.query_params.get('recovery_start_period'),
+                request.query_params.get('exclude_advance'),
+            )
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)

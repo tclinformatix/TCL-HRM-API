@@ -307,3 +307,16 @@ FIREBASE_CONFIG = {
 }
 
 SERVICE_NAME = 'hrm'
+# Salary advances created from this moment on are repaid from a single pay period and are
+# re-checked against the basic-salary / projected-net-pay caps at approval and disbursement.
+# Advances raised before it run their course under the old rules. ISO datetime, Asia/Dhaka.
+def _aware_datetime(raw):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    value = datetime.fromisoformat(raw)
+    return value if value.tzinfo else value.replace(tzinfo=ZoneInfo(TIME_ZONE))
+
+
+SALARY_ADVANCE_CAPS_EFFECTIVE_FROM = _aware_datetime(
+    os.getenv('SALARY_ADVANCE_CAPS_EFFECTIVE_FROM', '2026-10-15T00:00:00')
+)

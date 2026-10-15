@@ -59,6 +59,30 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['employee-salary-advance-request', 'my-advances'], ['create', 'update'])
+    @action(detail=False, methods=['get'])
+    def advance_headroom(self, request):
+        """How much the caller may advance against ``?recovery_start_period=``, and the
+        projected salary for that period it is measured against."""
+        from ....utils.utils_salary_advance.utils_advance_headroom import headroom_for
+
+        try:
+            employee = self._current_employee(request)
+        except EmployeeBasicInformation.DoesNotExist:
+            return Response(
+                {'error': f'No employee found with the ID: {request.user.username}'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            data = headroom_for(
+                employee,
+                request.query_params.get('recovery_start_period'),
+                request.query_params.get('exclude_advance'),
+            )
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['employee-salary-advance-request', 'my-advances'],['create','update'])
     @action(detail=False, methods=['get'])
     def fetch_employee_utils(self, request):
@@ -115,6 +139,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
             status_filter = request.query_params.get('status')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
+            pay_period_id = request.query_params.get('pay_period_id')
 
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
@@ -124,6 +149,9 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
 
             if end_date:
                 queryset = queryset.filter(advance_date__lte=end_date)
+
+            if pay_period_id:
+                queryset = queryset.filter(recovery_start_period_id=pay_period_id)
 
             # Order by most recent first
             queryset = queryset.order_by('-created_at')

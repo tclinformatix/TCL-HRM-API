@@ -4229,83 +4229,94 @@ class PayrollPaymentCollectionSettings(models.Model):
         verbose_name = 'Payroll Payment Collection Settings'
 
 class EmergencyAdvancePayout(models.Model):
-    """Money an employee needs before their salary is paid, recorded in one place.
+    """An employee needed money before payday: the record of it, and of how it was met.
 
-    Which of the two it is depends on the employee's payroll for the chosen pay period, and
-    the server decides that, never the client:
+    Creating one moves no money and posts nothing. It is a request that stays **Unresolved**
+    until one of the two real payment flows meets it, and its status follows from what it is
+    linked to (see ``utils_emergency_advance_payout.resolution``):
 
-    * **Early payout** — the employee's run for the period is APPROVED. Their net salary is
-      already computed, so it is paid out on the spot through ``PayrollUtils.mark_as_paid``
-      (the same path payroll disbursement and the early payout request take), and the row is
-      written straight in DISBURSED. There is no approval chain: the ``disburse`` permission
-      and the confirmation in the UI are the control.
-    * **Emergency advance** — the period's payroll is not approved yet (no run, DRAFT,
-      CALCULATED or FINALIZED). Nothing is paid here. The row is a placeholder in
-      NOT_MIGRATED until someone imports it into Salary Advance Management, where it goes
-      through the normal advance approval and disbursement and becomes MIGRATED.
+    * **Payroll** — the employee's payroll for the period is APPROVED: the salary is paid from
+      it through payroll disbursement, from the record's own page or from anywhere else.
+    * **Advance** — the payroll is not approved yet: a salary advance is raised from the
+      record, approved, and disbursed. In progress until the advance is disbursed.
+
+    ``events`` keeps the trail of how it got there.
     """
 
-    KIND_EARLY_PAYOUT = 'EARLY_PAYOUT'
-    KIND_EMERGENCY_ADVANCE = 'EMERGENCY_ADVANCE'
-    KIND_CHOICES = [
-        (KIND_EARLY_PAYOUT, 'Early Payout'),
-        (KIND_EMERGENCY_ADVANCE, 'Emergency Advance'),
-    ]
-
-    STATUS_NOT_MIGRATED = 'NOT_MIGRATED'
-    STATUS_MIGRATED = 'MIGRATED'
-    STATUS_DISBURSED = 'DISBURSED'
+    STATUS_UNRESOLVED = 'UNRESOLVED'
+    STATUS_IN_PROGRESS = 'IN_PROGRESS'
+    STATUS_RESOLVED = 'RESOLVED'
     STATUS_CHOICES = [
-        (STATUS_NOT_MIGRATED, 'Not Migrated'),
-        (STATUS_MIGRATED, 'Migrated'),
-        (STATUS_DISBURSED, 'Disbursed'),
+        (STATUS_UNRESOLVED, 'Unresolved'),
+        (STATUS_IN_PROGRESS, 'In Progress'),
+        (STATUS_RESOLVED, 'Resolved'),
+    ]
+    OPEN_STATUSES = (STATUS_UNRESOLVED, STATUS_IN_PROGRESS)
+
+    ROUTE_PAYROLL = 'PAYROLL'
+    ROUTE_ADVANCE = 'ADVANCE'
+    ROUTE_CHOICES = [
+        (ROUTE_PAYROLL, 'Payroll Disbursement'),
+        (ROUTE_ADVANCE, 'Salary Advance'),
     ]
 
-    #: Where ``amount`` came from. PAYROLL_NET is the approved record's outstanding net and
-    #: is never typed; the other two are the salary-structure default and a manual edit of it.
-    AMOUNT_SOURCE_PAYROLL_NET = 'PAYROLL_NET'
-    AMOUNT_SOURCE_SALARY_DEFAULT = 'SALARY_DEFAULT'
-    AMOUNT_SOURCE_MANUAL = 'MANUAL'
-    AMOUNT_SOURCE_CHOICES = [
-        (AMOUNT_SOURCE_PAYROLL_NET, 'Payroll Net Salary'),
-        (AMOUNT_SOURCE_SALARY_DEFAULT, 'Salary Structure Default'),
-        (AMOUNT_SOURCE_MANUAL, 'Manual'),
+    #: What actually met the need.
+    SOURCE_RECORD = 'RECORD'
+    SOURCE_PAYROLL_EXTERNAL = 'PAYROLL_EXTERNAL'
+    SOURCE_EARLY_PAYOUT_REQUEST = 'EARLY_PAYOUT_REQUEST'
+    SOURCE_ADVANCE = 'ADVANCE'
+    SOURCE_CHOICES = [
+        (SOURCE_RECORD, 'Paid from payroll on this record'),
+        (SOURCE_PAYROLL_EXTERNAL, 'Payroll disbursement (outside this record)'),
+        (SOURCE_EARLY_PAYOUT_REQUEST, 'Early payout request'),
+        (SOURCE_ADVANCE, 'Salary advance disbursed'),
+    ]
+
+    #: Where ``suggested_amount`` came from. SALARY_DEFAULT only on records made before
+    #: amounts were held to what the resolving flow can pay.
+    AMOUNT_BASIS_PAYROLL_OUTSTANDING = 'PAYROLL_OUTSTANDING'
+    AMOUNT_BASIS_ADVANCE_HEADROOM = 'ADVANCE_HEADROOM'
+    AMOUNT_BASIS_SALARY_DEFAULT = 'SALARY_DEFAULT'
+    AMOUNT_BASIS_CHOICES = [
+        (AMOUNT_BASIS_PAYROLL_OUTSTANDING, 'Outstanding net salary'),
+        (AMOUNT_BASIS_ADVANCE_HEADROOM, 'Advance limit'),
+        (AMOUNT_BASIS_SALARY_DEFAULT, 'Salary structure default'),
     ]
 
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.PROTECT,
                                  related_name='emergency_advance_payouts')
     pay_period = models.ForeignKey(PayPeriod, on_delete=models.PROTECT,
                                    related_name='emergency_advance_payouts')
-    #: The employee's run for ``pay_period`` when one existed at creation. Always set for an
-    #: early payout; for an emergency advance it records which calculated run, if any, the
-    #: record was raised against.
-    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.PROTECT, null=True, blank=True,
+    #: The employee's run for the period when the record was made, if there was one.
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.SET_NULL, null=True, blank=True,
                                     related_name='emergency_advance_payouts')
 
-    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_UNRESOLVED)
+    resolution_route = models.CharField(max_length=20, choices=ROUTE_CHOICES, null=True, blank=True)
+    resolution_source = models.CharField(max_length=30, choices=SOURCE_CHOICES, null=True, blank=True)
+
     amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    amount_source = models.CharField(max_length=20, choices=AMOUNT_SOURCE_CHOICES)
-    #: The salary-structure figure offered as the default, kept so an edited amount can be
-    #: compared against what was suggested.
-    default_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    suggested_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    amount_basis = models.CharField(max_length=30, choices=AMOUNT_BASIS_CHOICES, null=True, blank=True)
 
     reason = models.TextField(blank=True)
     remarks = models.TextField(blank=True)
 
-    payment_date = models.DateField(null=True, blank=True)
-    disbursed_at = models.DateTimeField(null=True, blank=True)
-    disbursed_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
-                                     null=True, blank=True,
-                                     related_name='emergency_advance_payouts_disbursed')
+    salary_advance = models.OneToOneField(SalaryAdvance, on_delete=models.SET_NULL,
+                                          null=True, blank=True, related_name='emergency_source')
+    payroll_record = models.ForeignKey(PayrollRecord, on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name='emergency_advance_payouts')
+    payroll_payment = models.ForeignKey(PayrollRecordPayment, on_delete=models.SET_NULL,
+                                        null=True, blank=True, related_name='emergency_advance_payouts')
 
-    migrated_advance = models.OneToOneField(SalaryAdvance, on_delete=models.SET_NULL,
-                                            null=True, blank=True,
-                                            related_name='emergency_source')
-    migrated_at = models.DateTimeField(null=True, blank=True)
-    migrated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+    route_started_at = models.DateTimeField(null=True, blank=True)
+    route_started_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                         null=True, blank=True,
+                                         related_name='emergency_advance_payouts_routed')
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
                                     null=True, blank=True,
-                                    related_name='emergency_advance_payouts_migrated')
+                                    related_name='emergency_advance_payouts_resolved')
 
     created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
                                    null=True, blank=True,
@@ -4325,17 +4336,78 @@ class EmergencyAdvancePayout(models.Model):
             models.Index(fields=['employee', 'pay_period']),
         ]
         constraints = [
-            # One open placeholder per employee and period: a second would be imported as a
-            # second advance against the same salary.
+            # One open record per employee and period: two would be paid out twice.
             models.UniqueConstraint(
                 fields=['employee', 'pay_period'],
-                condition=Q(status='NOT_MIGRATED'),
-                name='uniq_not_migrated_emergency_advance_per_period',
+                condition=Q(status__in=['UNRESOLVED', 'IN_PROGRESS']),
+                name='uniq_open_emergency_record_per_period',
             ),
         ]
 
+    @property
+    def is_open(self):
+        return self.status in self.OPEN_STATUSES
+
     def __str__(self):
-        return f'{self.get_kind_display()} {self.amount} - {self.employee.employee_id} ({self.pay_period})'
+        return f'Emergency {self.amount} - {self.employee.employee_id} ({self.pay_period}) {self.status}'
+
+
+class EmergencyAdvancePayoutEvent(models.Model):
+    """One line in an emergency record's trail: what happened to it, when, and by whom."""
+
+    CREATED = 'CREATED'
+    EDITED = 'EDITED'
+    PAYROLL_PAID = 'PAYROLL_PAID'
+    PAYROLL_REVERSED = 'PAYROLL_REVERSED'
+    ADVANCE_CREATED = 'ADVANCE_CREATED'
+    ADVANCE_SUBMITTED = 'ADVANCE_SUBMITTED'
+    ADVANCE_APPROVED = 'ADVANCE_APPROVED'
+    ADVANCE_REJECTED = 'ADVANCE_REJECTED'
+    ADVANCE_DISBURSED = 'ADVANCE_DISBURSED'
+    ADVANCE_VOIDED = 'ADVANCE_VOIDED'
+    ADVANCE_RECOVERED = 'ADVANCE_RECOVERED'
+    ADVANCE_UPDATED = 'ADVANCE_UPDATED'
+    ADVANCE_REMOVED = 'ADVANCE_REMOVED'
+    RESOLVED = 'RESOLVED'
+    AUTO_RESOLVED = 'AUTO_RESOLVED'
+    REOPENED = 'REOPENED'
+    MIGRATED = 'MIGRATED'
+    EVENT_CHOICES = [
+        (CREATED, 'Recorded'),
+        (EDITED, 'Edited'),
+        (PAYROLL_PAID, 'Paid from payroll'),
+        (PAYROLL_REVERSED, 'Payroll payment reversed'),
+        (ADVANCE_CREATED, 'Advance raised'),
+        (ADVANCE_SUBMITTED, 'Advance submitted'),
+        (ADVANCE_APPROVED, 'Advance approved'),
+        (ADVANCE_REJECTED, 'Advance rejected'),
+        (ADVANCE_DISBURSED, 'Advance disbursed'),
+        (ADVANCE_VOIDED, 'Advance disbursement voided'),
+        (ADVANCE_RECOVERED, 'Advance recovered'),
+        (ADVANCE_UPDATED, 'Advance updated'),
+        (ADVANCE_REMOVED, 'Advance deleted'),
+        (RESOLVED, 'Resolved'),
+        (AUTO_RESOLVED, 'Resolved automatically'),
+        (REOPENED, 'Reopened'),
+        (MIGRATED, 'Carried over'),
+    ]
+
+    record = models.ForeignKey(EmergencyAdvancePayout, on_delete=models.CASCADE, related_name='events')
+    event = models.CharField(max_length=30, choices=EVENT_CHOICES)
+    message = models.CharField(max_length=255)
+    actor = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name='+')
+    payload = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = 'Emergency Record Event'
+        verbose_name_plural = 'Emergency Record Events'
+        ordering = ['created_at', 'pk']
+        indexes = [models.Index(fields=['record', 'created_at'])]
+
+    def __str__(self):
+        return f'#{self.record_id} {self.event}'
 
 
 class PayrollSyncIssue(models.Model):

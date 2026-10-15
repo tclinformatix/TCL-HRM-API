@@ -353,6 +353,8 @@ salary_advance_routes = [
 
     #employee
     path('employee/fetch-employee-utils/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
+    # The two advance caps (basic salary, projected net pay) for the apply form.
+    path('employee/advance-headroom/',EmployeeSalaryAdvanceViewSet.as_view({'get':'advance_headroom'}),name='employee-advance-headroom'),
     # The self-service portal at /salary/my-advances.
     path('employee/my-portfolio/',EmployeeSalaryAdvanceViewSet.as_view({'get':'my_portfolio'}),name='my-advance-portfolio'),
     path('employee/<int:pk>/fetch_advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_advance'}),name='fetch-advance'),
@@ -364,8 +366,8 @@ salary_advance_routes = [
 
     # Basic CRUD operations
     path('utils/',SalaryAdvanceViewSet.as_view({'get':'fetch_utils'}),name='fetch-utils'),
+    path('advance-headroom/',SalaryAdvanceViewSet.as_view({'get':'advance_headroom'}),name='salary-advance-headroom'),
     path('fetch-all/', SalaryAdvanceViewSet.as_view({'get': 'fetch_all'}), name='salary-advance-fetch-all'),
-    path('importable-emergency-records/', SalaryAdvanceViewSet.as_view({'get': 'importable_emergency_records'}), name='salary-advance-importable-emergency-records'),
     path('<int:pk>/fetch-advance/', SalaryAdvanceViewSet.as_view({'get': 'fetch_advance'}),name='salary-advance-fetch'),
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
@@ -720,11 +722,15 @@ from service_payroll.views.salary.emergency_advance_payout.emergency_advance_pay
 emergency_advance_payout_routes = [
     path('utils/', EmergencyAdvancePayoutViewSet.as_view({'get': 'utils'}), name='emergency-advance-payout-utils'),
     path('employee-context/', EmergencyAdvancePayoutViewSet.as_view({'get': 'employee_context'}), name='emergency-advance-payout-employee-context'),
-    path('period-state/', EmergencyAdvancePayoutViewSet.as_view({'get': 'period_state'}), name='emergency-advance-payout-period-state'),
+    path('creation-state/', EmergencyAdvancePayoutViewSet.as_view({'get': 'creation_state'}), name='emergency-advance-payout-creation-state'),
     path('fetch-all/', EmergencyAdvancePayoutViewSet.as_view({'get': 'fetch_all'}), name='emergency-advance-payout-fetch-all'),
+    path('summary/', EmergencyAdvancePayoutViewSet.as_view({'get': 'summary'}), name='emergency-advance-payout-summary'),
+    path('for-run/', EmergencyAdvancePayoutViewSet.as_view({'get': 'for_run'}), name='emergency-advance-payout-for-run'),
     path('<int:pk>/fetch/', EmergencyAdvancePayoutViewSet.as_view({'get': 'fetch'}), name='emergency-advance-payout-fetch'),
+    path('<int:pk>/resolution/', EmergencyAdvancePayoutViewSet.as_view({'get': 'resolution'}), name='emergency-advance-payout-resolution'),
+    path('<int:pk>/resolve/payroll/', EmergencyAdvancePayoutViewSet.as_view({'post': 'resolve_via_payroll'}), name='emergency-advance-payout-resolve-payroll'),
+    path('<int:pk>/resolve/advance/', EmergencyAdvancePayoutViewSet.as_view({'post': 'start_advance'}), name='emergency-advance-payout-resolve-advance'),
     path('create/', EmergencyAdvancePayoutViewSet.as_view({'post': 'create_record'}), name='emergency-advance-payout-create'),
-    path('disburse/', EmergencyAdvancePayoutViewSet.as_view({'post': 'disburse'}), name='emergency-advance-payout-disburse'),
     path('<int:pk>/update/', EmergencyAdvancePayoutViewSet.as_view({'patch': 'update_record', 'put': 'update_record'}), name='emergency-advance-payout-update'),
     path('<int:pk>/delete/', EmergencyAdvancePayoutViewSet.as_view({'delete': 'delete_record'}), name='emergency-advance-payout-delete'),
     path('<int:pk>/history/', EmergencyAdvancePayoutViewSet.as_view({'get': 'get_instant_history'}), name='emergency-advance-payout-history'),

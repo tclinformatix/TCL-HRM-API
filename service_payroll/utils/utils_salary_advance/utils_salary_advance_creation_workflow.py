@@ -9,9 +9,6 @@ from signatory_bridge.client import ERPSignatoryClient
 from system_manager.utils.error_handler import flatten_error
 from django.db import transaction
 from employee.models import EmployeeBasicInformation
-from ..utils_emergency_advance_payout.emergency_advance_payout import (
-    migrate_into_advance, unmigrate_for_advance,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -44,14 +41,6 @@ class SalaryAdvanceUtils:
         serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
-            # Imported from Emergency Advance & Early Payouts: the placeholder becomes
-            # MIGRATED in the same transaction, so it cannot be imported twice.
-            source_record_id = data.get('source_emergency_record')
-            if source_record_id:
-                migrate_into_advance(
-                    source_record_id, instance,
-                    EmployeeBasicInformation.objects.filter(employee_id=self.request.user.username).first(),
-                )
             return SalaryAdvanceSerializer(instance, context={'request': self.request}).data
         else:
             raise ValidationError(serializer.errors)
@@ -76,8 +65,26 @@ class SalaryAdvanceUtils:
         PrivateUserData.can_action(self.request,salary_advance.employee.employee_company.pk)
         if salary_advance.status != 'DRAFT':
             raise ValidationError("Only draft status can be submitted")
+        self._assert_within_headroom(salary_advance)
         self._push_erp_signatory(salary_advance.pk)
         return SalaryAdvanceSerializer(salary_advance, context={'request': self.request,'all_false':all_false}).data
+
+    @staticmethod
+    def _assert_within_headroom(salary_advance):
+        """A draft may have been saved days ago; the salary it is measured against moves."""
+        from .utils_advance_headroom import AdvanceHeadroom
+
+        if salary_advance.recovery_installments != 1:
+            raise ValidationError(
+                "This draft was raised with instalments. Salary advances are now repaid in "
+                "full from one pay period — edit and save it before submitting."
+            )
+        refusal = AdvanceHeadroom(
+            salary_advance.employee, salary_advance.recovery_start_period,
+            exclude_pk=salary_advance.pk,
+        ).refusal(salary_advance.advance_amount)
+        if refusal:
+            raise ValidationError({'advance_amount': [refusal]})
 
     def _push_erp_signatory(self, salary_advance_id):
         salary_advance = SalaryAdvance.objects.select_related(
@@ -158,8 +165,8 @@ class SalaryAdvanceUtils:
             if instance.status != 'DRAFT':
                 raise ValidationError("Cannot delete, as not in draft status")    
             with transaction.atomic():
-                # An emergency advance imported into this draft goes back to the import list.
-                unmigrate_for_advance(instance)
+                # An emergency record this draft was raised for reopens (see the
+                # emergency record's pre_delete hook on SalaryAdvance).
                 instance.delete()
             return {'id':f'id:{salary_advance_pk} deleted'}
         except Exception as e:
