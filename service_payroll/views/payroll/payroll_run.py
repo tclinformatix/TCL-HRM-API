@@ -1522,8 +1522,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             location_wise_deduction_categories = {}
 
             for record in payroll_records:
-                record_location = record_location(record)
-                location_name = record_location.name if record_location else 'Unknown'
+                record_loc = record_location(record)
+                location_name = record_loc.name if record_loc else 'Unknown'
 
                 if location_name not in location_wise_deductions:
                     location_wise_deductions[location_name] = {}
@@ -1771,8 +1771,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     # same rule `export_payroll_run` uses. Falling back to the working
                     # location only when no salary location is set keeps both exports on
                     # the same figures for every column.
-                    record_location = record_location(record)
-                    loc = record_location.name if record_location else 'Unknown'
+                    record_loc = record_location(record)
+                    loc = record_loc.name if record_loc else 'Unknown'
                     run_locations.add(loc)
                     key = (payroll_run.id, loc)
 
