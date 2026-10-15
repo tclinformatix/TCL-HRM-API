@@ -4154,7 +4154,9 @@ class PayrollLineItemSerializer(serializers.ModelSerializer):
 class OutstandingDeductionsSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField()
-    employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    # Snapshotted on the record when it was calculated, like the payroll location below -
+    # not where the employee works today.
+    employee_working_location = serializers.SerializerMethodField()
     payroll_run = serializers.SerializerMethodField()
 
     class Meta:
@@ -4172,7 +4174,11 @@ class OutstandingDeductionsSerializer(serializers.ModelSerializer):
         return f"{obj.employee.employee_full_name()}"
     
     def get_employee_working_location(self, obj):
-        return f"{obj.employee.employee_working_location}"
+        from service_payroll.utils.utils_payroll.payroll_location import record_working_location_label
+        if obj.payroll_record_id:
+            return record_working_location_label(obj.payroll_record)
+        location = obj.employee.employee_working_location
+        return str(location) if location else ''
     
     def get_payroll_run(self,obj):
         if obj.payroll_run:
@@ -4186,7 +4192,9 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField()
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
-    employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    # Snapshotted on the record when it was calculated, like the payroll location below -
+    # not where the employee works today.
+    employee_working_location = serializers.SerializerMethodField()
     # The location the employee was paid against (salary, else working) when this record was
     # calculated. Every location filter and grouping on the record sheet reads these, never
     # the working location. Read from the record's snapshot, not the employee: changing the
@@ -4356,7 +4364,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         return f"{obj.employee.employee_full_name()}"
     
     def get_employee_working_location(self, obj):
-        return f"{obj.employee.employee_working_location}"
+        from service_payroll.utils.utils_payroll.payroll_location import record_working_location_label
+        return record_working_location_label(obj)
 
     def validate(self, data):
         payroll_run = data.get('payroll_run', getattr(self.instance, 'payroll_run', None))
