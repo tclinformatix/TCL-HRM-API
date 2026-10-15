@@ -1,4 +1,5 @@
 import logging
+import html
 from collections import Counter
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -7428,7 +7429,17 @@ class PayrollRunExportUtils:
                     total_deduction = f"{record_data.get('Total', 0):,.0f}"
 
                     net_wages = f"{record_data.get('Net Wages', 0):,.0f}"
-                    remarks = str(record_data.get('Remarks', ''))  # Show full remarks
+                    remarks_style = ParagraphStyle(
+                        'RemarksWrap',
+                        fontSize=6,
+                        leading=7,
+                        fontName='Helvetica',
+                        alignment=TA_LEFT,
+                        wordWrap='CJK'      # Wrap inside the cell instead of overflowing
+                    )
+
+                    # Paragraph parses markup, so escape &, < and > typed into remarks
+                    remarks = Paragraph(html.escape(str(record_data.get('Remarks', '') or ''), quote=False), remarks_style)
 
                     # Build row data dynamically
                     row_data = [
