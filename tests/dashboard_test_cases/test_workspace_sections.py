@@ -325,6 +325,94 @@ class MyPayForecastTest(WorkspaceBase):
         )
 
 
+    def test_the_forecast_is_the_payroll_engines_net_pay(self):
+        """
+        The forecast is the payroll calculation itself, run for the caller and
+        rolled back -- net pay after tax and deductions, not an attendance-only
+        estimate -- and it keeps every key the attendance-only version returned.
+        """
+        from attendance.models import AttendanceSettings
+        from service_payroll.models import (
+            EmployeeSalaryStructure, PayPeriod, PayrollRun, PayrollSettings, SalaryStructure,
+        )
+
+        AttendanceSettings.objects.get_or_create(company=self.alpha, defaults={
+            'tracking_methods': ['manual'],
+            'working_days': ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+            'standard_work_hours': Decimal('8.00'),
+        })
+        PayrollSettings.objects.update_or_create(
+            company=self.alpha, defaults={'tax_calculation_enabled': False},
+        )
+        structure = SalaryStructure.objects.create(
+            company=self.alpha, structure_name='Standard', base_salary=Decimal('30000'),
+            is_active=True,
+        )
+        EmployeeSalaryStructure.objects.create(
+            employee=self.alice_employee, salary_structure=structure,
+            effective_from=dt.date(2024, 1, 1), is_active=True,
+        )
+        period = PayPeriod.objects.create(
+            company=self.alpha, period_name='July',
+            start_date=dt.date(2026, 7, 1), end_date=dt.date(2026, 7, 31),
+            payment_date=dt.date(2026, 8, 5),
+        )
+        runs_before = PayrollRun.objects.count()
+
+        data = self.api(self.granted()).get(
+            PAY_FORECAST, {'pay_period_id': period.pk},
+        ).data['data']
+
+        self.assertTrue(data['has_forecast'])
+        self.assertEqual(data['net'], 30000.0)
+        self.assertEqual(data['tax'], {'due': 0.0, 'paid': 0.0, 'unavailable': False})
+        self.assertEqual(data['excludes'], [])
+        for key in ('gross', 'daily_wage', 'attendance_deductions', 'attendance_deduction_total',
+                    'upcoming_recoveries', 'projected_before_tax', 'breakdown', 'assumptions'):
+            self.assertIn(key, data)
+        self.assertEqual(PayrollRun.objects.count(), runs_before, 'the projection rolled back')
+        self.assertEqual(data['mode'], 'FORECAST')
+
+    def test_a_paid_period_shows_what_was_paid(self):
+        """Paid is not "nothing to forecast": the payslip itself is the answer."""
+        record = self.payroll(self.alice_employee, 30000, dt.date(2026, 7, 5),
+                              period_name='June 2026')
+
+        data = self.api(self.granted()).get(
+            PAY_FORECAST, {'pay_period_id': record.payroll_run.pay_period_id},
+        ).data['data']
+
+        self.assertTrue(data['has_forecast'])
+        self.assertEqual(data['mode'], 'ACTUAL')
+        self.assertEqual(data['statement']['state'], 'PAID')
+        self.assertEqual(data['net'], float(record.net_salary))
+        self.assertEqual(data['assumptions'], [])
+        self.assertIsNotNone(data['breakdown']['payment'])
+
+    def test_the_switcher_offers_only_periods_that_have_started(self):
+        from service_payroll.models import PayPeriod
+
+        record = self.payroll(self.alice_employee, 30000, dt.date(2026, 7, 5),
+                              period_name='June 2026')
+        today = dt.date.today()
+        future = PayPeriod.objects.create(
+            company=self.alpha, period_name='Next year',
+            start_date=today.replace(year=today.year + 1),
+            end_date=today.replace(year=today.year + 1) + dt.timedelta(days=27),
+            payment_date=today.replace(year=today.year + 1) + dt.timedelta(days=30),
+        )
+
+        api = self.api(self.granted())
+        periods = api.get(PAY_FORECAST).data['data']['periods']
+
+        self.assertNotIn(future.pk, [row['id'] for row in periods])
+        june = next(row for row in periods if row['id'] == record.payroll_run.pay_period_id)
+        self.assertEqual(june['state'], 'PAID')
+        self.assertEqual(june['net'], float(record.net_salary))
+        self.assertEqual(
+            api.get(PAY_FORECAST, {'pay_period_id': future.pk}).status_code, 400,
+        )
+
 class MyPayslipsTest(WorkspaceBase):
     """
     The list behind the statement picker.

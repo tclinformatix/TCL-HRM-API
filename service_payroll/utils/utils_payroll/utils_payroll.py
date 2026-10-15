@@ -5092,6 +5092,17 @@ class PayrollUtils(AuditLogMixin):
         if advance.status not in SalaryAdvance.RECOVERABLE_STATUSES:
             return Decimal('0.00')
         
+        # A single-period advance is repaid in full from the first period it may recover
+        # from, whatever the payroll frequency. For monthly payroll this is what the branch
+        # below already returns (installment_amount == advance_amount); the frequency
+        # rules below would split it across, or defer it past, other periods. Advances
+        # from before the cutover keep the rules they were approved under.
+        from service_payroll.utils.utils_salary_advance.utils_advance_headroom import (
+            is_capped_advance,
+        )
+        if is_capped_advance(advance):
+            return advance.remaining_balance.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
         # Get company payroll frequency
         payroll_frequency = advance.employee.employee_company.payroll_settings.payroll_frequency
         
