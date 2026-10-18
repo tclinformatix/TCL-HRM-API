@@ -733,7 +733,7 @@ class PasswordResetRequestView(views.APIView):
                     'user_id': user.id,
                     'employee_id': employee_id,
                     'expires_at': expires_at,
-                    'employee_name': employee.employee_first_name,
+                    'employee_name': employee.employee_full_name(),
                     'company_name': employee.employee_company.name if employee.employee_company else "Company"
                 }
             else:
