@@ -4705,6 +4705,15 @@ class PayrollUtils(AuditLogMixin):
         loan_deductions = Decimal('0.00')
         line_items = []
 
+        # Installments HR skipped or reduced for this period when approving a salary advance
+        # repaid from it. Monthly only: the annual working is a tax projection, not a recovery.
+        adjustments = {}
+        if not annual:
+            from service_payroll.utils.utils_salary_advance.loan_adjustments import (
+                effective_adjustments,
+            )
+            adjustments = effective_adjustments(employee, pay_period)
+
         for loan in loans_to_process:
             if annual:
                 # Calculate annual loan deductions
@@ -4732,12 +4741,19 @@ class PayrollUtils(AuditLogMixin):
                         (waterfall.SOURCE_LOAN, loan.pk), Decimal('0.00'),
                     ),
                 )
+                description = f"{loan.loan_type.loan_name}"
+                if loan.pk in adjustments:
+                    adjusted, advance_pk = adjustments[loan.pk]
+                    deduction_amount = min(adjusted, loan.remaining_balance).quantize(
+                        Decimal('1'), rounding=ROUND_HALF_UP)
+                    if advance_pk:
+                        description = f"{description} (adjusted for salary advance #{advance_pk})"
 
                 if deduction_amount > Decimal('0.00'):
                     loan_deductions += deduction_amount
                     line_items.append({
                         'line_item_type': f'MONTHLY-LOAN-{pay_period.start_date.strftime("%B")}-{pay_period.end_date.year}',
-                        'description': f"{loan.loan_type.loan_name}",
+                        'description': description,
                         'amount': deduction_amount,
                         'loan': loan,
                         'created_at':timezone.now()

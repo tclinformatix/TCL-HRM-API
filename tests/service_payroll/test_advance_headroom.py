@@ -73,14 +73,27 @@ class CapTests(HeadroomTestCase):
         self.assertEqual(headroom['projected_net'], Decimal('30000.00'))
         self.assertEqual(headroom['max_requestable'], Decimal('30000'))
 
-    def test_open_advances_count_against_basic(self):
-        self.advance('10000.00', status='APPROVED', period=self.later)
+    def test_open_advances_repaid_from_the_same_period_count_against_basic(self):
+        self.advance('10000.00', status='DISBURSED')
 
         headroom = self.headroom()
 
-        self.assertEqual(headroom['outstanding_advances'], Decimal('10000.00'))
-        self.assertEqual(headroom['max_requestable'], Decimal('20000'))
-        self.assertEqual(headroom['binding_constraint'], BINDING_BASIC)
+        self.assertEqual(headroom['same_period_advances'], Decimal('10000.00'))
+        self.assertEqual(headroom['basic_headroom'], Decimal('20000.00'))
+
+    def test_advances_repaid_from_another_period_do_not_count_against_basic(self):
+        """They are settled from their own salary; this one is untouched by them."""
+        self.advance('10000.00', status='APPROVED', period=self.later)
+        self.advance('7000.00', status='DISBURSED', period=self.later)
+
+        headroom = self.headroom()
+
+        self.assertEqual(headroom['same_period_advances'], Decimal('0.00'))
+        self.assertEqual(headroom['max_requestable'], Decimal('30000'))
+
+    def test_a_legacy_instalment_advance_counts_one_instalment_against_basic(self):
+        self.advance('9000.00', status='APPROVED', installments=3)
+        self.assertEqual(self.headroom()['same_period_advances'], Decimal('3000.00'))
 
     def test_projected_net_binds_when_deductions_eat_into_it(self):
         self.draft_mess('4500.00')
@@ -107,7 +120,7 @@ class CapTests(HeadroomTestCase):
         self.assertEqual(self.headroom(exclude=draft.pk)['max_requestable'], Decimal('30000'))
 
     def test_refusal_names_the_binding_cap(self):
-        self.advance('10000.00', status='APPROVED', period=self.later)
+        self.advance('10000.00', status='APPROVED')
         evaluation = AdvanceHeadroom(self.employee_a, self.future, use_cache=False).evaluate()
 
         self.assertIsNone(AdvanceHeadroom.refusal_message(evaluation, '20000'))
@@ -201,7 +214,7 @@ class ApprovalAndDisbursementTests(HeadroomTestCase):
         within_basic = self.advance('28000.00', status='APPROVED')  # above net, within basic
         AdvanceDisbursementUtilsBase.assert_disbursable(None, within_basic)
 
-        self.advance('5000.00', status='DISBURSED', period=self.later)
+        self.advance('5000.00', status='DISBURSED')
         with self.assertRaises(ValidationError):
             AdvanceDisbursementUtilsBase.assert_disbursable(None, within_basic)
 
