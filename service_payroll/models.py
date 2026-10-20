@@ -1868,6 +1868,32 @@ class SalaryAdvance(models.Model):
         # TODO: implement lookup by employee.employee_working_location + Project Manager designation
         return None
 
+
+class SalaryAdvanceLoanAdjustment(models.Model):
+    """A loan installment HR agreed to skip (``amount`` 0) or reduce in the period an advance
+    is repaid from, so the advance fits that salary. Honoured by payroll once the advance is
+    approved. See ``utils_salary_advance/loan_adjustments.py``."""
+    advance = models.ForeignKey(SalaryAdvance, on_delete=models.CASCADE, related_name='loan_adjustments')
+    loan = models.ForeignKey('EmployeeLoan', on_delete=models.CASCADE, related_name='advance_adjustments')
+    amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    #: The installment payroll would have taken, when the adjustment was made.
+    scheduled_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='salary_advance_loan_adjustments')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Salary Advance Loan Adjustment"
+        verbose_name_plural = "Salary Advance Loan Adjustments"
+        constraints = [
+            models.UniqueConstraint(fields=['advance', 'loan'], name='unique_advance_loan_adjustment'),
+        ]
+
+    def __str__(self):
+        return f"Advance #{self.advance_id} - Loan #{self.loan_id} - {self.amount}"
+
+
 class PayrollRun(models.Model):
     """Payroll processing run for a specific pay period"""
     STATUS_CHOICES = [

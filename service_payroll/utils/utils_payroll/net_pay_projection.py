@@ -293,8 +293,14 @@ class NetPayProjection:
             fingerprint = _domain_fingerprint(_CACHE_DOMAINS)
         except Exception:
             return None
+        from service_payroll.utils.utils_salary_advance.loan_adjustments import LOAN_OVERRIDES
+
+        # HR's loan adjustments for an advance being raised change the salary; saved ones
+        # are already in the domain fingerprint.
+        overrides = (LOAN_OVERRIDES.get() or {}).get((self.employee.pk, self.pay_period.pk))
+        loans = ','.join(f'{pk}={amount}' for pk, (amount, _) in sorted((overrides or {}).items()))
         raw = (f'{self.employee.pk}:{self.pay_period.pk}:{self.today.isoformat()}:'
-               f'{self.options.fingerprint()}:{fingerprint}')
+               f'{self.options.fingerprint()}:{fingerprint}:{loans}')
         return f'{CACHE_PREFIX}:{hashlib.sha1(raw.encode()).hexdigest()}'
 
     # ── Computation ──────────────────────────────────────────────────────────────────────

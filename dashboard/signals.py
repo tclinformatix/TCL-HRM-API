@@ -66,6 +66,7 @@ DOMAIN_MODELS = {
     'service_payroll.employeesalarystructure': (analytics_cache.DOMAIN_PAYROLL,),
     'service_payroll.employeeloan': (analytics_cache.DOMAIN_PAYROLL,),
     'service_payroll.salaryadvance': (analytics_cache.DOMAIN_PAYROLL,),
+    'service_payroll.salaryadvanceloanadjustment': (analytics_cache.DOMAIN_PAYROLL,),
     'service_payroll.attendancepayrollrule': (analytics_cache.DOMAIN_PAYROLL,),
     'service_payroll.payrollsettings': (analytics_cache.DOMAIN_PAYROLL,),
     # What the net pay projection reads beyond the above.

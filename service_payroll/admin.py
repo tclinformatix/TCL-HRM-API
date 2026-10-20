@@ -932,6 +932,14 @@ class AdvanceRecoveryInline(admin.TabularInline):
     readonly_fields = ()
     autocomplete_fields = ('pay_period', 'payroll_record')
 
+class SalaryAdvanceLoanAdjustmentInline(admin.TabularInline):
+    model = SalaryAdvanceLoanAdjustment
+    fk_name = 'advance'
+    extra = 0
+    fields = ('loan', 'scheduled_amount', 'amount', 'created_by', 'created_at')
+    readonly_fields = ('scheduled_amount', 'created_by', 'created_at')
+    raw_id_fields = ('loan',)
+
 @admin.register(SalaryAdvanceSignatoryApprovalLayer)
 class SalaryAdvanceSignatoryApprovalLayerAdmin(admin.ModelAdmin):
     list_display = (
@@ -1046,7 +1054,7 @@ class SalaryAdvanceAdmin(admin.ModelAdmin):
         }),
     )
 
-    inlines = [SalaryAdvanceApprovalLayerInline, AdvanceRecoveryInline]
+    inlines = [SalaryAdvanceApprovalLayerInline, AdvanceRecoveryInline, SalaryAdvanceLoanAdjustmentInline]
 
     def save_formset(self, request, form, formset, change):
         super().save_formset(request, form, formset, change)

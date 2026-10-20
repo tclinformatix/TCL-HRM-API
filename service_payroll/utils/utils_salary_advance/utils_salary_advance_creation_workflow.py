@@ -38,7 +38,9 @@ class SalaryAdvanceUtils:
         data = self.request.data
         employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=self.request.data.get('employee'))
         PrivateUserData.can_action(self.request,employee.employee_company.pk)
-        serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request})
+        # Salary Advance Management: HR may adjust the employee's loan installments.
+        serializer = SalaryAdvanceSerializer(data=data,context={'request': self.request,
+                                                                'allow_loan_adjustments': True})
         if serializer.is_valid():
             instance = serializer.save(created_by_id=self.request.user.username)
             return SalaryAdvanceSerializer(instance, context={'request': self.request}).data
@@ -149,7 +151,9 @@ class SalaryAdvanceUtils:
             PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
             if instance.status != 'DRAFT':
                 raise ValidationError("Cannot update, as not in draft status")    
-            serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request})
+            serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,
+                                                 context={'request': self.request,
+                                                          'allow_loan_adjustments': True})
             if serializer.is_valid():
                 serializer.save(updated_by_id=self.request.user.username)
                 return dict(serializer.data)  
