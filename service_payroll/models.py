@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.core.exceptions import ValidationError
@@ -1957,6 +1958,14 @@ class PayrollRun(models.Model):
     
     notes = models.TextField(blank=True)
 
+    #: Which deduction waterfall the run was calculated under — see
+    #: ``utils_payroll.calculation.waterfall.STAGE_PLANS``. ``1`` is the original order
+    #: (attendance, regular, tax, loan, advance, then every carried arrear last); ``2``
+    #: collects TDS first and each family's carried arrears just before its current amount.
+    #: Runs that existed before v2 keep ``1`` so editing one never re-orders who was paid;
+    #: a full calculate or recalculate moves a run onto the current version.
+    deduction_policy_version = models.PositiveSmallIntegerField(default=2)
+
     created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_by_payroll_runs')
     updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='updated_by_payroll_runs')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -2383,6 +2392,10 @@ class PayrollRecord(models.Model):
         verbose_name = "Payroll Record"
         verbose_name_plural = "Payroll Records"
         unique_together = ('payroll_run', 'employee')
+        permissions = [
+            ('change_payroll_record_location',
+             'Can correct the salary location of a calculated payroll record'),
+        ]
         ordering = ['employee']
         indexes = [
             # The disbursement report groups by batch, and the run page counts by method.
@@ -2555,6 +2568,11 @@ class PayrollRecordPayment(models.Model):
     payroll_record = models.ForeignKey(
         PayrollRecord, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='payments')
+
+    #: A record whose net salary is zero - every taka went to TDS, mess, a loan or an
+    #: advance recovery - is paid by those deductions, not by cash. It is settled with a
+    #: zero payment under this method so the run can reach PAID; no ERP voucher is raised.
+    METHOD_SETTLED = 'SETTLED'
 
     amount = models.DecimalField(max_digits=15, decimal_places=2)
     payment_date = models.DateField()
@@ -3031,6 +3049,10 @@ class OutstandingDeductionsSystemGenerated(models.Model):
         default=dict, null=True, blank=True,
         help_text="Which advance or loan each carried amount came out of. See "
                   "OutstandingDeductions.outstanding_sources.")
+    outstanding_families = models.JSONField(
+        default=dict, null=True, blank=True,
+        help_text="The deduction family each carried key was raised from. See "
+                  "OutstandingDeductions.outstanding_families.")
     payment_history = models.JSONField(default=list,null=True,blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -3063,6 +3085,11 @@ class OutstandingDeductions(models.Model):
     #: fooding and tax arrears have no source, because this row *is* their ledger. Rows
     #: written before this field existed have ``{}`` and behave as they always did.
     outstanding_sources = models.JSONField(default=dict, null=True, blank=True)
+    #: ``{"Outstanding Mess Fooding": "MESS"}`` — the deduction family each carried key was
+    #: raised from (``calculation.families``). The v2 waterfall collects an arrear in its own
+    #: family's slot, so it has to know the family without guessing from the name. Rows
+    #: written before this field existed are classified by ``families.family_for_arrears_key``.
+    outstanding_families = models.JSONField(default=dict, null=True, blank=True)
     payment_history = models.JSONField(default=list,null=True,blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -3685,6 +3712,10 @@ class ERPVoucherReference(models.Model):
     # point is that no disbursement was ever recorded for it.
     SOURCE_EMP_LOAN_OPENING = 'EMP_LOAN_OPENING'
     SOURCE_EMP_ADV_OPENING = 'EMP_ADV_OPENING'
+    # A payroll record moved to another salary location after its run was accrued: the
+    # voucher that moves that employee's lines between cost centres. Keyed
+    # "<run_id>:<record_id>:<change_id>", one per PayrollRecordLocationChange.
+    SOURCE_PAYROLL_CC_RECLASS = 'PAYROLL_CC_RECLASS'
 
     SOURCE_TYPE_CHOICES = [
         (SOURCE_PAYROLL_ACCRUAL, 'Payroll Accrual'),
@@ -3693,6 +3724,7 @@ class ERPVoucherReference(models.Model):
         (SOURCE_EMP_ADV_DISB, 'Employee Advance Disbursement'),
         (SOURCE_EMP_LOAN_OPENING, 'Employee Loan Opening Balance'),
         (SOURCE_EMP_ADV_OPENING, 'Employee Advance Opening Balance'),
+        (SOURCE_PAYROLL_CC_RECLASS, 'Payroll Cost Centre Reclass'),
     ]
 
     # Raised in ERP and balanced, but outside ERP's BALANCE_STATUSES until a human posts
@@ -3703,6 +3735,10 @@ class ERPVoucherReference(models.Model):
     # Undone before it was ever posted: archived in ERP, no mirror voucher, no GL effect.
     STATUS_CANCELLED = 'CANCELLED'
     STATUS_FAILED = 'FAILED'
+    # ERP, asked directly, does not have this voucher: it was posted into some other ERP
+    # database, or deleted there. Kept for the audit trail, never treated as standing - see
+    # ``utils_voucher_reconcile``.
+    STATUS_MISSING = 'MISSING'
 
     STATUS_CHOICES = [
         (STATUS_SUBMITTED, 'Submitted'),
@@ -3710,6 +3746,7 @@ class ERPVoucherReference(models.Model):
         (STATUS_REVERSED, 'Reversed'),
         (STATUS_CANCELLED, 'Cancelled'),
         (STATUS_FAILED, 'Failed'),
+        (STATUS_MISSING, 'Missing in ERP'),
     ]
 
     #: Statuses meaning "this voucher stands in ERP" — it exists and has not been undone,
@@ -3756,6 +3793,72 @@ class ERPVoucherReference(models.Model):
 
     def __str__(self):
         return f"{self.source_type}:{self.source_id} -> {self.voucher_no or self.status}"
+
+
+class PayrollRecordLocationChange(models.Model):
+    """
+    An admin's correction of a payroll record's salary location, and what it did to ERP.
+
+    The record's location is a snapshot taken at calculation and normally changes only by
+    recalculating - which an approved or paid run can no longer do. When the snapshot itself
+    was wrong (July 2026's salary locations were), it is corrected in place through the
+    admin, and this row is the audit trail: who moved whom, from where to where, why, and
+    whether the ledger followed.
+
+    ``erp_status`` says what happened to the accrual already posted for the run:
+    NOT_REQUIRED (nothing was posted yet - the accrual will use the new location), PENDING
+    (a reclass voucher is queued), POSTED, NO_CHANGE (both locations resolve to the same cost
+    centre) or FAILED (``last_error`` carries ERP's message; the admin can retry).
+    """
+
+    ERP_NOT_REQUIRED = 'NOT_REQUIRED'
+    ERP_PENDING = 'PENDING'
+    ERP_POSTED = 'POSTED'
+    ERP_NO_CHANGE = 'NO_CHANGE'
+    ERP_FAILED = 'FAILED'
+    ERP_STATUS_CHOICES = [
+        (ERP_NOT_REQUIRED, 'Not required'),
+        (ERP_PENDING, 'Pending'),
+        (ERP_POSTED, 'Reclass posted'),
+        (ERP_NO_CHANGE, 'Same cost centre'),
+        (ERP_FAILED, 'Failed'),
+    ]
+
+    payroll_record = models.ForeignKey(
+        PayrollRecord, on_delete=models.CASCADE, related_name='location_changes')
+    payroll_run = models.ForeignKey(
+        PayrollRun, on_delete=models.CASCADE, related_name='record_location_changes')
+    employee = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.CASCADE, related_name='+')
+    old_location = models.ForeignKey(
+        CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    new_location = models.ForeignKey(
+        CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    reason = models.TextField()
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+')
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    reclass_date = models.DateField(null=True, blank=True)
+    erp_status = models.CharField(max_length=20, choices=ERP_STATUS_CHOICES,
+                                  default=ERP_NOT_REQUIRED)
+    erp_voucher_no = models.CharField(max_length=50, blank=True, default='')
+    last_error = models.TextField(blank=True, default='')
+    attempts = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = 'Payroll Record Location Change'
+        verbose_name_plural = 'Payroll Record Location Changes'
+        ordering = ['-changed_at', '-pk']
+
+    def __str__(self):
+        return (f"{self.employee.employee_id}: {self.old_location} -> {self.new_location} "
+                f"({self.payroll_run.run_name})")
+
+    @property
+    def erp_source_id(self):
+        return f"{self.payroll_run_id}:{self.payroll_record_id}:{self.pk}"
 
 
 class PayrollDisbursementSettings(models.Model):

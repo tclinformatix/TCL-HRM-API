@@ -1124,7 +1124,11 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
 
         # Step 3: Finalize payroll — pushes it into the ERP signatory chain
         url = f'/api/service_payroll/payroll-runs/{payroll_run_id}/finalize/'
-        with mock.patch(SIGNATORY_CLIENT) as client:
+        # Finalizing first asks ERP whether every employee has a cost centre; ERP is
+        # offline in the suite, so it answers "all covered" here.
+        with mock.patch(SIGNATORY_CLIENT) as client, mock.patch(
+                'service_payroll.utils._utils_erp_accounting.utils_payroll_accounting'
+                '.run_cost_center_coverage', return_value={'unassigned_employees': []}):
             client.return_value.check_existing_layers.return_value = False
             response = self.client.post(url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)

@@ -4319,6 +4319,14 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     total = serializers.SerializerMethodField()
     total_holidays = serializers.SerializerMethodField()
     deduction_order = serializers.SerializerMethodField()
+    # The Carried columns of the sheet: what this record collected from earlier payrolls'
+    # arrears, per deduction family (TAX, MESS, LOAN, ADVANCE, ...).
+    carried_by_family = serializers.SerializerMethodField()
+    # What was owed coming in, per family - the input the sheet's live recalculation needs
+    # to replay the deduction waterfall the server runs on save.
+    arrears_owed_by_family = serializers.SerializerMethodField()
+    deduction_policy_version = serializers.IntegerField(
+        source='payroll_run.deduction_policy_version', read_only=True)
     # Partial disbursement: what is still owed, and how far payment has got.
     outstanding_amount = serializers.DecimalField(
         source='outstanding', max_digits=15, decimal_places=2, read_only=True)
@@ -4338,7 +4346,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
             'original_tax_deductions','original_outstanding_deductions_for_current_month',
             'is_paid','payment_date', 'amount_paid', 'outstanding_amount', 'payment_status',
-            'line_items', 'deduction_order', 'created_at', 'updated_at'
+            'line_items', 'deduction_order', 'carried_by_family', 'arrears_owed_by_family',
+            'deduction_policy_version', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             # `arrears_owed_at_period_start` is derived, and `update` below blind-setattrs
@@ -4426,6 +4435,30 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             return cached
         return ordering.record_deduction_order(obj)
     
+    def _family_classifier(self, obj):
+        from service_payroll.utils.utils_payroll.calculation import families
+
+        cache = self.context.setdefault('_family_classifiers', {}) if isinstance(self.context, dict) else {}
+        company_id = obj.payroll_run.company_id
+        if company_id not in cache:
+            cache[company_id] = families.Classifier(company=obj.payroll_run.company)
+        return cache[company_id]
+
+    def get_carried_by_family(self, obj):
+        from service_payroll.utils.utils_payroll.calculation import families
+
+        return families.carried_by_family(obj, list(obj.line_items.all()),
+                                          self._family_classifier(obj))
+
+    def get_arrears_owed_by_family(self, obj):
+        """``{family: {key: amount}}`` owed at the start of the period."""
+        classifier = self._family_classifier(obj)
+        owed = {}
+        for key, amount in (obj.arrears_owed_at_period_start or {}).items():
+            family = classifier.for_arrears_key(key)
+            owed.setdefault(family, {})[key] = amount
+        return owed
+
     def get_leave(self,obj):
         """The leave breakdown as it was frozen onto the record.
 

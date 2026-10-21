@@ -12,7 +12,7 @@ records sheet sends with both the template download and the upload. Every column
 declared with its family, so nothing is ever guessed on the way back in.
 
 **What can change is exactly what the records sheet lets an operator change**: the base
-salary ("Gross Salary"), the four editable day counts, the earnings, the attendance, loan
+salary ("Monthly Salary"), the four editable day counts, the earnings, the attendance, loan
 and advance deductions, and remarks. Regular and tax deductions are system owned —
 recalculated on every save — so they are shown read-only, as are the totals.
 
@@ -38,6 +38,7 @@ from bulk_operations.spec import (
 from bulk_operations.utils.audit import log_bulk_action
 from rest_framework.response import Response
 from service_payroll.models import PayrollRecord, PayrollRun
+from service_payroll.utils.utils_payroll.calculation import families
 from service_payroll.utils.utils_payroll.deductions import ordering
 from service_payroll.utils.utils_payroll.payroll_location import (
     RECORD_SNAPSHOT_SELECT,
@@ -60,12 +61,23 @@ EARNING_FAMILIES = (
     ('bonuses', 'Bonus', True),
     ('remaining_amount_after_company_tax_policy', 'Tax Benefit', True),
 )
+#: In the order the salary is spent (deduction policy v2): TDS, Mess Fooding and the other
+#: regular deductions, loan, advance. Each is preceded by a read-only "Carried" column -
+#: what this record collected for that family from earlier payrolls.
 DEDUCTION_FAMILIES = (
-    (ordering.REGULAR_FAMILY, 'Deduction', False),
     (ordering.TAX_FAMILY, 'Tax', False),
+    (ordering.REGULAR_FAMILY, 'Deduction', False),
     (ordering.LOAN_FAMILY, 'Loan', True),
     (ordering.ADVANCE_FAMILY, 'Advance', True),
 )
+#: ``{deduction field: (carried family, header)}`` for the Carried reference columns.
+CARRIED_COLUMNS = {
+    ordering.TAX_FAMILY: ((families.TAX,), 'TDS Carried'),
+    ordering.REGULAR_FAMILY: ((families.MESS, families.OTHER_REGULAR, families.ATTENDANCE,
+                               families.UNCLASSIFIED), 'Deductions Carried'),
+    ordering.LOAN_FAMILY: ((families.LOAN,), 'Loan Carried'),
+    ordering.ADVANCE_FAMILY: ((families.ADVANCE,), 'Advance Carried'),
+}
 ATTENDANCE_FAMILY = (ordering.ATTENDANCE_FAMILY, 'Attendance', True)
 #: Earned pay's unpaid days (Absent Deduction, ...): shown beside the attendance deductions
 #: as the sheet shows them, read-only - they are derived from the day counts and never
@@ -76,8 +88,8 @@ UNPAID_FAMILY = ('unpaid_attendance', 'Unpaid', False)
 DAY_COLUMNS = (
     ('days_present', 'Present'),
     ('days_half_day', 'Half Day'),
-    ('days_late', 'Late'),
     ('days_absent', 'Absent'),
+    ('days_late', 'Late'),
 )
 
 
@@ -107,9 +119,12 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
         'Grey columns are for reference and are ignored on upload: identity, Work Days, '
         'Leave, Unrecorded, the unpaid days (Absent Deduction and the like), regular and '
         'tax deductions (recalculated by the system) and the totals.',
-        'Gross Pay is the daily rate x paid days (present, late, paid leave, holidays) plus '
-        'benefits. Unpaid days are shown for information, never deducted; only the late '
-        'penalty comes off Total Income. Change the day counts to change the pay.',
+        'Monthly Salary is the contract base salary. Gross Salary is Monthly Salary plus Total '
+        'Benefits less the Absent/Late Deduction columns; Net Payable is Gross Salary less '
+        'the Other Deductions. Change the day counts to change the pay.',
+        'Other Deductions run in the order the salary is spent: TDS, Mess Fooding and other '
+        'deductions, Loan, Advance. Each "Carried" column is what this month collected for '
+        'that deduction from earlier payrolls; it is for reference.',
         'A blank cell keeps the current value. Type 0 to clear an amount.',
         'Present + Half Day + Late + Absent + Leave cannot exceed Work Days.',
         'Amounts are whole taka; a fraction of .5 or more rounds up.',
@@ -125,7 +140,7 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
         ColumnSpec('employee_id', 'Employee ID', KIND_TEXT, required=True, locked=True, width=16),
         ColumnSpec('employee_name', 'Name', KIND_TEXT, locked=True, width=28),
         ColumnSpec('designation', 'Designation', KIND_TEXT, locked=True, width=22),
-        ColumnSpec('base_salary', 'Gross Salary', KIND_DECIMAL, width=14,
+        ColumnSpec('base_salary', 'Monthly Salary', KIND_DECIMAL, width=14,
                    number_format=MONEY_FORMAT,
                    help_text='The monthly base salary. Blank keeps the current value.'),
         ColumnSpec('total_working_days', 'Work Days', KIND_INT, locked=True, width=10),
@@ -134,13 +149,25 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
           for key, header in DAY_COLUMNS),
         ColumnSpec('days_on_leave', 'Leave', KIND_INT, locked=True, width=10),
         ColumnSpec('days_unrecorded', 'Unrecorded', KIND_INT, locked=True, width=12),
-        ColumnSpec('gross_pay', 'Gross Pay', KIND_DECIMAL, locked=True, width=14,
+        ColumnSpec('total_benefits', 'Total Benefits', KIND_DECIMAL, locked=True, width=14,
                    number_format=MONEY_FORMAT),
-        ColumnSpec('total_income', 'Total Income', KIND_DECIMAL, locked=True, width=14,
+        ColumnSpec('total_income', 'Gross Salary', KIND_DECIMAL, locked=True, width=14,
                    number_format=MONEY_FORMAT),
-        ColumnSpec('net_salary', 'Net Wages', KIND_DECIMAL, locked=True, width=14,
+        ColumnSpec('deduction_total', 'Total Deductions', KIND_DECIMAL, locked=True, width=14,
+                   number_format=MONEY_FORMAT),
+        ColumnSpec('net_salary', 'Net Payable', KIND_DECIMAL, locked=True, width=14,
                    number_format=MONEY_FORMAT),
         ColumnSpec('remarks', 'Remarks', KIND_TEXT, width=30),
+    )
+
+    #: The previous layout's headers. "Gross Salary" was the base salary then and is the
+    #: earnings-after-attendance figure now, so an old file is refused rather than read.
+    legacy_headers = ('Gross Pay', 'Total Income', 'Net Wages')
+    legacy_headers_message = (
+        'This file was made from the previous Payroll Records template (it has Gross Pay / '
+        'Total Income / Net Wages columns). The sheet layout has changed: "Gross Salary" '
+        'is now the earnings after attendance and the base salary is "Monthly Salary". '
+        'Download a fresh template and enter the changes there.'
     )
 
     #: `{column key: (record field, description)}` for the run's own money columns. Set on
@@ -199,9 +226,18 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
         money_columns = {}
         used_keys = {column.key for column in self.columns}
 
-        def family_columns(families):
+        def family_columns(family_specs, carried=False):
             built = []
-            for field, label, editable in families:
+            for field, label, editable in family_specs:
+                if carried and field in CARRIED_COLUMNS:
+                    key = f'carried__{field}'
+                    used_keys.add(key)
+                    built.append(ColumnSpec(
+                        key, CARRIED_COLUMNS[field][1], KIND_DECIMAL, locked=True, width=14,
+                        number_format=MONEY_FORMAT,
+                        help_text='Collected this month for this deduction from earlier '
+                                  'payrolls; shown for reference.',
+                    ))
                 for name in names_in(field):
                     header = name
                     if name_count[name.lower()] > 1 or name.lower() in base_headers:
@@ -222,18 +258,20 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
             return built
 
         base = {column.key: column for column in self.columns}
-        identity = [base[key] for key in ('employee_id', 'employee_name', 'designation',
-                                          'base_salary', 'total_working_days')]
-        days = [base[key] for key, _header in DAY_COLUMNS] + [base['days_on_leave'],
-                                                             base['days_unrecorded']]
+        # The sheet's layout: benefits and their total, Monthly Salary, attendance,
+        # the Absent/Late Deduction block, Gross Salary, Other Deductions, Net Payable.
+        identity = [base[key] for key in ('employee_id', 'employee_name', 'designation')]
+        days = ([base['total_working_days'], base['days_unrecorded']]
+                + [base[key] for key, _header in DAY_COLUMNS] + [base['days_on_leave']])
         columns = (
-            identity + days
+            identity
             + family_columns(EARNING_FAMILIES)
-            + [base['gross_pay']]
+            + [base['total_benefits'], base['base_salary']]
+            + days
             + family_columns((UNPAID_FAMILY, ATTENDANCE_FAMILY))
             + [base['total_income']]
-            + family_columns(DEDUCTION_FAMILIES)
-            + [base['net_salary'], base['remarks']]
+            + family_columns(DEDUCTION_FAMILIES, carried=True)
+            + [base['deduction_total'], base['net_salary'], base['remarks']]
         )
 
         bound = copy.copy(self)
@@ -245,7 +283,9 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
 
     def prepopulate(self, ctx):
         rows = []
+        classifier = families.Classifier(company=self._run(ctx).company)
         for record in self._records(ctx).values():
+            carried = families.carried_totals(record, list(record.line_items.all()), classifier)
             attendance_total = sum(
                 (Decimal(str(value or 0)) for value in (record.attendance_deductions or {}).values()),
                 Decimal('0'),
@@ -258,8 +298,9 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
                 'total_working_days': record.total_working_days or 0,
                 'days_on_leave': record.days_on_leave or 0,
                 'days_unrecorded': record.days_unrecorded or 0,
-                'gross_pay': _number(record.gross_salary),
+                'total_benefits': _number(record.total_allowances),
                 'total_income': _number(max(Decimal('0'), Decimal(str(record.gross_salary or 0)) - attendance_total)),
+                'deduction_total': _number(Decimal(str(record.total_deductions or 0)) - attendance_total),
                 'net_salary': _number(record.net_salary),
                 'remarks': record.remarks or '',
             }
@@ -267,6 +308,10 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
                 row[key] = getattr(record, key) or 0
             for key, (field, name) in self.money_columns.items():
                 row[key] = _number((getattr(record, field, None) or {}).get(name, 0))
+            for field, (carried_families, _header) in CARRIED_COLUMNS.items():
+                row[f'carried__{field}'] = _number(sum(
+                    (carried.get(family, Decimal('0')) for family in carried_families),
+                    Decimal('0')))
             rows.append(row)
         return rows
 
@@ -354,7 +399,7 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
             target[key] = new
             changes[header] = {'old': str(old), 'new': str(new)}
 
-        apply(data, 'base_salary', 'Gross Salary', _amount(row.get('base_salary')),
+        apply(data, 'base_salary', 'Monthly Salary', _amount(row.get('base_salary')),
               Decimal(str(record.base_salary or 0)))
         for key, header in DAY_COLUMNS:
             new = row.get(key)

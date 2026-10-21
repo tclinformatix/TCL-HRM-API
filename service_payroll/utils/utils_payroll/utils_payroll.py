@@ -57,6 +57,7 @@ from service_payroll.utils.utils_payroll.payroll_location import (
     record_department_name, record_designation_title, record_location, snapshot_fields,
     uncovered_employees, uncovered_message,
 )
+from service_payroll.utils.utils_payroll import sheet_layout
 from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
 from service_payroll.utils.utils_payroll.calculation import persistence, waterfall
 from service_payroll.utils.utils_payroll.money import round_amounts, round_taka
@@ -1107,7 +1108,13 @@ class PayrollUtils(AuditLogMixin):
             # recalculate_employees_on_run, which shares this teardown.
             self._reset_calculation_state(payroll_run)
 
-
+            # A whole-run calculate rebuilds every record from source, so it is the one
+            # moment a run moves onto the current deduction policy. Edits and subset
+            # recalculations keep the run's version, so a run is never half one order and
+            # half the other.
+            if payroll_run.deduction_policy_version != waterfall.CURRENT_POLICY_VERSION:
+                payroll_run.deduction_policy_version = waterfall.CURRENT_POLICY_VERSION
+                payroll_run.save(update_fields=['deduction_policy_version'])
 
             # Initialize totals
             calculation_summary = {
@@ -1283,6 +1290,17 @@ class PayrollUtils(AuditLogMixin):
             )
 
     def finalize(self,pk):
+        from service_payroll.utils._utils_erp_accounting.utils_payroll_accounting import (
+            check_run_cost_center_coverage,
+        )
+
+        # Before anything changes, and outside the transaction (it is an ERP call): a run
+        # whose employees ERP cannot charge would be approved only for its accrual to fail.
+        candidate = get_object_or_404(PayrollRun, pk=pk)
+        PrivateUserData.can_action(self.request, candidate.company.pk)
+        if candidate.status == 'CALCULATED':
+            check_run_cost_center_coverage(candidate)
+
         with transaction.atomic():
             payroll_run = get_object_or_404(PayrollRun, pk=pk)
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
@@ -1589,15 +1607,9 @@ class PayrollUtils(AuditLogMixin):
 
             self._settle_bank_advice(advice, payroll_run, records_to_pay)
 
-            payroll_records_paid = PayrollRecord.objects.filter(payroll_run=payroll_run,is_paid=True)
-            payroll_employee_counts = payroll_employees.count()
-            payroll_records_paid_counts = payroll_records_paid.count()
-
             # PAID only once every record is paid in full — so never while a salary is on
             # hold, or only part of one has been paid.
-            if payroll_employee_counts == payroll_records_paid_counts:
-                payroll_run.status = 'PAID'
-                payroll_run.save()
+            PayrollDisbursementUtils.refresh_run_paid_status(payroll_run)
 
             return {
                 'paid': fully_paid,
@@ -1689,10 +1701,14 @@ class PayrollUtils(AuditLogMixin):
                 continue
             rows_by_method.setdefault(row['payment_method'], []).append(row)
         if not rows_by_method:
-            raise DjangoValidationError(
-                'Every employee in this batch has a net salary of zero, '
-                'so there is nothing to disburse.'
-            )
+            # Everyone here is owed nothing: their salary went to TDS, mess, a loan or an
+            # advance recovery. They are settled, not paid, and ERP has no voucher to raise
+            # for nothing - so no call is made and the records are simply closed.
+            from service_payroll.models import PayrollRecordPayment
+            for record in records_to_pay:
+                record.payment_method = PayrollRecordPayment.METHOD_SETTLED
+            PayrollRecord.objects.bulk_update(records_to_pay, ['payment_method'])
+            return None
         responses = []
         for method in ('BANK', 'CASH', 'CHEQUE'):
             rows = rows_by_method.get(method)
@@ -2763,45 +2779,13 @@ class PayrollUtils(AuditLogMixin):
                                 }
                                 attendance_line_items.append(new_line_item)
 
-                # The same waterfall the full calculation runs, over the user's amounts
-                # rather than the engine's. Four more copies of the loop used to live here,
-                # which is how the two paths drifted apart in the first place.
-                state = waterfall.WaterfallState(
-                    net_salary=net_salary,
-                    total_deductions=total_deductions,
-                    total_outstanding=total_outstanding,
-                    outstanding=outstanding_dict,
-                    carry_forward=carry_forward,
-                )
-
-                attendance_line_items = waterfall.apply_stage(attendance_line_items, state)
-
-                # Process regular (dynamic) deductions first of the money deductions:
-                # Mess Fooding and friends outrank tax, loan repayment and advance recovery.
-                # Amounts come from the fresh system calculation, never from the request, so a
-                # user cannot lower (or raise) a statutory deduction by editing the record.
+                # Regular (dynamic) deductions - Mess Fooding and friends. Amounts come from the
+                # fresh system calculation, never from the request, so a user cannot lower (or
+                # raise) a statutory deduction by editing the record.
                 deduction_line_items = [dict(item) for item in original_deduction_data['line_items']]
                 for item in deduction_line_items:
                     if 'deduction_type' not in item and item['description'] in original_deduction_references:
                         item['deduction_type'] = original_deduction_references[item['description']]
-                deduction_line_items = waterfall.apply_stage(deduction_line_items, state)
-
-                tax_waterfall = PayrollUtils._apply_monthly_tax_deduction(
-                    tax_data['line_items'] if payroll_settings.tax_calculation_enabled else [],
-                    state.net_salary, state.total_deductions, state.total_outstanding,
-                    state.outstanding, state.carry_forward,
-                )
-                tax_line_items = tax_waterfall['line_items']
-                state.net_salary = tax_waterfall['net_salary']
-                state.total_deductions = tax_waterfall['total_deductions']
-                state.total_outstanding = tax_waterfall['total_outstanding']
-                state.carry_forward = tax_waterfall['carry_forward']
-                # Carry-forward of the system owned deductions (tax and the dynamic
-                # deductions) is system owned as well and must not be overridden below.
-                carried_forward_tax_keys = tax_waterfall['outstanding_keys']
-                system_owned_outstanding_keys = set(carried_forward_tax_keys) | {
-                    f"Outstanding {item['description']}" for item in original_deduction_data['line_items']
-                }
 
                 # Loans start from this period's scheduled installments and take the operator's
                 # overrides on top - the same shape as the attendance stage above, and for the
@@ -2892,11 +2876,8 @@ class PayrollUtils(AuditLogMixin):
 
                 # Nothing to deduct is not a line item: a zeroed override, or a loan wholly in
                 # arrears, must not reach the waterfall as a 0.00 row.
-                loan_line_items = waterfall.apply_stage(
-                    [item for item in loan_stage_items
-                     if Decimal(str(item['amount'])) > Decimal('0.00')],
-                    state,
-                )
+                loan_stage_items = [item for item in loan_stage_items
+                                    if Decimal(str(item['amount'])) > Decimal('0.00')]
 
                 # The user edits one combined "Advance Recovery" amount; split it across the
                 # employee's advances oldest-first so each SalaryAdvance gets its own line
@@ -2910,13 +2891,60 @@ class PayrollUtils(AuditLogMixin):
                         original_advance_dict.get('Advance Recovery', 0),
                     )
                 ))
-                advance_line_items = waterfall.apply_stage(
-                    PayrollUtils._split_advance_amount(
-                        employee, payroll_run.pay_period, advance_total,
-                        f'MONTHLY-ADVANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
-                    ) if (payroll_run.include_advances and advance_total > Decimal('0.00')) else [],
-                    state,
+                advance_stage_items = PayrollUtils._split_advance_amount(
+                    employee, payroll_run.pay_period, advance_total,
+                    f'MONTHLY-ADVANCE-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}',
+                ) if (payroll_run.include_advances and advance_total > Decimal('0.00')) else []
+
+                # The same staged waterfall the full calculation runs, over the user's
+                # amounts rather than the engine's, in the order the run's deduction policy
+                # prescribes - this month's deductions interleaved with what earlier periods
+                # carried forward (calculation/waterfall.py). Only the live copy: this path
+                # does not touch the mirror, so the mirror keeps the figure the original
+                # calculation gave it - which is the point of the mirror.
+                outstanding_line_item_type = (
+                    f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-'
+                    f'{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
                 )
+                ledger = outstanding_recovery.ArrearsLedger(OutstandingDeductions, employee, payroll_run)
+                # Before consuming, or the opening balance is already spent.
+                arrears_owed = ledger.owed()
+
+                result = waterfall.run_deduction_waterfall(
+                    gross=net_salary,
+                    attendance_items=attendance_line_items,
+                    regular_items=deduction_line_items,
+                    tax_items=(tax_data['line_items'] if payroll_settings.tax_calculation_enabled else []),
+                    loan_items=loan_stage_items,
+                    advance_items=advance_stage_items,
+                    ledger=ledger,
+                    version=getattr(payroll_run, 'deduction_policy_version', None) or waterfall.CURRENT_POLICY_VERSION,
+                    outstanding_line_item_type=outstanding_line_item_type,
+                    state=waterfall.WaterfallState(
+                        net_salary=net_salary,
+                        total_deductions=total_deductions,
+                        total_outstanding=total_outstanding,
+                        outstanding=outstanding_dict,
+                        carry_forward=carry_forward,
+                    ),
+                )
+                state = result.state
+                ledger.flush()
+                attendance_line_items = result.attendance
+                deduction_line_items = result.regular
+                tax_line_items = result.tax
+                loan_line_items = result.loan
+                advance_line_items = result.advance
+                line_items = result.arrears
+
+                # Carry-forward of the system owned deductions (tax and the dynamic
+                # deductions) is system owned as well and must not be overridden below.
+                system_owned_outstanding_keys = {
+                    key for key, family in state.outstanding_families.items()
+                    if family in (waterfall.TAX, waterfall.MESS, waterfall.OTHER_REGULAR)
+                } | set(result.tax_outstanding_keys) | {
+                    f"Outstanding {item['description']}" for item in original_deduction_data['line_items']
+                }
 
                 net_salary, total_deductions, total_outstanding, carry_forward = state.as_tuple()
                 outstanding_dict = state.outstanding
@@ -2928,65 +2956,13 @@ class PayrollUtils(AuditLogMixin):
                 # ============================================================================
 
                 # Build actually paid deduction dictionaries
-                paid_tax_dict = {}
-                if payroll_settings.tax_calculation_enabled:
-                    paid_tax_dict['Monthly Tax'] = float(tax_waterfall['tax_paid'])
-
-                paid_regular_deduction_dict = {}
-                for item in deduction_line_items:
-                    if item['description'] not in paid_regular_deduction_dict:
-                        paid_regular_deduction_dict[item['description']] = float(0)
-                    paid_regular_deduction_dict[item['description']] += float(item['amount'])
-
-                paid_loan_dict = {}
-                for item in loan_line_items:
-                    if item['description'] not in paid_loan_dict:
-                        paid_loan_dict[item['description']] = float(0)
-                    paid_loan_dict[item['description']] += float(item['amount'])
-
-                paid_advance_dict = {}
-                for item in advance_line_items:
-                    if 'Advance Recovery' not in paid_advance_dict:
-                        paid_advance_dict['Advance Recovery'] = float(0)
-                    paid_advance_dict['Advance Recovery'] += float(item['amount'])
-
-                paid_attendance_dict = {}
-                for item in attendance_line_items:
-                    if item['description'] not in paid_attendance_dict:
-                        paid_attendance_dict[item['description']] = float(0)
-                    paid_attendance_dict[item['description']] += float(item['amount'])
-
-                # ============================================================================
-                # STEP 6: HANDLE PREVIOUSLY OUTSTANDING DEDUCTIONS
-                # ============================================================================
-
-                outstanding_line_item_type = (
-                    f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-'
-                    f'{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
-                )
-                # Before consuming, or the opening balance is already spent. Only the live
-                # copy: this path does not touch the mirror, so the mirror keeps the figure
-                # the original calculation gave it — which is the point of the mirror.
-                arrears_owed = outstanding_recovery.arrears_owed(
-                    OutstandingDeductions, employee, payroll_run.company,
-                    payroll_run.pay_period,
-                )
-
-                recovered = outstanding_recovery.consume(
-                    OutstandingDeductions, employee, payroll_run,
-                    net_salary, total_deductions, outstanding_line_item_type,
-                )
-                line_items = recovered['line_items']
-                net_salary = recovered['net_salary']
-                total_deductions = recovered['total_deductions']
-
-                # Keyed on the prefixed name, not the raw description — see the equivalent
-                # loop in `_calculate_employee_payroll` for what the mismatched guard cost.
-                outstanding_deduction_dict = {}
-                for item in line_items:
-                    key = f"Paid {item['description']}"
-                    outstanding_deduction_dict.setdefault(key, float(0))
-                    outstanding_deduction_dict[key] += float(item['amount'])
+                paid = waterfall.paid_dicts(result, payroll_settings.tax_calculation_enabled)
+                paid_tax_dict = paid['tax_deductions']
+                paid_regular_deduction_dict = paid['regular_deductions']
+                paid_loan_dict = paid['loan_deductions']
+                paid_advance_dict = paid['advance_deductions']
+                paid_attendance_dict = paid['attendance_deductions']
+                outstanding_deduction_dict = paid['outstanding_deductions']
 
                 # ============================================================================
                 # STEP 7: VALIDATE CALCULATION AND UPDATE RECORD
@@ -3144,14 +3120,13 @@ class PayrollUtils(AuditLogMixin):
                         # Which advance or loan each carried amount belongs to, so next
                         # month collects the arrear instead of re-billing the balance.
                         outstanding_sources=state.outstanding_sources,
+                        outstanding_families=state.outstanding_families,
                     )
                 
                 # Create all line items
                 all_line_items = (PayrollUtils._earned_base_line_items(earned, payroll_run)
-                                + attendance_line_items + allowance_data['line_items'] + overtime_data['line_items'] +
-                                bonus_data['line_items'] + deduction_line_items +
-                                tax_line_items + loan_line_items +
-                                advance_line_items + line_items)
+                                + allowance_data['line_items'] + overtime_data['line_items']
+                                + bonus_data['line_items'] + result.ordered)
 
                 PayrollLineItem.objects.bulk_create([
                     PayrollLineItem(
@@ -3177,13 +3152,10 @@ class PayrollUtils(AuditLogMixin):
                                      total_outstanding, outstanding_dict, carry_forward):
         """Deduct the monthly tax, carrying forward whatever the salary cannot cover.
 
-        Deduction priority, identical in both payroll paths:
-
-            attendance -> dynamic (regular) deductions -> TAX -> loan -> advance
-
-        so tax outranks loan repayment and advance recovery but yields to the
-        dynamic deductions (Mess Fooding and friends). Like every other step of
-        the waterfall it pays what fits and carries the shortfall to next month.
+        A wrapper over ``waterfall.apply_tax_stage``, which both payroll paths run inside
+        the staged waterfall (``waterfall.STAGE_PLANS``): under deduction policy v2 tax is
+        the first money deduction after attendance; under v1 it followed the dynamic
+        deductions. Like every other step it pays what fits and carries the shortfall.
 
         Only the MONTHLY-TAX-* rows are withheld; the rest of tax_data['line_items']
         is annual working (exemption, rebate, bracket breakdown) kept for the audit
@@ -3192,62 +3164,21 @@ class PayrollUtils(AuditLogMixin):
         Shared by calculate_payroll_run (via _calculate_employee_payroll) and
         update_payroll_record_calculation so both agree on the rule.
         """
-        monthly_tax_items = []
-        informational_items = []
-        for item in tax_line_items:
-            if str(item.get('line_item_type', '')).startswith(PayrollUtils.MONTHLY_TAX_LINE_ITEM_PREFIX):
-                monthly_tax_items.append(item)
-            else:
-                informational_items.append(item)
-
-        tax_due = sum((Decimal(str(item['amount'])) for item in monthly_tax_items), Decimal('0.00'))
-        tax_paid = Decimal('0.00')
-        outstanding_keys = []
-        kept_items = []
-
-        for item in monthly_tax_items:
-            amount = Decimal(str(item['amount']))
-
-            if not carry_forward and net_salary > Decimal('0.00'):
-                paid = min(amount, net_salary)
-            else:
-                paid = Decimal('0.00')
-            carried = amount - paid
-
-            if carried > Decimal('0.00'):
-                key = f"Outstanding {item['description']}"
-                outstanding_dict[key] = float(Decimal(str(outstanding_dict.get(key, 0))) + carried)
-                outstanding_keys.append(key)
-                total_outstanding += carried
-                carry_forward = True
-                item['explanation'] = (
-                    f"Actual deduction amount - {amount}. Deduction - {item['description']} is more than "
-                    f"net monthly salary remaining this month. Amount to be paid this month for this "
-                    f"deduction - {paid}/-. Remaining amount of, {carried} for this deduction is carried "
-                    f"forward for next month"
-                )
-                item['formula'] = None
-
-            if paid > Decimal('0.00'):
-                net_salary -= paid
-                total_deductions += paid
-                tax_paid += paid
-
-            # A zero tax row is kept as-is; only a row whose whole amount was
-            # carried forward disappears from this month's line items.
-            if paid > Decimal('0.00') or amount == Decimal('0.00'):
-                item['amount'] = paid
-                kept_items.append(item)
-
+        state = waterfall.WaterfallState(
+            net_salary=net_salary, total_deductions=total_deductions,
+            total_outstanding=total_outstanding, outstanding=outstanding_dict,
+            carry_forward=carry_forward,
+        )
+        outcome = waterfall.apply_tax_stage(tax_line_items, state)
         return {
-            'line_items': informational_items + kept_items,
-            'net_salary': net_salary,
-            'total_deductions': total_deductions,
-            'total_outstanding': total_outstanding,
-            'carry_forward': carry_forward,
-            'tax_due': tax_due,
-            'tax_paid': tax_paid,
-            'outstanding_keys': outstanding_keys,
+            'line_items': outcome['line_items'],
+            'net_salary': state.net_salary,
+            'total_deductions': state.total_deductions,
+            'total_outstanding': state.total_outstanding,
+            'carry_forward': state.carry_forward,
+            'tax_due': outcome['tax_due'],
+            'tax_paid': outcome['tax_paid'],
+            'outstanding_keys': outcome['outstanding_keys'],
         }
 
     @staticmethod
@@ -3535,171 +3466,62 @@ class PayrollUtils(AuditLogMixin):
                 # Calculate gross salary
                 monthly_gross_salary = (gross_base_salary + allowance_data['total_allowances'] + bonus_data['total_bonuses'] + overtime_data['total_overtime'])
 
-                tax_dict = {}
                 original_tax_dict = {}
                 remaining_tax_amount_dict = {}
                 if payroll_settings.tax_calculation_enabled:
                     original_tax_dict['Monthly Tax'] = float(tax_data['monthly_tax'])
 
-                # Deduction priority: attendance -> dynamic (regular) deductions -> tax
-                # -> loan -> advance. Tax goes through the same net-salary waterfall below
-                # instead of being subtracted from gross salary up front.
-                net_salary = monthly_gross_salary
-
-                total_outstanding = Decimal('0.00')
-                outstanding_dict = {}
-
                 # ============================================================================
                 # STEP 3: APPLY THE DEDUCTION WATERFALL
                 # ============================================================================
                 #
-                # One rule, applied to each family in turn. It used to be five copies of the
-                # same 28-line loop here and four more in update_payroll_record_calculation;
-                # see calculation/waterfall.py for the rule and why the order matters.
-
-                state = waterfall.WaterfallState(
-                    net_salary=net_salary,
-                    total_deductions=total_deductions,
-                    total_outstanding=total_outstanding,
-                    outstanding=outstanding_dict,
-                )
-
-                attendance_line_items = waterfall.apply_stage(monthly_salary_line_items, state)
-                deduction_line_items = waterfall.apply_stage(deduction_data['line_items'], state)
-
-                # Tax keeps its own helper: it has to separate the deductible MONTHLY-TAX-*
-                # rows from the annual working (exemption, rebate, bracket breakdown) that is
-                # kept for the audit trail and never deducted.
-                tax_waterfall = PayrollUtils._apply_monthly_tax_deduction(
-                    tax_data['line_items'] if payroll_settings.tax_calculation_enabled else [],
-                    state.net_salary, state.total_deductions, state.total_outstanding,
-                    state.outstanding, state.carry_forward,
-                )
-                tax_line_items = tax_waterfall['line_items']
-                state.net_salary = tax_waterfall['net_salary']
-                state.total_deductions = tax_waterfall['total_deductions']
-                state.total_outstanding = tax_waterfall['total_outstanding']
-                state.carry_forward = tax_waterfall['carry_forward']
-
-                loan_line_items = []
-                if include_loans and not skip_loan:
-                    loan_line_items = waterfall.apply_stage(loan_data['line_items'], state)
-
-                # Advance recovery runs last of the recoveries: it is the most flexible
-                # deduction, so it is the one that gets short-paid and carried forward.
-                advance_line_items = []
-                if include_advances:
-                    advance_line_items = waterfall.apply_stage(advance_data['line_items'], state)
-
-                net_salary, total_deductions, total_outstanding, carry_forward = state.as_tuple()
-                outstanding_dict = state.outstanding
-
-
-                # Build PAID deduction dictionaries (what was actually deducted)
-                tax_dict = {}
-                if payroll_settings.tax_calculation_enabled:
-                    tax_dict['Monthly Tax'] = float(tax_waterfall['tax_paid'])
-
-                regular_deduction_dict = {}
-                for item in deduction_line_items:
-                    if item['description'] not in regular_deduction_dict:
-                        regular_deduction_dict[item['description']] = float(0)
-                    regular_deduction_dict[item['description']] += float(item['amount'])
-                    regular_deduction += item['amount']
-
-                loan_dict = {}
-                if include_loans and not skip_loan:
-                    loan_dict = {}
-                    for item in loan_line_items:
-                        if item['description'] not in loan_dict:
-                            loan_dict[item['description']] = float(0)
-                        loan_dict[item['description']] += float(item['amount'])
-                        loan_deduction += item['amount']
-
-                advance_dict = {}
-                if include_advances:
-                    advance_dict = {}
-                    for item in advance_line_items: 
-                        if 'Advance Recovery' not in advance_dict:
-                            advance_dict['Advance Recovery'] = float(0)
-                        advance_dict['Advance Recovery'] += float(item['amount'])
-                        advance_deduction += item['amount']
-
-                attendance_dict = {}
-                for item in attendance_line_items:
-                    if item['description'] not in attendance_dict:
-                        attendance_dict[item['description']] = float(0)
-                    attendance_dict[item['description']] += float(item['amount'])
-                    attendance_deduction += item['amount']
-                
-                net_salary_copy = net_salary
-                total_deductions_copy = total_deductions
-
-                # Recover what earlier pay periods carried forward, against whatever salary
-                # this month's own deductions left behind. Two calls rather than two 50-line
-                # copies of the same loop; the mirror consumes its own rows so the "as
-                # calculated" record stays a faithful original.
+                # One staged waterfall (calculation/waterfall.py) spends the gross on this
+                # month's deductions and on what earlier periods carried forward, in the order
+                # the run's deduction policy prescribes. It runs once per copy of the record:
+                # the live record and its "as calculated" mirror each collect their own
+                # arrears rows, and once arrears are interleaved with this month's deductions
+                # (v2) the salary left at every stage can differ between the two.
+                version = getattr(payroll_run, 'deduction_policy_version', None) or waterfall.CURRENT_POLICY_VERSION
                 outstanding_line_item_type = (
                     f'MONTHLY-OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR-'
                     f'{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}'
                 )
-                # Read what is owed *before* consuming: consume draws the same rows down in
-                # place, so afterwards the opening balance is gone. One snapshot per copy,
-                # because each consumes its own rows.
-                arrears_owed = outstanding_recovery.arrears_owed(
-                    OutstandingDeductions, employee, payroll_run.company,
-                    payroll_run.pay_period,
-                )
-                arrears_owed_copy = outstanding_recovery.arrears_owed(
-                    OutstandingDeductionsSystemGenerated, employee, payroll_run.company,
-                    payroll_run.pay_period,
-                )
-
-                recovered = outstanding_recovery.consume(
-                    OutstandingDeductions, employee, payroll_run,
-                    net_salary, total_deductions, outstanding_line_item_type,
-                )
-                line_items = recovered['line_items']
-                net_salary = recovered['net_salary']
-                total_deductions = recovered['total_deductions']
-
-                recovered_system_generated = outstanding_recovery.consume(
+                ledger = outstanding_recovery.ArrearsLedger(OutstandingDeductions, employee, payroll_run)
+                ledger_system_generated = outstanding_recovery.ArrearsLedger(
                     OutstandingDeductionsSystemGenerated, employee, payroll_run,
-                    net_salary_copy, total_deductions_copy, outstanding_line_item_type,
+                    classifier=ledger.classifier,
                 )
-                line_items_system_generated = recovered_system_generated['line_items']
-                net_salary_copy = recovered_system_generated['net_salary']
-                total_deductions_copy = recovered_system_generated['total_deductions']
+                # Read what is owed *before* consuming: consumption draws the same rows down,
+                # so afterwards the opening balance is gone. One snapshot per copy.
+                arrears_owed = ledger.owed()
+                arrears_owed_copy = ledger_system_generated.owed()
 
-                # The guard has to test the *prefixed* key, which is the one being written.
-                # Testing `item['description']` against a dict keyed 'Paid <description>'
-                # never matched, so the accumulator was reset to zero on every repeat and
-                # only the last item of a repeated key survived: `total_deductions` counted
-                # them all while the 'Paid Outstanding ...' column and the sheet's Adjust
-                # total showed one. Repeats are now the normal case rather than the corner
-                # one - arrears against several advances share a description, and each
-                # arrives as its own line item so approval can settle its own balance.
-                outstanding_deduction_system_generated_dict = {}
-                for item in line_items_system_generated:
-                    key = f"Paid {item['description']}"
-                    outstanding_deduction_system_generated_dict.setdefault(key, float(0))
-                    outstanding_deduction_system_generated_dict[key] += float(item['amount'])
-                    outstanding_deduction_system_generated += item['amount']
+                def _run_waterfall(arrears_ledger):
+                    copies = lambda items: [dict(item) for item in (items or [])]
+                    return waterfall.run_deduction_waterfall(
+                        gross=monthly_gross_salary,
+                        attendance_items=copies(monthly_salary_line_items),
+                        regular_items=copies(deduction_data['line_items']),
+                        tax_items=(copies(tax_data['line_items'])
+                                   if payroll_settings.tax_calculation_enabled else []),
+                        loan_items=(copies(loan_data['line_items'])
+                                    if include_loans and not skip_loan else []),
+                        advance_items=(copies(advance_data['line_items'])
+                                       if include_advances else []),
+                        ledger=arrears_ledger,
+                        version=version,
+                        outstanding_line_item_type=outstanding_line_item_type,
+                    )
 
-                outstanding_deduction_dict = {}
-                for item in line_items:
-                    key = f"Paid {item['description']}"
-                    outstanding_deduction_dict.setdefault(key, float(0))
-                    outstanding_deduction_dict[key] += float(item['amount'])
-                    outstanding_deduction += item['amount']
+                live = _run_waterfall(ledger)
+                mirror = _run_waterfall(ledger_system_generated)
 
                 # ============================================================================
-                # STEP 4: PERSIST — the record, its untouched mirror, and their line items
+                # STEP 4: PERSIST - the record, its untouched mirror, and their line items
                 # ============================================================================
                 #
-                # Both copies share every value except the two the arrears recovery moved.
-                # Written from one payload rather than two field-by-field constructors; see
-                # calculation/persistence.py.
+                # Everything the waterfall decided differs per copy and goes in `totals`;
+                # `shared` is only what both copies hold identically (calculation/persistence).
 
                 shared = {
                     'payroll_run': payroll_run,
@@ -3715,12 +3537,6 @@ class PayrollUtils(AuditLogMixin):
                     'total_allowances': Decimal(total_allowances).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     'gross_salary': max(0, Decimal(monthly_gross_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
                     **PayrollUtils._earned_fields(earned),
-                    'regular_deductions': regular_deduction_dict,
-                    'tax_deductions': tax_dict,
-                    'loan_deductions': loan_dict,
-                    'advance_deductions': advance_dict,
-                    'outstanding_deductions_for_current_month': outstanding_dict,
-                    'attendance_deductions': attendance_dict,
                     'total_days_in_the_month': working_data['total_days_in_the_month'],
                     'total_working_days': working_data['total_working_days'],
                     'weekly_holidays': working_data['weekly_holidays'],
@@ -3742,42 +3558,42 @@ class PayrollUtils(AuditLogMixin):
                     'original_advance_deductions': original_advance_dict,
                     'original_attendance_deductions': original_attendance_dict,
                     'original_tax_deductions': original_tax_dict,
-                    'original_outstanding_deductions_for_current_month': outstanding_dict,
                 }
 
+                def _totals(result, owed):
+                    return {
+                        **waterfall.paid_dicts(result, payroll_settings.tax_calculation_enabled),
+                        'outstanding_deductions_for_current_month': result.state.outstanding,
+                        'total_deductions': Decimal(result.state.total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
+                        'net_salary': max(0, Decimal(result.state.net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+                        'arrears_owed_at_period_start': owed,
+                    }
+
                 payroll_record = persistence.write_record(
-                    PayrollRecord,
-                    {**shared, 'outstanding_deductions': outstanding_deduction_dict},
-                    {
-                        'total_deductions': Decimal(total_deductions).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                        'net_salary': max(0, Decimal(net_salary).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
-                        'arrears_owed_at_period_start': arrears_owed,
-                    },
-                    originals,
+                    PayrollRecord, shared, _totals(live, arrears_owed),
+                    {**originals,
+                     'original_outstanding_deductions_for_current_month': live.state.outstanding},
                 )
                 payroll_record_system_generated = persistence.write_record(
-                    PayrollRecordSystemGenerated,
-                    {**shared, 'outstanding_deductions': outstanding_deduction_system_generated_dict},
-                    {
-                        'total_deductions': Decimal(total_deductions_copy).quantize(Decimal('1'), rounding=ROUND_HALF_UP),
-                        'net_salary': max(0, Decimal(net_salary_copy).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
-                        'arrears_owed_at_period_start': arrears_owed_copy,
-                    },
-                    originals,
+                    PayrollRecordSystemGenerated, shared, _totals(mirror, arrears_owed_copy),
+                    {**originals,
+                     'original_outstanding_deductions_for_current_month': mirror.state.outstanding},
                 )
+                ledger.flush()
+                ledger_system_generated.flush()
 
-                if total_outstanding > Decimal('0.00'):
-                    persistence.write_outstanding(
-                        OutstandingDeductions, employee, payroll_run, payroll_record,
-                        total_outstanding, outstanding_dict, state.outstanding_sources,
-                    )
-                    persistence.write_outstanding(
-                        OutstandingDeductionsSystemGenerated, employee, payroll_run,
-                        payroll_record_system_generated, total_outstanding, outstanding_dict,
-                        state.outstanding_sources,
-                    )
+                for model, record, result in (
+                    (OutstandingDeductions, payroll_record, live),
+                    (OutstandingDeductionsSystemGenerated, payroll_record_system_generated, mirror),
+                ):
+                    if result.state.total_outstanding > Decimal('0.00'):
+                        persistence.write_outstanding(
+                            model, employee, payroll_run, record,
+                            result.state.total_outstanding, result.state.outstanding,
+                            result.state.outstanding_sources, result.state.outstanding_families,
+                        )
 
-                # Line items, in the order the engine produced them — which is the order the
+                # Line items, in the order the engine produced them - which is the order the
                 # record sheet and the reports show the deductions in. See deductions/ordering.
                 earned_line_items = PayrollUtils._earned_base_line_items(earned, payroll_run)
                 earned_line_items += list(allowance_data['line_items'])
@@ -3786,21 +3602,12 @@ class PayrollUtils(AuditLogMixin):
                 if include_overtime:
                     earned_line_items += overtime_data['line_items']
 
-                deducted_line_items = list(attendance_line_items) + list(deduction_line_items)
-                if payroll_settings.tax_calculation_enabled:
-                    deducted_line_items += tax_line_items
-                if include_loans:
-                    deducted_line_items += loan_line_items
-                if include_advances:
-                    deducted_line_items += advance_line_items
-
                 persistence.write_line_items(
-                    PayrollLineItem, payroll_record,
-                    earned_line_items + deducted_line_items + line_items,
+                    PayrollLineItem, payroll_record, earned_line_items + live.ordered,
                 )
                 persistence.write_line_items(
                     PayrollLineItemSystemGenerated, payroll_record_system_generated,
-                    earned_line_items + deducted_line_items + line_items_system_generated,
+                    earned_line_items + mirror.ordered,
                 )
 
                 return payroll_record
@@ -6808,8 +6615,8 @@ class PayrollRunExportUtils:
 
             for record_data in data:
                 loc = str(record_data.get('Location') or 'Unknown')
-                gross = Decimal(str(record_data.get('Gross Pay', 0) or 0))
-                net = Decimal(str(record_data.get('Net Wages', 0) or 0))
+                gross = Decimal(str(record_data.get('Gross Salary', 0) or 0))
+                net = Decimal(str(record_data.get('Net Payable', 0) or 0))
                 is_bank = record_data.get('Payment Method') == 'BANK'
                 is_paid = record_data.get('Is Paid') == 'Yes'
 
@@ -6947,24 +6754,13 @@ class PayrollRunExportUtils:
             month_values = {loc: month_label for loc in location_names}
             month_values['__total__'] = month_label
 
-            absent_values = category_row('absent', location_names)
-            late_values = category_row('late', location_names)
-            total_income_values = {
-                loc: loc_gross.get(loc, Decimal('0.00')) - absent_values.get(loc, Decimal('0.00')) - late_values.get(loc, Decimal('0.00'))
-                for loc in location_names
-            }
-
+            # The sheet's own order (sheet_layout.SummaryAccumulator): Monthly Salary and
+            # benefits, the attendance deductions, Total Gross Salary, then each deduction
+            # family in the order the salary is spent - TDS, Mess Fooding, Loan, Advance.
+            sheet_rows, _formulas = totals_data['sheet_summary'].rows(location_names)
             summary_rows = [('Month', month_values, False, True)]
-            summary_rows.append(('Monthly Salary', dict(loc_gross), False, False))
-            summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
-            summary_rows.append(('Less: Late Deduction', late_values, False, False))
-            summary_rows.append(('Total Gross Salary', total_income_values, True, False))
-            summary_rows.append(('Less: Advance', category_row('advance', location_names), False, False))
-            summary_rows.append(('Less: Loan', category_row('loan', location_names), False, False))
-            for desc in other_descs:
-                summary_rows.append((f'Less: {desc}', {loc: other_deduction_value(desc, loc) for loc in location_names}, False, False))
-            summary_rows.append(('Less: Tax', category_row('tax', location_names), False, False))
-            summary_rows.append(('Total Salary Payable', dict(loc_net_payable), True, False))
+            summary_rows += [(label, values, is_total, False)
+                             for label, values, is_total in sheet_rows]
 
             elements.append(build_matrix_table(summary_rows))
             elements.append(Spacer(1, 8))
@@ -7117,542 +6913,114 @@ class PayrollRunExportUtils:
                 traceback.print_exc()
 
             # ================= Per-location detail pages =================
-            # *** DYNAMIC COLUMN EXTRACTION *** (computed once across all locations so columns stay consistent)
-            all_leave_types = set()
-            all_deduction_types = set()
+            # One column model for every location, so each page has the same columns
+            # (sheet_layout.sheet_columns), and three header rows: the group, the family,
+            # and Carried/Current under the families that are split.
+            columns = sheet_layout.sheet_columns(data)
+            header_rows, header_spans = sheet_layout.header_layout(columns)
+            available_width = page_size[0] - 40
 
-            for record_data in data:
-                # Extract leave types from 'Leave Types' field
-                leave_types_data = record_data.get('Leave Types', {})
-                if isinstance(leave_types_data, dict):
-                    all_leave_types.update(leave_types_data.keys())
-
-                # Extract deduction types (exclude known fields)
-                exclude_fields = {
-                    'EMP.ID', 'Name', 'Loc', 'Designation', 'J.Date', 'Gross Salary', 'Work Days',
-                    'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay',
-                    'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
-                    'Absent Days','Late Days','AIT','S/N',
-                    # Attendance, already netted off into Total Income.
-                    'Other Att.',
-                    # A dict, so the isinstance test below skips it; named for the day it
-                    # is not.
-                    'Arrears Owed',
-                }
-                for key in record_data.keys():
-                    if key not in exclude_fields and isinstance(record_data.get(key), (int, float, Decimal)):
-                        # Check if this looks like a deduction (you may need to adjust this logic)
-                        if key not in ['Gross Salary', 'Benefits', 'Gross Pay', 'Total Income', 'Net Wages']:
-                            all_deduction_types.add(key)
-
-            # Convert to sorted lists for consistent ordering
-            leave_cols = sorted(list(all_leave_types))
-            dynamic_deduction_cols = sorted(list(all_deduction_types))
-
-            leave_cols_abbreviated = [PayrollRunExportUtils.abbreviate_column_name(col, 4) for col in leave_cols]
-            dynamic_deduction_cols_abbreviated = [PayrollRunExportUtils.abbreviate_column_name(col, 5) for col in dynamic_deduction_cols]
-            temp = []
-            for col in dynamic_deduction_cols:
-                wrapped_text = "<br/>".join(col.split(" "))
-
-                _style = ParagraphStyle(
-                    'deduction_header',
-                    fontSize=7,             # match header size
-                    leading=7,              # slightly > fontSize
-                    fontName='Helvetica-Bold',  # match bold font
-                    alignment=TA_CENTER,
-                    wordWrap='CJK',
-                )
-
-                temp.append(Paragraph(wrapped_text, _style))
-            dynamic_deduction_cols_abbreviated = temp
-
-
-            # Calculate available width more accurately - use almost full page width
-            available_width = page_size[0] - 40  # Account for minimal left/right margins
-
-            # Define column structure with dynamic columns
-            general_info_cols = ['S/N', 'EMP.ID', 'Name', 'Designation', 'J.Date']
-            gross_salary = ['Gross Salary']  # Independent column
-            attendance_cols = ['Work Days', 'Absent', 'Holidays', 'Late']
-            attendance_cols_abbreviated = []
-            for col in attendance_cols:
-                wrapped_text = "<br/>".join(col.split(" "))  # wrap on spaces
-
-                _style = ParagraphStyle(
-                    'attendance_header',
-                    fontSize=7,           # match your table header font size
-                    leading=7,            # slightly > font size
-                    fontName='Helvetica-Bold',
-                    alignment=TA_CENTER,
-                    wordWrap='CJK',       # enable wrapping
-                )
-
-                attendance_cols_abbreviated.append(Paragraph(wrapped_text, _style))
-
+            header_style = ParagraphStyle(
+                'SheetHeader', fontSize=6.5, leading=7, fontName='Helvetica-Bold',
+                alignment=TA_CENTER, wordWrap='CJK',
+            )
+            cell_text_style = ParagraphStyle(
+                'SheetText', fontSize=6, leading=7, fontName='Helvetica',
+                alignment=TA_LEFT, wordWrap='CJK',
+            )
             total_number_style = ParagraphStyle(
-                'total_number_style',
-                fontSize=6,        # smaller font to fit narrow columns
-                leading=6,
-                fontName='Helvetica-Bold',
-                alignment=TA_CENTER,
-                wordWrap='CJK',    # allows wrapping if needed
-            )
-            # leave_cols is now dynamic
-            benefit_cols = ['Benefits']
-            gross_pay_cols = ['Gross Pay']
-            absent_deduction_cols = ['Absent', 'Late', 'Other Att.']  # These are attendance deductions
-            total_income_cols = ['Total Income']
-            # Other Deductions run in this order: Adv, Loan, every dynamic deduction
-            # type, then AIT as the final column before Adjustments/Total.
-            leading_other_deduction_cols = ['Adv', 'Loan']
-            trailing_other_deduction_cols = ['AIT']
-            fixed_other_deduction_cols = leading_other_deduction_cols + trailing_other_deduction_cols
-            # dynamic_deduction_cols is now dynamic
-            adjust_total_cols = ['Adjustments', 'Total']
-            final_cols = ['Net Wages', 'Remarks']
-
-            header_wrap_style = ParagraphStyle(
-                'header_wrap',
-                fontSize=7,
-                leading=7,
-                fontName='Helvetica-Bold',
-                alignment=TA_CENTER,
-                wordWrap='CJK',
+                'SheetTotal', fontSize=6, leading=6, fontName='Helvetica-Bold',
+                alignment=TA_CENTER, wordWrap='CJK',
             )
 
+            def header_cell(text):
+                return Paragraph(html.escape(str(text or '')), header_style) if text else ''
 
-            benefit_cols_wrapped = []
-            for col in benefit_cols:
-                wrapped_text = "<br/>".join(col.split(" "))
-                benefit_cols_wrapped.append(Paragraph(wrapped_text, header_wrap_style))
+            pdf_header = [[header_cell(text) for text in row] for row in header_rows]
 
-            gross_pay_cols_wrapped = []
-            for col in gross_pay_cols:
-                wrapped_text = "<br/>".join(col.split(" "))
-                gross_pay_cols_wrapped.append(Paragraph(wrapped_text, header_wrap_style))
-
-            total_income_cols_wrapped = []
-            for col in total_income_cols:
-                wrapped_text = "<br/>".join(col.split(" "))
-                total_income_cols_wrapped.append(Paragraph(wrapped_text, header_wrap_style))
-
-            adjust_total_cols_wrapped = []
-            for col in adjust_total_cols:
-                wrapped_text = "<br/>".join(col.split(" "))
-                adjust_total_cols_wrapped.append(Paragraph(wrapped_text, header_wrap_style))
-
-
-
-            # Create header rows with dynamic columns
-            header_row_1 = (
-                ['General Information'] * len(general_info_cols) +
-                [''] * len(gross_salary) +  # Independent column - no group header
-                ['Attendance'] * len(attendance_cols) +
-                ['Leave'] * len(leave_cols) +  # Dynamic leave columns
-                [''] * len(benefit_cols) +
-                [''] * len(gross_pay_cols) +
-                ['Deductions'] * len(absent_deduction_cols) +
-                [''] * len(total_income_cols) +
-                ['Other Deductions'] * (len(fixed_other_deduction_cols) + len(dynamic_deduction_cols) + len(adjust_total_cols)) +
-                [''] * len(final_cols)
-            )
-
-            header_row_2 = (
-                general_info_cols +
-                gross_salary +
-                attendance_cols_abbreviated +
-                leave_cols_abbreviated +  # Dynamic leave columns
-                benefit_cols_wrapped +
-                gross_pay_cols_wrapped +
-                absent_deduction_cols +
-                total_income_cols_wrapped +
-                leading_other_deduction_cols +
-                dynamic_deduction_cols_abbreviated +  # Dynamic deduction columns
-                trailing_other_deduction_cols +       # AIT sits last
-                adjust_total_cols_wrapped +
-                final_cols
-            )
-
-            # Calculate optimal column widths with dynamic columns
-            total_cols = len(header_row_2)
-
-            # Define minimum and preferred widths for different column types
-            width_config = {
-            'S/N': {'min': 12, 'pref': 12},
-            'EMP.ID': {'min': 30, 'pref': 35},
-            'Name': {'min': 40, 'pref': 50},                   # Significantly reduced for wrapping
-            'Designation': {'min': 35, 'pref': 45},
-            'J.Date': {'min': 35, 'pref': 42},
-            'Gross Salary': {'min': 35, 'pref': 40},
-            'Work Days': {'min': 25, 'pref': 35},
-            'Absent': {'min': 25, 'pref': 30},
-            'Holidays': {'min': 25, 'pref': 35},
-            'Late': {'min': 25, 'pref': 30},
-            'Other Att.': {'min': 30, 'pref': 38},
-            'Benefits': {'min': 45, 'pref': 60},               # Increased more for large totals
-            'Gross Pay': {'min': 50, 'pref': 60},              # Increased more for large totals
-            'Total Income': {'min': 50, 'pref': 65},
-            'Adv': {'min': 25, 'pref': 30},
-            'Loan': {'min': 25, 'pref': 30},
-            'AIT':{'min':25,'pref':30},
-            'Adjust': {'min': 25, 'pref': 30},
-            'Total': {'min': 40, 'pref': 50},
-            'Net Wages': {'min': 30, 'pref': 35},
-            'Remarks': {'min': 35, 'pref': 35}
-        }
-
-            # Add default widths for dynamic columns
-            default_leave_width = {'min': 10, 'pref': 12}
-            default_deduction_width = {'min': 45, 'pref': 50}
-
-            # Calculate column widths
-            col_widths = []
-            total_min_width = 0
-            total_pref_width = 0
-
-            for col in header_row_2:
-                if col in width_config:
-                    config = width_config[col]
-                elif col in leave_cols:
-                    config = default_leave_width
-                elif col in dynamic_deduction_cols:
-                    config = default_deduction_width
-                else:
-                    config = {'min': 20, 'pref': 25}
-
-                col_widths.append(config)
-                total_min_width += config['min']
-                total_pref_width += config['pref']
-
-            # Determine if we can use preferred widths or need to scale down
-            if total_pref_width <= available_width:
-                # Use preferred widths
-                final_widths = [config['pref'] for config in col_widths]
-            elif total_min_width <= available_width:
-                # Scale between min and preferred based on available space
-                scale_factor = (available_width - total_min_width) / (total_pref_width - total_min_width)
-                final_widths = [
-                    config['min'] + (config['pref'] - config['min']) * scale_factor
-                    for config in col_widths
-                ]
+            total_min = sum(column.width[0] for column in columns)
+            total_pref = sum(column.width[1] for column in columns)
+            if total_pref <= available_width:
+                final_widths = [column.width[1] for column in columns]
+            elif total_min <= available_width:
+                scale = (available_width - total_min) / (total_pref - total_min)
+                final_widths = [c.width[0] + (c.width[1] - c.width[0]) * scale for c in columns]
             else:
-                # Use minimum widths and scale proportionally
-                scale_factor = available_width / total_min_width
-                final_widths = [config['min'] * scale_factor for config in col_widths]
-
-            # Ensure final widths use the full available width
+                scale = available_width / total_min
+                final_widths = [c.width[0] * scale for c in columns]
             current_total = sum(final_widths)
             if current_total < available_width:
-                # Distribute extra space proportionally
-                extra_space = available_width - current_total
-                final_widths = [w + (w / current_total) * extra_space for w in final_widths]
+                final_widths = [w + (w / current_total) * (available_width - current_total)
+                                for w in final_widths]
+
+            def format_cell(column, value):
+                if column.kind == sheet_layout.TEXT:
+                    if column.key in ('name', 'designation', 'remarks'):
+                        return Paragraph(html.escape(str(value or ''), quote=False), cell_text_style)
+                    return str(value or '')
+                if column.kind == sheet_layout.DAYS:
+                    return str(value or 0)
+                return f"{Decimal(str(value or 0)):,.0f}"
 
             def build_employee_table(location_records):
-                # Prepare table data with dynamic columns
-                table_data = [header_row_1, header_row_2]
-
-                # Initialize totals dictionary with dynamic columns
-                totals = {
-                    'gross_salary': 0,
-                    'benefits': 0,
-                    'gross_pay': 0,
-                    'absent_deduction': 0,
-                    'late_deduction': 0,
-                    'other_attendance': 0,
-                    'total_income': 0,
-                    'adv': 0,
-                    'loan': 0,
-                    'ait':0,
-                    'adjust': 0,
-                    'total_deduction': 0,
-                    'net_wages': 0
-                }
-
-                # Add dynamic deduction totals
-                for deduction_type in dynamic_deduction_cols:
-                    totals[f'dynamic_{deduction_type}'] = 0
+                table_data = [list(row) for row in pdf_header]
+                totals = {column.key: Decimal('0') for column in columns if column.total}
 
                 for idx, record_data in enumerate(location_records, 1):
-                    employee_id = str(record_data.get('EMP.ID', ''))
+                    row = []
+                    for column in columns:
+                        value = idx if column.key == 'sn' else column.value(record_data)
+                        if column.total:
+                            totals[column.key] += Decimal(str(value or 0))
+                        row.append(format_cell(column, value))
+                    table_data.append(row)
 
-                    employee_name_style = ParagraphStyle(
-                        'EmployeeNameStyle',
-                        fontSize=6,         # Match your table font size
-                        leading=7,          # Slightly larger than font size for line spacing
-                        fontName='Helvetica',
-                        alignment=TA_LEFT,  # Keep left-aligned
-                        wordWrap='CJK'      # Enables wrapping for long words
-                    )
-
-                    # Inside loop:
-                    employee_text = str(record_data.get('Name', ''))
-                    employee = Paragraph(employee_text, employee_name_style)
-
-                    designation_style = ParagraphStyle(
-                        'DesignationWrap',
-                        fontSize=6,         # Match your table font size
-                        leading=7,          # Slightly larger than font size for line spacing
-                        fontName='Helvetica',
-                        alignment=TA_LEFT,  # Keep left-aligned
-                        wordWrap='CJK'      # Enables wrapping for long words
-                    )
-
-                    # Inside loop:
-                    designation_text = str(record_data.get('Designation', ''))
-                    designation = Paragraph(designation_text, designation_style)
-
-                    joining_date_style = ParagraphStyle(
-                        'JoiningDateStyle',
-                        fontSize=6,
-                        leading=7,
-                        fontName='Helvetica-Oblique',  # Oblique is the italic variant
-                        alignment=TA_CENTER,
-                        wordWrap='CJK'
-                    )
-
-                    joining_date_text = str(record_data.get('J.Date', ''))[:10]  # Date format
-                    joining_date = Paragraph(joining_date_text, joining_date_style)
-
-                    # Add Gross Salary data
-                    gross_salary_value = f"{record_data.get('Gross Salary', 0):,.0f}"
-
-                    working_days = str(record_data.get('Work Days', 0))
-                    absent_days = str(record_data.get('Absent Days', 0))
-                    holidays = str(record_data.get('Holidays', 0))
-                    late_days = str(record_data.get('Late Days', 0))
-
-                    # Dynamic leave columns
-                    leave_values = []
-                    leave_types_data = record_data.get('Leave Types', {})
-                    for leave_type in leave_cols:
-                        leave_value = leave_types_data.get(leave_type, 0) if isinstance(leave_types_data, dict) else 0
-                        leave_values.append(str(leave_value))
-
-                    benefits = f"{record_data.get('Benefits', 0):,.0f}"
-                    gross_pay = f"{record_data.get('Gross Pay', 0):,.0f}"
-
-                    absent_deduction = f"{record_data.get('Absent', 0):,.0f}"
-                    late_deduction = f"{record_data.get('Late', 0):,.0f}"
-                    # Every other priced attendance rule, in one column - the header block
-                    # is built from absent_deduction_cols, so it expects a value here.
-                    other_attendance = f"{record_data.get('Other Att.', 0):,.0f}"
-
-                    total_income = f"{record_data.get('Total Income', 0):,.0f}"
-
-                    adv = f"{record_data.get('Adv', 0):,.0f}"
-                    loan = f"{record_data.get('Loan', 0):,.0f}"
-                    ait = f"{record_data.get('AIT', 0):,.0f}"
-
-                    # Dynamic deduction columns
-                    dynamic_deduction_values = []
-                    for deduction_type in dynamic_deduction_cols:
-                        deduction_value = record_data.get(deduction_type, 0)
-                        dynamic_deduction_values.append(f"{deduction_value:,.0f}")
-                        # Add to totals
-                        totals[f'dynamic_{deduction_type}'] += float(deduction_value)
-
-                    adjust = f"{record_data.get('Adjust', 0):,.0f}"
-                    total_deduction = f"{record_data.get('Total', 0):,.0f}"
-
-                    net_wages = f"{record_data.get('Net Wages', 0):,.0f}"
-                    remarks_style = ParagraphStyle(
-                        'RemarksWrap',
-                        fontSize=6,
-                        leading=7,
-                        fontName='Helvetica',
-                        alignment=TA_LEFT,
-                        wordWrap='CJK'      # Wrap inside the cell instead of overflowing
-                    )
-
-                    # Paragraph parses markup, so escape &, < and > typed into remarks
-                    remarks = Paragraph(html.escape(str(record_data.get('Remarks', '') or ''), quote=False), remarks_style)
-
-                    # Build row data dynamically
-                    row_data = [
-                        str(idx), employee_id, employee, designation, joining_date,
-                        gross_salary_value,  # Gross salary data
-                        working_days, absent_days, holidays, late_days,
-                    ]
-
-                    # Add dynamic leave columns
-                    row_data.extend(leave_values)
-
-                    # Continue with remaining columns
-                    row_data.extend([
-                        benefits, gross_pay,
-                        absent_deduction, late_deduction, other_attendance,
-                        total_income,
-                        adv, loan
-                    ])
-
-                    # Add dynamic deduction columns
-                    row_data.extend(dynamic_deduction_values)
-
-                    # AIT closes out the Other Deductions block
-                    row_data.append(ait)
-
-                    # Add final columns
-                    row_data.extend([
-                        adjust, total_deduction,
-                        net_wages, remarks
-                    ])
-
-                    table_data.append(row_data)
-
-                    # Update totals
-                    totals['gross_salary'] += record_data.get('Gross Salary', 0)
-                    totals['benefits'] += record_data.get('Benefits', 0)
-                    totals['gross_pay'] += record_data.get('Gross Pay', 0)
-                    totals['absent_deduction'] += record_data.get('Absent', 0)
-                    totals['late_deduction'] += record_data.get('Late', 0)
-                    totals['other_attendance'] += record_data.get('Other Att.', 0)
-                    totals['total_income'] += record_data.get('Total Income', 0)
-                    totals['adv'] += record_data.get('Adv', 0)
-                    totals['loan'] += record_data.get('Loan', 0)
-                    totals['ait'] += record_data.get('AIT',0)
-                    totals['adjust'] += record_data.get('Adjust', 0)
-                    totals['total_deduction'] += record_data.get('Total', 0)
-                    totals['net_wages'] += record_data.get('Net Wages', 0)
-
-                def wrap_total(value):
-                    return Paragraph(f"{value:,.0f}", total_number_style)
-
-                # Create total row with dynamic columns
-                total_row = [
-                    'TOTAL',  # S/N column
-                    '',       # EMP.ID
-                    '',       # Name
-                    '',       # Designation
-                    '',       # J.Date
-                    wrap_total(totals['gross_salary']),     # Gross Salary
-                    '',       # Work Days
-                    '',       # Absent
-                    '',       # Holidays
-                    '',       # Late
-                ]
-
-                # Add empty cells for dynamic leave columns
-                total_row.extend([''] * len(leave_cols))
-
-                # Continue with benefit and gross pay totals
-                total_row.extend([
-                    wrap_total(totals['benefits']),
-                    wrap_total(totals['gross_pay']),
-                    wrap_total(totals['absent_deduction']),
-                    wrap_total(totals['late_deduction']),
-                    wrap_total(totals['other_attendance']),
-                    wrap_total(totals['total_income']),
-                    wrap_total(totals['adv']),
-                    wrap_total(totals['loan']),
-                ])
-
-                # Add dynamic deduction totals
-                for deduction_type in dynamic_deduction_cols:
-                    total_row.append(wrap_total(totals[f'dynamic_{deduction_type}']))
-
-                # AIT closes out the Other Deductions block
-                total_row.append(wrap_total(totals['ait']))
-
-                # Add final totals
-                total_row.extend([
-                    wrap_total(totals['adjust']),
-                    wrap_total(totals['total_deduction']),
-                    wrap_total(totals['net_wages']),
-                    '',  # Remarks
-                ])
-
-                # Add the total row to table data
+                total_row = []
+                for column in columns:
+                    if column.key == 'sn':
+                        total_row.append('TOTAL')
+                    elif column.total:
+                        total_row.append(Paragraph(f"{totals[column.key]:,.0f}", total_number_style))
+                    else:
+                        total_row.append('')
                 table_data.append(total_row)
 
-                # Create the main table
-                main_table = Table(table_data, colWidths=final_widths, repeatRows=2)
-
-                # Style the table
+                general_count = sum(1 for c in columns if c.group == sheet_layout.GROUP_GENERAL)
+                main_table = Table(table_data, colWidths=final_widths, repeatRows=3)
                 table_style = [
-                    # Header row 1 (group headers)
                     ('BACKGROUND', (0, 0), (-1, 0), colors.seagreen),
                     ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 0), (-1, 0), 8),
-                    ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-
-                    # Header row 2 (column headers)
-                    ('BACKGROUND', (0, 1), (-1, 1), colors.lightgreen),
-                    ('TEXTCOLOR', (0, 1), (-1, 1), colors.black),
-                    ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, 1), (-1, 1), 7),
-                    ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
-
-                    # Data rows
-                    ('FONTNAME', (0, 2), (-1, -2), 'Helvetica'),  # Exclude total row
-                    ('FONTSIZE', (0, 2), (-1, -2), 6),            # Exclude total row
-                    ('ALIGN', (0, 2), (4, -2), 'LEFT'),           # General info columns left-aligned (exclude total)
-                    ('ALIGN', (5, 2), (-1, -2), 'CENTER'),        # All other columns center-aligned (exclude total)
-
-                    # Total row styling
+                    ('BACKGROUND', (0, 1), (-1, 2), colors.lightgreen),
+                    ('FONTNAME', (0, 0), (-1, 2), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, 2), 7),
+                    ('ALIGN', (0, 0), (-1, 2), 'CENTER'),
+                    ('FONTNAME', (0, 3), (-1, -2), 'Helvetica'),
+                    ('FONTSIZE', (0, 3), (-1, -2), 6),
+                    ('ALIGN', (0, 3), (general_count - 1, -2), 'LEFT'),
+                    ('ALIGN', (general_count, 3), (-1, -2), 'CENTER'),
                     ('BACKGROUND', (0, -1), (-1, -1), colors.lightblue),
-                    ('TEXTCOLOR', (0, -1), (-1, -1), colors.black),
                     ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
-                    ('FONTSIZE', (0, -1), (-1, -1), 7),                   # Smaller font for totals to fit
+                    ('FONTSIZE', (0, -1), (-1, -1), 7),
                     ('ALIGN', (0, -1), (-1, -1), 'CENTER'),
-
-                    ('SPAN', (0, -1), (4, -1)),
-
-                    # Grid lines
+                    ('SPAN', (0, -1), (general_count - 1, -1)),
                     ('GRID', (0, 0), (-1, -1), 0.25, colors.black),
-
-                    # Padding - optimized for full width usage
                     ('TOPPADDING', (0, 0), (-1, -1), 2),
                     ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
                     ('LEFTPADDING', (0, 0), (-1, -1), 2),
                     ('RIGHTPADDING', (0, 0), (-1, -1), 2),
-
                     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ]
-
-                # Add group header spans with dynamic columns
-                col_idx = 0
-
-                # General Information span
-                if len(general_info_cols) > 1:
-                    table_style.append(('SPAN', (col_idx, 0), (col_idx + len(general_info_cols) - 1, 0)))
-                col_idx += len(general_info_cols)
-
-                # Skip Gross Salary (independent column - no spanning)
-                col_idx += len(gross_salary)
-
-                # Attendance span
-                if len(attendance_cols) > 1:
-                    table_style.append(('SPAN', (col_idx, 0), (col_idx + len(attendance_cols) - 1, 0)))
-                col_idx += len(attendance_cols)
-
-                # Leave span (dynamic)
-                if len(leave_cols) > 1:
-                    table_style.append(('SPAN', (col_idx, 0), (col_idx + len(leave_cols) - 1, 0)))
-                col_idx += len(leave_cols)
-
-                # Skip Benefits and Gross Pay (independent columns)
-                col_idx += len(benefit_cols) + len(gross_pay_cols)
-
-                # Deductions span (attendance deductions)
-                if len(absent_deduction_cols) > 1:
-                    table_style.append(('SPAN', (col_idx, 0), (col_idx + len(absent_deduction_cols) - 1, 0)))
-                col_idx += len(absent_deduction_cols)
-
-                # Skip Total Income (independent column)
-                col_idx += len(total_income_cols)
-
-                # Other Deductions span (includes fixed + dynamic + adjust/total)
-                other_deductions_span_length = len(fixed_other_deduction_cols) + len(dynamic_deduction_cols) + len(adjust_total_cols)
-                if other_deductions_span_length > 1:
-                    table_style.append(('SPAN', (col_idx, 0), (col_idx + other_deductions_span_length - 1, 0)))
-
-                # Add alternating row colors for data rows only (exclude headers and total)
-                for i in range(2, len(table_data) - 1):  # Exclude total row from alternating colors
+                for first_col, first_row, last_col, last_row in header_spans:
+                    table_style.append(('SPAN', (first_col, first_row), (last_col, last_row)))
+                # A standalone column (Monthly Salary, Gross Salary, Net Payable, Remarks)
+                # is a column heading, not a group: draw it in the column-header colour.
+                for first_col, first_row, last_col, last_row in header_spans:
+                    if first_row == 0 and last_row == 2:
+                        table_style.append(('BACKGROUND', (first_col, 0), (first_col, 0), colors.lightgreen))
+                        table_style.append(('TEXTCOLOR', (first_col, 0), (first_col, 0), colors.black))
+                for i in range(3, len(table_data) - 1):
                     if i % 2 == 0:
                         table_style.append(('BACKGROUND', (0, i), (-1, i), colors.Color(0.98, 0.98, 0.98)))
-
                 main_table.setStyle(TableStyle(table_style))
                 return main_table
 
@@ -8077,24 +7445,10 @@ class PayrollRunExportUtils:
             month_values = {col: month_label for col in columns}
             month_values['__total__'] = month_label
 
-            absent_values = category_row('absent', columns)
-            late_values = category_row('late', columns)
-            total_income_values = {
-                col: loc_gross.get(col, Decimal('0.00')) - absent_values.get(col, Decimal('0.00')) - late_values.get(col, Decimal('0.00'))
-                for col in columns
-            }
-
+            # The sheet's own order and arithmetic (sheet_layout.SummaryAccumulator).
+            sheet_rows, _formulas = totals_data['sheet_summary'].rows(columns)
             summary_rows = [('Month', month_values, False, True)]
-            summary_rows.append(('Monthly Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
-            summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
-            summary_rows.append(('Less: Late Deduction', late_values, False, False))
-            summary_rows.append(('Total Gross Salary', total_income_values, True, False))
-            summary_rows.append(('Less: Advance', category_row('advance', columns), False, False))
-            summary_rows.append(('Less: Loan', category_row('loan', columns), False, False))
-            for desc in other_descs:
-                summary_rows.append((f'Less: {desc}', {col: other_deduction_value(desc, col) for col in columns}, False, False))
-            summary_rows.append(('Less: Tax', category_row('tax', columns), False, False))
-            summary_rows.append(('Total Salary Payable', {col: loc_net_payable.get(col, Decimal('0.00')) for col in columns}, True, False))
+            summary_rows += [(label, values, is_total, False) for label, values, is_total in sheet_rows]
 
             elements.append(build_matrix_table(summary_rows))
             elements.append(Spacer(1, 8))
@@ -8320,37 +7674,13 @@ class PayrollRunExportUtils:
             return builder
 
         month_values = {col: month_label for col in columns}
-        absent_values = category_row('absent', columns)
-        late_values = category_row('late', columns)
-
+        # The sheet's own order and arithmetic (sheet_layout.SummaryAccumulator).
+        sheet_rows, sheet_formulas = totals_data['sheet_summary'].rows(columns)
         summary_rows = [('Month', month_values, False, True)]
-        summary_rows.append(('Monthly Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
-        summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
-        summary_rows.append(('Less: Late Deduction', late_values, False, False))
-        summary_rows.append(('Total Gross Salary', {}, True, False))
-        summary_rows.append(('Less: Advance', category_row('advance', columns), False, False))
-        summary_rows.append(('Less: Loan', category_row('loan', columns), False, False))
-        for desc in other_descs:
-            summary_rows.append((f'Less: {desc}', {col: other_deduction_value(desc, col) for col in columns}, False, False))
-        summary_rows.append(('Less: Tax', category_row('tax', columns), False, False))
-        summary_rows.append(('Total Salary Payable', {}, True, False))
-
-        def total_income_formula(col_letter, row_lookup):
-            return (
-                f"={col_letter}{row_lookup['Monthly Salary']}"
-                f"-{col_letter}{row_lookup['Less: Absent Deduction']}"
-                f"-{col_letter}{row_lookup['Less: Late Deduction']}"
-            )
-
-        def total_payable_formula(col_letter, row_lookup):
-            terms = [f"{col_letter}{row_lookup['Total Gross Salary']}"]
-            for label in ['Less: Advance', 'Less: Loan'] + [f'Less: {desc}' for desc in other_descs] + ['Less: Tax']:
-                terms.append(f"{col_letter}{row_lookup[label]}")
-            return "=" + "-".join(terms)
-
+        summary_rows += [(label, values, is_total, False) for label, values, is_total in sheet_rows]
         write_table(summary_rows, 'Particulars', formulas={
-            'Total Gross Salary': total_income_formula,
-            'Total Salary Payable': total_payable_formula,
+            label: sheet_layout.excel_formula(plus, minus)
+            for label, (plus, minus) in sheet_formulas.items()
         })
 
         loc_net_payable_map = {col: loc_net_payable.get(col, Decimal('0.00')) for col in columns}
@@ -8567,8 +7897,8 @@ class PayrollRunExportUtils:
         'Summary' sheet holding the same location-wise matrix tables as the
         PDF's summary page (no signatories), followed by one sheet per
         location holding the same employee-detail table as the PDF's
-        per-location pages. Computed cells (Gross Pay, Total Income, Total,
-        Net Wages and every row/column total) are Excel formulas, so editing
+        per-location pages. Computed cells (Total Benefits, Gross Salary, Total,
+        Net Payable and every row/column total) are Excel formulas, so editing
         a source figure recalculates everything that depends on it.
         """
         from openpyxl import Workbook
@@ -8623,8 +7953,8 @@ class PayrollRunExportUtils:
 
         for record_data in excel_data:
             loc = str(record_data.get('Location') or 'Unknown')
-            gross = Decimal(str(record_data.get('Gross Pay', 0) or 0))
-            net = Decimal(str(record_data.get('Net Wages', 0) or 0))
+            gross = Decimal(str(record_data.get('Gross Salary', 0) or 0))
+            net = Decimal(str(record_data.get('Net Payable', 0) or 0))
             is_bank = record_data.get('Payment Method') == 'BANK'
             is_paid = record_data.get('Is Paid') == 'Yes'
 
@@ -8801,37 +8131,14 @@ class PayrollRunExportUtils:
 
         month_label = totals_data.get('pay_period_month_year', '')
         month_values = {loc: month_label for loc in location_names}
-        absent_values = category_row('absent')
-        late_values = category_row('late')
-
+        # The sheet's own order and arithmetic (sheet_layout.SummaryAccumulator), with the
+        # two totals written as live formulas over the rows above them.
+        sheet_rows, sheet_formulas = totals_data['sheet_summary'].rows(location_names)
         summary_rows = [('Month', month_values, False, True)]
-        summary_rows.append(('Monthly Salary', dict(loc_gross), False, False))
-        summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
-        summary_rows.append(('Less: Late Deduction', late_values, False, False))
-        summary_rows.append(('Total Gross Salary', {}, True, False))
-        summary_rows.append(('Less: Advance', category_row('advance'), False, False))
-        summary_rows.append(('Less: Loan', category_row('loan'), False, False))
-        for desc in other_descs:
-            summary_rows.append((f'Less: {desc}', {loc: other_deduction_value(desc, loc) for loc in location_names}, False, False))
-        summary_rows.append(('Less: Tax', category_row('tax'), False, False))
-        summary_rows.append(('Total Salary Payable', {}, True, False))
-
-        def total_gross_formula(col_letter, row_lookup):
-            return (
-                f"={col_letter}{row_lookup['Monthly Salary']}"
-                f"-{col_letter}{row_lookup['Less: Absent Deduction']}"
-                f"-{col_letter}{row_lookup['Less: Late Deduction']}"
-            )
-
-        def total_payable_formula(col_letter, row_lookup):
-            terms = [f"{col_letter}{row_lookup['Total Gross Salary']}"]
-            for label in ['Less: Advance', 'Less: Loan'] + [f'Less: {desc}' for desc in other_descs] + ['Less: Tax']:
-                terms.append(f"{col_letter}{row_lookup[label]}")
-            return "=" + "-".join(terms)
-
+        summary_rows += [(label, values, is_total, False) for label, values, is_total in sheet_rows]
         write_matrix_table(summary_rows, 'Particulars', formulas={
-            'Total Gross Salary': total_gross_formula,
-            'Total Salary Payable': total_payable_formula,
+            label: sheet_layout.excel_formula(plus, minus)
+            for label, (plus, minus) in sheet_formulas.items()
         })
 
         loc_net_payable_map = {loc: loc_net_payable.get(loc, Decimal('0.00')) for loc in location_names}
@@ -8858,204 +8165,97 @@ class PayrollRunExportUtils:
         ws_summary.freeze_panes = 'B4'
 
         # ================= Per-location employee-detail sheets =================
-        # Dynamic leave/deduction columns computed once across all locations so
-        # every location sheet keeps the same column structure (mirrors _export_pdf).
-        pdf_exclude_fields = {
-            'EMP.ID', 'Name', 'Loc', 'Designation', 'J.Date', 'Gross Salary', 'Work Days',
-            'Absent', 'Holidays', 'Late', 'Leave Types', 'Benefits', 'Gross Pay',
-            'Total Income', 'Adv', 'Loan', 'Adjust', 'Total', 'Net Wages', 'Remarks',
-            'Absent Days', 'Late Days', 'AIT', 'S/N',
-            # Attendance, netted off into Total Income - not a deduction column.
-            'Other Att.',
-            # A dict, so the isinstance test below already skips it. Named anyway, because
-            # the day it becomes a number it must not turn into a deduction column.
-            'Arrears Owed',
-        }
-        all_leave_types = set()
-        all_deduction_types = set()
-        for record_data in excel_data:
-            leave_types_data = record_data.get('Leave Types', {})
-            if isinstance(leave_types_data, dict):
-                all_leave_types.update(leave_types_data.keys())
-            for key, value in record_data.items():
-                if key not in pdf_exclude_fields and isinstance(value, (int, float, Decimal)):
-                    if key not in ['Gross Salary', 'Benefits', 'Gross Pay', 'Total Income', 'Net Wages']:
-                        all_deduction_types.add(key)
+        # The PDF's column model (sheet_layout.sheet_columns) with its three header rows,
+        # so the two exports cannot drift; computed columns are written as formulas.
+        columns = sheet_layout.sheet_columns(excel_data)
+        header_rows, header_spans = sheet_layout.header_layout(columns)
+        n_cols = len(columns)
+        letter_of = {column.key: get_column_letter(i + 1) for i, column in enumerate(columns)}
+        benefit_keys = [c.key for c in columns if c.key.startswith('benefit:')]
+        attendance_keys = [key for key, _label in sheet_layout.ATTENDANCE_DEDUCTION_COLUMNS]
+        deduction_keys = [c.key for c in columns if c.key.startswith('ded:')]
+        general_count = sum(1 for c in columns if c.group == sheet_layout.GROUP_GENERAL)
+        header_height = 3
 
-        leave_cols = sorted(all_leave_types)
-        dynamic_deduction_cols = sorted(all_deduction_types)
-
-        general_info_cols = ['S/N', 'EMP.ID', 'Name', 'Designation', 'J.Date']
-        gross_salary_cols = ['Gross Salary']
-        attendance_cols = ['Work Days', 'Absent Days', 'Holidays', 'Late Days']
-        benefit_cols = ['Benefits']
-        gross_pay_cols = ['Gross Pay']
-        absent_deduction_cols = ['Absent', 'Late', 'Other Att.']
-        total_income_cols = ['Total Income']
-        leading_other_deduction_cols = ['Adv', 'Loan']
-        trailing_other_deduction_cols = ['AIT']
-        fixed_other_deduction_cols = leading_other_deduction_cols + trailing_other_deduction_cols
-        adjust_total_cols = ['Adjust', 'Total']
-        final_cols = ['Net Wages', 'Remarks']
-
-        header_row_1 = (
-            ['General Information'] * len(general_info_cols) +
-            [''] * len(gross_salary_cols) +
-            ['Attendance'] * len(attendance_cols) +
-            ['Leave'] * len(leave_cols) +
-            [''] * len(benefit_cols) +
-            [''] * len(gross_pay_cols) +
-            ['Deductions'] * len(absent_deduction_cols) +
-            [''] * len(total_income_cols) +
-            ['Other Deductions'] * (len(fixed_other_deduction_cols) + len(dynamic_deduction_cols) + len(adjust_total_cols)) +
-            [''] * len(final_cols)
-        )
-        header_row_2 = (
-            general_info_cols + gross_salary_cols + attendance_cols + leave_cols + benefit_cols + gross_pay_cols +
-            absent_deduction_cols + total_income_cols + leading_other_deduction_cols + dynamic_deduction_cols +
-            trailing_other_deduction_cols + adjust_total_cols + final_cols
-        )
-        n_cols = len(header_row_2)
-        col_index = {name: i + 1 for i, name in enumerate(header_row_2)}
-        col_letter = {name: get_column_letter(i) for name, i in col_index.items()}
-
-        sum_cols = (
-            gross_salary_cols + benefit_cols + gross_pay_cols + absent_deduction_cols + total_income_cols +
-            leading_other_deduction_cols + dynamic_deduction_cols + trailing_other_deduction_cols +
-            ['Adjust', 'Total', 'Net Wages']
-        )
-        currency_cols = set(sum_cols) | set(leave_cols)
+        def formula_for(column, row_num, earned_row):
+            L = letter_of
+            if column.formula == 'sum_benefits' and benefit_keys:
+                return f"=SUM({L[benefit_keys[0]]}{row_num}:{L[benefit_keys[-1]]}{row_num})"
+            if column.formula == 'gross_salary' and not earned_row:
+                # The whole attendance block, as a range: every priced rule comes off.
+                return (f"=MAX(0,{L['monthly_salary']}{row_num}+{L['total_benefits']}{row_num}"
+                        f"-SUM({L[attendance_keys[0]]}{row_num}:{L[attendance_keys[-1]]}{row_num}))")
+            if column.formula == 'sum_deductions' and deduction_keys:
+                return f"=SUM({L[deduction_keys[0]]}{row_num}:{L[deduction_keys[-1]]}{row_num})"
+            if column.formula == 'net_payable':
+                return f"=MAX(0,{L['gross_salary']}{row_num}-{L['deduction_total']}{row_num})"
+            return None
 
         def write_location_sheet(ws, records):
-            # Row 1: merged group headers
-            idx = 0
-            while idx < n_cols:
-                label = header_row_1[idx]
-                span_end = idx
-                while span_end + 1 < n_cols and header_row_1[span_end + 1] == label:
-                    span_end += 1
-                c = ws.cell(row=1, column=idx + 1, value=label if label else None)
-                c.fill = group_fill; c.font = group_font; c.alignment = center; c.border = border
-                for k in range(idx + 1, span_end + 1):
-                    cc = ws.cell(row=1, column=k + 1)
-                    cc.fill = group_fill; cc.border = border
-                if span_end > idx:
-                    ws.merge_cells(start_row=1, start_column=idx + 1, end_row=1, end_column=span_end + 1)
-                idx = span_end + 1
+            for r, labels in enumerate(header_rows, start=1):
+                for c, label in enumerate(labels, start=1):
+                    cell = ws.cell(row=r, column=c, value=label or None)
+                    cell.border = border
+                    cell.alignment = center
+                    if r == 1 and columns[c - 1].group is not None:
+                        cell.fill = group_fill; cell.font = group_font
+                    else:
+                        cell.fill = col_fill; cell.font = col_font
+            for first_col, first_row, last_col, last_row in header_spans:
+                if (first_col, first_row) != (last_col, last_row):
+                    ws.merge_cells(start_row=first_row + 1, start_column=first_col + 1,
+                                   end_row=last_row + 1, end_column=last_col + 1)
 
-            # Row 2: real column headers (the autofilter header row)
-            for name in header_row_2:
-                c = ws.cell(row=2, column=col_index[name], value=name)
-                c.fill = col_fill; c.font = col_font; c.alignment = center; c.border = border
-
-            data_start_row = 3
+            data_start_row = header_height + 1
             row_num = data_start_row
             for s_n_idx, record_data in enumerate(records, start=1):
-                leave_types_data = record_data.get('Leave Types', {}) or {}
-                row_values = {
-                    'S/N': s_n_idx,
-                    'EMP.ID': record_data.get('EMP.ID', ''),
-                    'Name': record_data.get('Name', ''),
-                    'Designation': record_data.get('Designation', ''),
-                    'J.Date': str(record_data.get('J.Date', ''))[:10],
-                    'Gross Salary': float(record_data.get('Gross Salary', 0) or 0),
-                    'Work Days': record_data.get('Work Days', 0) or 0,
-                    'Absent Days': record_data.get('Absent Days', 0) or 0,
-                    'Holidays': record_data.get('Holidays', 0) or 0,
-                    'Late Days': record_data.get('Late Days', 0) or 0,
-                    'Benefits': float(record_data.get('Benefits', 0) or 0),
-                    'Absent': float(record_data.get('Absent', 0) or 0),
-                    'Late': float(record_data.get('Late', 0) or 0),
-                    'Adv': float(record_data.get('Adv', 0) or 0),
-                    'Loan': float(record_data.get('Loan', 0) or 0),
-                    'AIT': float(record_data.get('AIT', 0) or 0),
-                    'Adjust': float(record_data.get('Adjust', 0) or 0),
-                    'Other Att.': float(record_data.get('Other Att.', 0) or 0),
-                    'Remarks': record_data.get('Remarks', '') or '',
-                }
-                for leave_type in leave_cols:
-                    row_values[leave_type] = leave_types_data.get(leave_type, 0) if isinstance(leave_types_data, dict) else 0
-                for deduction_type in dynamic_deduction_cols:
-                    row_values[deduction_type] = float(record_data.get(deduction_type, 0) or 0)
-
-                # Earned pay rows (see `_earned_basis` in the run export): Gross Pay is rate x
-                # paid days, not Gross Salary + Benefits, and Absent is display-only, so it is
-                # left out of the Total Income subtraction - Late and Other Att. only.
+                # Earned pay rows: Gross Salary is rate x paid days, not Monthly Salary +
+                # benefits - attendance, so its stored figure is written instead of a formula.
                 earned_row = bool(record_data.get('_earned_basis'))
-                for name in header_row_2:
-                    if name == 'Gross Pay' and earned_row:
-                        value = float(record_data.get('Gross Pay', 0) or 0)
-                    elif name == 'Gross Pay':
-                        value = f"={col_letter['Gross Salary']}{row_num}+{col_letter['Benefits']}{row_num}"
-                    elif name == 'Total Income' and earned_row:
-                        value = (
-                            f"=MAX(0,{col_letter['Gross Pay']}{row_num}"
-                            f"-SUM({col_letter[absent_deduction_cols[1]]}{row_num}:"
-                            f"{col_letter[absent_deduction_cols[-1]]}{row_num}))"
-                        )
-                    elif name == 'Total Income':
-                        # The whole attendance block, as a range rather than two named
-                        # columns. Naming Absent and Late individually meant any other
-                        # priced attendance rule - unrecorded days especially - was simply
-                        # not subtracted, so this sheet's Total Income disagreed with the
-                        # web sheet and the PDF by exactly that amount.
-                        value = (
-                            f"=MAX(0,{col_letter['Gross Pay']}{row_num}"
-                            f"-SUM({col_letter[absent_deduction_cols[0]]}{row_num}:"
-                            f"{col_letter[absent_deduction_cols[-1]]}{row_num}))"
-                        )
-                    elif name == 'Total':
-                        value = f"=SUM({col_letter['Adv']}{row_num}:{col_letter['Adjust']}{row_num})"
-                    elif name == 'Net Wages':
-                        value = f"=MAX(0,{col_letter['Total Income']}{row_num}-{col_letter['Total']}{row_num})"
-                    else:
-                        value = row_values.get(name, '')
-                    c = ws.cell(row=row_num, column=col_index[name], value=value)
-                    c.border = border
-                    c.alignment = left if name in ('Name', 'Designation') else center
-                    if name in currency_cols or name in ('Work Days', 'Absent Days', 'Holidays', 'Late Days'):
-                        c.number_format = '#,##0'
+                for c, column in enumerate(columns, start=1):
+                    value = formula_for(column, row_num, earned_row)
+                    if value is None:
+                        value = s_n_idx if column.key == 'sn' else column.value(record_data)
+                        if column.kind == sheet_layout.MONEY:
+                            value = float(value or 0)
+                    cell = ws.cell(row=row_num, column=c, value=value)
+                    cell.border = border
+                    cell.alignment = left if column.key in ('name', 'designation', 'remarks') else center
+                    if column.kind != sheet_layout.TEXT:
+                        cell.number_format = '#,##0'
                 row_num += 1
-
             last_data_row = row_num - 1
 
-            # Totals row
             total_row_num = row_num
             tc = ws.cell(row=total_row_num, column=1, value='TOTAL')
             tc.font = total_font; tc.fill = total_fill; tc.border = border; tc.alignment = center
-            ws.merge_cells(start_row=total_row_num, start_column=1, end_row=total_row_num, end_column=len(general_info_cols))
-            for k in range(2, len(general_info_cols) + 1):
-                cc = ws.cell(row=total_row_num, column=k)
-                cc.fill = total_fill; cc.border = border
-
-            for name in header_row_2:
-                if name in general_info_cols:
+            ws.merge_cells(start_row=total_row_num, start_column=1,
+                           end_row=total_row_num, end_column=general_count)
+            for c, column in enumerate(columns, start=1):
+                if c == 1:
                     continue
-                cell = ws.cell(row=total_row_num, column=col_index[name])
+                cell = ws.cell(row=total_row_num, column=c)
                 cell.fill = total_fill; cell.border = border; cell.alignment = center
-                if name in sum_cols:
-                    letter = col_letter[name]
+                if c > general_count and column.total and last_data_row >= data_start_row:
+                    letter = letter_of[column.key]
                     cell.value = f"=SUM({letter}{data_start_row}:{letter}{last_data_row})"
                     cell.number_format = '#,##0'
                     cell.font = total_font
-                else:
-                    cell.value = ''
 
-            for name in header_row_2:
-                letter = col_letter[name]
-                if name == 'Name':
+            for c, column in enumerate(columns, start=1):
+                if column.key == 'name':
                     width = 24
-                elif name == 'Designation':
+                elif column.key == 'designation':
                     width = 20
-                elif name == 'Remarks':
+                elif column.key == 'remarks':
                     width = 26
                 else:
-                    width = max(10, min(20, len(name) + 4))
-                ws.column_dimensions[letter].width = width
+                    width = max(10, min(20, len(column.label) + 4))
+                ws.column_dimensions[get_column_letter(c)].width = width
 
-            ws.freeze_panes = 'A3'
-            last_col_letter = get_column_letter(n_cols)
-            ws.auto_filter.ref = f"A2:{last_col_letter}{last_data_row}"
+            ws.freeze_panes = ws.cell(row=data_start_row, column=1)
+            ws.auto_filter.ref = (f"A{header_height}:{get_column_letter(n_cols)}"
+                                  f"{max(last_data_row, header_height)}")
 
         location_groups = OrderedDict()
         for row in excel_data:

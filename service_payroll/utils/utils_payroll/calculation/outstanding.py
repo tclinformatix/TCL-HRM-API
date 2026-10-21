@@ -46,7 +46,7 @@ def _as_decimal(value):
 
 
 def _record_payment(outstanding_record, payroll_run, key, old_amount, amount_paid,
-                    allocations_paid=None):
+                    allocations_paid=None, family=None):
     """Append one structured history entry.
 
     The legacy display fields (``<key>`` and ``remaining_amount``) are written alongside the
@@ -69,6 +69,10 @@ def _record_payment(outstanding_record, payroll_run, key, old_amount, amount_pai
     }
     if allocations_paid:
         entry['allocations_paid'] = allocations_paid
+    if family:
+        entry['family'] = family
+    if outstanding_record.payment_history is None:
+        outstanding_record.payment_history = []
     outstanding_record.payment_history.append(entry)
 
 
@@ -231,127 +235,199 @@ def live_arrears_by_source(model, employee, company, pay_period):
 
 def consume(model, employee, payroll_run, net_salary, total_deductions, line_item_type):
     """
-    Pay down this employee's carried-forward arrears from what is left of their salary.
+    Pay down every one of this employee's carried-forward arrears from what is left of their
+    salary: the v1 rule, where all arrears are collected after this month's deductions.
 
     Walks the rows :func:`arrears_rows` allows this period to see, oldest debt first, paying
     each key in full until the salary runs out; the key that runs out is part-paid and
     everything after it is left for next month. Returns
     ``{'line_items', 'net_salary', 'total_deductions'}``.
 
-    ``model`` is ``OutstandingDeductions`` or its system-generated mirror, so the real
-    waterfall and the untouched "as calculated" one each consume their own rows.
-
-    Where a key names the advance or loan it came out of (``outstanding_sources``), the
-    payment is drawn down those sources and emitted as one line item per source, carrying
-    the FK — which is what lets approval credit the balance for arrears the employee has
-    actually paid.
+    A thin wrapper over :class:`ArrearsLedger`, which the v2 waterfall drives one family at
+    a time.
     """
-    from service_payroll.models import EmployeeLoan, SalaryAdvance
+    ledger = ArrearsLedger(model, employee, payroll_run)
+    state = waterfall.WaterfallState(net_salary=net_salary, total_deductions=total_deductions)
+    line_items = ledger.consume(state, line_item_type, families=None, latch=False)
+    ledger.flush()
+    return {'line_items': line_items, 'net_salary': state.net_salary,
+            'total_deductions': state.total_deductions}
 
-    line_items = []
-    exhausted = False
 
-    outstanding_records = arrears_rows(
-        model, employee, payroll_run.company, payroll_run.pay_period,
-    )
+class ArrearsLedger:
+    """
+    One employee's collectable arrears for one payroll run, loaded once and drawn down in
+    slots.
 
-    if net_salary <= Decimal('0.00'):
-        return {'line_items': line_items, 'net_salary': net_salary,
-                'total_deductions': total_deductions}
+    The v2 waterfall collects arrears a family at a time, interleaved with this month's
+    deductions, so the same rows are visited several times per record. They are loaded once
+    and mutated in memory (re-reading between slots would see a stale copy of a row an
+    earlier slot already drew down) and saved once by :meth:`flush`.
 
-    for outstanding_record in outstanding_records:
-        if exhausted:
-            break
-        outstanding = outstanding_record.outstanding or {}
-        sources = outstanding_record.outstanding_sources or {}
-        changed = False
+    ``model`` is ``OutstandingDeductions`` or its system-generated mirror: each copy of the
+    record consumes its own rows.
+    """
 
-        for key in list(outstanding.keys()):
+    def __init__(self, model, employee, payroll_run, classifier=None):
+        from . import families
+
+        self.model = model
+        self.employee = employee
+        self.payroll_run = payroll_run
+        self.rows = list(arrears_rows(
+            model, employee, payroll_run.company, payroll_run.pay_period,
+        ))
+        self.classifier = classifier or families.Classifier(company=payroll_run.company)
+        self._changed = {}
+
+    def owed(self):
+        """``{key: float}`` owed at the start of the period. Call before consuming."""
+        totals = {}
+        for row in self.rows:
+            for key, amount in (row.outstanding or {}).items():
+                amount = _as_decimal(amount)
+                if amount <= Decimal('0.00'):
+                    continue
+                totals[key] = totals.get(key, Decimal('0.00')) + amount
+        return {key: float(amount) for key, amount in totals.items()}
+
+    def owed_by_family(self):
+        """``[{family, key, amount, payroll_run_id}]`` owed at the start of the period,
+        oldest debt first: exactly the order :meth:`consume` collects in, which is what the
+        sheet's live recalculation needs to reproduce the waterfall."""
+        owed = []
+        for row in self.rows:
+            for key, amount in (row.outstanding or {}).items():
+                amount = _as_decimal(amount)
+                if amount <= Decimal('0.00'):
+                    continue
+                owed.append({
+                    'family': self.family_of(row, key),
+                    'key': key,
+                    'amount': float(amount),
+                    'payroll_run_id': row.payroll_run_id,
+                })
+        return owed
+
+    def family_of(self, row, key):
+        return self.classifier.for_arrears_key(
+            key, row.outstanding_families, row.outstanding_sources,
+        )
+
+    def consume(self, state, line_item_type, families=None, latch=False):
+        """Collect arrears of ``families`` (``None`` = every family) from ``state``.
+
+        Oldest debt first, each key in full until the salary runs out; the key that runs out
+        is part-paid. With ``latch`` a part-payment sets ``state.carry_forward``, so every
+        later stage of the waterfall carries its deductions whole: the same rule
+        :func:`waterfall.apply_stage` applies to a current deduction that goes short.
+
+        Returns the arrears line items, one per source drawn (see below).
+        """
+        from service_payroll.models import EmployeeLoan, SalaryAdvance
+
+        line_items = []
+        if state.net_salary <= Decimal('0.00'):
+            return line_items
+
+        exhausted = False
+        for row in self.rows:
             if exhausted:
                 break
-            old_amount = _as_decimal(outstanding[key])
-            if old_amount <= Decimal('0.00'):
-                continue
+            outstanding = row.outstanding or {}
+            sources = row.outstanding_sources or {}
 
-            amount_paid = min(old_amount, net_salary)
-            if amount_paid <= Decimal('0.00'):
-                exhausted = True
-                break
-            if amount_paid < old_amount:
-                exhausted = True
+            for key in list(outstanding.keys()):
+                if exhausted:
+                    break
+                old_amount = _as_decimal(outstanding[key])
+                if old_amount <= Decimal('0.00'):
+                    continue
+                family = self.family_of(row, key)
+                if families is not None and family not in families:
+                    continue
 
-            outstanding[key] = float(old_amount - amount_paid)
-            net_salary = max(Decimal('0.00'), net_salary - amount_paid)
-            total_deductions += amount_paid
-            outstanding_record.total_outstanding -= amount_paid
-            changed = True
+                amount_paid = min(old_amount, state.net_salary)
+                if amount_paid <= Decimal('0.00'):
+                    exhausted = True
+                    break
+                if amount_paid < old_amount:
+                    exhausted = True
+                    if latch:
+                        state.carry_forward = True
 
-            # Draw the payment down the key's source allocations, oldest first, and emit one
-            # line item per source drawn. Approval settles a balance from the line items that
-            # carry its FK, so an arrear collected against an advance has to arrive as its
-            # own item with that FK or the advance is never credited for money the employee
-            # has actually paid — which is how the same 5,000 came to sit in
-            # `remaining_balance` for months after it was collected.
-            #
-            # The items share one description, so they still add up into a single
-            # "Paid Outstanding ..." column on the record.
-            allocations_paid = _draw_down_allocations(
-                sources, key, amount_paid,
-            )
-            if allocations_paid:
-                for allocation in allocations_paid:
+                outstanding[key] = float(old_amount - amount_paid)
+                state.net_salary = max(Decimal('0.00'), state.net_salary - amount_paid)
+                state.total_deductions += amount_paid
+                row.total_outstanding -= amount_paid
+                row.outstanding = outstanding
+                row.outstanding_sources = sources
+                self._changed[row.pk] = row
+
+                # Draw the payment down the key's source allocations, oldest first, and emit
+                # one line item per source drawn. Approval settles a balance from the line
+                # items that carry its FK, so an arrear collected against an advance has to
+                # arrive as its own item with that FK or the advance is never credited for
+                # money the employee has actually paid.
+                #
+                # The items share one description, so they still add up into a single
+                # "Paid Outstanding ..." column on the record.
+                allocations_paid = _draw_down_allocations(sources, key, amount_paid)
+                remaining = old_amount - amount_paid
+                if allocations_paid:
+                    for allocation in allocations_paid:
+                        line_items.append({
+                            'line_item_type': line_item_type,
+                            'description': key,
+                            'amount': _as_decimal(allocation['amount']),
+                            'explanation': (
+                                f'Paid: {allocation["amount"]} for the outstanding deduction: '
+                                f'{key}. Remaining: {remaining}'
+                            ),
+                            'created_at': _now(),
+                            **_source_reference(allocation, SalaryAdvance, EmployeeLoan),
+                        })
+                    # Whatever the key holds beyond its attributed sources: a key can be
+                    # part attributed and part not, and an unattributed remainder is owed too.
+                    unattributed = amount_paid - sum(
+                        (_as_decimal(a['amount']) for a in allocations_paid), Decimal('0.00'),
+                    )
+                    if unattributed > Decimal('0.00'):
+                        line_items.append({
+                            'line_item_type': line_item_type,
+                            'description': key,
+                            'amount': unattributed,
+                            'explanation': (
+                                f'Paid: {unattributed} for the outstanding deduction: {key}. '
+                                f'Remaining: {remaining}'
+                            ),
+                            'created_at': _now(),
+                        })
+                else:
                     line_items.append({
                         'line_item_type': line_item_type,
                         'description': key,
-                        'amount': _as_decimal(allocation['amount']),
+                        'amount': amount_paid,
                         'explanation': (
-                            f'Paid: {allocation["amount"]} for the outstanding deduction: '
-                            f'{key}. Remaining: {old_amount - amount_paid}'
-                        ),
-                        'created_at': _now(),
-                        **_source_reference(allocation, SalaryAdvance, EmployeeLoan),
-                    })
-                # Whatever the key holds beyond its attributed sources — a key can be part
-                # attributed and part not, and an unattributed remainder is still owed.
-                unattributed = amount_paid - sum(
-                    (_as_decimal(a['amount']) for a in allocations_paid), Decimal('0.00'),
-                )
-                if unattributed > Decimal('0.00'):
-                    line_items.append({
-                        'line_item_type': line_item_type,
-                        'description': key,
-                        'amount': unattributed,
-                        'explanation': (
-                            f'Paid: {unattributed} for the outstanding deduction: {key}. '
-                            f'Remaining: {old_amount - amount_paid}'
+                            f'Paid: {amount_paid} for the outstanding deduction: {key}. '
+                            f'Remaining: {remaining}'
                         ),
                         'created_at': _now(),
                     })
-            else:
-                line_items.append({
-                    'line_item_type': line_item_type,
-                    'description': key,
-                    'amount': amount_paid,
-                    'explanation': (
-                        f'Paid: {amount_paid} for the outstanding deduction: {key}. '
-                        f'Remaining: {old_amount - amount_paid}'
-                    ),
-                    'created_at': _now(),
-                })
 
-            _record_payment(outstanding_record, payroll_run, key, old_amount, amount_paid,
-                            allocations_paid=allocations_paid)
+                _record_payment(row, self.payroll_run, key, old_amount, amount_paid,
+                                allocations_paid=allocations_paid, family=family)
 
-            if net_salary <= Decimal('0.00'):
-                exhausted = True
+                if state.net_salary <= Decimal('0.00'):
+                    exhausted = True
 
-        if changed:
-            outstanding_record.outstanding = outstanding
-            outstanding_record.outstanding_sources = sources
-            outstanding_record.save()
+        return line_items
 
-    return {'line_items': line_items, 'net_salary': net_salary,
-            'total_deductions': total_deductions}
+    def flush(self):
+        """Save every row a :meth:`consume` drew down."""
+        for row in self._changed.values():
+            row.save()
+        self._changed = {}
 
 
 def _draw_down_allocations(sources, key, amount_paid):

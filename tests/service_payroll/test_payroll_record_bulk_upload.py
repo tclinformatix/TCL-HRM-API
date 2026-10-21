@@ -120,9 +120,12 @@ class PayrollRecordBulkUploadTests(PayrollEngineTestCase):
         # Regular deductions are system owned: shown, never read back.
         self.assertTrue(bound.column(next(k for k, (f, n) in bound.money_columns.items()
                                           if n == 'Welfare Fund')).locked)
-        # The sheet's order: earnings, Gross Pay, attendance, Total Income, deductions.
-        self.assertLess(headers.index('House Rent'), headers.index('Gross Pay'))
-        self.assertLess(headers.index('Total Income'), headers.index('Welfare Fund'))
+        # The sheet's order: benefits, Monthly Salary, attendance, Gross Salary, deductions.
+        self.assertLess(headers.index('House Rent'), headers.index('Monthly Salary'))
+        self.assertLess(headers.index('Monthly Salary'), headers.index('Gross Salary'))
+        self.assertLess(headers.index('Gross Salary'), headers.index('Welfare Fund'))
+        for retired in ('Gross Pay', 'Total Income', 'Net Wages'):
+            self.assertNotIn(retired, headers)
         # The registered spec is untouched.
         self.assertEqual(payroll_record_bulk_spec.money_columns, {})
 
@@ -135,12 +138,26 @@ class PayrollRecordBulkUploadTests(PayrollEngineTestCase):
                    if field == 'unpaid_attendance' and name == 'Absent Deduction')
         self.assertTrue(bound.column(key).locked)
         headers = [column.header for column in bound.columns]
-        self.assertLess(headers.index('Absent Deduction'), headers.index('Total Income'))
+        self.assertLess(headers.index('Absent Deduction'), headers.index('Gross Salary'))
+
+    def test_a_template_from_the_previous_layout_is_refused(self):
+        """The old "Gross Salary" was the base salary; the new one is earnings after
+        attendance. Reading an old file by header name would drop the edit silently."""
+        workbook = self._template()
+        sheet = workbook.worksheets[0]
+        for col in range(1, sheet.max_column + 1):
+            cell = sheet.cell(row=HEADER_ROW, column=col)
+            if str(cell.value or '').removesuffix(' *') == 'Net Payable':
+                cell.value = 'Net Wages'
+        job = self._run_upload(workbook)
+        self.assertEqual(job.status, BulkJobStatus.FAILED)
+        self.assertIn('previous Payroll Records template', job.status_message)
+        self.assertIn('Net Wages', job.status_message)
 
     def test_template_is_prefilled_with_every_record(self):
         sheet = self._template().worksheets[0]
         self.assertEqual(self._cell(sheet, 'EMP-A', 'House Rent').value, 5000)
-        self.assertEqual(self._cell(sheet, 'EMP-B', 'Gross Salary').value, 30000)
+        self.assertEqual(self._cell(sheet, 'EMP-B', 'Monthly Salary').value, 30000)
 
     # ── round trip ──────────────────────────────────────────────────────────
 
@@ -149,7 +166,7 @@ class PayrollRecordBulkUploadTests(PayrollEngineTestCase):
         sheet = workbook.worksheets[0]
         self._cell(sheet, 'EMP-A', 'House Rent').value = 6200.5   # rounds to 6201
         self._cell(sheet, 'EMP-A', 'Remarks').value = 'Bulk updated'
-        self._cell(sheet, 'EMP-A', 'Gross Salary').value = None   # blank: keep 30000
+        self._cell(sheet, 'EMP-A', 'Monthly Salary').value = None   # blank: keep 30000
 
         job = self._run_upload(workbook)
         self.assertEqual(job.status, BulkJobStatus.VALIDATED, job.status_message)

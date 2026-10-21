@@ -24,6 +24,7 @@ import logging
 import requests
 from django.core.cache import cache
 
+from sync_provider import instance_pairing
 from signatory_bridge.client import (
     _breaker_is_open,
     _breaker_reset,
@@ -59,11 +60,18 @@ class ERPAccountingError(Exception):
     nobody knows whether the posting happened.
     """
 
-    def __init__(self, message, status_code=None, response=None):
+    def __init__(self, message, status_code=None, response=None, code=None):
         self.message = message
         self.status_code = status_code
         self.response = response
+        # ERP's machine-readable reason, where it gave one (``INSTANCE_MISMATCH``).
+        self.code = code or (response.get('code') if isinstance(response, dict) else None)
         super().__init__(message)
+
+    @property
+    def is_instance_mismatch(self):
+        """The two services are not each other's counterpart. Retrying cannot fix that."""
+        return self.code == instance_pairing.CODE
 
     @property
     def is_transport_failure(self):
@@ -84,6 +92,9 @@ class ERPAccountingClient:
             headers = _sign(body, 'GET', params)
         else:
             headers = _sign(body)
+        # Not part of the signature: it identifies the database, not the caller. ERP pairs
+        # with the first HRM database it hears from and refuses any other.
+        headers[instance_pairing.HEADER] = instance_pairing.own_instance_id()
         timeout = timeout or (READ_TIMEOUT if read_only else WRITE_TIMEOUT)
 
         try:
@@ -110,6 +121,15 @@ class ERPAccountingClient:
         except ValueError:
             payload = {}
 
+        # And the other way round: answers from an ERP database this HRM is not paired
+        # with are refused before anything is recorded from them.
+        try:
+            instance_pairing.check_peer(getattr(response, 'headers', {}).get(instance_pairing.HEADER))
+        except instance_pairing.InstanceMismatch as e:
+            logger.error("ERP accounting instance mismatch on %s %s: %s", method, url, e)
+            raise ERPAccountingError(str(e), status_code=409, response=payload,
+                                     code=instance_pairing.CODE)
+
         if not response.ok:
             error = payload.get('error') if isinstance(payload, dict) else None
             raise ERPAccountingError(
@@ -133,6 +153,14 @@ class ERPAccountingClient:
         already posted rather than posting a second one.
         """
         return self._call('post', 'post-accrual/', data=payload)
+
+    def post_cost_center_reclass(self, payload):
+        """
+        Move one payroll record's posted lines to the cost centre of its corrected salary
+        location. Idempotent on ``(payroll_run_id, payroll_record_id, change_id)``; answers
+        ``outcome`` POSTED, NO_CHANGE or NOTHING_TO_RECLASS.
+        """
+        return self._call('post', 'post-cost-center-reclass/', data=payload)
 
     def post_disbursement(self, payload):
         """
@@ -297,6 +325,31 @@ class ERPAccountingClient:
                     'journal_entry_ids': ','.join(ids)},
             read_only=True,
         )
+
+    def run_vouchers(self, company_reference_id, payroll_run_id):
+        """
+        Every voucher ERP holds for one payroll run - live or undone, known to HRM or not.
+
+        Not ``read_only``: the reconciliation that calls it must not be skipped because an
+        unrelated picker tripped the breaker a minute ago.
+        """
+        return self._call(
+            'get', 'run-vouchers/',
+            params={'company_reference_id': str(company_reference_id),
+                    'hrm_object_id': str(payroll_run_id)},
+        )
+
+    def cost_center_coverage(self, company_reference_id, employees):
+        """
+        Which of these employees ERP could not charge to a cost centre.
+
+        ``employees`` is ``[{'employee_id', 'payroll_location_id'}]`` - the run's own
+        population at the locations frozen on its records, leavers included.
+        """
+        return self._call('post', 'cost-center-coverage/', data={
+            'company_reference_id': str(company_reference_id),
+            'employees': list(employees),
+        }, timeout=READ_TIMEOUT * 3)
 
     def config_status(self, company_reference_id):
         """
