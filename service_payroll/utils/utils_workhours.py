@@ -17,7 +17,7 @@ def get_working_hours_per_month(company):
 
 
 def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,payroll_run,
-                                      rule_cache=None):
+                                      rule_cache=None, salary_override=None):
     """
     What this employee's attendance costs them this pay period, as line items.
 
@@ -43,6 +43,15 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
 
     ``working_data`` is read defensively throughout - the record-update path and the
     tests both call this with partial dicts.
+
+    ``salary_override`` is the monthly salary to price against instead of the salary
+    structure's - the record-update path passes the base salary an operator may have
+    edited on the sheet, so the daily rate follows it.
+
+    The result also carries ``earned``: :func:`attendance_rules.earned_pay` - the salary
+    the attendance earned, the unpaid days for display, and the penalties to deduct. That
+    is what payroll uses now; ``line_items`` keeps its old shape (every shortfall as a
+    deduction from the full salary) for the callers that still read it.
     """
 
     from service_payroll.models import PayrollSettings
@@ -63,7 +72,8 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
                 'total_salary_deduction_due_to_late_and_absent': Decimal('0.00'),
             }
         }
-    employee_salary = employee_salary_structure.salary_amount
+    employee_salary = (Decimal(str(salary_override)) if salary_override is not None
+                       else employee_salary_structure.salary_amount)
     line_items = []
 
     if payroll_settings.use_fixed_30_days:
@@ -150,6 +160,9 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
         'line_items': {
             'line_items': line_items,
             'total_salary_deduction_due_to_late_and_absent': total_penalty
-        }
-
+        },
+        'earned': attendance_rules.earned_pay(
+            employee_salary, salary_per_day_this_month, working_data, rules,
+            payroll_run.pay_period, unpaid_days=unpaid_days,
+        ),
     }

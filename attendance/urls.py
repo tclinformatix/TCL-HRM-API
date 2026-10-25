@@ -5,6 +5,7 @@ from .viewset.attendance_settings_viewset import AttendanceSettingsViewSet
 from .viewset.workshift_views import WorkShiftViewSet
 from .viewset.attendance_record_viewset import AttendanceRecordViewSet
 from .viewset.manual_attendance_record_viewset import ManualAttendanceViewSet
+from .viewset.manual_attendance_bulk_viewset import ManualAttendanceBulkUploadViewSet
 from .viewset.company_holiday_viewset import CompanyHolidayViewSet
 from .viewset.employee_holiday_viewset import EmployeeSpecificHolidayViewset
 from .viewset.overtime_type_viewset import OvertimeTypeViewSet
@@ -17,6 +18,8 @@ router = DefaultRouter()
 router.register('attendance-settings', AttendanceSettingsViewSet,basename='attendance-settings')
 router.register('workshifts',WorkShiftViewSet,basename='workshifts')
 router.register('attendance-records',AttendanceRecordViewSet,basename='attendance-records')
+# Registered before 'manual-attendance' so `bulk/...` is not read as a record pk.
+router.register('manual-attendance/bulk',ManualAttendanceBulkUploadViewSet,basename='manual-attendance-bulk')
 router.register('manual-attendance',ManualAttendanceViewSet,basename='manual-attendance')
 router.register('company-holiday',CompanyHolidayViewSet,basename='company-holiday')
 router.register('employee-specific-holiday',EmployeeSpecificHolidayViewset,basename='employee-specific-holiday')

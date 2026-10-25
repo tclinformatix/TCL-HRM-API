@@ -28,7 +28,8 @@ from django.db.models.functions import Coalesce
 EMPLOYEE_LOCATION_SELECT = ('employee_salary_location', 'employee_working_location')
 
 #: ``select_related`` paths the ``record_*`` helpers read, for querysets of payroll records.
-RECORD_SNAPSHOT_SELECT = ('payroll_location', 'department', 'designation')
+RECORD_SNAPSHOT_SELECT = ('payroll_location', 'working_location', 'working_location__company',
+                          'department', 'designation')
 
 
 def payroll_location(employee):
@@ -85,6 +86,7 @@ def snapshot_fields(employee):
     """The employee facts a payroll record freezes when it is calculated."""
     return {
         'payroll_location': payroll_location(employee),
+        'working_location': employee.employee_working_location,
         'department': employee.employee_department,
         'designation': employee.employee_designation,
     }
@@ -105,6 +107,17 @@ def record_location_short_name(record, default=''):
     if not location:
         return default
     return location.short_name or location.name
+
+
+def record_working_location_name(record, default=''):
+    """Where the employee worked when this record was calculated - not where they work now."""
+    return getattr(getattr(record, 'working_location', None), 'name', None) or default
+
+
+def record_working_location_label(record, default=''):
+    """The working location as the record sheet has always printed it (``str(location)``)."""
+    location = getattr(record, 'working_location', None)
+    return str(location) if location else default
 
 
 def record_department_name(record, default=''):

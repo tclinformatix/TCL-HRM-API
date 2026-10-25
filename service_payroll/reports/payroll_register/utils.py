@@ -34,6 +34,10 @@ EARNING_COLUMNS = [
     column('overtime', 'Overtime', FMT_MONEY, width=0.9),
     column('bonuses', 'Bonuses', FMT_MONEY, width=0.9),
     column('gross_salary', 'Gross', FMT_MONEY, width=1.0),
+    # Gross less the unearned attendance deductions (absence, half days, unpaid leave,
+    # unrecorded and not-employed days - not the late penalty). Informational: Gross stays
+    # the figure Total Deductions and Net Pay reconcile against.
+    column('earned_gross', 'Earned Gross', FMT_MONEY, width=1.0),
 ]
 
 TRAILING_COLUMNS = [
@@ -65,7 +69,7 @@ class PayrollRegisterReport(BasePayrollRunReport):
 
         sum_totals = {key: 'sum' for key in
                       ['base_salary', 'allowances', 'overtime', 'bonuses', 'gross_salary',
-                       'total_deductions', 'net_salary']
+                       'earned_gross', 'total_deductions', 'net_salary']
                       + [f'ded_{index}' for index in range(len(deduction_keys))]}
 
         sections = [
@@ -73,6 +77,8 @@ class PayrollRegisterReport(BasePayrollRunReport):
                 card('Employees', fmt_int(len(rows)), 'primary', fmt=FMT_INT),
                 card('Gross Pay', fmt_number(totals['total_gross_pay']), 'info',
                      excel_sum='gross_salary', fmt=FMT_MONEY),
+                card('Earned Gross', fmt_number(totals['total_earned_gross']), 'info',
+                     excel_sum='earned_gross', fmt=FMT_MONEY),
                 card('Total Deductions', fmt_number(totals['total_deductions']), 'danger',
                      excel_sum='total_deductions', fmt=FMT_MONEY),
                 card('Net Pay', fmt_number(totals['total_net_pay']), 'success',
@@ -108,7 +114,10 @@ class PayrollRegisterReport(BasePayrollRunReport):
             'when a salary cannot cover everything, the deductions that run last are the '
             'ones that go short and are carried forward. '
             'Total Deductions includes attendance; the record sheet\'s "Total" column '
-            'deliberately does not, because attendance nets into Total Income instead.',
+            'deliberately does not, because attendance nets into Total Income instead. '
+            'Earned Gross is Gross less the salary the attendance did not earn (absence, '
+            'half days, unpaid leave, unrecorded and not-employed days); the late penalty '
+            'is a deduction from earned pay, so it is not taken off Earned Gross.',
             header='Notes'))
 
         return {
@@ -125,6 +134,7 @@ class PayrollRegisterReport(BasePayrollRunReport):
             'overtime': self._sum_blob(record.overtime),
             'bonuses': self._sum_blob(record.bonuses),
             'gross_salary': pr.money(record.gross_salary),
+            'earned_gross': pr.money(record.earned_gross),
             'total_deductions': pr.money(record.total_deductions),
             'net_salary': pr.money(record.net_salary),
             'status': 'Yes' if record.is_paid else 'No',
@@ -143,9 +153,11 @@ class PayrollRegisterReport(BasePayrollRunReport):
         for row in rows:
             bucket = buckets.setdefault(
                 row['location'], {'location': row['location'], 'headcount': 0,
-                                  'gross': ZERO, 'deductions': ZERO, 'net': ZERO})
+                                  'gross': ZERO, 'earned_gross': ZERO,
+                                  'deductions': ZERO, 'net': ZERO})
             bucket['headcount'] += 1
             bucket['gross'] += row['gross_salary']
+            bucket['earned_gross'] += row['earned_gross']
             bucket['deductions'] += row['total_deductions']
             bucket['net'] += row['net_salary']
 
@@ -155,8 +167,10 @@ class PayrollRegisterReport(BasePayrollRunReport):
             [column('location', 'Location', width=1.4),
              column('headcount', 'Employees', FMT_INT, width=0.8),
              column('gross', 'Gross', FMT_MONEY, width=1.0),
+             column('earned_gross', 'Earned Gross', FMT_MONEY, width=1.0),
              column('deductions', 'Deductions', FMT_MONEY, width=1.0),
              column('net', 'Net Pay', FMT_MONEY, width=1.0)],
             chart=chart('bar', 'location', 'net', title='Net Pay by Location'),
             share_column='net',
-            totals={'headcount': 'sum', 'gross': 'sum', 'deductions': 'sum', 'net': 'sum'})
+            totals={'headcount': 'sum', 'gross': 'sum', 'earned_gross': 'sum',
+                    'deductions': 'sum', 'net': 'sum'})

@@ -353,6 +353,8 @@ salary_advance_routes = [
 
     #employee
     path('employee/fetch-employee-utils/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_employee_utils'}),name='fetch-employee-utils'),
+    # The two advance caps (basic salary, projected net pay) for the apply form.
+    path('employee/advance-headroom/',EmployeeSalaryAdvanceViewSet.as_view({'get':'advance_headroom'}),name='employee-advance-headroom'),
     # The self-service portal at /salary/my-advances.
     path('employee/my-portfolio/',EmployeeSalaryAdvanceViewSet.as_view({'get':'my_portfolio'}),name='my-advance-portfolio'),
     path('employee/<int:pk>/fetch_advance/',EmployeeSalaryAdvanceViewSet.as_view({'get':'fetch_advance'}),name='fetch-advance'),
@@ -364,8 +366,8 @@ salary_advance_routes = [
 
     # Basic CRUD operations
     path('utils/',SalaryAdvanceViewSet.as_view({'get':'fetch_utils'}),name='fetch-utils'),
+    path('advance-headroom/',SalaryAdvanceViewSet.as_view({'get':'advance_headroom'}),name='salary-advance-headroom'),
     path('fetch-all/', SalaryAdvanceViewSet.as_view({'get': 'fetch_all'}), name='salary-advance-fetch-all'),
-    path('importable-emergency-records/', SalaryAdvanceViewSet.as_view({'get': 'importable_emergency_records'}), name='salary-advance-importable-emergency-records'),
     path('<int:pk>/fetch-advance/', SalaryAdvanceViewSet.as_view({'get': 'fetch_advance'}),name='salary-advance-fetch'),
     path('create/', SalaryAdvanceViewSet.as_view({'post': 'create_advance'}), name='salary-advance-create'),
     path('<int:pk>/update/', SalaryAdvanceViewSet.as_view({'put': 'update_advance'}), name='salary-advance-update'),
@@ -441,6 +443,7 @@ payroll_run_routes = [
     # pre-check were unreachable — the payroll frontend had no way to show a voucher or
     # warn that ERP was unconfigured, which is most of why the integration looked absent.
     path('<int:pk>/erp-vouchers/', PayrollRunViewSet.as_view({'get': 'erp_vouchers'}), name='payroll-run-erp-vouchers'),
+    path('<int:pk>/cost-center-coverage/', PayrollRunViewSet.as_view({'get': 'cost_center_coverage'}), name='payroll-run-cost-center-coverage'),
     path('<int:pk>/reverse-vouchers/', PayrollRunViewSet.as_view({'post': 'reverse_vouchers'}), name='payroll-run-reverse-vouchers'),
     path('<int:pk>/retry-vouchers/', PayrollRunViewSet.as_view({'post': 'retry_vouchers'}), name='payroll-run-retry-vouchers'),
     path('erp-bank-accounts/', PayrollRunViewSet.as_view({'get': 'erp_bank_accounts'}), name='payroll-run-erp-bank-accounts'),
@@ -490,8 +493,20 @@ payroll_record_routes = [
     path('update/', PayrollRecordViewSet.as_view({'patch': 'update_payroll_record'}),name='payroll-record-update'),
     path('recalculate/', PayrollRecordViewSet.as_view({'post': 'recalculate_payroll_record'}),name='payroll-record-recalculate'),
     path('<int:pk>/delete/', PayrollRecordViewSet.as_view({'delete': 'delete_payroll_record'}),name='payroll-record-delete'),
-    path('export-template/', PayrollRecordViewSet.as_view({'get': 'export_template'}), name='export-template'),
-    path('bulk-update/', PayrollRecordViewSet.as_view({'post': 'bulk_update_from_excel'}), name='bulk-update-from-excel'),
+    # Bulk update (bulk_operations engine) - replaces export-template/ and bulk-update/
+    path('bulk/options/', PayrollRecordViewSet.as_view({'get': 'bulk_options'}), name='payroll-record-bulk-options'),
+    path('bulk/template/excel/', PayrollRecordViewSet.as_view({'get': 'bulk_template_excel'}), name='payroll-record-bulk-template-excel'),
+    path('bulk/template/csv/', PayrollRecordViewSet.as_view({'get': 'bulk_template_csv'}), name='payroll-record-bulk-template-csv'),
+    path('bulk/template/json/', PayrollRecordViewSet.as_view({'get': 'bulk_template_json'}), name='payroll-record-bulk-template-json'),
+    path('bulk/upload/excel/', PayrollRecordViewSet.as_view({'post': 'bulk_upload_excel'}), name='payroll-record-bulk-upload-excel'),
+    path('bulk/upload/csv/', PayrollRecordViewSet.as_view({'post': 'bulk_upload_csv'}), name='payroll-record-bulk-upload-csv'),
+    path('bulk/upload/json/', PayrollRecordViewSet.as_view({'post': 'bulk_upload_json'}), name='payroll-record-bulk-upload-json'),
+    path('bulk/history/', PayrollRecordViewSet.as_view({'get': 'bulk_history'}), name='payroll-record-bulk-history'),
+    path('bulk/<uuid:pk>/status/', PayrollRecordViewSet.as_view({'get': 'bulk_job_status'}), name='payroll-record-bulk-status'),
+    path('bulk/<uuid:pk>/rows/', PayrollRecordViewSet.as_view({'get': 'bulk_job_rows'}), name='payroll-record-bulk-rows'),
+    path('bulk/<uuid:pk>/error-report/', PayrollRecordViewSet.as_view({'get': 'bulk_job_error_report'}), name='payroll-record-bulk-error-report'),
+    path('bulk/<uuid:pk>/commit/', PayrollRecordViewSet.as_view({'post': 'bulk_job_commit'}), name='payroll-record-bulk-commit'),
+    path('bulk/<uuid:pk>/cancel/', PayrollRecordViewSet.as_view({'post': 'bulk_job_cancel'}), name='payroll-record-bulk-cancel'),
 ]
 
 # PaymentMethod routes
@@ -708,11 +723,15 @@ from service_payroll.views.salary.emergency_advance_payout.emergency_advance_pay
 emergency_advance_payout_routes = [
     path('utils/', EmergencyAdvancePayoutViewSet.as_view({'get': 'utils'}), name='emergency-advance-payout-utils'),
     path('employee-context/', EmergencyAdvancePayoutViewSet.as_view({'get': 'employee_context'}), name='emergency-advance-payout-employee-context'),
-    path('period-state/', EmergencyAdvancePayoutViewSet.as_view({'get': 'period_state'}), name='emergency-advance-payout-period-state'),
+    path('creation-state/', EmergencyAdvancePayoutViewSet.as_view({'get': 'creation_state'}), name='emergency-advance-payout-creation-state'),
     path('fetch-all/', EmergencyAdvancePayoutViewSet.as_view({'get': 'fetch_all'}), name='emergency-advance-payout-fetch-all'),
+    path('summary/', EmergencyAdvancePayoutViewSet.as_view({'get': 'summary'}), name='emergency-advance-payout-summary'),
+    path('for-run/', EmergencyAdvancePayoutViewSet.as_view({'get': 'for_run'}), name='emergency-advance-payout-for-run'),
     path('<int:pk>/fetch/', EmergencyAdvancePayoutViewSet.as_view({'get': 'fetch'}), name='emergency-advance-payout-fetch'),
+    path('<int:pk>/resolution/', EmergencyAdvancePayoutViewSet.as_view({'get': 'resolution'}), name='emergency-advance-payout-resolution'),
+    path('<int:pk>/resolve/payroll/', EmergencyAdvancePayoutViewSet.as_view({'post': 'resolve_via_payroll'}), name='emergency-advance-payout-resolve-payroll'),
+    path('<int:pk>/resolve/advance/', EmergencyAdvancePayoutViewSet.as_view({'post': 'start_advance'}), name='emergency-advance-payout-resolve-advance'),
     path('create/', EmergencyAdvancePayoutViewSet.as_view({'post': 'create_record'}), name='emergency-advance-payout-create'),
-    path('disburse/', EmergencyAdvancePayoutViewSet.as_view({'post': 'disburse'}), name='emergency-advance-payout-disburse'),
     path('<int:pk>/update/', EmergencyAdvancePayoutViewSet.as_view({'patch': 'update_record', 'put': 'update_record'}), name='emergency-advance-payout-update'),
     path('<int:pk>/delete/', EmergencyAdvancePayoutViewSet.as_view({'delete': 'delete_record'}), name='emergency-advance-payout-delete'),
     path('<int:pk>/history/', EmergencyAdvancePayoutViewSet.as_view({'get': 'get_instant_history'}), name='emergency-advance-payout-history'),

@@ -541,9 +541,10 @@ class DeductionOrderTests(PayrollEngineTestCase):
     """1.6 — jsonb loses key order, so the sequence comes from the line items instead."""
 
     def test_family_order_is_the_order_the_waterfall_applies(self):
+        # The client's serial: TDS before Mess Fooding and the other regular deductions.
         self.assertEqual(
             ordering.DEDUCTION_FAMILY_ORDER,
-            ('attendance_deductions', 'regular_deductions', 'tax_deductions',
+            ('attendance_deductions', 'tax_deductions', 'regular_deductions',
              'loan_deductions', 'advance_deductions', 'outstanding_deductions'),
         )
 
@@ -1399,31 +1400,40 @@ class EchoedDeductionTests(PayrollEngineTestCase):
         record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
 
         record = self._mostly_absent(record)
-        self.assertTrue(record.attendance_deductions)
-        absent_deduction = Decimal(str(record.attendance_deductions['Absent Deduction']))
+        # Earned pay: absence is unpaid, reported for information - not a deduction.
+        self.assertNotIn('Absent Deduction', record.attendance_deductions or {})
+        absent_unpaid = Decimal(str(record.unpaid_attendance['Absent Deduction']))
         absent_pay = Decimal(str(record.net_salary))
 
-        # The reported edit: move the day counts and change nothing else. The old absence
-        # figure rides along in the payload, and used to overwrite the re-priced one.
-        record = self._edit(record, days_present=record.total_working_days, days_absent=0)
+        # The reported edit: move the day counts and change nothing else. The old figures
+        # ride along in the payload and must not survive the re-pricing.
+        record = self._edit(record, days_present=record.total_working_days, days_absent=0,
+                            unpaid_attendance=record.unpaid_attendance)
 
         self.assertLess(
-            Decimal(str(record.attendance_deductions.get('Absent Deduction', 0))),
-            absent_deduction,
+            Decimal(str((record.unpaid_attendance or {}).get('Absent Deduction', 0))),
+            absent_unpaid,
         )
         self.assertGreater(Decimal(str(record.net_salary)), absent_pay)
 
-    def test_a_differing_attendance_figure_is_still_honoured(self):
-        """The operator still owns this family — only the echo is ignored."""
+    def test_a_typed_absent_figure_is_ignored_and_a_late_override_honoured(self):
+        """Absence is derived from the day counts; the late penalty is still the operator's."""
         run = self._run_with_recoveries()
         self._calculate(run, self.employee_a)
         record = PayrollRecord.objects.get(payroll_run=run, employee=self.employee_a)
         record = self._mostly_absent(record)
+        gross = record.gross_salary
 
-        record = self._edit(record, attendance_deductions={'Absent Deduction': 250.0})
+        # The day counts ride along, as the sheet sends them; only the money changes.
+        record = self._edit(record, days_present=record.days_present,
+                            days_absent=record.days_absent,
+                            attendance_deductions={'Absent Deduction': 250.0,
+                                                   'Late Deduction': 120.0})
 
-        self.assertEqual(Decimal(str(record.attendance_deductions['Absent Deduction'])),
-                         Decimal('250.00'))
+        self.assertNotIn('Absent Deduction', record.attendance_deductions)
+        self.assertEqual(Decimal(str(record.attendance_deductions['Late Deduction'])),
+                         Decimal('120.00'))
+        self.assertEqual(record.gross_salary, gross)
 
     def test_an_override_on_two_loans_of_one_type_is_split_across_both(self):
         """One column, two loans: the override is the column's total, not each loan's."""
@@ -2477,11 +2487,53 @@ class LoanArrearsAreNotReBilledTests(PayrollEngineTestCase):
         )
         PayrollApprovalUtil()._process_financial_updates(run)
 
+    def _short_paid_january(self, version):
+        loan = self._loan(self.employee_a, amount='90000.00', installment='45000.00')
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        january.deduction_policy_version = version
+        january.save(update_fields=['deduction_policy_version'])
+        self._calculate(january, self.employee_a)
+        self._approve(january)
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        february.deduction_policy_version = version
+        february.save(update_fields=['deduction_policy_version'])
+        return loan, january, february
+
+    def test_v2_collects_the_carried_installment_before_the_current_one(self):
+        """Deduction policy v2: a family's arrears are collected just before its current
+        amount. February's 30,000 salary pays January's 15,000 loan arrear first and can
+        then cover only half of this month's 30,000 installment; the other half is
+        carried - the older debt is cleared before the newer one."""
+        loan, january, february = self._short_paid_january(2)
+        record = self._calculate(february, self.employee_a)
+
+        carried_key = 'Outstanding Personal Loan'
+        self.assertEqual(record.outstanding_deductions, {f'Paid {carried_key}': 15000.0})
+        self.assertEqual(record.loan_deductions['Personal Loan'], 15000.0)
+        self.assertEqual(record.outstanding_deductions_for_current_month[carried_key], 15000.0)
+
+        arrears = OutstandingDeductions.objects.get(employee=self.employee_a, payroll_run=january)
+        self.assertEqual(arrears.outstanding[carried_key], 0.0)
+        # The collected arrear arrives with its loan FK, so approval settles the balance.
+        item = record.line_items.get(description=carried_key)
+        self.assertEqual(item.loan_id, loan.pk)
+        # And the new shortfall is filed as a loan arrear for March to collect in its slot.
+        raised = OutstandingDeductions.objects.get(employee=self.employee_a, payroll_run=february)
+        self.assertEqual(raised.outstanding_families[carried_key], 'LOAN')
+
     def test_a_short_paid_loan_installment_is_not_billed_again(self):
         loan = self._loan(self.employee_a, amount='90000.00', installment='45000.00')
         january = self._payroll_run(
             self.period_jan, [self.location_a], [self.employee_a], 'January',
         )
+        # The v1 rule (all arrears collected after the current deductions), kept for the
+        # runs calculated before v2.
+        january.deduction_policy_version = 1
+        january.save(update_fields=['deduction_policy_version'])
         self._calculate(january, self.employee_a)
 
         arrears = OutstandingDeductions.objects.get(
@@ -2503,6 +2555,8 @@ class LoanArrearsAreNotReBilledTests(PayrollEngineTestCase):
         february = self._payroll_run(
             self.period_feb, [self.location_a], [self.employee_a], 'February',
         )
+        february.deduction_policy_version = 1
+        february.save(update_fields=['deduction_policy_version'])
         record = self._calculate(february, self.employee_a)
 
         # The installment is 45,000 and the balance would support it, but 15,000 of it is
@@ -2543,6 +2597,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
 
     def _move_employee(self):
         self.employee_a.employee_salary_location = self.location_b
+        self.employee_a.employee_working_location = self.location_b
         self.employee_a.employee_department = self.other_department
         self.employee_a.employee_designation = self.manager
         self.employee_a.save()
@@ -2550,6 +2605,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
     def test_the_calculation_snapshots_location_department_and_designation(self):
         record = self._record()
         self.assertEqual(record.payroll_location, self.location_a)
+        self.assertEqual(record.working_location, self.location_a)
         self.assertEqual(record.department, self.department)
         self.assertEqual(record.designation, self.engineer)
 
@@ -2557,6 +2613,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
         mirror = PayrollRecordSystemGenerated.objects.get(
             payroll_run=self.run, employee=self.employee_a)
         self.assertEqual(mirror.payroll_location, self.location_a)
+        self.assertEqual(mirror.working_location, self.location_a)
         self.assertEqual(mirror.department, self.department)
         self.assertEqual(mirror.designation, self.engineer)
 
@@ -2569,6 +2626,8 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
         self.assertEqual(data['employee_payroll_location_id'], self.location_a.pk)
         self.assertEqual(data['employee_department'], self.department.name)
         self.assertEqual(data['employee_designation'], 'Engineer')
+        # The sheet's Working Location column, printed as it always has been.
+        self.assertEqual(data['employee_working_location'], str(self.location_a))
 
     def test_the_location_filter_matches_the_snapshot_not_the_employee(self):
         from service_payroll.utils.utils_payroll.payroll_location import record_location_q
@@ -2596,6 +2655,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
         self.assertEqual(errors, [])
         record = self._record()
         self.assertEqual(record.payroll_location, self.location_b)
+        self.assertEqual(record.working_location, self.location_b)
         self.assertEqual(record.department, self.other_department)
         self.assertEqual(record.designation, self.manager)
 
@@ -2614,6 +2674,7 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
         record = PayrollRecord.objects.create(payroll_run=run, employee=self.employee_b)
 
         self.assertEqual(record.payroll_location, self.location_b)
+        self.assertEqual(record.working_location, self.location_b)
         self.assertEqual(record.department, self.department)
 
     def test_saving_an_existing_record_never_refreshes_the_snapshot(self):
@@ -2624,6 +2685,18 @@ class EmployeeSnapshotTests(PayrollEngineTestCase):
 
         record.refresh_from_db()
         self.assertEqual(record.payroll_location, self.location_a)
+        self.assertEqual(record.working_location, self.location_a)
+
+    def test_searching_the_sheet_matches_the_snapshot_working_location(self):
+        from service_payroll.utils.utils_payroll.utils_payroll_search import PayrollSearch
+        self._move_employee()
+        # Only the working-location snapshot still says Site A: the employee has moved,
+        # and the payroll location is pointed elsewhere so it cannot be what matches.
+        PayrollRecord.objects.filter(pk=self._record().pk).update(payroll_location=self.location_b)
+
+        records = PayrollRecord.objects.filter(payroll_run=self.run)
+        found = PayrollSearch.filter(records, PayrollSearch.record(), self.location_a.name)
+        self.assertIn(self._record().pk, [record.pk for record in found])
 
     def test_the_erp_accrual_charges_the_snapshot_location(self):
         """ERP picks the cost centre from this, not from its synced copy of the employee."""

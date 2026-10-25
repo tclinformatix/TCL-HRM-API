@@ -25,6 +25,7 @@ import hashlib
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Case, Count, DecimalField, Exists, F, OuterRef, Q, Sum, When
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -207,8 +208,9 @@ class PayrollDisbursementUtils:
                        is_final=False):
         """Write the ledger row for one record's share of a batch."""
         from service_payroll.models import PayrollRecordPayment
+        from service_payroll.utils.utils_emergency_advance_payout.resolution import on_payment_recorded
 
-        return PayrollRecordPayment.objects.create(
+        payment = PayrollRecordPayment.objects.create(
             payroll_run_id=record.payroll_run_id,
             employee_id=record.employee_id,
             payroll_record=record,
@@ -221,15 +223,88 @@ class PayrollDisbursementUtils:
             is_final=is_final,
             paid_by=paid_by,
         )
+        # An emergency record waiting on this salary resolves (or notes a part payment).
+        on_payment_recorded(payment)
+        return payment
+
+    @staticmethod
+    @transaction.atomic
+    def settle_zero_net_records(payroll_run, *, settled_on=None, dry_run=False):
+        """
+        Mark paid every record whose whole salary went to deductions. Returns their ids.
+
+        A record with a net salary of zero was paid - by the TDS, mess, loan or advance
+        recovery that consumed it - and there is no cash left to move. It still has to be
+        marked paid, or the run can never reach PAID: ERP refuses a voucher for nothing, and
+        bank advices leave such people off the letter, so no disbursement ever picks them up.
+
+        Each is settled with a zero ``PayrollRecordPayment`` under ``METHOD_SETTLED`` and no
+        ERP call. Held records are left alone - a hold is somebody's decision not to close
+        that salary yet - and settle when the hold is released. Only APPROVED and PAID runs:
+        before approval the net salary can still change.
+        """
+        from service_payroll.models import PayrollRecord, PayrollRecordPayment, PayrollRecordSystemGenerated
+        from service_payroll.utils.utils_payroll.utils_payroll_hold import PayrollHoldUtils
+
+        if payroll_run.status not in ('APPROVED', 'PAID'):
+            return []
+        held = PayrollHoldUtils.active_hold_employee_ids(payroll_run)
+        records = [
+            record for record in (PayrollRecord.objects
+                                  .select_for_update(of=('self',))
+                                  .filter(payroll_run=payroll_run, is_paid=False,
+                                          net_salary__lte=0)
+                                  .order_by('pk'))
+            if record.employee_id not in held
+        ]
+        if dry_run or not records:
+            return [record.employee_id for record in records]
+
+        settled_on = settled_on or payroll_run.pay_period.end_date
+        for record in records:
+            PayrollDisbursementUtils.apply_payment(record, ZERO)
+            record.payment_date = settled_on
+            record.payment_method = PayrollRecordPayment.METHOD_SETTLED
+            record.save(update_fields=['is_paid', 'payment_date', 'amount_paid',
+                                       'payment_method', 'updated_at'],
+                        skip_recalculate=True)
+            PayrollDisbursementUtils.record_payment(record, ZERO, settled_on, is_final=True)
+        PayrollRecordSystemGenerated.objects.filter(
+            payroll_run=payroll_run, employee_id__in=[r.employee_id for r in records],
+        ).update(is_paid=True, payment_date=settled_on)
+        PayrollDisbursementUtils.refresh_run_paid_status(payroll_run)
+        return [record.employee_id for record in records]
+
+    @staticmethod
+    def refresh_run_paid_status(payroll_run):
+        """
+        Turn an APPROVED run PAID once every one of its records is paid. Returns the status.
+
+        PAID only once every record is paid in full - so never while a salary is on hold,
+        or only part of one has been paid.
+        """
+        from service_payroll.models import PayrollRecord
+
+        if payroll_run.status != 'APPROVED':
+            return payroll_run.status
+        records = PayrollRecord.objects.filter(payroll_run=payroll_run)
+        if records.exists() and not records.filter(is_paid=False).exists():
+            payroll_run.status = 'PAID'
+            payroll_run.save()
+        return payroll_run.status
 
     @staticmethod
     def reverse_payments(payroll_run):
         """Mark every live payment of a run reversed. Returns how many."""
         from service_payroll.models import PayrollRecordPayment
+        from service_payroll.utils.utils_emergency_advance_payout.resolution import on_payments_reversed
 
-        return PayrollRecordPayment.objects.filter(
+        reversed_count = PayrollRecordPayment.objects.filter(
             payroll_run=payroll_run, status=PayrollRecordPayment.STATUS_POSTED,
         ).update(status=PayrollRecordPayment.STATUS_REVERSED, reversed_at=timezone.now())
+        # Emergency records those payments resolved are open again.
+        on_payments_reversed(payroll_run)
+        return reversed_count
 
     # ------------------------------------------------------------------ reading
 

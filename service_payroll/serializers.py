@@ -3619,6 +3619,11 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
     emergency_source = serializers.SerializerMethodField()
+    # ``[{loan, amount}]``: loan installments HR skips (0) or reduces for the recovery
+    # period. Written only from Salary Advance Management (``allow_loan_adjustments`` in
+    # the context); read back as the saved rows. See loan_adjustments.py.
+    loan_adjustments = serializers.ListField(child=serializers.DictField(), write_only=True,
+                                             required=False)
 
     class Meta:
         model = SalaryAdvance
@@ -3630,12 +3635,50 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'approved_at', 'reason', 'purpose', 'purpose_display', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info',
-            'emergency_source',
+            'emergency_source', 'loan_adjustments',
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['loan_adjustments'] = [
+            {
+                'loan': row.loan_id,
+                'loan_name': row.loan.loan_type.loan_name,
+                'scheduled_amount': row.scheduled_amount,
+                'amount': row.amount,
+            }
+            for row in instance.loan_adjustments.select_related('loan__loan_type').order_by('loan_id')
+        ] if instance.pk else []
+        return data
+
+    def create(self, validated_data):
+        adjustments = validated_data.pop('loan_adjustments', None)
+        instance = super().create(validated_data)
+        self._save_loan_adjustments(instance, adjustments)
+        return instance
+
+    def update(self, instance, validated_data):
+        adjustments = validated_data.pop('loan_adjustments', None)
+        instance = super().update(instance, validated_data)
+        self._save_loan_adjustments(instance, adjustments)
+        return instance
+
+    def _save_loan_adjustments(self, instance, adjustments):
+        """Omitted leaves what is saved alone; a list (even empty) replaces it."""
+        if adjustments is None:
+            return
+        from .utils.utils_salary_advance import loan_adjustments as module
+
+        request = self.context.get('request')
+        user_employee = None
+        if request is not None and getattr(request, 'user', None) is not None:
+            user_employee = EmployeeBasicInformation.objects.filter(
+                employee_id=request.user.username).first()
+        module.save(instance, adjustments, user_employee=user_employee)
+
     def get_emergency_source(self, obj):
-        """The Emergency Advance record this advance was imported from, if any."""
+        """The emergency record this advance was raised to resolve, if any."""
         try:
             source = obj.emergency_source
         except ObjectDoesNotExist:
@@ -3644,6 +3687,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'id': source.pk,
             'amount': source.amount,
             'pay_period_name': source.pay_period.period_name,
+            'status': source.status,
+            'status_display': source.get_status_display(),
             'created_at': source.created_at,
         }
 
@@ -3685,9 +3730,15 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         return value
 
     def validate_recovery_installments(self, value):
-        """Validate recovery installments is positive"""
-        if value <= 0:
-            raise serializers.ValidationError("Recovery installments must be greater than zero.")
+        """A salary advance is repaid in full from one pay period's salary.
+
+        Instalment advances created before this rule keep recovering as they were; only a
+        write sets the count, and a write may only set it to one.
+        """
+        if value != 1:
+            raise serializers.ValidationError(
+                "Salary advances are repaid in full from a single pay period's salary."
+            )
         return value
 
     def validate_advance_date(self, value):
@@ -3756,7 +3807,55 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             # Multiple concurrent advances are allowed (advances have no "type", so there is
             # no allow_multiple flag to gate on). Only a still-pending request blocks a new
             # one. Payroll recovers them oldest-first, mirroring loans.
+
+        # Every write leaves a single-period advance, including an edit of a draft that
+        # was raised with instalments before the rule existed.
+        data['recovery_installments'] = 1
+        self._validate_loan_adjustments(data)
+        self._validate_headroom(data)
         return data
+
+    def _validate_loan_adjustments(self, data):
+        """HR only, and only the employee's loans still being repaid. Becomes
+        ``{loan_pk: amount}`` in ``data``."""
+        if 'loan_adjustments' not in data:
+            return
+        if not self.context.get('allow_loan_adjustments'):
+            raise serializers.ValidationError(
+                {'loan_adjustments': 'Loan adjustments can only be set by HR.'})
+        from .utils.utils_salary_advance import loan_adjustments as module
+
+        instance = self.instance
+        if instance is not None and instance.status not in module.EDITABLE_STATUSES:
+            raise serializers.ValidationError(
+                {'loan_adjustments': 'Loan adjustments cannot change once an advance is approved.'})
+        employee = data.get('employee') or getattr(instance, 'employee', None)
+        data['loan_adjustments'] = module.validate(employee, module.parse(data['loan_adjustments']))
+
+    def _validate_headroom(self, data):
+        """Basic-salary and projected-net-pay caps. See utils_advance_headroom."""
+        from .utils.utils_salary_advance.utils_advance_headroom import AdvanceHeadroom
+
+        instance = self.instance
+        employee = data.get('employee') or getattr(instance, 'employee', None)
+        period = data.get('recovery_start_period') or getattr(instance, 'recovery_start_period', None)
+        amount = data.get('advance_amount', getattr(instance, 'advance_amount', None))
+        if employee is None or period is None or amount is None:
+            return  # required-field errors are reported by the fields themselves
+
+        evaluation = AdvanceHeadroom(
+            employee, period, exclude_pk=getattr(instance, 'pk', None),
+            # Omitted: as saved on the advance being edited (none for a new one).
+            loan_adjustments=data.get('loan_adjustments'),
+        ).evaluate()
+        if evaluation['headroom'] is None:
+            raise serializers.ValidationError({
+                'recovery_start_period': evaluation.get('reason')
+                or f'An advance cannot be raised against {period.period_name}.',
+            })
+        refusal = AdvanceHeadroom.refusal_message(evaluation, amount)
+        if refusal:
+            raise serializers.ValidationError({'advance_amount': refusal})
 
     def get_employee_details(self,obj):
         if obj.employee:
@@ -3766,7 +3865,10 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
 
     def to_internal_value(self, data):
         request = self.context.get('request')
-        if not request.data.get('employee'):
+        # The serializer's own data first: an advance raised from an emergency record is
+        # built server-side, and the request body there names no employee.
+        employee_ref = data.get('employee') or request.data.get('employee')
+        if not employee_ref:
             if request and request.user.is_authenticated:
                 try:
                     employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
@@ -3776,7 +3878,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
                     raise serializers.ValidationError({'employee': 'No employee matching query'})
         else:
             try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_ref)
                 data = data.copy()
                 data['employee'] = employee.pk
             except EmployeeBasicInformation.DoesNotExist:
@@ -3820,7 +3922,10 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
 
     def to_internal_value(self, data):
         request = self.context.get('request')
-        if not request.data.get('employee'):
+        # The serializer's own data first: an advance raised from an emergency record is
+        # built server-side, and the request body there names no employee.
+        employee_ref = data.get('employee') or request.data.get('employee')
+        if not employee_ref:
             if request and request.user.is_authenticated:
                 try:
                     employee = EmployeeBasicInformation.objects.get(employee_id=request.user.username)
@@ -3830,7 +3935,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError({'employee': 'No employee matching query'})
         else:
             try:
-                employee = EmployeeBasicInformation.objects.get(employee_id=request.data.get('employee'))
+                employee = EmployeeBasicInformation.objects.get(employee_id=employee_ref)
                 data = data.copy()
                 data['employee'] = employee.pk
             except EmployeeBasicInformation.DoesNotExist:
@@ -3911,7 +4016,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'company', 'company_name', 'locations','location','employees',
             'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 'total_employees', 
-            'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
+            'total_gross_pay', 'total_earned_gross', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
             'include_overtime','include_bonuses','include_loans','include_advances',
             'override_rebate_requirement','apply_rebate_for_employees','skip_loan_for_employee','skip_loan_for_employees',
@@ -4156,7 +4261,9 @@ class PayrollLineItemSerializer(serializers.ModelSerializer):
 class OutstandingDeductionsSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField()
-    employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    # Snapshotted on the record when it was calculated, like the payroll location below -
+    # not where the employee works today.
+    employee_working_location = serializers.SerializerMethodField()
     payroll_run = serializers.SerializerMethodField()
 
     class Meta:
@@ -4174,7 +4281,11 @@ class OutstandingDeductionsSerializer(serializers.ModelSerializer):
         return f"{obj.employee.employee_full_name()}"
     
     def get_employee_working_location(self, obj):
-        return f"{obj.employee.employee_working_location}"
+        from service_payroll.utils.utils_payroll.payroll_location import record_working_location_label
+        if obj.payroll_record_id:
+            return record_working_location_label(obj.payroll_record)
+        location = obj.employee.employee_working_location
+        return str(location) if location else ''
     
     def get_payroll_run(self,obj):
         if obj.payroll_run:
@@ -4188,7 +4299,9 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField()
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
-    employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    # Snapshotted on the record when it was calculated, like the payroll location below -
+    # not where the employee works today.
+    employee_working_location = serializers.SerializerMethodField()
     # The location the employee was paid against (salary, else working) when this record was
     # calculated. Every location filter and grouping on the record sheet reads these, never
     # the working location. Read from the record's snapshot, not the employee: changing the
@@ -4208,6 +4321,14 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     total = serializers.SerializerMethodField()
     total_holidays = serializers.SerializerMethodField()
     deduction_order = serializers.SerializerMethodField()
+    # The Carried columns of the sheet: what this record collected from earlier payrolls'
+    # arrears, per deduction family (TAX, MESS, LOAN, ADVANCE, ...).
+    carried_by_family = serializers.SerializerMethodField()
+    # What was owed coming in, per family - the input the sheet's live recalculation needs
+    # to replay the deduction waterfall the server runs on save.
+    arrears_owed_by_family = serializers.SerializerMethodField()
+    deduction_policy_version = serializers.IntegerField(
+        source='payroll_run.deduction_policy_version', read_only=True)
     # Partial disbursement: what is still owed, and how far payment has got.
     outstanding_amount = serializers.DecimalField(
         source='outstanding', max_digits=15, decimal_places=2, read_only=True)
@@ -4220,13 +4341,15 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'employee_working_location','employee_payroll_location','employee_payroll_location_id','employee_location_short','employee_department','employee_designation','employee_joining_date','total_days_in_the_month',
             'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
             'days_late','days_half_day','days_on_leave','days_unrecorded','weekly_holidays','special_holidays','total_holidays','unpaid_days',
-            'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
+            'leave','total_allowances','benefits','gross_salary','earned_base_salary','earned_gross','attendance_deductions','total_income',
+            'salary_basis','per_day_rate','attendance_pay_rates','unpaid_attendance',
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
             'total','net_salary','outstanding_deductions_for_current_month','arrears_owed_at_period_start','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
             'original_tax_deductions','original_outstanding_deductions_for_current_month',
             'is_paid','payment_date', 'amount_paid', 'outstanding_amount', 'payment_status',
-            'line_items', 'deduction_order', 'created_at', 'updated_at'
+            'line_items', 'deduction_order', 'carried_by_family', 'arrears_owed_by_family',
+            'deduction_policy_version', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             # `arrears_owed_at_period_start` is derived, and `update` below blind-setattrs
@@ -4237,6 +4360,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'arrears_owed_at_period_start',
             # Written only by disbursement, for the same reason.
             'amount_paid',
+            # Priced by the calculation (earned pay), never taken from a client.
+            'salary_basis', 'per_day_rate', 'attendance_pay_rates', 'unpaid_attendance',
         ]
     def get_employee_payroll_location(self, obj):
         from service_payroll.utils.utils_payroll.payroll_location import record_location_name
@@ -4312,6 +4437,30 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             return cached
         return ordering.record_deduction_order(obj)
     
+    def _family_classifier(self, obj):
+        from service_payroll.utils.utils_payroll.calculation import families
+
+        cache = self.context.setdefault('_family_classifiers', {}) if isinstance(self.context, dict) else {}
+        company_id = obj.payroll_run.company_id
+        if company_id not in cache:
+            cache[company_id] = families.Classifier(company=obj.payroll_run.company)
+        return cache[company_id]
+
+    def get_carried_by_family(self, obj):
+        from service_payroll.utils.utils_payroll.calculation import families
+
+        return families.carried_by_family(obj, list(obj.line_items.all()),
+                                          self._family_classifier(obj))
+
+    def get_arrears_owed_by_family(self, obj):
+        """``{family: {key: amount}}`` owed at the start of the period."""
+        classifier = self._family_classifier(obj)
+        owed = {}
+        for key, amount in (obj.arrears_owed_at_period_start or {}).items():
+            family = classifier.for_arrears_key(key)
+            owed.setdefault(family, {})[key] = amount
+        return owed
+
     def get_leave(self,obj):
         """The leave breakdown as it was frozen onto the record.
 
@@ -4355,7 +4504,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         return f"{obj.employee.employee_full_name()}"
     
     def get_employee_working_location(self, obj):
-        return f"{obj.employee.employee_working_location}"
+        from service_payroll.utils.utils_payroll.payroll_location import record_working_location_label
+        return record_working_location_label(obj)
 
     def validate(self, data):
         payroll_run = data.get('payroll_run', getattr(self.instance, 'payroll_run', None))
@@ -4378,6 +4528,11 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         """Custom update to handle calculated fields"""
+        # Typed amounts to the whole taka, as on the sheet's own save path. Imported here
+        # for the same circular-import reason as `get_total`.
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+        validated_data = PayrollUtils._round_record_input(validated_data)
+
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
 
@@ -4671,11 +4826,20 @@ def payroll_collection_breakdown(collection):
     never disagree about a figure. Returns ``None`` when the run has no record
     for the employee.
     """
-    from service_payroll.utils.utils_payroll.deductions import ordering
-
     record = collection.payroll_record()
     if not record:
         return None
+    return payroll_record_breakdown(record)
+
+
+def payroll_record_breakdown(record, projected=False):
+    """The ``sections`` ladder of :func:`payroll_collection_breakdown`, for any record.
+
+    Also what the net pay projection renders its throwaway record with, so a forecast and
+    a calculated payslip are laid out by the same code. ``projected`` drops the payment
+    block, which a record that was never committed has nothing to say about.
+    """
+    from service_payroll.utils.utils_payroll.deductions import ordering
 
     order = ordering.record_deduction_order(record)
     shortfall = {
@@ -4684,6 +4848,12 @@ def payroll_collection_breakdown(collection):
     }
 
     gross_salary = _decimal(record.base_salary)
+    # EARNED records pay rate x paid days. Their unpaid days are reported for information
+    # and are not part of the ladder: Gross Pay is Earned Salary + Total Allowance.
+    earned_basis = getattr(record, 'is_earned_basis', False)
+    earned_salary = _decimal(record.earned_base_salary) if earned_basis else gross_salary
+    unpaid = _amount_rows(record.unpaid_attendance) if earned_basis else []
+    total_unpaid = _total_of(unpaid)
 
     benefits = _benefit_rows(record)
     total_allowance = _decimal(record.total_allowances)
@@ -4726,6 +4896,19 @@ def payroll_collection_breakdown(collection):
          'kind': 'amount', 'amount': gross_salary,
          'description': 'The employee\'s contractual base salary for the period.'},
 
+        *([
+            {'sequence': 1.1, 'key': 'earned_salary', 'label': 'Earned Salary',
+             'kind': 'amount', 'amount': earned_salary,
+             'formula': 'Daily Rate x Paid Days',
+             'description': 'The salary the attendance earned: present, late, paid leave and '
+                            'holidays at the daily rate, never more than the Gross Salary.'},
+            {'sequence': 1.2, 'key': 'unpaid_attendance', 'label': 'Unpaid Days',
+             'kind': 'lines', 'items': unpaid, 'informational': True,
+             'total_label': 'Not Paid (for information)', 'total': total_unpaid,
+             'description': 'Days not paid - absence and the like. Shown for information '
+                            'only: they were never earned, so nothing is deducted.'},
+        ] if earned_basis else []),
+
         {'sequence': 2, 'key': 'benefits', 'label': 'Benefits',
          'kind': 'lines', 'items': benefits,
          'total_label': 'Total Allowance', 'total': total_allowance,
@@ -4733,7 +4916,8 @@ def payroll_collection_breakdown(collection):
 
         {'sequence': 3, 'key': 'gross_pay', 'label': 'Gross Pay',
          'kind': 'amount', 'amount': gross_pay,
-         'formula': 'Gross Salary + Total Allowance',
+         'formula': ('Earned Salary + Total Allowance' if earned_basis
+                     else 'Gross Salary + Total Allowance'),
          'description': 'Total earnings before anything is deducted.'},
 
         {'sequence': 4, 'key': 'attendance_deduction', 'label': 'Attendance Deduction',
@@ -4775,11 +4959,14 @@ def payroll_collection_breakdown(collection):
     ]
 
     return {
-        'payroll_record_id': record.id,
+        'payroll_record_id': None if projected else record.id,
         'sections': sections,
 
         'totals': {
             'gross_salary': gross_salary,
+            'salary_basis': record.salary_basis,
+            'earned_salary': earned_salary,
+            'total_unpaid_attendance': total_unpaid,
             'total_allowance': total_allowance,
             'gross_pay': gross_pay,
             'total_attendance_deduction': total_attendance,
@@ -4794,7 +4981,7 @@ def payroll_collection_breakdown(collection):
             'recorded_net_salary': _decimal(record.net_salary),
         },
 
-        'payment': {
+        'payment': None if projected else {
             'is_paid': record.is_paid,
             'payment_date': record.payment_date,
             'amount_paid': _decimal(record.amount_paid),
@@ -5028,6 +5215,8 @@ class PayrollSummarySerializer(serializers.Serializer):
 
     total_employees = serializers.IntegerField()
     total_gross_pay = serializers.DecimalField(max_digits=18, decimal_places=2)
+    # Gross less the unearned attendance deductions - see ``PayrollRecord.earned_gross``.
+    total_earned_gross = serializers.DecimalField(max_digits=18, decimal_places=2)
     total_deductions = serializers.DecimalField(max_digits=18, decimal_places=2)
     total_net_pay = serializers.DecimalField(max_digits=18, decimal_places=2)
     total_allowances = serializers.DecimalField(max_digits=18, decimal_places=2)
@@ -5449,92 +5638,136 @@ class AttendancePayrollRuleSerializer(serializers.ModelSerializer):
 
 
 class EmergencyAdvancePayoutListSerializer(serializers.ModelSerializer):
-    """Row on the Emergency Advance & Early Payouts list, and in the advance import picker."""
+    """Row on the Emergency Advance & Early Payouts list."""
 
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_name = serializers.SerializerMethodField()
+    company_id = serializers.IntegerField(source='employee.employee_company_id', read_only=True)
     pay_period_name = serializers.CharField(source='pay_period.period_name', read_only=True)
     pay_period_start = serializers.DateField(source='pay_period.start_date', read_only=True)
-    payroll_run_name = serializers.CharField(source='payroll_run.run_name', read_only=True, default=None)
-    kind_display = serializers.CharField(source='get_kind_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
-    amount_source_display = serializers.CharField(source='get_amount_source_display', read_only=True)
-    migrated_advance_id = serializers.IntegerField(read_only=True)
-    #: Annotated by the list query: an open payroll sync issue points at this record.
-    has_sync_issue = serializers.SerializerMethodField()
+    resolution_route_display = serializers.CharField(source='get_resolution_route_display', read_only=True,
+                                                     default=None)
+    resolution_source_display = serializers.CharField(source='get_resolution_source_display', read_only=True,
+                                                      default=None)
+    amount_basis_display = serializers.CharField(source='get_amount_basis_display', read_only=True, default=None)
+    salary_advance_id = serializers.IntegerField(read_only=True)
+    salary_advance_status = serializers.CharField(source='salary_advance.status', read_only=True, default=None)
+    payroll = serializers.SerializerMethodField()
+    next_action = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = EmergencyAdvancePayout
         fields = [
-            'id', 'employee_id', 'employee_name', 'pay_period', 'pay_period_name',
-            'pay_period_start', 'payroll_run', 'payroll_run_name', 'kind', 'kind_display',
-            'status', 'status_display', 'amount', 'amount_source', 'amount_source_display',
-            'default_amount', 'reason', 'remarks', 'payment_date', 'migrated_advance_id',
-            'has_sync_issue', 'can_edit', 'can_delete', 'created_at', 'updated_at',
+            'id', 'employee_id', 'employee_name', 'company_id', 'pay_period', 'pay_period_name',
+            'pay_period_start', 'status', 'status_display', 'resolution_route', 'resolution_route_display',
+            'resolution_source', 'resolution_source_display', 'amount', 'suggested_amount',
+            'amount_basis', 'amount_basis_display', 'reason', 'remarks', 'salary_advance_id',
+            'salary_advance_status', 'payroll', 'next_action', 'resolved_at', 'can_edit', 'can_delete',
+            'created_at', 'updated_at',
         ]
 
     def get_employee_name(self, obj):
         return obj.employee.employee_full_name() if obj.employee else None
 
-    def get_has_sync_issue(self, obj):
-        return bool(getattr(obj, 'has_sync_issue', False))
+    def get_payroll(self, obj):
+        """The employee's payroll for the period, from the list query's annotations."""
+        if not hasattr(obj, 'live_payroll_status'):
+            return None
+        return {
+            'run_id': obj.live_payroll_run_id,
+            'run_name': obj.live_payroll_run_name,
+            'status': obj.live_payroll_status or 'NO_RUN',
+            'is_paid': bool(obj.live_payroll_is_paid),
+        }
+
+    def get_next_action(self, obj):
+        from service_payroll.utils.utils_emergency_advance_payout.emergency_advance_payout import (
+            quick_next_action,
+        )
+        from service_payroll.utils.utils_emergency_advance_payout.state import NEXT_ACTION_CHOICES
+        key = quick_next_action(obj)
+        return {'key': key, 'label': dict(NEXT_ACTION_CHOICES)[key]}
+
+    def _editable(self, obj):
+        advance = obj.salary_advance
+        return obj.status == EmergencyAdvancePayout.STATUS_UNRESOLVED and (
+            advance is None or advance.status in ('REJECTED', 'CANCELLED'))
 
     def get_can_edit(self, obj):
-        return obj.status == EmergencyAdvancePayout.STATUS_NOT_MIGRATED
+        return self._editable(obj)
 
     def get_can_delete(self, obj):
-        return obj.status == EmergencyAdvancePayout.STATUS_NOT_MIGRATED
+        return self._editable(obj)
 
 
 class EmergencyAdvancePayoutDetailSerializer(EmergencyAdvancePayoutListSerializer):
+    """The record page: the row, plus where it stands (``resolution``) and how it got there."""
+
     employee_details = serializers.SerializerMethodField()
-    payroll_run_status = serializers.CharField(source='payroll_run.status', read_only=True, default=None)
-    migrated_advance = serializers.SerializerMethodField()
-    sync_issues = serializers.SerializerMethodField()
+    resolution = serializers.SerializerMethodField()
+    payroll_payment = serializers.SerializerMethodField()
+    events = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
-    disbursed_by_info = serializers.SerializerMethodField()
-    migrated_by_info = serializers.SerializerMethodField()
+    resolved_by_info = serializers.SerializerMethodField()
+    route_started_by_info = serializers.SerializerMethodField()
 
     class Meta(EmergencyAdvancePayoutListSerializer.Meta):
         fields = EmergencyAdvancePayoutListSerializer.Meta.fields + [
-            'employee_details', 'payroll_run_status', 'migrated_advance', 'sync_issues',
-            'disbursed_at', 'migrated_at', 'created_by_info', 'updated_by_info',
-            'disbursed_by_info', 'migrated_by_info',
+            'employee_details', 'resolution', 'payroll_payment', 'events', 'route_started_at',
+            'created_by_info', 'updated_by_info', 'resolved_by_info', 'route_started_by_info',
         ]
 
     def get_employee_details(self, obj):
         return employee_details(obj.employee)
 
-    def get_migrated_advance(self, obj):
-        advance = obj.migrated_advance
-        if not advance:
+    def get_resolution(self, obj):
+        from service_payroll.utils.utils_emergency_advance_payout.state import resolution_state
+        cache = getattr(self, '_resolution_cache', None)
+        if cache is None:
+            cache = self._resolution_cache = {}
+        if obj.pk not in cache:
+            cache[obj.pk] = resolution_state(obj)
+        return cache[obj.pk]
+
+    def get_next_action(self, obj):
+        return self.get_resolution(obj)['next_action']
+
+    def get_payroll(self, obj):
+        return self.get_resolution(obj)['payroll']
+
+    def get_payroll_payment(self, obj):
+        payment = obj.payroll_payment
+        if payment is None:
             return None
         return {
-            'id': advance.pk,
-            'advance_amount': advance.advance_amount,
-            'status': advance.status,
-            'status_display': advance.get_status_display(),
-            'recovery_period_name': advance.recovery_start_period.period_name
-            if advance.recovery_start_period_id else None,
+            'id': payment.pk,
+            'amount': payment.amount,
+            'payment_date': payment.payment_date,
+            'payment_method': payment.payment_method,
+            'status': payment.status,
+            'is_final': payment.is_final,
+            'payroll_run_id': payment.payroll_run_id,
+            'payroll_run_name': payment.payroll_run.run_name,
         }
 
-    def get_has_sync_issue(self, obj):
-        return bool(self.get_sync_issues(obj))
-
-    def get_sync_issues(self, obj):
-        if not hasattr(self, '_sync_issues_cache'):
-            self._sync_issues_cache = {}
-        if obj.pk not in self._sync_issues_cache:
-            from service_payroll.payroll_sync import open_issues
-            self._sync_issues_cache[obj.pk] = PayrollSyncIssueSerializer(
-                open_issues().filter(source='emergency_advance', object_id=str(obj.pk))
-                .select_related('payroll_run', 'changed_by'),
-                many=True,
-            ).data
-        return self._sync_issues_cache[obj.pk]
+    def get_events(self, obj):
+        return [
+            {
+                'id': event.pk,
+                'event': event.event,
+                'event_display': event.get_event_display(),
+                'message': event.message,
+                'actor': event.actor.employee_full_name() if event.actor else None,
+                'actor_id': event.actor.employee_id if event.actor else None,
+                'payload': event.payload,
+                'created_at': event.created_at,
+            }
+            for event in obj.events.select_related('actor').order_by('-created_at', '-pk')
+        ]
 
     def get_created_by_info(self, obj):
         return actor_info(obj, 'created_by')
@@ -5542,11 +5775,11 @@ class EmergencyAdvancePayoutDetailSerializer(EmergencyAdvancePayoutListSerialize
     def get_updated_by_info(self, obj):
         return actor_info(obj, 'updated_by')
 
-    def get_disbursed_by_info(self, obj):
-        return actor_info(obj, 'disbursed_by')
+    def get_resolved_by_info(self, obj):
+        return actor_info(obj, 'resolved_by')
 
-    def get_migrated_by_info(self, obj):
-        return actor_info(obj, 'migrated_by')
+    def get_route_started_by_info(self, obj):
+        return actor_info(obj, 'route_started_by')
 
 
 class PayrollSyncIssueSerializer(serializers.ModelSerializer):

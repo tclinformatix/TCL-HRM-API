@@ -319,6 +319,7 @@ class PayrollSummaryProvider(PayrollProvider):
         AIMetric(name='employees', unit='people'),
         AIMetric(name='net', unit='currency'),
         AIMetric(name='gross', unit='currency'),
+        AIMetric(name='earned_gross', unit='currency'),
         AIMetric(name='deductions', unit='currency'),
         AIMetric(name='paid_count', unit='people'),
         AIMetric(name='unpaid_count', unit='people'),
@@ -360,6 +361,9 @@ class PayrollSummaryProvider(PayrollProvider):
             'totals': {
                 'employees': totals['total_employees'],
                 'gross': _money(totals['total_gross_pay']),
+                # Gross less the unearned attendance deductions; see PayrollRecord.earned_gross.
+                # `gross` stays the figure deductions and net reconcile against.
+                'earned_gross': _money(totals['total_earned_gross']),
                 'deductions': _money(totals['total_deductions']),
                 'net': _money(totals['total_net_pay']),
                 'allowances': _money(totals['total_allowances']),
@@ -458,8 +462,8 @@ class PayrollPeriodsProvider(PayrollProvider):
     two because it is one query and one answer -- the chart and the table showing
     different numbers for the same month is a failure mode worth designing out.
 
-    Only the four scalar columns are read here (`gross_salary`, `total_deductions`,
-    `net_salary`, `is_paid`), so this is one grouped query over the whole history
+    Only the scalar columns are read here (`gross_salary`, `earned_gross`,
+    `total_deductions`, `net_salary`, `is_paid`), so this is one grouped query over the whole history
     rather than the Python pass the JSON components would force. Twelve periods of
     a few thousand records each is not a page that should cost twelve seconds.
     """
@@ -478,6 +482,7 @@ class PayrollPeriodsProvider(PayrollProvider):
         AIMetric(name='employees', unit='people'),
         AIMetric(name='net', unit='currency'),
         AIMetric(name='gross', unit='currency'),
+        AIMetric(name='earned_gross', unit='currency'),
         AIMetric(name='deductions', unit='currency'),
         AIMetric(name='paid_count', unit='people'),
         AIMetric(name='disbursement_rate', unit='percent'),
@@ -506,6 +511,7 @@ class PayrollPeriodsProvider(PayrollProvider):
                 **self.period_facts(period),
                 'employees': totals.get('employees') or 0,
                 'gross': _money(totals.get('gross') or ZERO),
+                'earned_gross': _money(totals.get('earned_gross') or ZERO),
                 'deductions': _money(totals.get('deductions') or ZERO),
                 'net': _money(net),
                 'paid_count': totals.get('paid_count') or 0,
@@ -536,6 +542,7 @@ class PayrollPeriodsProvider(PayrollProvider):
             .annotate(
                 employees=Count('pk'),
                 gross=Sum('gross_salary'),
+                earned_gross=Sum('earned_gross'),
                 deductions=Sum('total_deductions'),
                 net=Sum('net_salary'),
                 paid_count=Count('pk', filter=Q(is_paid=True)),

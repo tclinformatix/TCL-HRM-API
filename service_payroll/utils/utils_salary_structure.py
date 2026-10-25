@@ -2,6 +2,7 @@ from django.db import transaction
 from django.core.exceptions import ValidationError
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Optional
+from service_payroll.utils.utils_payroll.money import round_taka
 from service_payroll.models import (
     SalaryStructure, 
     AllowanceType,
@@ -122,13 +123,15 @@ class PayrollCalculationUtils:
         allowance: EmployeeAllowance, 
         monthly_salary: Decimal
     ) -> Decimal:
+        # Every branch to the whole taka (see utils_payroll.money): these are the amounts a
+        # payroll record stores, and a 7.5% allowance on 30,001 is 2250.075.
         if allowance.amount and allowance.amount > 0:
             print("Allowance over-ridden in EmployeeAllowance for this Allowance Type. Using fixed amount specifed in EmployeeAllowance")
-            return allowance.get_amount() #override amount
+            return round_taka(allowance.get_amount()) #override amount
         elif allowance.allowance_type.calculation_type == 'FIXED':
-            return allowance.get_amount()
+            return round_taka(allowance.get_amount())
         elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
-            return (monthly_salary * (allowance.get_amount())) / 100
+            return round_taka((monthly_salary * (allowance.get_amount())) / 100)
         
     @staticmethod
     def calculate_annual_allowance_amount(
@@ -138,9 +141,9 @@ class PayrollCalculationUtils:
     ) -> Decimal:
         
         if allowance.amount and allowance.amount > 0:
-            return allowance.get_amount() * months_in_fiscal_year
+            return round_taka(allowance.get_amount()) * months_in_fiscal_year
         elif allowance.allowance_type.calculation_type == 'FIXED':
-            return allowance.get_amount() * months_in_fiscal_year
+            return round_taka(allowance.get_amount()) * months_in_fiscal_year
         elif allowance.allowance_type.calculation_type == 'PERCENTAGE':
             one_month_allowance = Decimal((monthly_salary * (allowance.get_amount())) / 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
             return one_month_allowance * months_in_fiscal_year
@@ -152,11 +155,11 @@ class PayrollCalculationUtils:
     ) -> Decimal:
         
         if deduction.amount and deduction.amount > 0:
-            return deduction.get_amount()
+            return round_taka(deduction.get_amount())
         elif deduction.deduction_type.calculation_type == "FIXED":
-            return deduction.get_amount()
+            return round_taka(deduction.get_amount())
         elif deduction.deduction_type.calculation_type == "PERCENTAGE":
-            return (monthly_salary * deduction.get_amount()) / 100
+            return round_taka((monthly_salary * deduction.get_amount()) / 100)
 
     
     @staticmethod
@@ -166,12 +169,14 @@ class PayrollCalculationUtils:
         months_in_fiscal_year: int
     ) -> Decimal:
         
+        # One month rounded, then times the months - the month payroll will actually deduct,
+        # as calculate_annual_allowance_amount does for allowances.
         if deduction.amount and deduction.amount > 0:
-            return Decimal(deduction.get_amount() * months_in_fiscal_year)
+            return round_taka(deduction.get_amount()) * months_in_fiscal_year
         elif deduction.deduction_type.calculation_type == "FIXED":
-            return deduction.get_amount() * months_in_fiscal_year
+            return round_taka(deduction.get_amount()) * months_in_fiscal_year
         elif deduction.deduction_type.calculation_type == "PERCENTAGE":
-            one_month_deduction = Decimal(monthly_salary * (deduction.get_amount())) / 100
+            one_month_deduction = round_taka(Decimal(monthly_salary * (deduction.get_amount())) / 100)
             return one_month_deduction * months_in_fiscal_year
 
     @staticmethod
@@ -184,8 +189,8 @@ class PayrollCalculationUtils:
         so a "40%" house rent on a structure paid 40.
         """
         if type_obj.calculation_type == 'PERCENTAGE':
-            return (Decimal(monthly_salary) * type_obj.default_amount) / 100
-        return Decimal(type_obj.default_amount)
+            return round_taka((Decimal(monthly_salary) * type_obj.default_amount) / 100)
+        return round_taka(type_obj.default_amount)
 
     @staticmethod
     def calculate_annual_structure_allowance_amount(allowance_type, monthly_salary: Decimal,

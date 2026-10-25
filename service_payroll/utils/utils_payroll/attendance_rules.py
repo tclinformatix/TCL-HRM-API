@@ -111,6 +111,31 @@ ALL_ATTENDANCE_DESCRIPTIONS = (
     [UNPAID_DAYS_DESCRIPTION] + list(ATTENDANCE_DEDUCTION_DESCRIPTIONS.values())
 )
 
+#: Attendance deductions that are a *penalty* on a day that was paid, rather than pay for
+#: a day that was not earned. Everything else in ``attendance_deductions`` — absence, half
+#: days, unpaid leave, unrecorded days, days outside the employment window — is salary the
+#: employee never earned, and is what separates ``gross_salary`` (the contractual
+#: entitlement) from ``earned_gross`` (what the attendance actually earned).
+PENALTY_DESCRIPTIONS = frozenset({ATTENDANCE_DEDUCTION_DESCRIPTIONS[AttendanceStatus.LATE]})
+
+
+def unearned_amount(attendance_deductions):
+    """The part of a record's attendance deductions that is unearned salary, not a penalty.
+
+    Reads the stored dict, so an operator's override on any attendance deduction is
+    reflected. Invalid values are skipped, as ``calculate_total_deductions`` does.
+    """
+    total = ZERO
+    for description, value in (attendance_deductions or {}).items():
+        if description in PENALTY_DESCRIPTIONS:
+            continue
+        try:
+            total += Decimal(str(value))
+        except (ArithmeticError, ValueError, TypeError):
+            continue
+    return total
+
+
 #: Order the line items are emitted in. Absent then late first, because that is the
 #: order the hardcoded implementation emitted them in and the stored column order of
 #: every existing payroll run depends on it. New statuses are **appended** for the same
@@ -513,6 +538,151 @@ def build_attendance_line_items(daily_rate, working_data, rules, pay_period,
         })
 
     return line_items
+
+
+# ---------------------------------------------------------------------------
+# Earned pay
+# ---------------------------------------------------------------------------
+
+#: What a record's `salary_basis` says its `gross_salary` was built from.
+#:
+#: ``FULL``   gross = the full contract salary + allowances, and every attendance shortfall
+#:            is an amount in ``attendance_deductions``. Every record calculated before
+#:            earned pay existed, and hourly-rate employees.
+#: ``EARNED`` gross = the salary the attendance earned + allowances. Unpaid days are
+#:            reported in ``unpaid_attendance`` for display only - they were never earned,
+#:            so there is nothing to deduct - and ``attendance_deductions`` holds only the
+#:            penalties (the late rule), which are taken from earned pay.
+SALARY_BASIS_FULL = 'FULL'
+SALARY_BASIS_EARNED = 'EARNED'
+
+#: Description of the employment-window proration in ``unpaid_attendance``.
+NOT_EMPLOYED_STATUS = 'not_employed'
+
+#: Key in ``pay_rates`` holding the paid-day equivalent the record sheet cannot edit -
+#: weekly and special holidays, paid leave and unpaid leave at their rule. The sheet edits
+#: present, late, half day and absent (and derives unrecorded), so it recomputes earned pay
+#: live as ``rate x (this + each editable count x its pay%)``.
+SHEET_FIXED_PAID_DAYS = '_fixed_paid_days'
+
+
+def pay_percentage_for(rule):
+    """The share of the daily wage a day of this status earns. No rule: a full day."""
+    if rule is None:
+        return Decimal('100')
+    return Decimal(str(rule.pay_percentage if rule.pay_percentage is not None else 100))
+
+
+def earned_pay(salary, rate, working_data, rules, pay_period, unpaid_days=0):
+    """
+    What one salaried employee's attendance earned this pay period.
+
+    ``rate`` is the daily wage, already rounded to the whole taka. Every day of the
+    partition in :func:`counts_for_rules` earns ``rate x pay%`` of its status's rule -
+    present, late, paid leave, holidays and unrecorded days at 100% by default, half days
+    and unpaid leave at whatever the company configured, absence at 0% - and so do the
+    period's weekly and special holidays inside the employment window, at 100%.
+
+    Two bounds, both on the earned base:
+
+    * it never exceeds the salary - a 31-day month against a 30-day divisor would
+      otherwise pay 31 days;
+    * a period with nothing unpaid pays exactly the salary - a rate rounded *down*
+      (22000 / 30 = 733) would otherwise pay a full month as 21,990.
+
+    Returns a dict:
+
+    ``earned_base``   the salary earned, whole taka.
+    ``unpaid_items``  line-item dicts for the days not paid (Absent Deduction, Unpaid Days
+                      (Not Employed), ...). Display only: the pay was never earned, so it is
+                      not deducted from anything.
+    ``penalty_items`` line-item dicts for THRESHOLD rules (the late penalty). These *are*
+                      deducted, from the earned pay.
+    ``pay_rates``     ``{status: pay%}`` as applied, for the record sheet to recompute live.
+    ``explanation`` / ``formula``  for the earned-base line.
+    """
+    salary = Decimal(str(salary or 0))
+    rate = Decimal(str(rate or 0))
+    counts = counts_for_rules(working_data)
+    paid_holidays = _as_int(working_data.get('weekly_holidays')) + _as_int(working_data.get('special_holidays'))
+
+    earned = rate * paid_holidays
+    paid_days = Decimal(paid_holidays)
+    pay_rates = {}
+    unpaid_items = []
+    penalty_rules = {}
+
+    for status in STATUS_EMISSION_ORDER:
+        rule = rules.get(status)
+        percentage = pay_percentage_for(rule)
+        pay_rates[str(status)] = float(percentage)
+        count = counts.get(status, 0)
+
+        earned += rate * Decimal(count) * percentage / Decimal('100')
+        paid_days += Decimal(count) * percentage / Decimal('100')
+
+        if rule is None:
+            continue
+        if rule.mode == MODE_THRESHOLD:
+            penalty_rules[status] = rule
+            continue
+        computed = deduction_for(rule, rate, count)
+        if computed is None:
+            continue
+        amount, explanation, formula = computed
+        unpaid_items.append({
+            'line_item_type': line_item_type(status, pay_period),
+            'description': ATTENDANCE_DEDUCTION_DESCRIPTIONS[status],
+            'amount': amount,
+            'explanation': f'{explanation} Not paid - shown for information, not deducted.',
+            'formula': formula,
+        })
+
+    unpaid_days = _as_int(unpaid_days)
+    if unpaid_days and rate:
+        amount = _quantize(rate * unpaid_days)
+        unpaid_items.insert(0, {
+            'line_item_type': line_item_type(NOT_EMPLOYED_STATUS, pay_period),
+            'description': UNPAID_DAYS_DESCRIPTION,
+            'amount': amount,
+            'explanation': (f'Not employed for {unpaid_days} day(s) of this period. Not paid - '
+                            f'shown for information, not deducted.'),
+            'formula': f'{rate:.2f} (daily salary) x {unpaid_days} (day(s)) = {amount:.2f}',
+        })
+
+    earned_base = _quantize(earned)
+    if not unpaid_items:
+        earned_base = salary
+        note = 'Nothing unpaid this period, so the full salary is paid.'
+    elif earned_base > salary:
+        earned_base = salary
+        note = 'Capped at the monthly salary.'
+    else:
+        note = ''
+    earned_base = max(ZERO, _quantize(earned_base))
+
+    penalty_items = build_attendance_line_items(
+        rate, working_data, penalty_rules, pay_period, budget=earned_base,
+    )
+
+    fixed_paid_days = Decimal(paid_holidays) + sum(
+        (Decimal(counts.get(status, 0)) * pay_percentage_for(rules.get(status)) / Decimal('100')
+         for status in (AttendanceStatus.ON_LEAVE, STATUS_ON_LEAVE_UNPAID)),
+        Decimal('0'),
+    )
+    pay_rates[SHEET_FIXED_PAID_DAYS] = float(fixed_paid_days)
+
+    return {
+        'earned_base': earned_base,
+        'unpaid_items': unpaid_items,
+        'penalty_items': penalty_items,
+        'pay_rates': pay_rates,
+        'per_day_rate': rate,
+        'explanation': (f'Salary earned for {paid_days.normalize():f} paid day(s) at the daily '
+                        f'rate. {note}').strip(),
+        'formula': (f'{rate:.2f} (daily salary) x {paid_days.normalize():f} (paid days) = '
+                    f'{_quantize(earned):.2f}' + (f' -> {earned_base:.2f}' if earned_base != _quantize(earned) else '')),
+    }
 
 
 def daily_rate(employee, structure, pay_period):
