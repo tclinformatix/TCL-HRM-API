@@ -248,6 +248,23 @@ class PayrollReportTestCase(APITestCase):
                          if s['kind'] == 'breakdown')
         self.assertEqual({row['location'] for row in breakdown['rows']}, {'SA', 'SB'})
 
+    def test_the_location_summary_shows_disbursed_and_due_instead_of_share(self):
+        response = self.client.get(
+            f'/api/service_payroll/payroll/reports/payroll-location-summary/preview/'
+            f'?payroll_run_id={self.run.pk}')
+
+        sections = response.data['sections']
+        breakdown = next(s for s in sections if s['kind'] == 'breakdown')
+        self.assertEqual([c['key'] for c in breakdown['columns']][-3:],
+                         ['net', 'paid', 'due'])
+        self.assertIsNone(breakdown['share_column'])
+        for row in breakdown['rows']:
+            self.assertEqual(Decimal(str(row['due'])),
+                             Decimal(str(row['net'])) - Decimal(str(row['paid'])))
+
+        detail = next(s for s in sections if s['kind'] == 'table')
+        self.assertEqual([c['key'] for c in detail['columns']][-2:], ['paid', 'due'])
+
     def test_the_tax_summary_rates_against_total_income_not_gross(self):
         """Attendance comes off before tax, so a rate against gross understates it."""
         response = self.client.get(

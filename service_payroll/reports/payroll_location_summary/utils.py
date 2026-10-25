@@ -25,6 +25,7 @@ DETAIL_COLUMNS = [
     column('deductions', 'Deductions', FMT_MONEY, width=1.1),
     column('net', 'Net Pay', FMT_MONEY, width=1.1),
     column('paid', 'Disbursed', FMT_MONEY, width=1.1),
+    column('due', 'Due', FMT_MONEY, width=1.1),
 ]
 
 
@@ -70,16 +71,17 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
                  column('headcount', 'Employees', FMT_INT, width=0.8),
                  column('gross', 'Gross', FMT_MONEY, width=1.1),
                  column('deductions', 'Deductions', FMT_MONEY, width=1.1),
-                 column('net', 'Net Pay', FMT_MONEY, width=1.1)],
+                 column('net', 'Net Pay', FMT_MONEY, width=1.1),
+                 column('paid', 'Disbursed', FMT_MONEY, width=1.1),
+                 column('due', 'Due', FMT_MONEY, width=1.1)],
                 chart=chart('bar', 'location', 'net', title='Net Pay by Location'),
-                share_column='net',
                 totals={'headcount': 'sum', 'gross': 'sum', 'deductions': 'sum',
-                        'net': 'sum'}))
+                        'net': 'sum', 'paid': 'sum', 'due': 'sum'}))
 
         sections.append(table_section(
             'Departments within each Location', DETAIL_COLUMNS, grouped,
             totals={'headcount': 'sum', 'base': 'sum', 'gross': 'sum',
-                    'deductions': 'sum', 'net': 'sum', 'paid': 'sum'},
+                    'deductions': 'sum', 'net': 'sum', 'paid': 'sum', 'due': 'sum'},
             grouped=True,
             empty_text='No payroll record matches these filters.'))
 
@@ -87,7 +89,8 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
             'Location is where the employee is paid against — the salary location, falling '
             'back to the working location — which is the same rule payroll uses to decide '
             'which run an employee belongs to — as it stood when each record was calculated, '
-            'so later transfers do not move past pay. "Unassigned" means neither was set, and those '
+            'so later transfers do not move past pay. Due is Net Pay less what has been disbursed '
+            'so far. "Unassigned" means neither was set, and those '
             'employees are still paid; they simply cannot be attributed to a site.',
             header='Notes'))
 
@@ -121,7 +124,9 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
                  'headcount': bucket['headcount'],
                  'gross': pr.money(bucket['gross']),
                  'deductions': pr.money(bucket['deductions']),
-                 'net': pr.money(bucket['net'])}
+                 'net': pr.money(bucket['net']),
+                 'paid': pr.money(bucket['paid']),
+                 'due': pr.money(bucket['net'] - bucket['paid'])}
                 for label, bucket in buckets.items()]
         return sorted(rows, key=lambda row: -row['net'])
 
@@ -146,6 +151,7 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
                     'deductions': pr.money(bucket['deductions']),
                     'net': pr.money(bucket['net']),
                     'paid': pr.money(bucket['paid']),
+                    'due': pr.money(bucket['net'] - bucket['paid']),
                 })
             totals = self._bucket(own, lambda _: location)[location]
             rows.append(subtotal_row(f'{location} total', {
@@ -155,5 +161,6 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
                 'deductions': pr.money(totals['deductions']),
                 'net': pr.money(totals['net']),
                 'paid': pr.money(totals['paid']),
+                'due': pr.money(totals['net'] - totals['paid']),
             }))
         return rows
