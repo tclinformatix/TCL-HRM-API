@@ -12,6 +12,7 @@ import shutil
 import tempfile
 from decimal import Decimal
 from io import BytesIO
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
@@ -193,6 +194,27 @@ class PayrollRecordBulkUploadTests(PayrollEngineTestCase):
         self.assertEqual(Decimal(str(self.record_a.regular_deductions['Welfare Fund'])), Decimal('500'))
 
     # ── validation ──────────────────────────────────────────────────────────
+
+    def test_changing_monthly_salary_needs_its_own_permission(self):
+        workbook = self._template()
+        self._cell(workbook.worksheets[0], 'EMP-A', 'Monthly Salary').value = 35000
+        with mock.patch('service_payroll.bulk_upload.specs.payroll_record.can_edit_monthly_salary',
+                        return_value=False):
+            job = self._run_upload(workbook)
+
+        self.assertIn('You do not have permission to change Monthly Salary.', self._errors(job))
+
+    def test_a_permitted_uploader_changes_monthly_salary(self):
+        workbook = self._template()
+        self._cell(workbook.worksheets[0], 'EMP-A', 'Monthly Salary').value = 35000
+        with mock.patch('service_payroll.bulk_upload.specs.payroll_record.can_edit_monthly_salary',
+                        return_value=True):
+            job = self._run_upload(workbook)
+        self.assertEqual(job.status, BulkJobStatus.VALIDATED, job.status_message)
+        self._commit(job)
+
+        self.record_a.refresh_from_db()
+        self.assertEqual(self.record_a.base_salary, Decimal('35000'))
 
     def test_day_counts_beyond_the_working_days_are_rejected(self):
         workbook = self._template()
