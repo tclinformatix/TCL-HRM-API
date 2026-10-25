@@ -417,6 +417,43 @@ class SheetLayoutTests(PayrollEngineTestCase):
         monthly = next(k for k, c in enumerate(columns) if c.key == 'monthly_salary')
         self.assertIn((monthly, 0, monthly, 2), spans)
 
+    def test_the_export_shows_one_figure_per_family_and_advance_takes_the_carried(self):
+        _record, rows = self._rows()
+        columns = sheet_layout.sheet_columns(rows, compact=True)
+        labels = [c.label for c in columns]
+        self.assertIn('Emp.ID', labels)
+        self.assertNotIn('EMP.ID', labels)
+        self.assertEqual(next(c.label for c in columns if c.key == 'total_benefits'), 'Total')
+        self.assertFalse([c for c in columns if c.sub])
+        deduction_labels = [c.label for c in columns if c.group == 'Other Deductions']
+        self.assertEqual(deduction_labels, ['TDS', 'Mess Fooding', 'Loan', 'Advance', 'Total'])
+
+        values = rows[0]['_sheet']['deductions']
+        advance = next(c for c in columns if c.group == 'Other Deductions' and c.label == 'Advance')
+        carried = sum((v for k, v in values.items() if k.endswith(':carried')), D('0'))
+        self.assertEqual(advance.value(rows[0]), values['ADVANCE:current'] + carried)
+        self.assertGreaterEqual(carried, D('500'))
+        shown = sum((c.value(rows[0]) for c in columns
+                     if c.group == 'Other Deductions' and c.key != 'deduction_total'), D('0'))
+        self.assertEqual(shown, rows[0]['_sheet']['deduction_total'])
+
+
+    def test_only_the_pdf_abbreviates_leave_types(self):
+        rows = [{'_sheet': {'leave': {'Casual Leave': 2}}}]
+        def leave_labels(**kwargs):
+            return [c.label for c in sheet_layout.sheet_columns(rows, compact=True, **kwargs)
+                    if c.group == 'Leave']
+        self.assertEqual(leave_labels(), ['Casual Leave'])
+        self.assertEqual(leave_labels(short_leave=True), ['C.L'])
+
+    def test_leave_types_are_abbreviated(self):
+        self.assertEqual(
+            sheet_layout.leave_abbreviations(['Casual Leave', 'Special Leave', 'Unspecified Leave']),
+            {'Casual Leave': 'C.L', 'Special Leave': 'S.L', 'Unspecified Leave': 'U.L'})
+        self.assertEqual(
+            sheet_layout.leave_abbreviations(['Sick Leave', 'Special Leave']),
+            {'Sick Leave': 'Si.L', 'Special Leave': 'Sp.L'})
+
     def test_the_summary_lists_tds_first_and_advance_twice(self):
         _record, rows = self._rows()
         summary = sheet_layout.SummaryAccumulator()

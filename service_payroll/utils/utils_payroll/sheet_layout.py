@@ -272,6 +272,54 @@ def deduction_columns(rows_deductions):
     return columns
 
 
+def compact_deduction_columns(deduction_cols):
+    """The compact Other Deductions block (PDF and Excel): one figure per family, no Carried/Current.
+
+    ``[(column key, label, value(deductions))]``. TDS, Mess Fooding, Loan and each other
+    regular deduction show only this month's amount; Advance shows this month's advance
+    plus everything carried from earlier payrolls, of every family — so the block still
+    adds up to ``deduction_total``.
+    """
+    def current(key):
+        return lambda d: d.get(key, ZERO)
+
+    def advance_and_carried(d):
+        return d.get(f'{families.ADVANCE}:current', ZERO) + sum(
+            (amount for key, amount in d.items() if key.endswith(':carried')), ZERO)
+
+    columns = []
+    for key, label, sub in deduction_cols:
+        if key.startswith('other:'):
+            columns.append((key, label, current(key)))
+        elif key == f'{families.ADVANCE}:current':
+            columns.append((key, label, advance_and_carried))
+        elif sub == CURRENT:
+            columns.append((key, label, current(key)))
+    return columns
+
+
+def leave_abbreviation(name):
+    """``"Casual Leave"`` -> ``"C.L"``; a one-word name is kept as it is."""
+    words = str(name).split()
+    if len(words) < 2:
+        return str(name)
+    return '.'.join(word[0].upper() for word in words)
+
+
+def leave_abbreviations(leave_types):
+    """``{leave type: abbreviation}``, two letters of the first word where initials collide
+    (Sick Leave and Special Leave -> ``Si.L`` and ``Sp.L``)."""
+    short = {name: leave_abbreviation(name) for name in leave_types}
+    counts = {}
+    for abbreviation in short.values():
+        counts[abbreviation] = counts.get(abbreviation, 0) + 1
+    for name, abbreviation in short.items():
+        words = str(name).split()
+        if counts[abbreviation] > 1 and len(words) > 1:
+            short[name] = '.'.join([words[0][:2].capitalize()] + [w[0].upper() for w in words[1:]])
+    return short
+
+
 def benefit_columns(rows_benefits):
     """Benefit labels across a sheet, in first-seen order."""
     labels = []
@@ -442,16 +490,23 @@ def _sheet(row):
     return row.get('_sheet') or {}
 
 
-def sheet_columns(rows):
-    """Every column of the employee table for ``rows`` (export row dicts), in sheet order."""
+def sheet_columns(rows, compact=False, short_leave=False):
+    """Every column of the employee table for ``rows`` (export row dicts), in sheet order.
+
+    ``compact`` gives the layout the PDF and Excel exports print: "Emp.ID", Benefits'
+    total as "Total", and one figure per deduction family (:func:`compact_deduction_columns`).
+    ``short_leave`` abbreviates the leave types ("C.L"), which only the PDF does.
+    """
     sheets = [_sheet(row) for row in rows]
     benefit_labels = benefit_columns(s.get('benefits') or {} for s in sheets)
     leave_types = sorted({key for s in sheets for key in (s.get('leave') or {})})
+    leave_labels = leave_abbreviations(leave_types) if short_leave else {t: t for t in leave_types}
     deduction_cols = deduction_columns([s.get('deductions') or {} for s in sheets])
 
     columns = [
         Column('sn', 'S/N', lambda r: r.get('S/N', ''), GROUP_GENERAL, kind=TEXT, width=(12, 14)),
-        Column('emp_id', 'EMP.ID', lambda r: r.get('EMP.ID', ''), GROUP_GENERAL, kind=TEXT, width=(30, 35)),
+        Column('emp_id', 'Emp.ID' if compact else 'EMP.ID', lambda r: r.get('EMP.ID', ''),
+               GROUP_GENERAL, kind=TEXT, width=(30, 35)),
         Column('name', 'Name', lambda r: r.get('Name', ''), GROUP_GENERAL, kind=TEXT, width=(40, 55)),
         Column('designation', 'Designation', lambda r: r.get('Designation', ''), GROUP_GENERAL,
                kind=TEXT, width=(35, 45)),
@@ -463,7 +518,7 @@ def sheet_columns(rows):
             f'benefit:{label}', label,
             lambda r, label=label: (_sheet(r).get('benefits') or {}).get(label, ZERO),
             GROUP_BENEFITS, width=(30, 38)))
-    columns.append(Column('total_benefits', TOTAL_BENEFITS,
+    columns.append(Column('total_benefits', DEDUCTION_TOTAL if compact else TOTAL_BENEFITS,
                           lambda r: _sheet(r).get('total_benefits', ZERO), GROUP_BENEFITS,
                           width=(35, 45), formula='sum_benefits'))
     columns.append(Column('monthly_salary', MONTHLY_SALARY,
@@ -473,20 +528,27 @@ def sheet_columns(rows):
                               GROUP_ATTENDANCE, kind=DAYS, width=(22, 28)))
     for leave_type in leave_types:
         columns.append(Column(
-            f'leave:{leave_type}', leave_type,
+            f'leave:{leave_type}', leave_labels[leave_type],
             lambda r, leave_type=leave_type: (_sheet(r).get('leave') or {}).get(leave_type, 0),
-            GROUP_LEAVE, kind=DAYS, width=(14, 18)))
+            GROUP_LEAVE, kind=DAYS, width=(18, 22) if short_leave else (14, 18)))
     for key, label in ATTENDANCE_DEDUCTION_COLUMNS:
         columns.append(Column(key, label, lambda r, key=key: _sheet(r).get(key, ZERO),
                               GROUP_ATTENDANCE_DEDUCTION, width=(28, 34)))
     columns.append(Column('gross_salary', GROSS_SALARY,
                           lambda r: _sheet(r).get('gross_salary', ZERO), width=(42, 55),
                           formula='gross_salary'))
-    for key, label, sub in deduction_cols:
-        columns.append(Column(
-            f'ded:{key}', label,
-            lambda r, key=key: (_sheet(r).get('deductions') or {}).get(key, ZERO),
-            GROUP_OTHER_DEDUCTIONS, sub=sub, width=(28, 34)))
+    if compact:
+        for key, label, value in compact_deduction_columns(deduction_cols):
+            columns.append(Column(
+                f'ded:{key}', label,
+                lambda r, value=value: value(_sheet(r).get('deductions') or {}),
+                GROUP_OTHER_DEDUCTIONS, width=(28, 34)))
+    else:
+        for key, label, sub in deduction_cols:
+            columns.append(Column(
+                f'ded:{key}', label,
+                lambda r, key=key: (_sheet(r).get('deductions') or {}).get(key, ZERO),
+                GROUP_OTHER_DEDUCTIONS, sub=sub, width=(28, 34)))
     columns.append(Column('deduction_total', DEDUCTION_TOTAL,
                           lambda r: _sheet(r).get('deduction_total', ZERO),
                           GROUP_OTHER_DEDUCTIONS, width=(38, 48), formula='sum_deductions'))
