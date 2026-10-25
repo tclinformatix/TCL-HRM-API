@@ -183,7 +183,7 @@ class PayrollReportTestCase(APITestCase):
         families = [row['family'] for row in table['rows']]
         self.assertEqual(
             families,
-            ['Attendance', 'Regular Deductions', 'Tax', 'Loan Recovery'],
+            ['Attendance', 'Tax', 'Regular Deductions', 'Loan Recovery'],
         )
         mess = next(row for row in table['rows'] if row['description'] == 'Mess Fooding')
         self.assertEqual(Decimal(str(mess['amount'])), Decimal('1800.00'))

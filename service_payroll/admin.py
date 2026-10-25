@@ -691,17 +691,72 @@ class PayrollRunAdmin(PayrollCalculationAdminMixin, AuditLogAdminMixin, admin.Mo
         })
     )
 
+#: Runs whose figures are settled. A finalized run has been sent for signatures on these
+#: numbers; an approved or paid one is in the ledger. Editing a record's days, deductions or
+#: line items by hand there is how records came to disagree with themselves (runs 279-300):
+#: the admin saved the JSON with no identity check and left the line items behind.
+LOCKED_RUN_STATUSES = ('FINALIZED', 'APPROVED', 'PAID', 'CANCELLED')
+
+
+def _record_is_locked(obj):
+    run = getattr(obj, 'payroll_run', None)
+    return bool(run and run.status in LOCKED_RUN_STATUSES)
+
+
 class PayrollLineItemInline(admin.TabularInline):
     model = PayrollLineItem
     extra = 0
     fields = ['line_item_type', 'description', 'amount', 'explanation', 'formula']
     readonly_fields = ['created_at', 'updated_at']
 
+    def get_readonly_fields(self, request, obj=None):
+        if _record_is_locked(obj):
+            return self.fields + list(self.readonly_fields)
+        return super().get_readonly_fields(request, obj)
+
+    def has_add_permission(self, request, obj=None):
+        return not _record_is_locked(obj) and super().has_add_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not _record_is_locked(obj) and super().has_delete_permission(request, obj)
+
+
+class PayrollRecordLocationForm(forms.Form):
+    """The intermediate page of "Change salary location..."."""
+
+    new_location = forms.ModelChoiceField(
+        queryset=CompanyLocation.objects.none(), label='New salary location')
+    reason = forms.CharField(widget=forms.Textarea(attrs={'rows': 3}),
+                             help_text='Kept on the audit trail and on the ERP reclass voucher.')
+    reclass_date = forms.DateField(
+        required=False, widget=forms.DateInput(attrs={'type': 'date'}),
+        help_text='Date of the ERP reclass voucher. Blank: the last day of the pay period.')
+    allow_uncovered = forms.BooleanField(
+        required=False, label='Allow a location outside the payroll run')
+
+    def __init__(self, *args, companies=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['new_location'].queryset = (
+            CompanyLocation.objects.filter(company__in=companies).order_by('name'))
+
+
+class PayrollRecordLocationChangeInline(admin.TabularInline):
+    model = PayrollRecordLocationChange
+    fk_name = 'payroll_record'
+    extra = 0
+    can_delete = False
+    fields = ['changed_at', 'old_location', 'new_location', 'reason', 'changed_by',
+              'erp_status', 'erp_voucher_no', 'last_error']
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
 
 @admin.register(PayrollRecord)
 class PayrollRecordAdmin(PayrollCalculationAdminMixin, AuditLogAdminMixin, admin.ModelAdmin):
     list_display = [
-        'employee', 'payroll_run', 'base_salary', 'allowances','overtime','bonuses','remaining_amount_after_company_tax_policy',
+        'employee', 'payroll_run', 'payroll_location', 'base_salary', 'allowances','overtime','bonuses','remaining_amount_after_company_tax_policy',
         'net_salary', 'is_paid', 'payment_date','regular_deductions','tax_deductions','loan_deductions',
         'advance_deductions','outstanding_deductions','attendance_deductions','leave_breakdown'
     ]
@@ -713,10 +768,95 @@ class PayrollRecordAdmin(PayrollCalculationAdminMixin, AuditLogAdminMixin, admin
         'employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
         'payroll_run__run_name'
     ]
-    readonly_fields = ['gross_salary', 'net_salary','total_deductions','total_allowances', 'created_at', 'updated_at']
+    readonly_fields = ['payroll_location', 'gross_salary', 'net_salary','total_deductions','total_allowances', 'created_at', 'updated_at']
+
+    #: Once the run is locked (see LOCKED_RUN_STATUSES) only these stay editable: they are
+    #: how an admin repairs a disbursement, and nothing in the calculation reads them. Every
+    #: other field - days, rates, deductions, arrears - is the approved calculation itself.
+    EDITABLE_WHEN_LOCKED = (
+        'is_paid', 'payment_date', 'amount_paid', 'payment_method', 'paid_from_account_id',
+        'disbursement_batch_seq', 'remarks',
+    )
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if _record_is_locked(obj):
+            concrete = [f.name for f in self.model._meta.concrete_fields if not f.primary_key]
+            fields += [f for f in concrete
+                       if f not in self.EDITABLE_WHEN_LOCKED and f not in fields]
+        return fields
     date_hierarchy = 'payment_date'
     list_per_page = 50
-    inlines = [PayrollLineItemInline]
+    inlines = [PayrollLineItemInline, PayrollRecordLocationChangeInline]
+    actions = ['change_salary_location']
+
+    @admin.action(description='Change salary location...',
+                  permissions=['change_payroll_record_location'])
+    def change_salary_location(self, request, queryset):
+        """Correct the salary location of the selected records, with an audit row each and
+        an ERP cost-centre reclass where the run's accrual has already posted.
+
+        One run at a time: the reclass date and the location list are per run, and mixing
+        runs in one confirmation makes it too easy to move the wrong month.
+        """
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.template.response import TemplateResponse
+
+        from service_payroll.utils.utils_payroll.payroll_location_change import (
+            change_record_payroll_location,
+        )
+
+        records = list(queryset.select_related('employee', 'payroll_run', 'payroll_location'))
+        runs = {record.payroll_run_id for record in records}
+        if len(runs) != 1:
+            self.message_user(request, 'Select records from one payroll run at a time.',
+                              messages.ERROR)
+            return None
+        run = records[0].payroll_run
+        companies = [run.company_id]
+
+        if 'apply' in request.POST:
+            form = PayrollRecordLocationForm(request.POST, companies=companies)
+            if form.is_valid():
+                moved, failed = 0, []
+                for record in records:
+                    try:
+                        change = change_record_payroll_location(
+                            record, form.cleaned_data['new_location'],
+                            form.cleaned_data['reason'], user=request.user,
+                            reclass_date=form.cleaned_data['reclass_date'],
+                            allow_uncovered=form.cleaned_data['allow_uncovered'],
+                        )
+                        moved += 1
+                    except DjangoValidationError as e:
+                        failed.append(f'{record.employee.employee_id}: {"; ".join(e.messages)}')
+                if moved:
+                    self.message_user(
+                        request,
+                        f'Moved {moved} record(s) to {form.cleaned_data["new_location"]}. '
+                        f'ERP reclass: {change.get_erp_status_display().lower()}.',
+                        messages.SUCCESS)
+                for message in failed:
+                    self.message_user(request, message, messages.ERROR)
+                return None
+        else:
+            form = PayrollRecordLocationForm(companies=companies)
+
+        context = {
+            **self.admin_site.each_context(request),
+            'title': 'Change salary location',
+            'opts': self.model._meta,
+            'form': form,
+            'records': records,
+            'run': run,
+            'action_checkbox_name': admin.helpers.ACTION_CHECKBOX_NAME,
+            'action_name': 'change_salary_location',
+        }
+        return TemplateResponse(
+            request, 'admin/service_payroll/payrollrecord/change_location.html', context)
+
+    def has_change_payroll_record_location_permission(self, request):
+        return request.user.has_perm('service_payroll.change_payroll_record_location')
 
     def save_model(self, request, obj, form, change):
         """A newly added record is calculated; an edited one is left alone.
@@ -932,6 +1072,14 @@ class AdvanceRecoveryInline(admin.TabularInline):
     readonly_fields = ()
     autocomplete_fields = ('pay_period', 'payroll_record')
 
+class SalaryAdvanceLoanAdjustmentInline(admin.TabularInline):
+    model = SalaryAdvanceLoanAdjustment
+    fk_name = 'advance'
+    extra = 0
+    fields = ('loan', 'scheduled_amount', 'amount', 'created_by', 'created_at')
+    readonly_fields = ('scheduled_amount', 'created_by', 'created_at')
+    raw_id_fields = ('loan',)
+
 @admin.register(SalaryAdvanceSignatoryApprovalLayer)
 class SalaryAdvanceSignatoryApprovalLayerAdmin(admin.ModelAdmin):
     list_display = (
@@ -1046,7 +1194,7 @@ class SalaryAdvanceAdmin(admin.ModelAdmin):
         }),
     )
 
-    inlines = [SalaryAdvanceApprovalLayerInline, AdvanceRecoveryInline]
+    inlines = [SalaryAdvanceApprovalLayerInline, AdvanceRecoveryInline, SalaryAdvanceLoanAdjustmentInline]
 
     def save_formset(self, request, form, formset, change):
         super().save_formset(request, form, formset, change)
@@ -2815,3 +2963,35 @@ class LoanSignatoryApprovalLayerAdmin(admin.ModelAdmin):
             )
         return "-"
     get_approver.short_description = "Approver(s)"
+
+
+@admin.register(PayrollRecordLocationChange)
+class PayrollRecordLocationChangeAdmin(admin.ModelAdmin):
+    list_display = ['employee', 'payroll_run', 'old_location', 'new_location', 'changed_by',
+                    'changed_at', 'erp_status', 'erp_voucher_no']
+    list_filter = ['erp_status', 'payroll_run__company', 'payroll_run']
+    search_fields = ['employee__employee_id', 'employee__employee_first_name',
+                     'payroll_run__run_name', 'reason']
+    readonly_fields = ['payroll_record', 'payroll_run', 'employee', 'old_location',
+                       'new_location', 'reason', 'changed_by', 'changed_at', 'reclass_date',
+                       'erp_status', 'erp_voucher_no', 'last_error', 'attempts']
+    actions = ['retry_erp_reclass']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.action(description='Retry the ERP cost-centre reclass')
+    def retry_erp_reclass(self, request, queryset):
+        from service_payroll.utils.utils_payroll.payroll_location_change import queue_reclass
+
+        retried = 0
+        for change in queryset.filter(erp_status__in=[PayrollRecordLocationChange.ERP_FAILED,
+                                                      PayrollRecordLocationChange.ERP_PENDING]):
+            change.erp_status = PayrollRecordLocationChange.ERP_PENDING
+            change.save(update_fields=['erp_status'])
+            queue_reclass(change.pk)
+            retried += 1
+        self.message_user(request, f'Queued {retried} reclass(es).', messages.SUCCESS)

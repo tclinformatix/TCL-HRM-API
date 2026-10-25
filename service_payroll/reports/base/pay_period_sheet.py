@@ -27,7 +27,7 @@ from report_engine.formatting import ZERO, to_decimal
 from .filters import EMPLOYEE_SELECT_RELATED, apply_workforce_filters, employee_facts
 from .recovery import (
     advance_balances_after, loan_balances_after, pending_run_employee_ids,
-    period_is_posted, run_employee_ids, skipped_employee_ids_by_period,
+    loan_skip_key, period_is_posted, run_employee_ids, skipped_employee_ids_by_period,
     unposted_periods_through,
 )
 
@@ -186,6 +186,9 @@ def sheet_rows(ctx, flavour, period, company, params):
             outcome, amount = SKIPPED, ZERO
             remark = (f'{flavour.noun.title()} deduction skipped for this employee on this '
                       'payroll run')
+        elif flavour.key == 'loan' and loan_skip_key(record.pk) in skips:
+            outcome, amount = SKIPPED, ZERO
+            remark = 'Installment skipped for this period by an approved salary advance'
         elif not posted:
             outcome, amount, remark = SCHEDULED, due, ''
         elif employee_id in pending:

@@ -320,16 +320,38 @@ def skipped_employee_ids_by_period(company, periods=None):
     for run in runs:
         skips[run.pay_period_id].update(
             run.skip_loan_for_employees.values_list('pk', flat=True))
+
+    # One loan's installment skipped for a period when HR approved a salary advance repaid
+    # from it. Keyed per loan (``loan_skip_key``), not per employee: the employee's other
+    # loans were still due.
+    from ...models import SalaryAdvanceLoanAdjustment
+    from ...utils.utils_salary_advance.loan_adjustments import EFFECTIVE_STATUSES
+
+    adjusted = SalaryAdvanceLoanAdjustment.objects.filter(
+        amount=0, advance__status__in=EFFECTIVE_STATUSES,
+        advance__employee__employee_company=company,
+    )
+    if periods is not None:
+        adjusted = adjusted.filter(advance__recovery_start_period__in=periods)
+    for period_id, loan_id in adjusted.values_list('advance__recovery_start_period_id', 'loan_id'):
+        skips[period_id].add(loan_skip_key(loan_id))
     return skips
 
 
-def _skip_count_for(employee_id, anchor, as_of, periods, skips):
-    """Periods since ``anchor`` in which this employee's deduction was skipped."""
+def loan_skip_key(loan_pk):
+    """The entry a per-loan skip adds to ``skipped_employee_ids_by_period``'s sets."""
+    return ('loan', loan_pk)
+
+
+def _skip_count_for(employee_id, anchor, as_of, periods, skips, record_key=None):
+    """Periods since ``anchor`` in which this employee's deduction — or, with
+    ``record_key``, this one record's — was skipped."""
     if not skips or anchor is None:
         return 0
     return sum(1 for period in periods
                if anchor <= period.start_date <= as_of
-               and employee_id in skips.get(period.pk, ()))
+               and (employee_id in skips.get(period.pk, ())
+                    or (record_key is not None and record_key in skips.get(period.pk, ()))))
 
 
 # ── arrears ──────────────────────────────────────────────────────────────────
@@ -356,7 +378,7 @@ def expected_recovered_to_date(principal, installment, periods_elapsed):
 
 
 def arrears(record, *, principal, recovered, installment, anchor, employee_id,
-            is_open, periods, as_of, skips=None):
+            is_open, periods, as_of, skips=None, record_key=None):
     """
     One record's recovery position.
 
@@ -391,7 +413,7 @@ def arrears(record, *, principal, recovered, installment, anchor, employee_id,
     periods_behind = int(shortfall / installment) if installment > ZERO else 0
     skip_periods = min(
         periods_behind,
-        _skip_count_for(employee_id, anchor, as_of, periods, skips or {}))
+        _skip_count_for(employee_id, anchor, as_of, periods, skips or {}, record_key))
     genuine_periods = max(periods_behind - skip_periods, 0)
 
     return {
@@ -418,7 +440,7 @@ def loan_arrears(loan, periods, as_of, skips=None):
         anchor=loan_anchor(loan),
         employee_id=loan.employee_id,
         is_open=loan.status in LOAN_OPEN_STATUSES,
-        periods=periods, as_of=as_of, skips=skips)
+        periods=periods, as_of=as_of, skips=skips, record_key=loan_skip_key(loan.pk))
 
 
 def advance_arrears(advance, periods, as_of):

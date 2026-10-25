@@ -15,6 +15,7 @@ screen asks for can change what anybody is owed.
 from decimal import Decimal
 
 from django.db.models import Count, Q
+from django.utils.dateparse import parse_date
 from rest_framework.exceptions import ValidationError
 
 from system_manager.utils.private_user_data import PrivateUserData
@@ -178,8 +179,10 @@ class PayrollDisbursementWorkspaceUtils:
         """
         The run's records with what each is owed, what was paid, and any hold.
 
-        ``state`` narrows to one tab (see ``STATES``), ``location_id`` to one site and
-        ``search`` to whoever matches — fuzzily, as the employee list does. Filtering is done
+        ``state`` narrows to one tab (see ``STATES``), ``location_id`` to one site,
+        ``start_date`` / ``end_date`` (YYYY-MM-DD, inclusive) to records settled in that range
+        of ``payment_date``, and ``search`` to whoever matches — fuzzily, as the employee list
+        does. Filtering is done
         in the database, so a page of a large run costs one page of rows. Without ``page`` or
         ``page_size`` the whole filtered list comes back, which is what the disbursement
         window needs to build its batch.
@@ -209,6 +212,9 @@ class PayrollDisbursementWorkspaceUtils:
         location_id = params.get('location_id')
         if location_id:
             queryset = queryset.filter(record_location_q([location_id]))
+        for param, lookup in (('start_date', 'payment_date__gte'), ('end_date', 'payment_date__lte')):
+            if params.get(param):
+                queryset = queryset.filter(**{lookup: self._date_param(params, param)})
 
         fuzzy = PayrollSearch.record()
         tiebreak = ('employee__employee_id',)
@@ -239,6 +245,16 @@ class PayrollDisbursementWorkspaceUtils:
         if paged:
             return {**paginator.get_paginated_response(rows), **extra}
         return {**extra, 'count': len(rows), 'results': rows}
+
+    @staticmethod
+    def _date_param(params, name):
+        try:
+            value = parse_date(params.get(name) or '')
+        except ValueError:
+            value = None
+        if value is None:
+            raise ValidationError(f"'{name}' must be a date in YYYY-MM-DD format.")
+        return value
 
     @staticmethod
     def _state_q(state, held_q):

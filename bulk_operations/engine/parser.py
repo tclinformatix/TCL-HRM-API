@@ -187,10 +187,31 @@ def _no_header_error(candidates, spec, our_score):
     return ParseError(lead + detail)
 
 
+def _refuse_legacy_headers(header_row, spec):
+    """Refuse a file made from a retired layout of this spec's template.
+
+    See ``BulkUploadSpec.legacy_headers``: an old header can name a different column of
+    the new layout, and mapping it would put an edit in the wrong field.
+    """
+    legacy = {_normalise_header(text) for text in getattr(spec, 'legacy_headers', ()) or ()}
+    if not legacy:
+        return
+    retired = [str(cell).strip() for cell in header_row if _normalise_header(cell) in legacy]
+    if retired:
+        raise ParseError(
+            (getattr(spec, 'legacy_headers_message', '') or
+             f'This file was made from an older {spec.label} template. Download a fresh '
+             f'template and enter the changes there.')
+            + f' Old column(s) found: {", ".join(retired)}.'
+        )
+
+
 def _build_mapping(header_row, spec, lookup, computed, candidates=()):
     """
     Position -> column key, and a check that every required column is present.
     """
+    _refuse_legacy_headers(header_row, spec)
+
     mapping = {}
     for index, cell in enumerate(header_row):
         token = _normalise_header(cell)

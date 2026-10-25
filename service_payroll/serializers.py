@@ -3617,6 +3617,11 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     created_by_info = serializers.SerializerMethodField()
     updated_by_info = serializers.SerializerMethodField()
     emergency_source = serializers.SerializerMethodField()
+    # ``[{loan, amount}]``: loan installments HR skips (0) or reduces for the recovery
+    # period. Written only from Salary Advance Management (``allow_loan_adjustments`` in
+    # the context); read back as the saved rows. See loan_adjustments.py.
+    loan_adjustments = serializers.ListField(child=serializers.DictField(), write_only=True,
+                                             required=False)
 
     class Meta:
         model = SalaryAdvance
@@ -3628,9 +3633,47 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'approved_at', 'reason', 'purpose', 'purpose_display', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info',
-            'emergency_source',
+            'emergency_source', 'loan_adjustments',
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['loan_adjustments'] = [
+            {
+                'loan': row.loan_id,
+                'loan_name': row.loan.loan_type.loan_name,
+                'scheduled_amount': row.scheduled_amount,
+                'amount': row.amount,
+            }
+            for row in instance.loan_adjustments.select_related('loan__loan_type').order_by('loan_id')
+        ] if instance.pk else []
+        return data
+
+    def create(self, validated_data):
+        adjustments = validated_data.pop('loan_adjustments', None)
+        instance = super().create(validated_data)
+        self._save_loan_adjustments(instance, adjustments)
+        return instance
+
+    def update(self, instance, validated_data):
+        adjustments = validated_data.pop('loan_adjustments', None)
+        instance = super().update(instance, validated_data)
+        self._save_loan_adjustments(instance, adjustments)
+        return instance
+
+    def _save_loan_adjustments(self, instance, adjustments):
+        """Omitted leaves what is saved alone; a list (even empty) replaces it."""
+        if adjustments is None:
+            return
+        from .utils.utils_salary_advance import loan_adjustments as module
+
+        request = self.context.get('request')
+        user_employee = None
+        if request is not None and getattr(request, 'user', None) is not None:
+            user_employee = EmployeeBasicInformation.objects.filter(
+                employee_id=request.user.username).first()
+        module.save(instance, adjustments, user_employee=user_employee)
 
     def get_emergency_source(self, obj):
         """The emergency record this advance was raised to resolve, if any."""
@@ -3766,8 +3809,26 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         # Every write leaves a single-period advance, including an edit of a draft that
         # was raised with instalments before the rule existed.
         data['recovery_installments'] = 1
+        self._validate_loan_adjustments(data)
         self._validate_headroom(data)
         return data
+
+    def _validate_loan_adjustments(self, data):
+        """HR only, and only the employee's loans still being repaid. Becomes
+        ``{loan_pk: amount}`` in ``data``."""
+        if 'loan_adjustments' not in data:
+            return
+        if not self.context.get('allow_loan_adjustments'):
+            raise serializers.ValidationError(
+                {'loan_adjustments': 'Loan adjustments can only be set by HR.'})
+        from .utils.utils_salary_advance import loan_adjustments as module
+
+        instance = self.instance
+        if instance is not None and instance.status not in module.EDITABLE_STATUSES:
+            raise serializers.ValidationError(
+                {'loan_adjustments': 'Loan adjustments cannot change once an advance is approved.'})
+        employee = data.get('employee') or getattr(instance, 'employee', None)
+        data['loan_adjustments'] = module.validate(employee, module.parse(data['loan_adjustments']))
 
     def _validate_headroom(self, data):
         """Basic-salary and projected-net-pay caps. See utils_advance_headroom."""
@@ -3782,6 +3843,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
 
         evaluation = AdvanceHeadroom(
             employee, period, exclude_pk=getattr(instance, 'pk', None),
+            # Omitted: as saved on the advance being edited (none for a new one).
+            loan_adjustments=data.get('loan_adjustments'),
         ).evaluate()
         if evaluation['headroom'] is None:
             raise serializers.ValidationError({
@@ -4256,6 +4319,14 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     total = serializers.SerializerMethodField()
     total_holidays = serializers.SerializerMethodField()
     deduction_order = serializers.SerializerMethodField()
+    # The Carried columns of the sheet: what this record collected from earlier payrolls'
+    # arrears, per deduction family (TAX, MESS, LOAN, ADVANCE, ...).
+    carried_by_family = serializers.SerializerMethodField()
+    # What was owed coming in, per family - the input the sheet's live recalculation needs
+    # to replay the deduction waterfall the server runs on save.
+    arrears_owed_by_family = serializers.SerializerMethodField()
+    deduction_policy_version = serializers.IntegerField(
+        source='payroll_run.deduction_policy_version', read_only=True)
     # Partial disbursement: what is still owed, and how far payment has got.
     outstanding_amount = serializers.DecimalField(
         source='outstanding', max_digits=15, decimal_places=2, read_only=True)
@@ -4275,7 +4346,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
             'original_tax_deductions','original_outstanding_deductions_for_current_month',
             'is_paid','payment_date', 'amount_paid', 'outstanding_amount', 'payment_status',
-            'line_items', 'deduction_order', 'created_at', 'updated_at'
+            'line_items', 'deduction_order', 'carried_by_family', 'arrears_owed_by_family',
+            'deduction_policy_version', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             # `arrears_owed_at_period_start` is derived, and `update` below blind-setattrs
@@ -4363,6 +4435,30 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             return cached
         return ordering.record_deduction_order(obj)
     
+    def _family_classifier(self, obj):
+        from service_payroll.utils.utils_payroll.calculation import families
+
+        cache = self.context.setdefault('_family_classifiers', {}) if isinstance(self.context, dict) else {}
+        company_id = obj.payroll_run.company_id
+        if company_id not in cache:
+            cache[company_id] = families.Classifier(company=obj.payroll_run.company)
+        return cache[company_id]
+
+    def get_carried_by_family(self, obj):
+        from service_payroll.utils.utils_payroll.calculation import families
+
+        return families.carried_by_family(obj, list(obj.line_items.all()),
+                                          self._family_classifier(obj))
+
+    def get_arrears_owed_by_family(self, obj):
+        """``{family: {key: amount}}`` owed at the start of the period."""
+        classifier = self._family_classifier(obj)
+        owed = {}
+        for key, amount in (obj.arrears_owed_at_period_start or {}).items():
+            family = classifier.for_arrears_key(key)
+            owed.setdefault(family, {})[key] = amount
+        return owed
+
     def get_leave(self,obj):
         """The leave breakdown as it was frozen onto the record.
 

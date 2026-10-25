@@ -27,14 +27,16 @@ LOAN_FAMILY = 'loan_deductions'
 ADVANCE_FAMILY = 'advance_deductions'
 OUTSTANDING_FAMILY = 'outstanding_deductions'
 
-#: Serial order in which the engine applies each deduction family. Attendance comes off the
-#: salary first; advance recovery is the most flexible and so is the one short-paid; the
-#: recovery of what *earlier* periods carried forward runs last of all, against whatever is
-#: left.
+#: Serial order of the deduction families on the sheet and in reports - the client's serial,
+#: which is also the order deduction policy v2 spends the salary in
+#: (``calculation.waterfall.STAGE_PLANS``): attendance, TDS, Mess Fooding and the other
+#: regular deductions, loan, advance. Advance recovery is the most flexible and so is the one
+#: short-paid. Arrears from earlier periods are collected inside each family's slot under v2;
+#: as a JSON field they are still their own family, listed last.
 DEDUCTION_FAMILY_ORDER = (
     ATTENDANCE_FAMILY,
-    REGULAR_FAMILY,
     TAX_FAMILY,
+    REGULAR_FAMILY,
     LOAN_FAMILY,
     ADVANCE_FAMILY,
     OUTSTANDING_FAMILY,

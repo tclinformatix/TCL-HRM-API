@@ -206,7 +206,7 @@ def _split_mess_fooding_by_mess(components, splits):
 
     deducted = sum((money(c['amount']) for c in mess), ZERO)
     allocated = sum((money(s['amount']) for s in splits), ZERO)
-    if deducted != allocated:
+    if deducted > allocated or allocated <= ZERO:
         logger.warning(
             "Mess fooding split does not match the deduction (%s split vs %s deducted); "
             "posting it against the employee's own cost centre instead.",
@@ -214,17 +214,50 @@ def _split_mess_fooding_by_mess(components, splits):
         )
         return components
 
-    for split in splits:
-        out.append({
-            'component_ref_id': MESS_FOODING_REF_ID,
-            'label': (
-                f"Mess Fooding - {split['location_name']}"
-                if split.get('location_name') else 'Mess Fooding'
-            ),
-            'amount': str(money(split['amount'])),
-            'cost_center_location_ref': split.get('location_ref') or None,
-        })
+    # A salary that could not cover the whole charge collects only part of it this month
+    # (the rest is carried forward). The part collected is spread over the messes in
+    # proportion to what each charged, so every mess is credited its share rather than the
+    # whole amount falling back onto the eater's cost centre.
+    for split, amount in zip(splits, _pro_rate([money(s['amount']) for s in splits], deducted)):
+        if amount == ZERO:
+            continue
+        out.append(_mess_component(split, amount))
     return out
+
+
+def _mess_component(split, amount, carried=False):
+    component = {
+        'component_ref_id': MESS_FOODING_REF_ID,
+        'label': (
+            f"Mess Fooding - {split['location_name']}"
+            if split.get('location_name') else 'Mess Fooding'
+        ),
+        'amount': str(money(amount)),
+        'cost_center_location_ref': split.get('location_ref') or None,
+    }
+    if carried:
+        component['carried'] = True
+    return component
+
+
+def _pro_rate(weights, total):
+    """``total`` split in proportion to ``weights``, to the paisa, summing exactly.
+
+    Largest remainder: each share is floored to the paisa and the paisas left over go to the
+    largest fractional remainders, so the parts always add back to ``total``.
+    """
+    total = money(total)
+    weight_sum = sum(weights, ZERO)
+    if weight_sum <= ZERO:
+        return [ZERO for _ in weights]
+    paisa = Decimal('0.01')
+    raw = [total * w / weight_sum for w in weights]
+    floored = [(r / paisa).to_integral_value(rounding='ROUND_FLOOR') * paisa for r in raw]
+    left = int(((total - sum(floored, ZERO)) / paisa).to_integral_value())
+    order = sorted(range(len(raw)), key=lambda i: raw[i] - floored[i], reverse=True)
+    for i in order[:left]:
+        floored[i] += paisa
+    return floored
 
 
 def _payroll_location_ref(record):
@@ -292,6 +325,32 @@ def _employee_accrual_row(record, payroll_run, line_items_by_type, mess_fooding_
     if advance_items:
         advance_recovery = sum((money(i.amount) for i in advance_items), ZERO)
 
+    # ── Arrears collected from earlier payrolls ─────────────────────────────
+    # Each is credited where its own family is credited: a carried advance to the employee
+    # advance receivable, a carried loan to the loan receivable, carried TDS to tax payable,
+    # carried mess fooding to the mess. They used to be posted as one anonymous lump to the
+    # other-deductions catch-all — and an advance or loan collected that way was counted a
+    # second time through its AdvanceRecovery/LoanRepayment row, so the employee did not
+    # balance and the run's whole accrual was refused.
+    arrears_items = line_items_by_type.get(
+        _month_tag(payroll_run, 'OUTSTANDING-DEDUCTIONS-FROM-PREVIOUS-PAYROLLS-FOR'), [])
+    advance_carried_fk = sum((money(i.amount) for i in arrears_items if i.advance_id), ZERO)
+    loan_carried_fk = sum((money(i.amount) for i in arrears_items if i.loan_id), ZERO)
+    carried = _carried_components(record, payroll_run, arrears_items)
+
+    if not repayments:
+        # Before approval the loan line items are the whole story; the arrears of a loan
+        # are part of what this run recovers for it.
+        loan_principal += loan_carried_fk
+    loan_principal_carried = min(loan_carried_fk, loan_principal)
+
+    if not _advance_recoveries_for(record):
+        advance_recovery += advance_carried_fk
+    advance_recovery_carried = advance_carried_fk
+
+    tax_carried = carried['tax']
+    tax += tax_carried
+
     # AdvanceRecovery rows are the authority once approval has written them, for the same
     # reason LoanRepayment rows are above. `utils_payroll_approval` writes each row from the
     # same figure that decrements `SalaryAdvance.total_recovered`, in one loop — so crediting
@@ -310,10 +369,10 @@ def _employee_accrual_row(record, payroll_run, line_items_by_type, mess_fooding_
     # post to their own accounts, so they must not appear here as well.
     other_deductions = (
         _components_from_json(record.regular_deductions, mark_mess_fooding=True)
-        + _components_from_json(record.outstanding_deductions)
         + _components_from_json(record.attendance_deductions)
     )
     other_deductions = _split_mess_fooding_by_mess(other_deductions, mess_fooding_splits)
+    other_deductions += carried['components']
 
     net_salary = money(record.net_salary)
     # Every credit leg, including interest. Interest is part of what was withheld from the
@@ -374,7 +433,143 @@ def _employee_accrual_row(record, payroll_run, line_items_by_type, mess_fooding_
         # rather than to the receivable, because interest earned is not money being repaid.
         'loan_interest': str(loan_interest),
         'advance_recovery': str(advance_recovery),
+        # The part of each figure above that collects an arrear an earlier payroll could
+        # not cover. Same account as this month's amount; ERP posts it as its own line.
+        'tax_carried': str(tax_carried),
+        'loan_principal_carried': str(loan_principal_carried),
+        'advance_recovery_carried': str(min(advance_recovery_carried, advance_recovery)),
     }
+
+
+def _carried_components(record, payroll_run, arrears_items):
+    """Split what ``record`` collected from earlier periods' arrears by family.
+
+    Returns ``{'tax': Decimal, 'components': [deduction component, ...]}``. Advances and
+    loans attributed to a balance (their arrears line items carry the FK) are not returned:
+    the caller credits them to the receivables through ``advance_recovery`` /
+    ``loan_principal``. Everything else becomes a deduction component flagged ``carried``:
+
+    * mess fooding keeps the sentinel and goes back to the mess that charged it, using the
+      mess split of the payroll run the arrear was raised in;
+    * an advance or loan arrear with no balance behind it (raised before arrears were
+      attributed) cannot be credited to a receivable HRM never reduced, so it is posted to
+      the catch-all and logged until ``attribute_legacy_arrears_sources`` fixes the data.
+    """
+    from service_payroll.utils.utils_payroll.calculation import families
+
+    by_family = families.carried_by_family(record, list(record.line_items.all()))
+    tax = ZERO
+    components = []
+    for family, keys in by_family.items():
+        for key, amount in keys.items():
+            amount = money(amount)
+            if amount == ZERO:
+                continue
+            label = families.description_of(key)
+            if family == families.TAX:
+                tax += amount
+            elif family in (families.ADVANCE, families.LOAN):
+                attributed = sum(
+                    (money(i.amount) for i in arrears_items
+                     if f'Paid {i.description}' == key
+                     and (i.advance_id if family == families.ADVANCE else i.loan_id)),
+                    ZERO,
+                )
+                unattributed = amount - attributed
+                if unattributed > ZERO:
+                    logger.warning(
+                        "Payroll record %s: %s of carried %s has no %s behind it; posting it "
+                        "to other deductions. Run attribute_legacy_arrears_sources.",
+                        record.pk, unattributed, label, family.lower(),
+                    )
+                    components.append({
+                        'component_ref_id': None, 'label': label,
+                        'amount': str(unattributed), 'carried': True,
+                    })
+            elif family == families.MESS:
+                components.extend(_carried_mess_components(record, payroll_run, key, amount))
+            else:
+                components.append({
+                    'component_ref_id': None, 'label': label,
+                    'amount': str(amount), 'carried': True,
+                })
+    return {'tax': tax, 'components': components}
+
+
+def _carried_mess_components(record, payroll_run, paid_key, amount):
+    """Carried mess fooding, credited to the messes of the run that raised the arrear.
+
+    The arrears rows this run drew down say which run raised them; that run's mess split
+    says which mess fed the employee. Falls back to the employee's own cost centre (no
+    location ref) when the origin cannot be found.
+    """
+    from service_payroll.models import OutstandingDeductions
+    from mess_fooding.util.mess_fooding_payroll_collection_util import (
+        mess_fooding_splits_for_run,
+    )
+
+    carried_key = paid_key[len('Paid '):] if paid_key.startswith('Paid ') else paid_key
+    origin_amounts = {}
+    rows = (OutstandingDeductions.objects
+            .filter(employee_id=record.employee_id)
+            .exclude(payroll_run=payroll_run)
+            .select_related('payroll_run'))
+    for row in rows:
+        for entry in row.payment_history or []:
+            if (isinstance(entry, dict) and entry.get('payroll_run_id') == payroll_run.pk
+                    and entry.get('key') == carried_key):
+                origin_amounts[row.payroll_run] = (
+                    origin_amounts.get(row.payroll_run, ZERO) + money(entry.get('amount_paid'))
+                )
+
+    components = []
+    placed = ZERO
+    for origin_run, origin_amount in origin_amounts.items():
+        splits = list(mess_fooding_splits_for_run(origin_run).get(record.employee_id, ()))
+        origin_amount = min(origin_amount, amount - placed)
+        if origin_amount <= ZERO:
+            continue
+        if splits:
+            weights = [money(s['amount']) for s in splits]
+            for split, part in zip(splits, _pro_rate(weights, origin_amount)):
+                if part > ZERO:
+                    components.append(_mess_component(split, part, carried=True))
+        else:
+            components.append(_mess_component({}, origin_amount, carried=True))
+        placed += origin_amount
+
+    if amount - placed > ZERO:
+        components.append(_mess_component({}, amount - placed, carried=True))
+    return components
+
+
+def _line_items_by_type(record):
+    by_type = {}
+    for item in record.line_items.all():
+        by_type.setdefault(item.line_item_type, []).append(item)
+        # Also index by the plain kind, for the typed-allowance lookup: the stored
+        # line_item_type is the composed MONTHLY-... string, not the bare choice.
+        if item.allowance_type_id:
+            by_type.setdefault('ALLOWANCE', []).append(item)
+    return by_type
+
+
+def build_accrual_payload_row(record):
+    """One record's accrual row, exactly as :func:`build_accrual_payload` builds it.
+
+    For the cost-centre reclass, which has to rebuild the lines the accrual posted for one
+    employee without rebuilding the whole run.
+    """
+    from mess_fooding.util.mess_fooding_payroll_collection_util import (
+        mess_fooding_splits_for_run,
+    )
+
+    payroll_run = record.payroll_run
+    splits = mess_fooding_splits_for_run(payroll_run)
+    return _employee_accrual_row(
+        record, payroll_run, _line_items_by_type(record),
+        splits.get(record.employee_id, ()),
+    )
 
 
 def build_accrual_payload(payroll_run, submitted_by_employee_id=None):
@@ -405,15 +600,8 @@ def build_accrual_payload(payroll_run, submitted_by_employee_id=None):
 
     employees = []
     for record in records:
-        by_type = {}
-        for item in record.line_items.all():
-            by_type.setdefault(item.line_item_type, []).append(item)
-            # Also index by the plain kind, for the typed-allowance lookup: the stored
-            # line_item_type is the composed MONTHLY-... string, not the bare choice.
-            if item.allowance_type_id:
-                by_type.setdefault('ALLOWANCE', []).append(item)
         employees.append(_employee_accrual_row(
-            record, payroll_run, by_type,
+            record, payroll_run, _line_items_by_type(record),
             mess_fooding_splits.get(record.employee_id, ()),
         ))
 
@@ -538,3 +726,66 @@ def build_disbursement_payload(payroll_run, records, instruction, payment_date,
     }
     payload.update(instruction.as_payload())
     return payload
+
+
+def run_cost_center_coverage(payroll_run):
+    """
+    ERP's answer to "can every employee in this run be charged to a cost centre?".
+
+    The run's own employees - leavers included - at the location frozen on each record,
+    which is exactly the population and the locations the accrual will be posted with. The
+    company-wide prompt looks only at active employees and their current location, which is
+    how an inactive leaver still on a run slipped through to a failed accrual.
+
+    Returns ERP's payload (``unassigned_employees``, ``unassigned_employee_count``,
+    ``checked``). Raises ``ERPAccountingError`` when ERP cannot be asked.
+    """
+    from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
+        ERPAccountingClient,
+    )
+
+    rows = [
+        {'employee_id': str(employee_id),
+         'payroll_location_id': str(location_id) if location_id else None}
+        for employee_id, location_id in (payroll_run.payroll_records
+                                         .order_by('employee_id')
+                                         .values_list('employee_id', 'payroll_location_id'))
+    ]
+    if not rows:
+        return {'checked': 0, 'unassigned_employees': [], 'unassigned_employee_count': 0}
+    return ERPAccountingClient().cost_center_coverage(payroll_run.company_id, rows)
+
+
+def check_run_cost_center_coverage(payroll_run):
+    """
+    Refuse to send a run for approval that its accrual would refuse later.
+
+    Raises ``ValidationError`` naming every employee ERP cannot charge, with the reason and
+    the location. An unreachable ERP refuses too: approving a run whose accrual cannot be
+    verified only moves the failure to a Celery retry nobody is watching.
+    """
+    from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
+        ERPAccountingError,
+    )
+
+    try:
+        coverage = run_cost_center_coverage(payroll_run)
+    except ERPAccountingError as e:
+        raise ValidationError(
+            f"Could not verify the cost centres of payroll run {payroll_run.pk} with ERP: "
+            f"{e.message} Try again once ERP is reachable.")
+    unassigned = coverage.get('unassigned_employees') or []
+    if not unassigned:
+        return coverage
+    shown = '; '.join(
+        f"{row.get('employee_id')}"
+        + (f" {row.get('employee_name')}" if row.get('employee_name') else '')
+        + (f" @ {row.get('working_location_name')}" if row.get('working_location_name') else '')
+        + f" ({row.get('reason_label') or row.get('reason')})"
+        for row in unassigned[:15])
+    if len(unassigned) > 15:
+        shown += f'; and {len(unassigned) - 15} more'
+    raise ValidationError(
+        f"{len(unassigned)} employee(s) in this payroll run have no cost centre to charge "
+        f"their salary to: {shown}. Assign them a cost centre (the run page lists them, "
+        "leavers included) and finalize again.")

@@ -26,6 +26,7 @@ from .session_security import (
 )
 from employee.models import EmployeeContactInformation
 from utils.services.email.automated_email_service import AutomatedEmailService
+from system_manager.tasks import send_email
 from system_manager.utils.private_user_data import PrivateUserData
 from utils.crud_logging import log_crud_operation
 from business_company.utils_audit import AuditLogMixin
@@ -701,19 +702,24 @@ class PasswordResetRequestView(views.APIView):
 
     def _send_reset_email(self, user, code):
         """
-        Send password reset email to user.
+        Queue the password reset email for the user.
+
+        Sent through the same Celery task leave notifications use, so the
+        request does not wait on SMTP.
 
         Args:
             user (User): User to send reset email to
             code (str): Reset code
 
         Returns:
-            tuple: (email_status, email_message, log_id) from email service
+            tuple: (queued, message, log_id). log_id is always None: the email
+            log is written by the worker once the email actually goes out.
         """
-        # Get email addresses
         try:
+            expires_at = (timezone.now() + timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
             if user.employee_profile:
-                contact_info = EmployeeContactInformation.objects.get(employee_id=user.employee_profile)
+                employee = user.employee_profile
+                contact_info = EmployeeContactInformation.objects.get(employee_id=employee)
                 personal_email = contact_info.employee_personal_email
                 work_email = contact_info.employee_office_email if contact_info.employee_office_email else ''
 
@@ -721,40 +727,43 @@ class PasswordResetRequestView(views.APIView):
                 if work_email:
                     to_emails.append(work_email)
 
+                employee_id = employee.employee_id
                 context_data = {
                     'reset_code': code,
                     'user_id': user.id,
-                    'expires_at': (timezone.now() + timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S'),
-                    'employee_name': user.employee_profile.employee_first_name,
-                    'company_name': user.employee_profile.employee_company.name if user.employee_profile.employee_company else "Company"
+                    'employee_id': employee_id,
+                    'expires_at': expires_at,
+                    'employee_name': employee.employee_full_name(),
+                    'company_name': employee.employee_company.name if employee.employee_company else "Company"
                 }
             else:
                 # User without employee profile (e.g. admin)
                 to_emails = [user.email] if user.email else []
+                employee_id = user.username
                 context_data = {
                     'reset_code': code,
                     'user_id': user.id,
-                    'expires_at': (timezone.now() + timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S'),
+                    'employee_id': employee_id,
+                    'expires_at': expires_at,
                     'employee_name': user.username,
                     'company_name': "Company"
                 }
 
-            # Send reset email
-            email_service = AutomatedEmailService()
+            if not to_emails:
+                return False, "No email address found", None
 
-            return email_service.send_email(
+            send_email.delay(
                 to_emails=to_emails,
-                subject="Password Reset Code",
-                text_content=f"Your password reset code is: {code}",
-                purpose='auth',
+                subject=f"Password Reset Code - {employee_id}",
                 template_name="password_reset_code",
                 context_data=context_data,
-                attachments=None
+                purpose='auth'
             )
+            return True, "Email queued", None
 
         except Exception as e:
-            # Handle any error in email sending
-            logger.error("Error sending password reset email: %s", e)
+            # Handle any error in queueing the email
+            logger.error("Error queueing password reset email: %s", e)
             return False, str(e), None
 
 

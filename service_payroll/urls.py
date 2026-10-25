@@ -443,6 +443,7 @@ payroll_run_routes = [
     # pre-check were unreachable — the payroll frontend had no way to show a voucher or
     # warn that ERP was unconfigured, which is most of why the integration looked absent.
     path('<int:pk>/erp-vouchers/', PayrollRunViewSet.as_view({'get': 'erp_vouchers'}), name='payroll-run-erp-vouchers'),
+    path('<int:pk>/cost-center-coverage/', PayrollRunViewSet.as_view({'get': 'cost_center_coverage'}), name='payroll-run-cost-center-coverage'),
     path('<int:pk>/reverse-vouchers/', PayrollRunViewSet.as_view({'post': 'reverse_vouchers'}), name='payroll-run-reverse-vouchers'),
     path('<int:pk>/retry-vouchers/', PayrollRunViewSet.as_view({'post': 'retry_vouchers'}), name='payroll-run-retry-vouchers'),
     path('erp-bank-accounts/', PayrollRunViewSet.as_view({'get': 'erp_bank_accounts'}), name='payroll-run-erp-bank-accounts'),

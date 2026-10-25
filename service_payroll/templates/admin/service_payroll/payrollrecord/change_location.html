@@ -1,0 +1,46 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+  &rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+  &rsaquo; {{ title }}
+</div>
+{% endblock %}
+
+{% block content %}
+<p>
+  Correct the salary location of <strong>{{ records|length }}</strong> record(s) of
+  <strong>{{ run.run_name }}</strong> ({{ run.get_status_display }}). Amounts do not change.
+  If the run's accrual voucher is already in ERP, a cost-centre reclass voucher is raised for
+  each record, moving that employee's expense and payable lines to the new location's cost centre.
+</p>
+
+<table>
+  <thead><tr><th>Employee</th><th>Name</th><th>Current salary location</th><th>Net pay</th></tr></thead>
+  <tbody>
+  {% for record in records %}
+    <tr>
+      <td>{{ record.employee.employee_id }}</td>
+      <td>{{ record.employee.employee_full_name }}</td>
+      <td>{{ record.payroll_location|default:"-" }}</td>
+      <td>{{ record.net_salary }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  {% for record in records %}
+    <input type="hidden" name="{{ action_checkbox_name }}" value="{{ record.pk }}">
+  {% endfor %}
+  <input type="hidden" name="action" value="{{ action_name }}">
+  <input type="hidden" name="apply" value="1">
+  <input type="submit" class="default" value="Change salary location">
+  <a href="{% url opts|admin_urlname:'changelist' %}" class="button cancel-link">Cancel</a>
+</form>
+{% endblock %}

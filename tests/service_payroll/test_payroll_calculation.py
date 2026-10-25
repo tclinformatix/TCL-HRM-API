@@ -541,9 +541,10 @@ class DeductionOrderTests(PayrollEngineTestCase):
     """1.6 — jsonb loses key order, so the sequence comes from the line items instead."""
 
     def test_family_order_is_the_order_the_waterfall_applies(self):
+        # The client's serial: TDS before Mess Fooding and the other regular deductions.
         self.assertEqual(
             ordering.DEDUCTION_FAMILY_ORDER,
-            ('attendance_deductions', 'regular_deductions', 'tax_deductions',
+            ('attendance_deductions', 'tax_deductions', 'regular_deductions',
              'loan_deductions', 'advance_deductions', 'outstanding_deductions'),
         )
 
@@ -2486,11 +2487,53 @@ class LoanArrearsAreNotReBilledTests(PayrollEngineTestCase):
         )
         PayrollApprovalUtil()._process_financial_updates(run)
 
+    def _short_paid_january(self, version):
+        loan = self._loan(self.employee_a, amount='90000.00', installment='45000.00')
+        january = self._payroll_run(
+            self.period_jan, [self.location_a], [self.employee_a], 'January',
+        )
+        january.deduction_policy_version = version
+        january.save(update_fields=['deduction_policy_version'])
+        self._calculate(january, self.employee_a)
+        self._approve(january)
+        february = self._payroll_run(
+            self.period_feb, [self.location_a], [self.employee_a], 'February',
+        )
+        february.deduction_policy_version = version
+        february.save(update_fields=['deduction_policy_version'])
+        return loan, january, february
+
+    def test_v2_collects_the_carried_installment_before_the_current_one(self):
+        """Deduction policy v2: a family's arrears are collected just before its current
+        amount. February's 30,000 salary pays January's 15,000 loan arrear first and can
+        then cover only half of this month's 30,000 installment; the other half is
+        carried - the older debt is cleared before the newer one."""
+        loan, january, february = self._short_paid_january(2)
+        record = self._calculate(february, self.employee_a)
+
+        carried_key = 'Outstanding Personal Loan'
+        self.assertEqual(record.outstanding_deductions, {f'Paid {carried_key}': 15000.0})
+        self.assertEqual(record.loan_deductions['Personal Loan'], 15000.0)
+        self.assertEqual(record.outstanding_deductions_for_current_month[carried_key], 15000.0)
+
+        arrears = OutstandingDeductions.objects.get(employee=self.employee_a, payroll_run=january)
+        self.assertEqual(arrears.outstanding[carried_key], 0.0)
+        # The collected arrear arrives with its loan FK, so approval settles the balance.
+        item = record.line_items.get(description=carried_key)
+        self.assertEqual(item.loan_id, loan.pk)
+        # And the new shortfall is filed as a loan arrear for March to collect in its slot.
+        raised = OutstandingDeductions.objects.get(employee=self.employee_a, payroll_run=february)
+        self.assertEqual(raised.outstanding_families[carried_key], 'LOAN')
+
     def test_a_short_paid_loan_installment_is_not_billed_again(self):
         loan = self._loan(self.employee_a, amount='90000.00', installment='45000.00')
         january = self._payroll_run(
             self.period_jan, [self.location_a], [self.employee_a], 'January',
         )
+        # The v1 rule (all arrears collected after the current deductions), kept for the
+        # runs calculated before v2.
+        january.deduction_policy_version = 1
+        january.save(update_fields=['deduction_policy_version'])
         self._calculate(january, self.employee_a)
 
         arrears = OutstandingDeductions.objects.get(
@@ -2512,6 +2555,8 @@ class LoanArrearsAreNotReBilledTests(PayrollEngineTestCase):
         february = self._payroll_run(
             self.period_feb, [self.location_a], [self.employee_a], 'February',
         )
+        february.deduction_policy_version = 1
+        february.save(update_fields=['deduction_policy_version'])
         record = self._calculate(february, self.employee_a)
 
         # The installment is 45,000 and the balance would support it, but 15,000 of it is

@@ -874,6 +874,38 @@ class PayrollRecordViewSetTestCase(BasePayrollTestCase):
         self.payroll_record.refresh_from_db()
         self.assertEqual(self.payroll_record.remarks, 'Salary adjustment')
 
+    def _patch_records(self, row):
+        return self.client.patch(f'{self.base_url}update/', {'payroll_records': [row]}, format='json')
+
+    def test_changing_monthly_salary_needs_its_own_permission(self):
+        """`update` alone saves the row; a changed base_salary also needs `edit-monthly-salary`."""
+        with mock.patch('service_payroll.views.payroll.payroll_record.can_edit_monthly_salary',
+                        return_value=False):
+            response = self._patch_records({'id': self.payroll_record.id, 'base_salary': '6000.00'})
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn('Monthly Salary', str(response.data))
+        self.payroll_record.refresh_from_db()
+        self.assertEqual(self.payroll_record.base_salary, Decimal('5000.00'))
+
+    def test_an_unchanged_monthly_salary_needs_no_extra_permission(self):
+        """The sheet sends the whole row, salary included - only a change is gated."""
+        with mock.patch('service_payroll.views.payroll.payroll_record.can_edit_monthly_salary',
+                        return_value=False):
+            response = self._patch_records({'id': self.payroll_record.id, 'base_salary': 5000,
+                                            'remarks': 'Days fixed'})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.payroll_record.refresh_from_db()
+        self.assertEqual(self.payroll_record.remarks, 'Days fixed')
+
+    def test_a_permitted_user_changes_monthly_salary(self):
+        response = self._patch_records({'id': self.payroll_record.id, 'base_salary': '6000.00'})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.payroll_record.refresh_from_db()
+        self.assertEqual(self.payroll_record.base_salary, Decimal('6000.00'))
+
     def test_update_approved_payroll_record_should_fail(self):
         """Records are frozen once the run is approved - the money has been committed."""
         self.payroll_run.status = 'APPROVED'
@@ -1124,7 +1156,11 @@ class PayrollIntegrationTestCase(BasePayrollTestCase):
 
         # Step 3: Finalize payroll — pushes it into the ERP signatory chain
         url = f'/api/service_payroll/payroll-runs/{payroll_run_id}/finalize/'
-        with mock.patch(SIGNATORY_CLIENT) as client:
+        # Finalizing first asks ERP whether every employee has a cost centre; ERP is
+        # offline in the suite, so it answers "all covered" here.
+        with mock.patch(SIGNATORY_CLIENT) as client, mock.patch(
+                'service_payroll.utils._utils_erp_accounting.utils_payroll_accounting'
+                '.run_cost_center_coverage', return_value={'unassigned_employees': []}):
             client.return_value.check_existing_layers.return_value = False
             response = self.client.post(url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)

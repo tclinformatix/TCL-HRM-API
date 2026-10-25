@@ -4,11 +4,11 @@ How much salary advance an employee may still take against a pay period.
 A salary advance is repaid in full from the salary of one pay period (its
 ``recovery_start_period``). Two limits follow, and the request must satisfy both:
 
-* **Basic salary.** Everything the employee still owes on advances — pending, approved
-  and disbursed alike — plus the new request may not exceed their basic salary
+* **Basic salary.** What open advances — pending, approved and disbursed alike — will take
+  out of *this period's* salary, plus the new request, may not exceed the basic salary
   (``EmployeeSalaryStructure.salary_amount``, the figure the payroll engine calls
-  ``base_salary``). Counting the open ones is what stops several basic-sized advances
-  being stacked one after another.
+  ``base_salary``). Advances repaid from other periods are settled there and do not
+  count; stacking several basic-sized advances on one salary is what the cap stops.
 
 * **Projected net pay.** The advance comes out of that period's salary, so it may not
   exceed what the salary will be once everything else has come off it. That figure is
@@ -16,6 +16,10 @@ A salary advance is repaid in full from the salary of one pay period (its
   with tax, mess fooding, loans and the advances payroll already recovers. Advances the
   engine cannot see yet (PENDING / APPROVED, not disbursed) that recover in the same
   period are taken off on top, or two requests could each claim the same headroom.
+
+HR may skip or reduce loan installments for the period (``loan_adjustments``); the
+projection prices the salary with them, and payroll honours them once the advance is
+approved. See :mod:`.loan_adjustments`.
 
 An advance that would push the salary below zero is not an advance against that salary;
 the waterfall would carry the shortfall into the next period, which is exactly the
@@ -33,6 +37,8 @@ from service_payroll.utils.utils_payroll.employment_period import get_salary_str
 from service_payroll.utils.utils_payroll.net_pay_projection import (
     NetPayProjection, ProjectionOptions,
 )
+
+from .loan_adjustments import LOAN_OVERRIDES, advance_adjustments, merge, saved_adjustments
 
 ZERO = Decimal('0.00')
 
@@ -78,11 +84,17 @@ def is_capped_advance(advance):
 
 class AdvanceHeadroom:
 
-    def __init__(self, employee, pay_period, exclude_pk=None, use_cache=True):
+    def __init__(self, employee, pay_period, exclude_pk=None, use_cache=True,
+                 loan_adjustments=None):
+        """``loan_adjustments`` (``{loan_pk: amount}``) are this advance's own. ``None`` means
+        "as saved on ``exclude_pk``" — what the submit and approval re-checks want."""
         self.employee = employee
         self.pay_period = pay_period
         self.exclude_pk = exclude_pk
         self.use_cache = use_cache
+        if loan_adjustments is None and exclude_pk:
+            loan_adjustments = advance_adjustments(SalaryAdvance(pk=exclude_pk))
+        self.loan_adjustments = loan_adjustments or {}
 
     def _open_advances(self):
         queryset = SalaryAdvance.objects.filter(employee=self.employee, status__in=OPEN_STATUSES)
@@ -96,17 +108,21 @@ class AdvanceHeadroom:
         if structure is None:
             return None
         basic_cap = _money(structure.salary_amount)
-        outstanding = sum((_money(a.remaining_balance) for a in self._open_advances()), ZERO)
+        same_period = self._recovering_this_period(OPEN_STATUSES)
         return {
             'basic_cap': basic_cap,
-            'outstanding_advances': outstanding,
-            'basic_headroom': max(ZERO, basic_cap - outstanding),
+            'same_period_advances': same_period,
+            'basic_headroom': max(ZERO, basic_cap - same_period),
         }
 
     def _pending_same_period(self):
         """What not-yet-disbursed open advances will take out of this period's salary."""
+        return self._recovering_this_period(NOT_YET_RECOVERABLE)
+
+    def _recovering_this_period(self, statuses):
+        """What open advances in ``statuses`` will take out of this period's salary."""
         total = ZERO
-        for advance in self._open_advances().filter(status__in=NOT_YET_RECOVERABLE):
+        for advance in self._open_advances().filter(status__in=statuses):
             start = advance.recovery_start_period
             if start is None or start.start_date > self.pay_period.end_date:
                 continue
@@ -123,7 +139,14 @@ class AdvanceHeadroom:
         from .utils_advance_recovery_period import is_valid_recovery_start
 
         options = ProjectionOptions(use_cache=self.use_cache)
-        projection = NetPayProjection(self.employee, self.pay_period, options).run()
+        token = LOAN_OVERRIDES.set({
+            **(LOAN_OVERRIDES.get() or {}),
+            (self.employee.pk, self.pay_period.pk): self.effective_loan_adjustments(),
+        })
+        try:
+            projection = NetPayProjection(self.employee, self.pay_period, options).run()
+        finally:
+            LOAN_OVERRIDES.reset(token)
         scenario = projection['scenario']
         result = {
             'scenario': scenario,
@@ -162,9 +185,46 @@ class AdvanceHeadroom:
             'net_cap': net_cap,
             'max_requestable': max_requestable,
             'binding_constraint': binding,
+            'loans': self.loans(),
             'evaluated_at': timezone.now(),
         }
         return result
+
+    def effective_loan_adjustments(self):
+        """What payroll will apply for the period if this advance is approved: approved
+        advances' adjustments, with this one's own on top (the lower amount wins)."""
+        merged = saved_adjustments(self.employee, self.pay_period, exclude_pk=self.exclude_pk)
+        for loan_pk, amount in self.loan_adjustments.items():
+            merge(merged, loan_pk, amount, self.exclude_pk)
+        return merged
+
+    def loans(self):
+        """The loans the period recovers, with the installment due and any adjustment."""
+        from service_payroll.models import EmployeeLoan
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+
+        others = saved_adjustments(self.employee, self.pay_period, exclude_pk=self.exclude_pk)
+        loans = (EmployeeLoan.objects
+                 .filter(employee=self.employee, status__in=EmployeeLoan.RECOVERABLE_STATUSES,
+                         remaining_balance__gt=0,
+                         repayment_start_date__lte=self.pay_period.end_date)
+                 .select_related('loan_type', 'employee__employee_company__payroll_settings')
+                 .order_by('loan_date'))
+        rows = []
+        for loan in loans:
+            other = others.get(loan.pk)
+            rows.append({
+                'id': loan.pk,
+                'name': loan.loan_type.loan_name,
+                'scheduled_amount': _money(
+                    PayrollUtils._calculate_monthly_loan_deduction(loan, self.pay_period)),
+                'remaining_balance': _money(loan.remaining_balance),
+                'adjusted_amount': self.loan_adjustments.get(loan.pk),
+                # Already adjusted by another approved advance recovering from this period.
+                'other_adjustment': (
+                    {'amount': other[0], 'advance': other[1]} if other else None),
+            })
+        return rows
 
     @staticmethod
     def refusal_message(evaluation, amount):
@@ -180,7 +240,8 @@ class AdvanceHeadroom:
             return (
                 f"The most that can be advanced is {headroom['max_requestable']:,.0f}. "
                 f"Advances may not exceed the basic salary of {headroom['basic_cap']:,.2f}, "
-                f"and {headroom['outstanding_advances']:,.2f} is already owed on other advances."
+                f"and {headroom['same_period_advances']:,.2f} is already committed to other "
+                f"advances repaid from {period}."
             )
         detail = f"the projected net salary for {period} is {headroom['projected_net']:,.2f}"
         if headroom['pending_same_period_advances'] > ZERO:
@@ -197,20 +258,24 @@ class AdvanceHeadroom:
                 return 'No salary structure covers this pay period.'
             if _money(amount) > basic['basic_headroom']:
                 return (
-                    f"This advance would take what the employee owes on advances to "
-                    f"{basic['outstanding_advances'] + _money(amount):,.2f}, above their basic "
+                    f"This advance would take what advances recover from "
+                    f"{self.pay_period.period_name} to "
+                    f"{basic['same_period_advances'] + _money(amount):,.2f}, above the basic "
                     f"salary of {basic['basic_cap']:,.2f}."
                 )
             return None
         return self.refusal_message(self.evaluate(), amount)
 
 
-def headroom_for(employee, pay_period_id, exclude_advance_id=None):
+def headroom_for(employee, pay_period_id, exclude_advance_id=None, loan_adjustments=None):
     """The headroom endpoints' shared body. Raises ``ValidationError`` on bad input.
 
     The period must belong to the employee's company and the excluded advance (the draft
-    being edited) to the employee — both are ids from the client.
+    being edited) to the employee — both are ids from the client. ``loan_adjustments`` is the
+    raw ``[{loan, amount}]`` from Salary Advance Management; only HR's endpoint passes it, and
+    ``None`` means "as saved on the excluded advance".
     """
+    from . import loan_adjustments as adjustments_module
     from rest_framework.exceptions import ValidationError
     from service_payroll.models import PayPeriod
 
@@ -229,4 +294,8 @@ def headroom_for(employee, pay_period_id, exclude_advance_id=None):
         ).values_list('pk', flat=True).first()
         if exclude_pk is None:
             raise ValidationError({'exclude_advance': 'That advance is not this employee\'s.'})
-    return AdvanceHeadroom(employee, pay_period, exclude_pk=exclude_pk).evaluate()
+    if loan_adjustments is not None:
+        loan_adjustments = adjustments_module.validate(
+            employee, adjustments_module.parse(loan_adjustments))
+    return AdvanceHeadroom(employee, pay_period, exclude_pk=exclude_pk,
+                           loan_adjustments=loan_adjustments).evaluate()

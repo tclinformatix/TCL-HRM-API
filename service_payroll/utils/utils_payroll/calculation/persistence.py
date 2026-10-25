@@ -6,10 +6,12 @@ edits and the disbursement pays; ``PayrollRecordSystemGenerated`` is the untouch
 calculated" original, kept so an edited payroll can always be compared against what the
 system originally produced. Same for line items and for carried-forward arrears.
 
-The two copies are identical in every field except the ones the arrears recovery touches —
-the mirror consumes its own ``OutstandingDeductionsSystemGenerated`` rows, so its
-``net_salary``, ``total_deductions`` and ``arrears_owed_at_period_start`` can differ once
-someone has edited the live record. Everything else is the same value written twice.
+The two copies are identical in every field except the ones the deduction waterfall
+decides: the mirror collects its own ``OutstandingDeductionsSystemGenerated`` rows, and once
+arrears are collected between this month's deductions (deduction policy v2) the salary left
+at every stage can differ between the copies. So the paid deduction dicts, the shortfall,
+``net_salary``, ``total_deductions`` and ``arrears_owed_at_period_start`` are per copy.
+Everything else is the same value written twice.
 
 It used to be written out twice too: ~200 lines of field-by-field constructor, duplicated
 with three names changed. This module takes one payload and writes both, so a new field
@@ -59,7 +61,8 @@ def write_line_items(line_item_model, record, line_items):
 
 
 def write_outstanding(outstanding_model, employee, payroll_run, record,
-                      total_outstanding, outstanding, outstanding_sources=None):
+                      total_outstanding, outstanding, outstanding_sources=None,
+                      outstanding_families=None):
     """Raise this month's shortfall, for a later run to collect.
 
     ``outstanding_sources`` names the advance or loan behind each carried key, so the later
@@ -72,4 +75,6 @@ def write_outstanding(outstanding_model, employee, payroll_run, record,
         total_outstanding=total_outstanding,
         outstanding=outstanding,
         outstanding_sources=outstanding_sources or {},
+        # The family each key was raised from, so a v2 run collects it in that slot.
+        outstanding_families=outstanding_families or {},
     )

@@ -36,6 +36,27 @@ def send_payroll_email_chunk(self, email_chunk):
 _ACCRUAL_BACKOFF = [30, 120, 300, 900, 3600]
 
 
+def settle_after_accrual(payroll_run, response):
+    """
+    Close the records the accrual has just paid in full by deduction (net salary zero).
+
+    Never raises: the accrual is in ERP by now, and a failure here must not make the task
+    retry a posting that already succeeded. ``settle_zero_net_records --run`` repeats it.
+    """
+    from datetime import date as _date
+
+    from .utils.utils_payroll.utils_payroll_disbursement import PayrollDisbursementUtils
+
+    try:
+        voucher_date = response.get('voucher_date')
+        settled_on = _date.fromisoformat(voucher_date) if voucher_date else None
+        settled = PayrollDisbursementUtils.settle_zero_net_records(payroll_run, settled_on=settled_on)
+        if settled:
+            logger.info("Run %s: settled %s zero-net record(s) by deduction", payroll_run.pk, len(settled))
+    except Exception:
+        logger.exception("Run %s: settling zero-net records failed", payroll_run.pk)
+
+
 @shared_task(bind=True, max_retries=5)
 def post_payroll_accrual(self, payroll_run_id, submitted_by_employee_id=None,
                          attempt_offset=0):
@@ -116,7 +137,7 @@ def post_payroll_accrual(self, payroll_run_id, submitted_by_employee_id=None,
             "Payroll accrual for run %s failed (attempt %s): %s",
             payroll_run_id, attempts, message,
         )
-        if self.request.retries >= self.max_retries:
+        if getattr(e, 'is_instance_mismatch', False) or self.request.retries >= self.max_retries:
             # Stop retrying automatically, but leave the FAILED row: it is what tells anyone
             # this run never reached the ledger, and it is what the run page's manual retry
             # acts on once the cause named in `last_error` has been fixed.
@@ -129,6 +150,7 @@ def post_payroll_accrual(self, payroll_run_id, submitted_by_employee_id=None,
         source_type=source_type, source_id=payroll_run.pk, response=response,
         company=payroll_run.company,
     )
+    settle_after_accrual(payroll_run, response)
     logger.info(
         "Payroll accrual posted for run %s: voucher %s for %s (%s) — %s",
         payroll_run_id, response.get('voucher_no'), response.get('amount'),
@@ -159,3 +181,63 @@ def auto_update_fiscal_years(company_id=None):
             logger.info(f"Fiscal year updated for company {setting.company.name} to {setting.fiscal_start} - {setting.fiscal_end}")
 
     return {'updated_companies': updated}
+
+
+@shared_task(bind=True, max_retries=5)
+def post_payroll_cost_center_reclass(self, change_id):
+    """
+    Post the cost-centre reclass for one ``PayrollRecordLocationChange``.
+
+    Queued on commit by ``payroll_location_change.change_record_payroll_location`` when the
+    run's accrual is already in ERP. Retried like the accrual: a refusal is often fixed by an
+    admin (a location with no cost centre) and the next attempt then succeeds. The outcome is
+    written onto the change row, so the admin page shows whether the ledger followed.
+    """
+    from django.core.exceptions import ValidationError
+
+    from .models import ERPVoucherReference, PayrollRecordLocationChange
+    from .utils._utils_erp_accounting.utils_erp_accounting_client import (
+        ERPAccountingClient, ERPAccountingError,
+    )
+    from .utils._utils_erp_accounting.utils_voucher_reference import record_posted
+    from .utils.utils_payroll.payroll_location_change import build_reclass_payload
+
+    change = (PayrollRecordLocationChange.objects
+              .select_related('payroll_record', 'payroll_run', 'payroll_run__pay_period',
+                              'payroll_run__company', 'changed_by')
+              .filter(pk=change_id).first())
+    if change is None or change.erp_status in (PayrollRecordLocationChange.ERP_POSTED,
+                                               PayrollRecordLocationChange.ERP_NO_CHANGE):
+        return
+
+    change.attempts += 1
+    try:
+        response = ERPAccountingClient().post_cost_center_reclass(build_reclass_payload(change))
+    except (ERPAccountingError, ValidationError) as e:
+        message = getattr(e, 'message', None) or getattr(e, 'messages', [None])[0] or str(e)
+        change.erp_status = PayrollRecordLocationChange.ERP_FAILED
+        change.last_error = message
+        change.save(update_fields=['erp_status', 'last_error', 'attempts'])
+        logger.error("Cost centre reclass for location change %s failed: %s", change_id, message)
+        if getattr(e, 'is_instance_mismatch', False) or self.request.retries >= self.max_retries:
+            return
+        raise self.retry(
+            exc=e, countdown=_ACCRUAL_BACKOFF[min(self.request.retries, len(_ACCRUAL_BACKOFF) - 1)],
+        )
+
+    outcome = response.get('outcome')
+    if outcome == 'POSTED':
+        record_posted(
+            source_type=ERPVoucherReference.SOURCE_PAYROLL_CC_RECLASS,
+            source_id=change.erp_source_id, response=response,
+            company=change.payroll_run.company,
+        )
+        change.erp_status = PayrollRecordLocationChange.ERP_POSTED
+        change.erp_voucher_no = response.get('voucher_no') or ''
+    elif outcome == 'NO_CHANGE':
+        change.erp_status = PayrollRecordLocationChange.ERP_NO_CHANGE
+    else:
+        change.erp_status = PayrollRecordLocationChange.ERP_NOT_REQUIRED
+    change.last_error = response.get('detail') or ''
+    change.save(update_fields=['erp_status', 'erp_voucher_no', 'last_error', 'attempts'])
+    return change.erp_voucher_no

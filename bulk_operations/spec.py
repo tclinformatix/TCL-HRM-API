@@ -386,6 +386,27 @@ class BulkUploadSpec:
     #: Instructional lines written into every template.
     instructions: tuple = ()
 
+    #: Header texts of a retired template layout. A file carrying any of them is refused
+    #: with ``legacy_headers_message`` instead of being mapped: after a column is renamed
+    #: its old header can name a *different* column of the new layout, and an edit typed
+    #: into it would be read into the wrong field or silently dropped.
+    legacy_headers: tuple = ()
+    legacy_headers_message: str = ''
+
+    #: Header texts of a retired template layout. A file carrying any of them is refused
+    #: with ``legacy_headers_message`` instead of being mapped: after a column is renamed
+    #: its old header can name a *different* column of the new layout, and an edit typed
+    #: into it would be read into the wrong field or silently dropped.
+    legacy_headers: tuple = ()
+    legacy_headers_message: str = ''
+
+    #: Header texts of a retired template layout. A file carrying any of them is refused
+    #: with ``legacy_headers_message`` instead of being mapped: after a column is renamed
+    #: its old header can name a *different* column of the new layout, and an edit typed
+    #: into it would be read into the wrong field or silently dropped.
+    legacy_headers: tuple = ()
+    legacy_headers_message: str = ''
+
     # ── Introspection helpers ────────────────────────────────────────────────
 
     @property

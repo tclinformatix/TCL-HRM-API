@@ -15,6 +15,8 @@ from service_payroll.bulk_upload.specs.payroll_record import payroll_record_bulk
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
 from service_payroll.utils.utils_payroll.payroll_location import RECORD_SNAPSHOT_SELECT
 from service_payroll.utils.utils_payroll.utils_payroll_search import PayrollSearch
+from service_payroll.utils.utils_payroll.salary_edit_permission import (
+    changed_salaries, can_edit_monthly_salary)
 from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.metadata_builder import MetadataBuilder
 
@@ -212,6 +214,19 @@ class PayrollRecordViewSet(BulkJobActionsMixin, AuditLogMixin, viewsets.ViewSet)
                             status=status.HTTP_400_BAD_REQUEST
                         )
                 
+            # The row is sent whole, so only a salary that actually changed needs the
+            # separate permission; the save is refused outright rather than half applied.
+            salary_changed_for = changed_salaries(payroll_records_data)
+            if salary_changed_for and not can_edit_monthly_salary(request.user):
+                return Response(
+                    {
+                        'error': 'Permission denied',
+                        'detail': 'You do not have permission to change Monthly Salary '
+                                  f'(changed for: {", ".join(salary_changed_for)}).',
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
             updated_data = []
             payroll_run = None
             failed_updates = []

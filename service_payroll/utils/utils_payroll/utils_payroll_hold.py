@@ -201,6 +201,13 @@ class PayrollHoldUtils:
                     'note': note,
                 },
             )
+        # A released salary of zero has nothing to wait for: it is settled now, as it would
+        # have been when the accrual posted had it not been held.
+        from service_payroll.utils.utils_payroll.utils_payroll_disbursement import (
+            PayrollDisbursementUtils,
+        )
+        for run in {hold.payroll_run_id: hold.payroll_run for hold in holds}.values():
+            PayrollDisbursementUtils.settle_zero_net_records(run)
         return holds
 
     def _acting_employee(self):

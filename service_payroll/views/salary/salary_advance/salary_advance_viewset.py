@@ -76,6 +76,9 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 employee,
                 request.query_params.get('recovery_start_period'),
                 request.query_params.get('exclude_advance'),
+                # HR only: skip or reduce loan installments for the period. Absent means
+                # "as saved on the excluded advance".
+                request.query_params.get('loan_adjustments'),
             )
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
