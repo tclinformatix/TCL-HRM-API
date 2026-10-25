@@ -426,7 +426,7 @@ class SheetLayoutTests(PayrollEngineTestCase):
         self.assertEqual(next(c.label for c in columns if c.key == 'total_benefits'), 'Total')
         self.assertFalse([c for c in columns if c.sub])
         deduction_labels = [c.label for c in columns if c.group == 'Other Deductions']
-        self.assertEqual(deduction_labels, ['TDS', 'Mess Fooding', 'Loan', 'Advance', 'Total'])
+        self.assertEqual(deduction_labels, ['TDS', 'Mess Fooding', 'Loan', 'Advance', 'Total Adjustment'])
 
         values = rows[0]['_sheet']['deductions']
         advance = next(c for c in columns if c.group == 'Other Deductions' and c.label == 'Advance')

@@ -48,6 +48,7 @@ GROSS_SALARY = 'Gross Salary'
 NET_PAYABLE = 'Net Payable'
 REMARKS = 'Remarks'
 DEDUCTION_TOTAL = 'Total'
+DEDUCTION_TOTAL_COMPACT = 'Total Adjustment'
 
 CARRIED = 'Carried'
 CURRENT = 'Current'
@@ -494,7 +495,8 @@ def sheet_columns(rows, compact=False, short_leave=False):
     """Every column of the employee table for ``rows`` (export row dicts), in sheet order.
 
     ``compact`` gives the layout the PDF and Excel exports print: "Emp.ID", Benefits'
-    total as "Total", and one figure per deduction family (:func:`compact_deduction_columns`).
+    total as "Total", Other Deductions' total as "Total Adjustment", and one figure per
+    deduction family (:func:`compact_deduction_columns`).
     ``short_leave`` abbreviates the leave types ("C.L"), which only the PDF does.
     """
     sheets = [_sheet(row) for row in rows]
@@ -518,7 +520,7 @@ def sheet_columns(rows, compact=False, short_leave=False):
             f'benefit:{label}', label,
             lambda r, label=label: (_sheet(r).get('benefits') or {}).get(label, ZERO),
             GROUP_BENEFITS, width=(30, 38)))
-    columns.append(Column('total_benefits', DEDUCTION_TOTAL if compact else TOTAL_BENEFITS,
+    columns.append(Column('total_benefits', 'Total' if compact else TOTAL_BENEFITS,
                           lambda r: _sheet(r).get('total_benefits', ZERO), GROUP_BENEFITS,
                           width=(35, 45), formula='sum_benefits'))
     columns.append(Column('monthly_salary', MONTHLY_SALARY,
@@ -549,7 +551,7 @@ def sheet_columns(rows, compact=False, short_leave=False):
                 f'ded:{key}', label,
                 lambda r, key=key: (_sheet(r).get('deductions') or {}).get(key, ZERO),
                 GROUP_OTHER_DEDUCTIONS, sub=sub, width=(28, 34)))
-    columns.append(Column('deduction_total', DEDUCTION_TOTAL,
+    columns.append(Column('deduction_total', DEDUCTION_TOTAL_COMPACT if compact else DEDUCTION_TOTAL,
                           lambda r: _sheet(r).get('deduction_total', ZERO),
                           GROUP_OTHER_DEDUCTIONS, width=(38, 48), formula='sum_deductions'))
     columns.append(Column('net_payable', NET_PAYABLE,
