@@ -20,10 +20,9 @@ from ..base import payroll_records as pr
 DETAIL_COLUMNS = [
     column('department', 'Department', width=1.6),
     column('headcount', 'Employees', FMT_INT, align='center', width=0.9),
-    column('base', 'Base Salary', FMT_MONEY, width=1.1),
-    column('gross', 'Gross', FMT_MONEY, width=1.1),
-    column('deductions', 'Deductions', FMT_MONEY, width=1.1),
-    column('net', 'Net Pay', FMT_MONEY, width=1.1),
+    column('gross', 'Total Monthly Salary', FMT_MONEY, width=1.1),
+    column('deductions', 'Total Deductions', FMT_MONEY, width=1.1),
+    column('net', 'Net Payable', FMT_MONEY, width=1.1),
     column('paid', 'Disbursed', FMT_MONEY, width=1.1),
     column('due', 'Due', FMT_MONEY, width=1.1),
 ]
@@ -48,9 +47,9 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
             cards_section([
                 card('Locations', fmt_int(len(location_rows)), 'primary', fmt=FMT_INT),
                 card('Employees', fmt_int(len(records)), 'info', fmt=FMT_INT),
-                card('Gross Pay', fmt_number(totals['total_gross_pay']), 'info',
+                card('Total Monthly Salary', fmt_number(totals['total_gross_pay']), 'info',
                      fmt=FMT_MONEY),
-                card('Net Pay', fmt_number(totals['total_net_pay']), 'success',
+                card('Net Payable', fmt_number(totals['total_net_pay']), 'success',
                      fmt=FMT_MONEY),
             ]),
             info_section({
@@ -69,18 +68,18 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
                 'By Location', location_rows,
                 [column('location', 'Location', width=1.4),
                  column('headcount', 'Employees', FMT_INT, width=0.8),
-                 column('gross', 'Gross', FMT_MONEY, width=1.1),
-                 column('deductions', 'Deductions', FMT_MONEY, width=1.1),
-                 column('net', 'Net Pay', FMT_MONEY, width=1.1),
+                 column('gross', 'Total Monthly Salary', FMT_MONEY, width=1.1),
+                 column('deductions', 'Total Deductions', FMT_MONEY, width=1.1),
+                 column('net', 'Net Payable', FMT_MONEY, width=1.1),
                  column('paid', 'Disbursed', FMT_MONEY, width=1.1),
                  column('due', 'Due', FMT_MONEY, width=1.1)],
-                chart=chart('bar', 'location', 'net', title='Net Pay by Location'),
+                chart=chart('bar', 'location', 'net', title='Net Payable by Location'),
                 totals={'headcount': 'sum', 'gross': 'sum', 'deductions': 'sum',
                         'net': 'sum', 'paid': 'sum', 'due': 'sum'}))
 
         sections.append(table_section(
             'Departments within each Location', DETAIL_COLUMNS, grouped,
-            totals={'headcount': 'sum', 'base': 'sum', 'gross': 'sum',
+            totals={'headcount': 'sum', 'gross': 'sum',
                     'deductions': 'sum', 'net': 'sum', 'paid': 'sum', 'due': 'sum'},
             grouped=True,
             empty_text='No payroll record matches these filters.'))
@@ -89,7 +88,7 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
             'Location is where the employee is paid against — the salary location, falling '
             'back to the working location — which is the same rule payroll uses to decide '
             'which run an employee belongs to — as it stood when each record was calculated, '
-            'so later transfers do not move past pay. Due is Net Pay less what has been disbursed '
+            'so later transfers do not move past pay. Due is Net Payable less what has been disbursed '
             'so far. "Unassigned" means neither was set, and those '
             'employees are still paid; they simply cannot be attributed to a site.',
             header='Notes'))
@@ -106,11 +105,10 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
         for record in records:
             label = key_of(record)
             bucket = buckets.setdefault(label, {
-                'headcount': 0, 'base': ZERO, 'gross': ZERO,
+                'headcount': 0, 'gross': ZERO,
                 'deductions': ZERO, 'net': ZERO, 'paid': ZERO,
             })
             bucket['headcount'] += 1
-            bucket['base'] += record.base_salary
             bucket['gross'] += record.gross_salary
             bucket['deductions'] += record.total_deductions
             bucket['net'] += record.net_salary
@@ -146,7 +144,6 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
                 rows.append({
                     'department': department,
                     'headcount': bucket['headcount'],
-                    'base': pr.money(bucket['base']),
                     'gross': pr.money(bucket['gross']),
                     'deductions': pr.money(bucket['deductions']),
                     'net': pr.money(bucket['net']),
@@ -156,7 +153,6 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
             totals = self._bucket(own, lambda _: location)[location]
             rows.append(subtotal_row(f'{location} total', {
                 'headcount': totals['headcount'],
-                'base': pr.money(totals['base']),
                 'gross': pr.money(totals['gross']),
                 'deductions': pr.money(totals['deductions']),
                 'net': pr.money(totals['net']),
