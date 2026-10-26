@@ -32,7 +32,7 @@ DETAIL_COLUMNS = [
     column('employee_code', 'Emp ID', align='center', width=0.7),
     column('location', 'Location', align='center', width=0.8),
     column('payment_method', 'Method', align='center', width=0.8),
-    column('net_salary', 'Net Pay', FMT_MONEY, width=1.0),
+    column('net_salary', 'Net Payable', FMT_MONEY, width=1.0),
     column('paid_amount', 'Paid', FMT_MONEY, width=1.0),
     column('outstanding', 'Outstanding', FMT_MONEY, width=1.0),
     column('status', 'Status', align='center', width=0.8),

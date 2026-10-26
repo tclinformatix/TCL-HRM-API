@@ -35,9 +35,9 @@ RUN_COLUMNS = [
     column('status', 'Status', align='center', width=0.9),
     column('locations', 'Locations', width=1.6),
     column('headcount', 'Employees', FMT_INT, align='center', width=0.9),
-    column('gross', 'Gross', FMT_MONEY, width=1.1),
-    column('deductions', 'Deductions', FMT_MONEY, width=1.1),
-    column('net', 'Net Pay', FMT_MONEY, width=1.1),
+    column('gross', 'Total Monthly Salary', FMT_MONEY, width=1.1),
+    column('deductions', 'Total Deductions', FMT_MONEY, width=1.1),
+    column('net', 'Net Payable', FMT_MONEY, width=1.1),
     column('paid', 'Disbursed', FMT_MONEY, width=1.1),
 ]
 
@@ -66,11 +66,11 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
             cards_section([
                 card('Payroll Runs', fmt_int(len(runs)), 'primary', fmt=FMT_INT),
                 card('Employees Paid', fmt_int(len(records)), 'info', fmt=FMT_INT),
-                card('Gross Pay', fmt_number(totals['total_gross_pay']), 'info',
+                card('Total Monthly Salary', fmt_number(totals['total_gross_pay']), 'info',
                      excel_sum='gross', fmt=FMT_MONEY),
                 card('Total Deductions', fmt_number(totals['total_deductions']),
                      'danger', excel_sum='deductions', fmt=FMT_MONEY),
-                card('Net Pay', fmt_number(totals['total_net_pay']), 'success',
+                card('Net Payable', fmt_number(totals['total_net_pay']), 'success',
                      excel_sum='net', fmt=FMT_MONEY),
             ]),
             info_section({
@@ -193,6 +193,6 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
             'By Location', sorted(rows, key=lambda row: -row['net']),
             [column('location', 'Location', width=1.4),
              column('headcount', 'Employees', FMT_INT, width=0.8),
-             column('net', 'Net Pay', FMT_MONEY, width=1.2)],
-            chart=chart('bar', 'location', 'net', title='Net Pay by Location'),
+             column('net', 'Net Payable', FMT_MONEY, width=1.2)],
+            chart=chart('bar', 'location', 'net', title='Net Payable by Location'),
             share_column='net', totals={'headcount': 'sum', 'net': 'sum'})

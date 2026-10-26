@@ -114,7 +114,7 @@ class PayrollComparisonReport(BasePayrollRunReport):
     @staticmethod
     def _movement_rows(base_totals, compare_totals, base_records, compare_records):
         components = [
-            ('Gross Pay', 'total_gross_pay'),
+            ('Total Monthly Salary', 'total_gross_pay'),
             ('Allowances', 'total_allowances'),
             ('Overtime', 'total_overtime'),
             ('Bonuses', 'total_bonuses'),
@@ -125,7 +125,7 @@ class PayrollComparisonReport(BasePayrollRunReport):
             ('Advance Recovery', 'total_advance_deductions'),
             ('Arrears Recovered', 'total_outstanding_deductions'),
             ('Total Deductions', 'total_deductions'),
-            ('Net Pay', 'total_net_pay'),
+            ('Net Payable', 'total_net_pay'),
         ]
 
         rows = []

@@ -169,7 +169,7 @@ class PayrollReportTestCase(APITestCase):
         headers = [col['label'] for col in table['columns']]
         # Deduction columns sit between Gross and Total Deductions.
         self.assertIn('Total Deductions', headers)
-        self.assertIn('Net Pay', headers)
+        self.assertIn('Net Payable', headers)
 
     def test_the_deduction_summary_reports_families_in_waterfall_order(self):
         response = self.client.get(

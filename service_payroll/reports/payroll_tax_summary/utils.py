@@ -25,7 +25,7 @@ DETAIL_COLUMNS = [
     column('employee_code', 'Emp ID', align='center', width=0.7),
     column('department', 'Department', width=1.2),
     column('location', 'Location', align='center', width=0.8),
-    column('gross_salary', 'Gross', FMT_MONEY, width=1.0),
+    column('gross_salary', 'Total Monthly Salary', FMT_MONEY, width=1.0),
     column('total_income', 'Total Income', FMT_MONEY, width=1.1),
     column('tax', 'Tax Withheld', FMT_MONEY, width=1.1),
     column('effective_rate', 'Effective Rate', FMT_PERCENT, width=1.0),
