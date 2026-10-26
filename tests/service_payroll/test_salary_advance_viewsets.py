@@ -183,10 +183,7 @@ class SalaryAdvanceViewSetTestCase(BaseSalaryAdvanceTestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]['employee_id'], 'EMP001')
 
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'SalaryAdvance')
-        self.assertEqual(log.user, self.user)
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     def test_fetch_all_filters_by_status(self):
         self._advance(advance_amount=Decimal('3000.00'), status='PENDING')
@@ -234,9 +231,7 @@ class SalaryAdvanceViewSetTestCase(BaseSalaryAdvanceTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(Decimal(response.data['advance_amount']), Decimal('5000.00'))
 
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, str(advance.id))
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     # ── create / update / delete ────────────────────────────────────────────
     def test_create_advance(self):

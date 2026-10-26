@@ -117,7 +117,7 @@ class EmployeeBasicInformationViewSetTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data[0]['employee_id'], 'EMP001')
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeeBasicInformation', 'all')
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_single_employee(self):
         """Test fetching a single employee"""
@@ -129,7 +129,7 @@ class EmployeeBasicInformationViewSetTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data['employee_first_name'], 'John')
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeeBasicInformation', self.employee.employee_id)
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_employee_detail(self):
         """Test fetching detailed employee information"""
@@ -140,7 +140,7 @@ class EmployeeBasicInformationViewSetTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data['employee_id'], 'EMP001')
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeeDetailView', self.employee.employee_id)
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_create_employee(self):
         """Test creating a new employee"""
@@ -251,7 +251,7 @@ class EmployeePersonalInformationViewSetTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data[0]['employee_id'], self.employee.employee_id)
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeePersonalInformation', 'all')
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_single_personal_info(self):
         """Test fetching personal information for a single employee"""
@@ -263,7 +263,7 @@ class EmployeePersonalInformationViewSetTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data['employee_blood_group'], 'B+')
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeePersonalInformation', self.employee.employee_id)
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_create_personal_info(self):
         """Test creating personal information for a new employee"""
@@ -369,7 +369,7 @@ class EmployeeNationalityInformationViewSetTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data[0]['employee_nationality'], 'Bangladeshi')
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeeNationalityInformation', 'all')
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_single_nationality_info(self):
         """Test fetching nationality information for a single employee"""
@@ -381,7 +381,7 @@ class EmployeeNationalityInformationViewSetTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data['employee_national_id'], '123456789')
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeeNationalityInformation', self.employee.employee_id)
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_create_nationality_info(self):
         """Test creating nationality information for a new employee"""
@@ -482,7 +482,7 @@ class EmployeeContactInformationViewSetTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data[0]['employee_personal_email'], 'john.doe@example.com')
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeeContactInformation', 'all')
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_single_contact_info(self):
         """Test fetching contact information for a single employee"""
@@ -494,7 +494,7 @@ class EmployeeContactInformationViewSetTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data['employee_personal_email'], 'john.doe@example.com')
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeeContactInformation', self.employee.employee_id)
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_create_contact_info(self):
         """Test creating contact information for a new employee"""
@@ -596,13 +596,11 @@ class EmployeeAuditLogTests(BaseEmployeeAPITestCase):
         self.assertEqual(create_log.user, self.user)
         self.assertIn('employee_first_name', create_log.changes)
         
-        # Test READ operation and audit log
+        # READ is not audited
         read_url = f'/api/employee/employees/{self.employee.employee_id}/fetch-employee/'
         self.client.get(read_url)
         
-        read_log = CRUDLog.objects.filter(action='READ', model_name='EmployeeBasicInformation', record_id=self.employee.employee_id).first()
-        self.assertIsNotNone(read_log)
-        self.assertEqual(read_log.user, self.user)
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
         
         # Test UPDATE operation and audit log
         update_url = f'/api/employee/employees/{self.employee.employee_id}/update/'
@@ -917,4 +915,4 @@ class EmployeeDetailSerializerTests(BaseEmployeeAPITestCase):
         self.assertEqual(response.data['bank_information']['bank_name'], 'Test Bank')
         
         # Verify audit log
-        self.verify_audit_log('READ', 'EmployeeDetailView', self.employee.employee_id)
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())

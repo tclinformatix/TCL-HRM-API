@@ -314,11 +314,8 @@ class TaxBracketAPITestCase(APITestCase):
         self.assertEqual(response.data['count'], 1)
         self.assertEqual(len(response.data['results']), 1)
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'TaxBracket')
-        self.assertEqual(log.user, self.user)
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     def test_fetch_all_without_company_is_a_bad_request(self):
         """company_id is required — and the refusal must reach the caller as a 400."""
@@ -335,10 +332,8 @@ class TaxBracketAPITestCase(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['bracket_name'], 'Test Bracket')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, str(self.tax_bracket.id))
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_create_tax_bracket(self):
         """Test creating a new tax bracket"""

@@ -133,8 +133,7 @@ class BonusTypeViewSetTests(BonusAPITestCase):
         self.assertEqual(response.data['results'][0]['bonus_code'], 'ANNUAL')
         self.assertEqual(response.data['results'][0]['calculation_type_display'], 'Fixed Amount')
 
-        log = CRUDLog.objects.last()
-        self.assertEqual((log.action, log.model_name), ('READ', 'BonusType'))
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     def test_fetch_all_filters(self):
         BonusType.objects.create(
