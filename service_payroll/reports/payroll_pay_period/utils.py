@@ -22,7 +22,6 @@ from ..base import (
 )
 from ..base import payroll_records as pr
 from ...models import PayrollRun
-from ...utils.utils_payroll import summary
 
 #: What a disbursed record says when it was paid before payroll recorded the method.
 #: Its own bucket rather than folded into Bank — the whole point of the split is that
@@ -57,20 +56,23 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
 
         records, labels = pr.records_for(period=period, params=params)
         records = list(records)
-        totals = pr.totals_for(records)
+        sheets = pr.sheets_for(records)
 
-        rows = [self._run_row(run, records) for run in runs]
+        rows = [self._run_row(run, records, sheets) for run in runs]
         paid = [record for record in records if record.is_paid]
 
         sections = [
             cards_section([
                 card('Payroll Runs', fmt_int(len(runs)), 'primary', fmt=FMT_INT),
                 card('Employees Paid', fmt_int(len(records)), 'info', fmt=FMT_INT),
-                card('Total Monthly Salary', fmt_number(totals['total_gross_pay']), 'info',
+                card('Total Monthly Salary',
+                     fmt_number(sum(map(pr.monthly_total, sheets.values()), ZERO)), 'info',
                      excel_sum='gross', fmt=FMT_MONEY),
-                card('Total Deductions', fmt_number(totals['total_deductions']),
+                card('Total Deductions',
+                     fmt_number(sum(map(pr.deductions_total, sheets.values()), ZERO)),
                      'danger', excel_sum='deductions', fmt=FMT_MONEY),
-                card('Net Payable', fmt_number(totals['total_net_pay']), 'success',
+                card('Net Payable',
+                     fmt_number(sum(map(pr.net_payable, sheets.values()), ZERO)), 'success',
                      excel_sum='net', fmt=FMT_MONEY),
             ]),
             info_section({
@@ -89,8 +91,8 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
         ]
 
         if records:
-            sections.append(self._by_family(records))
-            sections.append(self._by_location(records))
+            sections.append(self._by_family(sheets))
+            sections.append(self._by_location(records, sheets))
         if paid:
             sections.append(self._by_method(paid))
 
@@ -117,8 +119,9 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
         }
 
     @staticmethod
-    def _run_row(run, records):
+    def _run_row(run, records, sheets):
         own = [record for record in records if record.payroll_run_id == run.pk]
+        own_sheets = [sheets[record.pk] for record in own]
         cancelled = run.status == 'CANCELLED'
         return {
             'run_name': run.run_name + (' (cancelled)' if cancelled else ''),
@@ -127,11 +130,11 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
                                    for loc in run.location.all()) or '—',
             'headcount': 0 if cancelled else len(own),
             'gross': ZERO if cancelled else pr.money(
-                sum((record.gross_salary for record in own), ZERO)),
+                sum(map(pr.monthly_total, own_sheets), ZERO)),
             'deductions': ZERO if cancelled else pr.money(
-                sum((record.total_deductions for record in own), ZERO)),
+                sum(map(pr.deductions_total, own_sheets), ZERO)),
             'net': ZERO if cancelled else pr.money(
-                sum((record.net_salary for record in own), ZERO)),
+                sum(map(pr.net_payable, own_sheets), ZERO)),
             'paid': ZERO if cancelled else pr.money(
                 sum((record.paid_to_date for record in own), ZERO)),
         }
@@ -162,14 +165,14 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
             totals={'headcount': 'sum', 'amount': 'sum'})
 
     @staticmethod
-    def _by_family(records):
-        from ...utils.utils_payroll.deductions.ordering import DEDUCTION_FAMILY_ORDER
-        from ..payroll_deduction_summary.utils import FAMILY_LABELS
-
-        totals = summary.deduction_totals(records)
-        rows = [{'family': FAMILY_LABELS.get(family, family),
-                 'amount': pr.money(totals[family])}
-                for family in DEDUCTION_FAMILY_ORDER if totals[family] != ZERO]
+    def _by_family(sheets):
+        """The payroll sheet's deduction lines, in its order (Advance carries the arrears)."""
+        sheets = list(sheets.values())
+        rows = []
+        for _key, _group, label, value in pr.deduction_lines(sheets):
+            amount = sum(map(value, sheets), ZERO)
+            if amount != ZERO:
+                rows.append({'family': label, 'amount': pr.money(amount)})
 
         return breakdown_section(
             'Deductions by Family', rows,
@@ -179,14 +182,14 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
             share_column='amount', totals={'amount': 'sum'})
 
     @staticmethod
-    def _by_location(records):
+    def _by_location(records, sheets):
         buckets = {}
         for record in records:
             label = pr.effective_location(record)
             bucket = buckets.setdefault(
                 label, {'location': label, 'headcount': 0, 'net': ZERO})
             bucket['headcount'] += 1
-            bucket['net'] += record.net_salary
+            bucket['net'] += pr.net_payable(sheets[record.pk])
 
         rows = [{**bucket, 'net': pr.money(bucket['net'])} for bucket in buckets.values()]
         return breakdown_section(

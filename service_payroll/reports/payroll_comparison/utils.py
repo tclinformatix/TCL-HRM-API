@@ -55,8 +55,8 @@ class PayrollComparisonReport(BasePayrollRunReport):
         base_totals = pr.totals_for(base_records)
         compare_totals = pr.totals_for(compare_records)
 
-        movement_rows = self._movement_rows(base_totals, compare_totals,
-                                            base_records, compare_records)
+        movement_rows = self._movement_rows(pr.sheets_for(base_records).values(),
+                                            pr.sheets_for(compare_records).values())
         employee_rows = self._employee_rows(base_records, compare_records)
 
         net_movement = (to_decimal(compare_totals['total_net_pay'])
@@ -112,26 +112,28 @@ class PayrollComparisonReport(BasePayrollRunReport):
         }
 
     @staticmethod
-    def _movement_rows(base_totals, compare_totals, base_records, compare_records):
+    def _movement_rows(base_sheets, compare_sheets):
+        """Movement per payroll-sheet line: earnings, each deduction line in the sheet's
+        order (Advance carrying the arrears), then Total Deductions and Net Payable."""
+        base_sheets, compare_sheets = list(base_sheets), list(compare_sheets)
+
         components = [
-            ('Total Monthly Salary', 'total_gross_pay'),
-            ('Allowances', 'total_allowances'),
-            ('Overtime', 'total_overtime'),
-            ('Bonuses', 'total_bonuses'),
-            ('Attendance', 'total_attendance_deductions'),
-            ('Regular Deductions', 'total_regular_deductions'),
-            ('Tax', 'total_tax_deductions'),
-            ('Loan Recovery', 'total_loan_deductions'),
-            ('Advance Recovery', 'total_advance_deductions'),
-            ('Arrears Recovered', 'total_outstanding_deductions'),
-            ('Total Deductions', 'total_deductions'),
-            ('Net Payable', 'total_net_pay'),
+            ('Monthly Salary', lambda sheet: sheet['monthly_salary']),
+            ('Total Benefits', lambda sheet: sheet['total_benefits']),
+            ('Total Monthly Salary', pr.monthly_total),
+        ]
+        # Lines from both runs, so one present in only one of them still shows.
+        components += [(label, value) for _key, _group, label, value
+                       in pr.deduction_lines(base_sheets + compare_sheets)]
+        components += [
+            ('Total Deductions', pr.deductions_total),
+            ('Net Payable', pr.net_payable),
         ]
 
         rows = []
-        for label, key in components:
-            base_value = to_decimal(base_totals[key])
-            compare_value = to_decimal(compare_totals[key])
+        for label, value in components:
+            base_value = sum(map(value, base_sheets), ZERO)
+            compare_value = sum(map(value, compare_sheets), ZERO)
             movement = compare_value - base_value
             if base_value == ZERO and compare_value == ZERO:
                 continue

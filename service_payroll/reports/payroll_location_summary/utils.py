@@ -38,7 +38,8 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
 
         records, labels = pr.records_for(run=run, period=period, params=params)
         records = list(records)
-        totals = pr.totals_for(records)
+        self.sheets = pr.sheets_for(records)
+        totals = self._bucket(records, lambda _: None).get(None) or self._empty_bucket()
 
         grouped = self._grouped_rows(records)
         location_rows = self._location_rows(records)
@@ -47,9 +48,9 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
             cards_section([
                 card('Locations', fmt_int(len(location_rows)), 'primary', fmt=FMT_INT),
                 card('Employees', fmt_int(len(records)), 'info', fmt=FMT_INT),
-                card('Total Monthly Salary', fmt_number(totals['total_gross_pay']), 'info',
+                card('Total Monthly Salary', fmt_number(totals['gross']), 'info',
                      fmt=FMT_MONEY),
-                card('Net Payable', fmt_number(totals['total_net_pay']), 'success',
+                card('Net Payable', fmt_number(totals['net']), 'success',
                      fmt=FMT_MONEY),
             ]),
             info_section({
@@ -100,18 +101,20 @@ class PayrollLocationSummaryReport(BasePayrollRunReport):
         }
 
     @staticmethod
-    def _bucket(records, key_of):
+    def _empty_bucket():
+        return {'headcount': 0, 'gross': ZERO, 'deductions': ZERO, 'net': ZERO, 'paid': ZERO}
+
+    def _bucket(self, records, key_of):
+        """Totals per ``key_of(record)``, in the payroll sheet's figures (pr.sheets_for)."""
         buckets = {}
         for record in records:
             label = key_of(record)
-            bucket = buckets.setdefault(label, {
-                'headcount': 0, 'gross': ZERO,
-                'deductions': ZERO, 'net': ZERO, 'paid': ZERO,
-            })
+            bucket = buckets.setdefault(label, self._empty_bucket())
+            sheet = self.sheets[record.pk]
             bucket['headcount'] += 1
-            bucket['gross'] += record.gross_salary
-            bucket['deductions'] += record.total_deductions
-            bucket['net'] += record.net_salary
+            bucket['gross'] += pr.monthly_total(sheet)
+            bucket['deductions'] += pr.deductions_total(sheet)
+            bucket['net'] += pr.net_payable(sheet)
             # Part payments count as paid for the part that was paid.
             bucket['paid'] += record.paid_to_date
         return buckets

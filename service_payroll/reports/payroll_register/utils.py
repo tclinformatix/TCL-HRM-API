@@ -6,10 +6,11 @@ export that sent its PDF as an attachment, so the register is now previewed on s
 before it is downloaded, and its Excel twin is generated from the same section list rather
 than from a second layout that could drift from it.
 
-**The deduction columns are in the order the engine applied them** — recovered from the
-line items, because ``jsonb`` does not preserve key order. The previous export sorted them
-alphabetically, so the printed register and the record sheet it came from disagreed column
-for column, and reconciling one against the other meant hunting for each column by name.
+**The figures and deduction columns are the payroll sheet's** (``sheet_layout``, through
+``pr.sheets_for``): Total Monthly Salary is Monthly Salary + Total Benefits, the deduction
+columns are the sheet's attendance and Other Deductions columns in the order payroll
+applies them, Advance carrying every family's arrears, and each row adds across to Net
+Payable — the same lines the payroll export's Summary of Salary prints.
 """
 
 from ..base import (
@@ -27,17 +28,21 @@ BASE_COLUMNS = [
     column('location', 'Location', align='center', width=0.7),
 ]
 
-#: The earnings side, which is fixed — unlike deductions, whose columns are configuration.
+#: The earnings side. Tax Top-up is added only when some row has one.
 EARNING_COLUMNS = [
-    column('base_salary', 'Base Salary', FMT_MONEY, width=1.0),
+    column('base_salary', 'Monthly Salary', FMT_MONEY, width=1.0),
     column('allowances', 'Allowances', FMT_MONEY, width=0.95),
     column('overtime', 'Overtime', FMT_MONEY, width=0.9),
     column('bonuses', 'Bonuses', FMT_MONEY, width=0.9),
+]
+TAX_TOP_UP_COLUMN = column('tax_top_up', 'Tax Top-up', FMT_MONEY, width=0.9)
+GROSS_COLUMNS = [
+    # Monthly Salary + Total Benefits: the figure Total Deductions and Net Payable
+    # reconcile against.
     column('gross_salary', 'Total Monthly Salary', FMT_MONEY, width=1.0),
     # Gross less the unearned attendance deductions (absence, half days, unpaid leave,
-    # unrecorded and not-employed days - not the late penalty). Informational: Gross stays
-    # the figure Total Deductions and Net Pay reconcile against.
-    column('earned_gross', 'Earned Gross', FMT_MONEY, width=1.0),
+    # unrecorded and not-employed days - not the late penalty). Informational.
+    column('earned_gross', 'Gross Salary', FMT_MONEY, width=1.0),
 ]
 
 TRAILING_COLUMNS = [
@@ -56,32 +61,38 @@ class PayrollRegisterReport(BasePayrollRunReport):
         records, labels = pr.records_for(run=run, params=params)
         records = list(records)
 
-        deduction_keys = pr.deduction_columns(run=run)
-        rows = [self._row(record, deduction_keys) for record in records]
-        totals = pr.totals_for(records)
+        sheets = pr.sheets_for(records)
+        lines = pr.deduction_lines(sheets.values())
+        rows = [self._row(record, sheets[record.pk], lines) for record in records]
 
         paid = [record for record in records if record.is_paid]
 
-        columns = (BASE_COLUMNS + EARNING_COLUMNS
-                   + [column(f'ded_{index}', key, FMT_MONEY, width=0.95)
-                      for index, key in enumerate(deduction_keys)]
+        earning_columns = list(EARNING_COLUMNS)
+        if any(row['tax_top_up'] for row in rows):
+            earning_columns.append(TAX_TOP_UP_COLUMN)
+        columns = (BASE_COLUMNS + earning_columns + GROSS_COLUMNS
+                   + [column(f'ded_{index}', label, FMT_MONEY, width=0.95)
+                      for index, (_key, _group, label, _value) in enumerate(lines)]
                    + TRAILING_COLUMNS)
 
         sum_totals = {key: 'sum' for key in
-                      ['base_salary', 'allowances', 'overtime', 'bonuses', 'gross_salary',
-                       'earned_gross', 'total_deductions', 'net_salary']
-                      + [f'ded_{index}' for index in range(len(deduction_keys))]}
+                      ['base_salary', 'allowances', 'overtime', 'bonuses', 'tax_top_up',
+                       'gross_salary', 'earned_gross', 'total_deductions', 'net_salary']
+                      + [f'ded_{index}' for index in range(len(lines))]}
+
+        def total(key):
+            return sum((row[key] for row in rows), ZERO)
 
         sections = [
             cards_section([
                 card('Employees', fmt_int(len(rows)), 'primary', fmt=FMT_INT),
-                card('Total Monthly Salary', fmt_number(totals['total_gross_pay']), 'info',
+                card('Total Monthly Salary', fmt_number(total('gross_salary')), 'info',
                      excel_sum='gross_salary', fmt=FMT_MONEY),
-                card('Earned Gross', fmt_number(totals['total_earned_gross']), 'info',
+                card('Gross Salary', fmt_number(total('earned_gross')), 'info',
                      excel_sum='earned_gross', fmt=FMT_MONEY),
-                card('Total Deductions', fmt_number(totals['total_deductions']), 'danger',
+                card('Total Deductions', fmt_number(total('total_deductions')), 'danger',
                      excel_sum='total_deductions', fmt=FMT_MONEY),
-                card('Net Payable', fmt_number(totals['total_net_pay']), 'success',
+                card('Net Payable', fmt_number(total('net_salary')), 'success',
                      excel_sum='net_salary', fmt=FMT_MONEY),
                 card('Disbursed', fmt_int(len(paid)),
                      'success' if len(paid) == len(rows) else 'warning', fmt=FMT_INT),
@@ -108,16 +119,18 @@ class PayrollRegisterReport(BasePayrollRunReport):
             empty_text='No payroll record matches these filters for this run.'))
 
         sections.append(note_section(
-            'Deduction columns appear in the order payroll applies them — attendance, '
-            'regular deductions, tax, loan recovery, advance recovery, then the recovery '
-            'of arrears carried in from earlier periods. That order is the business rule: '
-            'when a salary cannot cover everything, the deductions that run last are the '
-            'ones that go short and are carried forward. '
-            'Total Deductions includes attendance; the record sheet\'s "Total" column '
-            'deliberately does not, because attendance nets into Total Income instead. '
-            'Earned Gross is Total Monthly Salary less the salary the attendance did not earn (absence, '
+            'Figures are the payroll sheet\'s. Total Monthly Salary is Monthly Salary plus '
+            'every benefit; the deduction columns follow it in the order payroll applies '
+            'them — attendance (absent, late, unrecorded), then TDS, Mess Fooding, other '
+            'regular deductions, Loan and Advance — and add up to Total Deductions, so '
+            'each row reads Total Monthly Salary less Total Deductions equals Net Payable. '
+            'TDS, Mess Fooding and Loan show this month\'s amount; arrears carried in from '
+            'earlier periods, of any kind, are recovered within the Advance column, as on '
+            'the payroll sheet. When a salary cannot cover everything, the deductions that '
+            'run last go short and are carried forward. '
+            'Gross Salary is Total Monthly Salary less the salary the attendance did not earn (absence, '
             'half days, unpaid leave, unrecorded and not-employed days); the late penalty '
-            'is a deduction from earned pay, so it is not taken off Earned Gross.',
+            'is a deduction from earned pay, so it is not taken off Gross Salary.',
             header='Notes'))
 
         return {
@@ -126,21 +139,22 @@ class PayrollRegisterReport(BasePayrollRunReport):
             'sections': sections,
         }
 
-    def _row(self, record, deduction_keys):
+    def _row(self, record, sheet, lines):
         row = pr.employee_row(record)
         row.update({
-            'base_salary': pr.money(record.base_salary),
+            'base_salary': pr.money(sheet['monthly_salary']),
             'allowances': self._sum_blob(record.allowances),
             'overtime': self._sum_blob(record.overtime),
             'bonuses': self._sum_blob(record.bonuses),
-            'gross_salary': pr.money(record.gross_salary),
+            'tax_top_up': self._sum_blob(record.remaining_amount_after_company_tax_policy),
+            'gross_salary': pr.money(pr.monthly_total(sheet)),
             'earned_gross': pr.money(record.earned_gross),
-            'total_deductions': pr.money(record.total_deductions),
-            'net_salary': pr.money(record.net_salary),
+            'total_deductions': pr.money(pr.deductions_total(sheet)),
+            'net_salary': pr.money(pr.net_payable(sheet)),
             'status': 'Yes' if record.is_paid else 'No',
         })
-        for index, key in enumerate(deduction_keys):
-            row[f'ded_{index}'] = pr.money(pr.deduction_amount(record, key))
+        for index, (_key, _group, _label, value) in enumerate(lines):
+            row[f'ded_{index}'] = pr.money(value(sheet))
         return row
 
     @staticmethod
@@ -167,7 +181,7 @@ class PayrollRegisterReport(BasePayrollRunReport):
             [column('location', 'Location', width=1.4),
              column('headcount', 'Employees', FMT_INT, width=0.8),
              column('gross', 'Total Monthly Salary', FMT_MONEY, width=1.0),
-             column('earned_gross', 'Earned Gross', FMT_MONEY, width=1.0),
+             column('earned_gross', 'Gross Salary', FMT_MONEY, width=1.0),
              column('deductions', 'Total Deductions', FMT_MONEY, width=1.0),
              column('net', 'Net Payable', FMT_MONEY, width=1.0)],
             chart=chart('bar', 'location', 'net', title='Net Payable by Location'),

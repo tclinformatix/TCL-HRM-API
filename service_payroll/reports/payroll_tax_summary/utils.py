@@ -43,7 +43,8 @@ class PayrollTaxSummaryReport(BasePayrollRunReport):
         records, labels = pr.records_for(run=run, period=period, params=params)
         records = list(records)
 
-        rows = [self._row(record) for record in records]
+        sheets = pr.sheets_for(records)
+        rows = [self._row(record, sheets[record.pk]) for record in records]
         total_tax = sum((row['tax'] for row in rows), ZERO)
         total_income = sum((row['total_income'] for row in rows), ZERO)
         taxed = [row for row in rows if row['tax'] > ZERO]
@@ -79,8 +80,8 @@ class PayrollTaxSummaryReport(BasePayrollRunReport):
             empty_text='No payroll record matches these filters.'))
 
         sections.append(note_section(
-            'The effective rate is tax over Total Income, not over gross: attendance '
-            'deductions come off before tax is applied, so measuring against gross would '
+            'The effective rate is tax over Total Income, not over Total Monthly Salary: attendance '
+            'deductions come off before tax is applied, so measuring against that would '
             'understate every rate here and would not reconcile against the record sheet. '
             'A zero-tax row is kept rather than dropped — the run may have tax calculation '
             'disabled, or the employee may fall inside the first bracket — so this report '
@@ -94,13 +95,13 @@ class PayrollTaxSummaryReport(BasePayrollRunReport):
         }
 
     @staticmethod
-    def _row(record):
+    def _row(record, sheet):
         row = pr.employee_row(record)
         income = pr.total_income(record)
         tax = sum((to_decimal(value)
                    for value in (record.tax_deductions or {}).values()), ZERO)
         row.update({
-            'gross_salary': pr.money(record.gross_salary),
+            'gross_salary': pr.money(pr.monthly_total(sheet)),
             'total_income': pr.money(income),
             'tax': pr.money(tax),
             'effective_rate': (float(tax / income * 100) if income > ZERO else 0.0),
