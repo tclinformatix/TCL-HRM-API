@@ -4547,6 +4547,9 @@ class PayrollSyncIssue(models.Model):
     record in a CALCULATED or FINALIZED run for the affected period. The record no longer
     reflects its inputs until it is recalculated, and recalculating it (the whole run, or the
     one employee) resolves every open issue for that employee in that run.
+
+    A user can dismiss an open issue — snoozed for a while, or until it is next detected.
+    Either way the next change to the same object clears the dismissal and shows it again.
     """
 
     CHANGE_CREATED = 'CREATED'
@@ -4556,6 +4559,13 @@ class PayrollSyncIssue(models.Model):
         (CHANGE_CREATED, 'Created'),
         (CHANGE_UPDATED, 'Updated'),
         (CHANGE_DELETED, 'Deleted'),
+    ]
+
+    DISMISS_SNOOZED = 'SNOOZED'
+    DISMISS_PERMANENT = 'DISMISSED'
+    DISMISS_CHOICES = [
+        (DISMISS_SNOOZED, 'Snoozed'),
+        (DISMISS_PERMANENT, 'Dismissed'),
     ]
 
     payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='sync_issues')
@@ -4575,6 +4585,14 @@ class PayrollSyncIssue(models.Model):
     first_detected_at = models.DateTimeField(default=timezone.now)
     last_detected_at = models.DateTimeField(default=timezone.now)
     resolved_at = models.DateTimeField(null=True, blank=True)
+
+    #: Hidden from the run's warning until ``dismissed_until`` (snoozed) or the next change
+    #: to the object (dismissed). Blank when visible.
+    dismissal = models.CharField(max_length=10, choices=DISMISS_CHOICES, blank=True, default='')
+    dismissed_at = models.DateTimeField(null=True, blank=True)
+    dismissed_until = models.DateTimeField(null=True, blank=True)
+    dismissed_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                     null=True, blank=True, related_name='+')
 
     class Meta:
         verbose_name = 'Payroll Sync Issue'
