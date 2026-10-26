@@ -6815,8 +6815,8 @@ class PayrollRunExportUtils:
 
             summary_rows = [('Month', month_values, False, True)]
             summary_rows.append(('Monthly Salary', dict(loc_gross), False, False))
-            summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
             summary_rows.append(('Less: Late Deduction', late_values, False, False))
+            summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
             summary_rows.append(('Total Gross Salary', total_income_values, True, False))
             summary_rows.append(('Less: Advance', category_row('advance', location_names), False, False))
             summary_rows.append(('Less: Loan', category_row('loan', location_names), False, False))
@@ -7945,8 +7945,8 @@ class PayrollRunExportUtils:
 
             summary_rows = [('Month', month_values, False, True)]
             summary_rows.append(('Monthly Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
-            summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
             summary_rows.append(('Less: Late Deduction', late_values, False, False))
+            summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
             summary_rows.append(('Total Gross Salary', total_income_values, True, False))
             summary_rows.append(('Less: Advance', category_row('advance', columns), False, False))
             summary_rows.append(('Less: Loan', category_row('loan', columns), False, False))
@@ -8184,8 +8184,8 @@ class PayrollRunExportUtils:
 
         summary_rows = [('Month', month_values, False, True)]
         summary_rows.append(('Monthly Salary', {col: loc_gross.get(col, Decimal('0.00')) for col in columns}, False, False))
-        summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
         summary_rows.append(('Less: Late Deduction', late_values, False, False))
+        summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
         summary_rows.append(('Total Gross Salary', {}, True, False))
         summary_rows.append(('Less: Advance', category_row('advance', columns), False, False))
         summary_rows.append(('Less: Loan', category_row('loan', columns), False, False))
@@ -8197,8 +8197,8 @@ class PayrollRunExportUtils:
         def total_income_formula(col_letter, row_lookup):
             return (
                 f"={col_letter}{row_lookup['Monthly Salary']}"
-                f"-{col_letter}{row_lookup['Less: Absent Deduction']}"
                 f"-{col_letter}{row_lookup['Less: Late Deduction']}"
+                f"-{col_letter}{row_lookup['Less: Absent Deduction']}"
             )
 
         def total_payable_formula(col_letter, row_lookup):
@@ -8665,8 +8665,8 @@ class PayrollRunExportUtils:
 
         summary_rows = [('Month', month_values, False, True)]
         summary_rows.append(('Monthly Salary', dict(loc_gross), False, False))
-        summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
         summary_rows.append(('Less: Late Deduction', late_values, False, False))
+        summary_rows.append(('Less: Absent Deduction', absent_values, False, False))
         summary_rows.append(('Total Gross Salary', {}, True, False))
         summary_rows.append(('Less: Advance', category_row('advance'), False, False))
         summary_rows.append(('Less: Loan', category_row('loan'), False, False))
@@ -8678,8 +8678,8 @@ class PayrollRunExportUtils:
         def total_gross_formula(col_letter, row_lookup):
             return (
                 f"={col_letter}{row_lookup['Monthly Salary']}"
-                f"-{col_letter}{row_lookup['Less: Absent Deduction']}"
                 f"-{col_letter}{row_lookup['Less: Late Deduction']}"
+                f"-{col_letter}{row_lookup['Less: Absent Deduction']}"
             )
 
         def total_payable_formula(col_letter, row_lookup):
