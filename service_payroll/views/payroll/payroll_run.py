@@ -113,6 +113,27 @@ def deduction_category_for(line_item_type, description):
     return None
 
 
+def payroll_statement_payment_details(employee):
+    """Return the bank details used by the payroll disbursement report.
+
+    The payroll statement's payment breakdown must classify employees from the
+    same bank information as ``export_main_report``. PaymentMethod can be stale
+    or configured differently, and using it here moved otherwise banked salary
+    into the cash row.
+    """
+    try:
+        bank_info = employee.employeebankinformation
+        bank_name = (bank_info.bank_name or '').strip()
+        account_number = bank_info.account_number or 'Not Available'
+    except Exception:
+        bank_name = ''
+        account_number = 'Not Available'
+
+    if bank_name.lower() in {'', 'not available', 'n/a', 'cash', '-'}:
+        return 'CASH', 'Cash', '-'
+    return 'BANK', bank_name, account_number
+
+
 class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing payroll runs with full CRUD operations and audit logging.
@@ -1350,8 +1371,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 days_on_leave = record.days_on_leave or 0
                 
                 employee_obj = record.employee
-                payment_method = PaymentMethod.objects.filter(employee=employee_obj).first()
-
                 employee_joining_date = employee_obj.employee_joining_date
                 leave_categories = record.leave_breakdown
                 deduction_categories = {}
@@ -1360,26 +1379,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     deduction_categories[_] = Decimal(k)
                     deduction_total += Decimal(k)
 
-                try:
-                    if payment_method:
-                        if payment_method.method_type == 'BANK':
-                            bank_info = record.employee.employeebankinformation
-                            bank_name = payment_method.credentials.get('bank_name') or bank_info.bank_name or "Not Available"
-                            account_number = payment_method.credentials.get('account_number') or bank_info.account_number or "Not Available"
-                            payment_method_type = 'BANK'
-                        else:
-                            bank_name = 'Cash'
-                            account_number = '-'
-                            payment_method_type = 'CASH'
-                    else:
-                        bank_info = record.employee.employeebankinformation
-                        bank_name = bank_info.bank_name or "Not Available"
-                        account_number = bank_info.account_number or "Not Available"
-                        payment_method_type = 'BANK'
-                except:
-                    bank_name = "Cash"
-                    account_number = "-"
-                    payment_method_type = 'CASH'
+                payment_method_type, bank_name, account_number = payroll_statement_payment_details(employee_obj)
 
                 # Location breakdowns follow the salary location, falling back to the
                 # working location - the same rule the location filter above applies.
@@ -1792,23 +1792,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     gross = Decimal(str(record.gross_salary or 0))
                     net = Decimal(str(max(0, record.net_salary or 0)))
 
-                    payment_method = PaymentMethod.objects.filter(employee=record.employee).first()
-                    try:
-                        if payment_method:
-                            if payment_method.method_type == 'BANK':
-                                bank_info = record.employee.employeebankinformation
-                                bank_name = payment_method.credentials.get('bank_name') or bank_info.bank_name or "Not Available"
-                                payment_method_type = 'BANK'
-                            else:
-                                bank_name = 'Cash'
-                                payment_method_type = 'CASH'
-                        else:
-                            bank_info = record.employee.employeebankinformation
-                            bank_name = bank_info.bank_name or "Not Available"
-                            payment_method_type = 'BANK'
-                    except Exception:
-                        bank_name = "Cash"
-                        payment_method_type = 'CASH'
+                    payment_method_type, bank_name, _account_number = payroll_statement_payment_details(record.employee)
 
                     is_bank = payment_method_type == 'BANK'
                     bank_name = str(bank_name or '').strip()
