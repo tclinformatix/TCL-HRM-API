@@ -202,6 +202,16 @@ class HeaderLifecycleTest(MessFoodingTestBase):
         self.assertEqual(finalized.status_code, 200, finalized.data)
         self.assertEqual(self.header.status, 'FINALIZED')
 
+    def test_submit_notifies_the_users_who_can_finalize(self):
+        """The recipients come from the header's own feature; a stale name notifies nobody."""
+        self.credit(self.header, '1000')
+        self.debit(self.header, self.cook, '400')
+
+        self.assertEqual(self.submit(self.header).status_code, 200)
+
+        users = self.notifications.send_to_multiple_users.call_args.kwargs['users']
+        self.assertIn(self.alice.pk, [user.pk for user in users])
+
     def test_cannot_submit_without_collection_entries(self):
         response = self.submit(self.header)
 

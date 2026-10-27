@@ -1,156 +1,234 @@
 """
-Excel template download, bulk upload of collections, and the PDF adjustment export.
+Bulk upload of collections (bulk_operations engine), the Excel export, and the PDF
+adjustment export.
 
-Bulk upload is all-or-nothing: every row is validated before anything is saved, and an
-existing (employee, date) under the header is updated rather than duplicated. The template is
-meant to round-trip -- download it, fill it in, upload it back.
+Bulk upload runs through the shared engine: the file is checked into a job, the user
+reviews it, then commits. An existing (employee, date) under the header is updated rather
+than duplicated. The engine template is pre-filled with the header's entries and is meant
+to round-trip -- download it, fill it in, upload it back.
 """
 import datetime as dt
 import io
+import shutil
+import tempfile
 from decimal import Decimal
 
 import openpyxl
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 
+from bulk_operations.constants import BulkJobStatus
+from bulk_operations.models import BulkUploadJob, BulkUploadJobRow
+from bulk_operations.templates_engine.xlsx_builder import DATA_START_ROW, HEADER_ROW
 from mess_fooding.models import MessFoodingDebited
 from mess_fooding.util.mess_fooding_debited_excel_util import (
-    _COL_AMOUNT, _COL_DATE, _COL_EMP, _ROW_CREDITED, _ROW_DATA_START, _ROW_DEBITED, _ROW_NET_BALANCE,
+    _COL_AMOUNT, _COL_EMP, _ROW_CREDITED, _ROW_DATA_START, _ROW_DEBITED, _ROW_NET_BALANCE,
 )
 from mess_fooding.util.mess_fooding_header_util import MessFoodingHeaderUtil
 
 from .base import DEBITED, HEADERS, MessFoodingTestBase
 
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+BULK = f'{DEBITED}bulk/'
+MEDIA_ROOT = tempfile.mkdtemp(prefix='mess-fooding-bulk-tests-')
 
 
-def workbook_file(rows, name='upload.xlsx'):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    for offset, (employee_id, date, amount) in enumerate(rows):
-        row = _ROW_DATA_START + offset
-        ws.cell(row, _COL_EMP, employee_id)
-        ws.cell(row, _COL_DATE, date)
-        ws.cell(row, _COL_AMOUNT, amount)
-    buffer = io.BytesIO()
-    wb.save(buffer)
-    return SimpleUploadedFile(name, buffer.getvalue(), content_type=XLSX)
-
-
+@override_settings(MEDIA_ROOT=MEDIA_ROOT, BULK_OPERATIONS_EXECUTOR='eager')
 class BulkUploadTest(MessFoodingTestBase):
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(MEDIA_ROOT, ignore_errors=True)
 
     def setUp(self):
         super().setUp()
         self.credit(self.header, '1000')
 
-    def upload(self, file, user=None, **overrides):
-        payload = {
-            'company_id': self.alpha.pk, 'pay_period_id': self.period.pk,
-            'mess_fooding_header_id': self.header.pk, 'file': file, **overrides,
+    # ------------------------------------------------------------------ helpers
+
+    def template(self, user=None, header=None):
+        response = self.api(user or self.root).get(f'{BULK}template/excel/', {
+            'company_id': self.alpha.pk,
+            'mess_fooding_header_id': (header or self.header).pk,
+        })
+        self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
+        return openpyxl.load_workbook(io.BytesIO(response.content))
+
+    @staticmethod
+    def fill(workbook, rows):
+        """Write `(employee_id, date, amount)` rows after whatever the template holds."""
+        sheet = workbook.worksheets[0]
+        # Required columns are headed "Name *"; date columns carry "(YYYY-MM-DD)".
+        headers = {
+            str(sheet.cell(HEADER_ROW, col).value or '').removesuffix(' *').split(' (')[0]: col
+            for col in range(1, sheet.max_column + 1)
         }
-        return self.api(user or self.root).post(f'{DEBITED}bulk-upload/', payload, format='multipart')
+        row = DATA_START_ROW
+        while sheet.cell(row, headers['Employee ID']).value not in (None, ''):
+            row += 1
+        for offset, (employee_id, date, amount) in enumerate(rows):
+            sheet.cell(row + offset, headers['Employee ID'], employee_id)
+            sheet.cell(row + offset, headers['Date'], date)
+            sheet.cell(row + offset, headers['Amount'], amount)
+        return workbook
+
+    def upload(self, workbook, user=None, header=None):
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.api(user or self.root).post(f'{BULK}upload/excel/', {
+                'company_id': self.alpha.pk,
+                'params': f'{{"mess_fooding_header_id": {(header or self.header).pk}}}',
+                'file': SimpleUploadedFile('upload.xlsx', buffer.getvalue(), content_type=XLSX),
+            }, format='multipart')
+        self.assertEqual(response.status_code, 202, response.data)
+        return BulkUploadJob.objects.get(pk=response.data['data']['id'])
+
+    def commit(self, job, strict=False):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.api(self.root).post(
+                f'{BULK}{job.pk}/commit/', {'skip_invalid': not strict}, format='json',
+            )
+        self.assertEqual(response.status_code, 202, response.data)
+        job.refresh_from_db()
+        return job
+
+    @staticmethod
+    def errors(job):
+        return ' | '.join(
+            error['message']
+            for row in BulkUploadJobRow.objects.filter(job=job, is_valid=False)
+            for error in row.errors
+        )
+
+    # ------------------------------------------------------------------ tests
 
     def test_creates_every_row(self):
-        response = self.upload(workbook_file([
+        job = self.upload(self.fill(self.template(), [
             (self.cook.employee_id, dt.date(2026, 7, 3), 100),
             (self.clerk.employee_id, '2026-07-04', 150.5),
         ]))
+        self.assertEqual(job.status, BulkJobStatus.VALIDATED, job.status_message)
+        self.assertEqual((job.valid_rows, job.invalid_rows), (2, 0))
 
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual((response.data['created'], response.data['updated']), (2, 0))
+        job = self.commit(job)
+
+        self.assertEqual(job.status, BulkJobStatus.COMPLETED, job.status_message)
         self.assertEqual(
             MessFoodingDebited.objects.get(employee=self.clerk).amount, Decimal('150.50'),
         )
 
     def test_existing_entry_is_updated_not_duplicated(self):
         self.debit(self.header, self.cook, '100', day=3)
+        workbook = self.template()
+        sheet = workbook.worksheets[0]
+        amount_col = next(
+            col for col in range(1, sheet.max_column + 1)
+            if str(sheet.cell(HEADER_ROW, col).value).startswith('Amount')
+        )
+        sheet.cell(DATA_START_ROW, amount_col, 250)
 
-        response = self.upload(workbook_file([(self.cook.employee_id, dt.date(2026, 7, 3), 250)]))
+        job = self.commit(self.upload(workbook))
 
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual((response.data['created'], response.data['updated']), (0, 1))
+        self.assertEqual(job.status, BulkJobStatus.COMPLETED, job.status_message)
         rows = MessFoodingDebited.objects.filter(employee=self.cook)
         self.assertEqual(rows.count(), 1)
         self.assertEqual(rows.get().amount, Decimal('250'))
 
-    def test_any_bad_row_saves_nothing(self):
-        response = self.upload(workbook_file([
+    def test_bad_rows_are_flagged_and_strict_mode_saves_nothing(self):
+        job = self.upload(self.fill(self.template(), [
             (self.cook.employee_id, dt.date(2026, 7, 3), 100),
             ('NOPE', dt.date(2026, 7, 3), 100),
             (self.clerk.employee_id, '03/07/2026', 100),
             (self.clerk.employee_id, dt.date(2026, 7, 4), -5),
+            (self.clerk.employee_id, dt.date(2026, 8, 4), 5),
         ]))
 
-        self.assertEqual(response.status_code, 400)
-        error = str(response.data['error'])
-        self.assertIn("Employee 'NOPE' not found", error)
-        self.assertIn('Expected YYYY-MM-DD', error)
-        self.assertIn("Invalid amount", error)
+        self.assertEqual((job.valid_rows, job.invalid_rows), (1, 4))
+        errors = self.errors(job)
+        self.assertIn('"NOPE" was not found', errors)
+        self.assertIn('not within the pay period', errors)
+
+        self.commit(job, strict=True)
         self.assertFalse(MessFoodingDebited.objects.exists())
 
-    def test_rows_that_together_exceed_the_budget_save_nothing(self):
-        response = self.upload(workbook_file([
+    def test_skip_invalid_imports_only_the_valid_rows(self):
+        job = self.upload(self.fill(self.template(), [
+            (self.cook.employee_id, dt.date(2026, 7, 3), 100),
+            ('NOPE', dt.date(2026, 7, 3), 100),
+        ]))
+
+        job = self.commit(job)
+
+        self.assertEqual(job.status, BulkJobStatus.PARTIAL, job.status_message)
+        self.assertEqual(MessFoodingDebited.objects.count(), 1)
+
+    def test_rows_that_together_exceed_the_budget_are_flagged(self):
+        job = self.upload(self.fill(self.template(), [
             (self.cook.employee_id, dt.date(2026, 7, 3), 600),
             (self.clerk.employee_id, dt.date(2026, 7, 3), 600),
+            (self.clerk.employee_id, dt.date(2026, 7, 4), 300),
         ]))
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('exceed', str(response.data['error']))
-        self.assertFalse(MessFoodingDebited.objects.exists())
+        # The second row would take the total past 1000; the third still fits after it.
+        self.assertEqual((job.valid_rows, job.invalid_rows), (2, 1))
+        self.assertIn('Exceeds the total disbursed', self.errors(job))
 
-    def test_an_employee_of_another_company_is_rejected(self):
-        response = self.upload(workbook_file([(self.outsider.employee_id, dt.date(2026, 7, 3), 10)]))
-
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('not found in this company', str(response.data['error']))
-
-    def test_empty_file_and_missing_parameters(self):
-        self.assertIn('No data rows', str(self.upload(workbook_file([])).data['error']))
-
-        response = self.api(self.root).post(f'{DEBITED}bulk-upload/', {}, format='multipart')
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('file is required', str(response.data['error']))
-
-    def test_a_header_outside_the_callers_scope_is_not_found(self):
-        response = self.upload(
-            workbook_file([(self.cook.employee_id, dt.date(2026, 7, 3), 10)]),
-            user=self.alice, mess_fooding_header_id=self.annex_header.pk,
+        self.commit(job)
+        self.assertEqual(
+            sum(entry.amount for entry in MessFoodingDebited.objects.all()), Decimal('900'),
         )
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('not found or access denied', str(response.data['error']))
+    def test_the_same_employee_and_date_twice_in_a_file_is_flagged(self):
+        job = self.upload(self.fill(self.template(), [
+            (self.cook.employee_id, dt.date(2026, 7, 3), 10),
+            (self.cook.employee_id, dt.date(2026, 7, 3), 20),
+        ]))
+
+        self.assertEqual(job.invalid_rows, 1)
+        self.assertIn('Duplicate', self.errors(job))
+
+    def test_an_employee_of_another_company_is_rejected(self):
+        job = self.upload(self.fill(self.template(), [
+            (self.outsider.employee_id, dt.date(2026, 7, 3), 10),
+        ]))
+
+        self.assertEqual(job.invalid_rows, 1)
+        self.assertIn('not found in this company', self.errors(job))
+
+    def test_a_header_outside_the_callers_scope_is_not_found(self):
+        workbook = self.fill(self.template(), [(self.cook.employee_id, dt.date(2026, 7, 3), 10)])
+
+        job = self.upload(workbook, user=self.alice, header=self.annex_header)
+
+        self.assertEqual(job.status, BulkJobStatus.FAILED)
+        self.assertIn('not found or access denied', job.status_message)
 
     def test_the_downloaded_template_uploads_back_unchanged(self):
-        """
-        Download a template for a header that already has entries, then upload it as-is.
-
-        The template writes empty strings into two spare rows after the existing records;
-        those must be treated as blank rows, not as rows missing an employee, date and amount.
-        """
         self.debit(self.header, self.cook, '100', day=3)
 
-        template = self.api(self.root).get(f'{DEBITED}bulk-download-template/', {
-            'company_id': self.alpha.pk, 'pay_period_id': self.period.pk,
-            'mess_fooding_header_id': self.header.pk,
-        })
-        self.assertEqual(template.status_code, 200)
+        job = self.commit(self.upload(self.template()))
 
-        response = self.upload(SimpleUploadedFile('t.xlsx', template.content, content_type=XLSX))
-
-        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(job.status, BulkJobStatus.COMPLETED, job.status_message)
         self.assertEqual(MessFoodingDebited.objects.filter(mess_fooding_header=self.header).count(), 1)
 
+    def test_old_routes_are_gone(self):
+        client = self.api(self.root)
+        self.assertEqual(client.post(f'{DEBITED}bulk-upload/').status_code, 404)
+        self.assertEqual(client.get(f'{DEBITED}bulk-download-template/').status_code, 404)
 
-class TemplateTest(MessFoodingTestBase):
+
+class ExcelExportTest(MessFoodingTestBase):
 
     def download(self, **params):
         query = {
             'company_id': self.alpha.pk, 'pay_period_id': self.period.pk,
             'mess_fooding_header_id': self.header.pk, **params,
         }
-        return self.api(self.root).get(f'{DEBITED}bulk-download-template/', query)
+        return self.api(self.root).get(f'{DEBITED}export-excel/', query)
 
-    def test_template_carries_totals_and_existing_entries(self):
+    def test_export_carries_totals_and_existing_entries(self):
         self.credit(self.header, '1000')
         self.debit(self.header, self.cook, '300', day=3)
 
@@ -165,18 +243,19 @@ class TemplateTest(MessFoodingTestBase):
         self.assertEqual(ws.cell(_ROW_DATA_START, _COL_EMP).value, self.cook.employee_id)
         self.assertEqual(ws.cell(_ROW_DATA_START, _COL_AMOUNT).value, 300.0)
 
-    def test_budget_validation_checks_the_net_balance_cell(self):
-        """It used to reference a cell nothing wrote, so Excel never refused an entry."""
-        ws = openpyxl.load_workbook(io.BytesIO(self.download().content)).active
-
-        formula = ws.data_validations.dataValidation[0].formula1
-        self.assertIn(f'$D${_ROW_NET_BALANCE}>=0', formula)
-
     def test_missing_parameters_are_rejected(self):
         response = self.download(mess_fooding_header_id='')
 
-        self.assertGreaterEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 400)
         self.assertIn('Mess Fooding Header ID is required', str(response.data['error']))
+
+    def test_a_header_outside_the_callers_scope_is_not_found(self):
+        response = self.api(self.alice).get(f'{DEBITED}export-excel/', {
+            'company_id': self.alpha.pk, 'pay_period_id': self.period.pk,
+            'mess_fooding_header_id': self.annex_header.pk,
+        })
+
+        self.assertEqual(response.status_code, 404)
 
 
 class PdfExportTest(MessFoodingTestBase):

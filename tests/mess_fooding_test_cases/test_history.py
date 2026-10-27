@@ -8,7 +8,7 @@ from .base import CONFIG, CREDITED, DEBITED, HEADERS, MessFoodingTestBase
 
 ENDPOINTS = (
     ('mess-fooding-config', CONFIG),
-    ('mess-fooding-header', HEADERS),
+    ('mess-fooding-management', HEADERS),
     ('mess-fooding-disbursement', CREDITED),
     ('mess-fooding-collection', DEBITED),
 )
