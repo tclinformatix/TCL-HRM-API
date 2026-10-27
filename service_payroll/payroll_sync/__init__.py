@@ -7,8 +7,8 @@ recalculating resolves them.
 """
 
 from .tracking import (  # noqa: F401
-    TRACKED_RUN_STATUSES, flag_objects, open_issues, pending_issue_ids, resolve_issues,
-    suppress_tracking, suppressed,
+    TRACKED_RUN_STATUSES, dismiss_issue, flag_objects, open_issues, pending_issue_ids, resolve_issues,
+    suppress_tracking, suppressed, visible_issues,
 )
 
 

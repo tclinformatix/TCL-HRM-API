@@ -454,17 +454,22 @@ class SheetLayoutTests(PayrollEngineTestCase):
             sheet_layout.leave_abbreviations(['Sick Leave', 'Special Leave']),
             {'Sick Leave': 'Si.L', 'Special Leave': 'Sp.L'})
 
-    def test_the_summary_lists_tds_first_and_advance_twice(self):
+    def test_the_summary_lists_tds_first_and_advance_once(self):
         _record, rows = self._rows()
         summary = sheet_layout.SummaryAccumulator()
         summary.add('Site A', rows[0]['_sheet'])
         lines, formulas = summary.rows(['Site A'])
         labels = [label for label, _values, _total in lines]
         self.assertLess(labels.index('Less: TDS'), labels.index('Less: Mess Fooding'))
-        self.assertLess(labels.index('Less: Loan'), labels.index('Less: Carried Advance'))
-        self.assertLess(labels.index('Less: Carried Advance'), labels.index('Less: Advance'))
+        self.assertLess(labels.index('Less: Loan'), labels.index('Less: Advance'))
+        self.assertNotIn('Less: Carried Advance', labels)
         self.assertIn('Less: Unrecorded Deduction', labels)
         values = {label: v['Site A'] for label, v, _t in lines}
+        # Each "Less:" row is the compact table's column for the same family.
+        sheet = rows[0]['_sheet']
+        deduction_cols = sheet_layout.deduction_columns([sheet['deductions']])
+        for _key, label, value in sheet_layout.compact_deduction_columns(deduction_cols):
+            self.assertEqual(values[f'Less: {label}'], value(sheet['deductions']))
         gross = (values['Monthly Salary'] + values['Add: Total Benefits']
                  - sum(values[l] for l in formulas['Total Gross Salary'][1]))
         self.assertEqual(gross, values['Total Gross Salary'])

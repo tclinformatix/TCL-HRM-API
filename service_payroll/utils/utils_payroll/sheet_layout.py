@@ -421,25 +421,20 @@ class SummaryAccumulator:
 def summary_lines(deduction_cols):
     """Ordered ``[(label, (column keys…))]`` of the "Less:" rows after Total Gross Salary.
 
-    One row per deduction family, carried and current added together, in the sheet's
-    order; Advance alone is two rows — carried, then current — because the client asked to
-    see the two apart.
+    The same figures as the compact table's Other Deductions columns
+    (:func:`compact_deduction_columns`): TDS, Mess Fooding, Loan and each other regular
+    deduction at this month's amount, and Advance at this month's advance plus everything
+    carried from earlier payrolls, of every family.
     """
+    carried = tuple(key for key, _label, _sub in deduction_cols if key.endswith(':carried'))
     lines = []
-    seen = set()
     for key, label, sub in deduction_cols:
-        family = key.split(':', 1)[0]
-        if family == families.ADVANCE:
-            lines.append(('Less: Carried Advance' if sub == CARRIED else 'Less: Advance', (key,)))
-            continue
         if key.startswith('other:'):
             lines.append((f'Less: {label}', (key,)))
-            continue
-        if family in seen:
-            continue
-        seen.add(family)
-        keys = tuple(k for k, _l, _s in deduction_cols if k.split(':', 1)[0] == family)
-        lines.append((f'Less: {label}', keys))
+        elif key == f'{families.ADVANCE}:current':
+            lines.append((f'Less: {label}', (key,) + carried))
+        elif sub == CURRENT:
+            lines.append((f'Less: {label}', (key,)))
     return lines
 
 

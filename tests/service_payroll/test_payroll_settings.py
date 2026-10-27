@@ -82,12 +82,8 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
         self.assertEqual(response.data[0]['company'], self.company1.id)
         self.assertEqual(response.data[0]['payroll_frequency'], 'MONTHLY')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'PayrollSettings')
-        self.assertEqual(log.record_id, 'all')
-        self.assertEqual(log.user, self.user)
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_single_payroll_settings(self):
         """Test fetching a single payroll settings by ID"""
@@ -101,10 +97,8 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
         self.assertEqual(response.data['payroll_frequency'], 'MONTHLY')
         self.assertEqual(response.data['currency'], 'USD')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, str(self.payroll_settings1.id))
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_non_existent_payroll_settings(self):
         """Test fetching non-existent payroll settings"""
@@ -123,10 +117,8 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
         self.assertEqual(response.data['company'], self.company1.id)
         self.assertEqual(response.data['company_name'], self.company1.name)
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, f'company_{self.company1.id}')
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_by_company_missing_parameter(self):
         """Test fetching by company without company_id parameter"""
@@ -341,10 +333,8 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
         self.assertIn('WEEKLY', choice_values)
         self.assertIn('MONTHLY', choice_values)
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, 'frequency_choices')
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_get_currency_choices(self):
         """Test getting currency choices"""
@@ -367,10 +357,8 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
         self.assertIn('EUR', choice_values)
         self.assertIn('BDT', choice_values)
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, 'currency_choices')
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_get_companies_without_settings(self):
         """Test getting companies without payroll settings"""
@@ -393,10 +381,8 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
             self.assertIn('name', company)
             self.assertIn('short_name', company)
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, 'companies_without_settings')
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_clone_settings_success(self):
         """Test successfully cloning payroll settings"""
@@ -528,13 +514,11 @@ class PayrollSettingsAuditLogTestCase(BasePayrollTestCase):
         self.assertEqual(create_log.model_name, 'PayrollSettings')
         self.assertEqual(create_log.user, self.user)
         
-        # READ
+        # READ is not audited
         url = '/api/service_payroll/payroll-settings/fetch-all/'
         self.client.get(url)
         
-        read_log = CRUDLog.objects.filter(action='READ').last()
-        self.assertIsNotNone(read_log)
-        self.assertEqual(read_log.record_id, 'all')
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
         
         # UPDATE
         new_settings = PayrollSettings.objects.get(company=self.company2)
@@ -563,18 +547,20 @@ class PayrollSettingsAuditLogTestCase(BasePayrollTestCase):
     
     def test_audit_log_ip_address_capture(self):
         """Test that IP address is captured in audit logs"""
-        url = '/api/service_payroll/payroll-settings/fetch-all/'
-        self.client.get(url, REMOTE_ADDR='192.168.1.100')
+        # A write, since reads are not audited
+        url = f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/update/'
+        self.client.patch(url, {'company': self.company1.id, 'payroll_frequency': 'MONTHLY', 'currency': 'EUR'}, format='json', REMOTE_ADDR='192.168.1.100')
         
-        log = CRUDLog.objects.last()
+        log = CRUDLog.objects.filter(action='UPDATE').last()
         self.assertEqual(log.ip_address, '192.168.1.100')
     
     def test_audit_log_user_agent_capture(self):
         """Test that user agent is captured in audit logs"""
-        url = '/api/service_payroll/payroll-settings/fetch-all/'
-        self.client.get(url, HTTP_USER_AGENT='TestUserAgent/1.0')
+        # A write, since reads are not audited
+        url = f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/update/'
+        self.client.patch(url, {'company': self.company1.id, 'payroll_frequency': 'MONTHLY', 'currency': 'EUR'}, format='json', HTTP_USER_AGENT='TestUserAgent/1.0')
         
-        log = CRUDLog.objects.last()
+        log = CRUDLog.objects.filter(action='UPDATE').last()
         self.assertEqual(log.user_agent, 'TestUserAgent/1.0')
     
     def test_audit_log_change_tracking_detail(self):

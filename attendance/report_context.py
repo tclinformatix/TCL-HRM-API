@@ -102,7 +102,7 @@ class ReportContext:
         return by_pair
 
     def _load_pending_leave(self) -> dict:
-        """``{(employee_id, date): leave_request_pk}`` for pending leave in range."""
+        """``{(employee_id, date): (leave_request_pk, company_pk)}`` for pending leave in range."""
         from service_leave_management.models import LeaveRequest
 
         pending = {}
@@ -111,13 +111,15 @@ class ReportContext:
             leave_start_date__lte=self.end,
             leave_end_date__gte=self.start,
             status='Pending',
-        ).values_list('pk', 'employee_id', 'leave_start_date', 'leave_end_date')
+        ).values_list(
+            'pk', 'employee_id', 'leave_start_date', 'leave_end_date', 'employee__employee_company_id',
+        )
 
-        for pk, employee_id, leave_start, leave_end in rows:
+        for pk, employee_id, leave_start, leave_end, company_id in rows:
             cursor = max(leave_start, self.start)
             stop = min(leave_end, self.end)
             while cursor <= stop:
-                pending.setdefault((employee_id, cursor), pk)
+                pending.setdefault((employee_id, cursor), (pk, company_id))
                 cursor += dt.timedelta(days=1)
         return pending
 
@@ -276,13 +278,14 @@ class ReportContext:
         """Pending-leave block, identical in shape to ``get_leave_details_for``."""
         from notification.utils.service import notification_service
 
-        pk = self._pending_leave.get((getattr(employee, 'pk', employee), date))
-        if pk is None:
+        found = self._pending_leave.get((getattr(employee, 'pk', employee), date))
+        if found is None:
             return {'applied_for_leave': False, 'link': ''}
+        pk, company_id = found
         return {
             'applied_for_leave': True,
             'link': notification_service.generate_link(
-                f'leave-management/hr-leave-requests?id={pk}'
+                f'leave-management/employee-leave-management/{pk}?company={company_id}'
             ),
         }
 

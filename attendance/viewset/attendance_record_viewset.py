@@ -3549,7 +3549,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
         ).first()
         if employee_leave:
             link = notification_service.generate_link(
-                f'leave-management/hr-leave-requests?id={employee_leave.pk}'
+                f'leave-management/employee-leave-management/{employee_leave.pk}'
+                f'?company={employee_leave.employee.employee_company_id}'
             )
             return {'applied_for_leave': True, 'link': link}
         return {'applied_for_leave': False, 'link': ''}

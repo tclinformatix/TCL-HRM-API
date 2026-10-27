@@ -263,11 +263,8 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['run_name'], 'Test Payroll 1')
 
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'PayrollRun')
-        self.assertEqual(log.user, self.user)
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     def test_fetch_single_payroll_run(self):
         """Test fetching a single payroll run"""
@@ -1409,10 +1406,8 @@ class AuditLogTestCase(BasePayrollTestCase):
         url = f'/api/service_payroll/payroll-runs/{payroll_run.id}/fetch-payroll-run/'
         self.client.get(url)
 
-        # Check READ log
-        read_log = CRUDLog.objects.filter(action='READ', model_name='PayrollRun').last()
-        self.assertIsNotNone(read_log)
-        self.assertEqual(read_log.record_id, str(payroll_run.id))
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
         # Update payroll run
         url = f'/api/service_payroll/payroll-runs/{payroll_run.id}/update/'
@@ -1428,22 +1423,36 @@ class AuditLogTestCase(BasePayrollTestCase):
 
         # Verify significantly more logs were created
         final_log_count = CRUDLog.objects.count()
-        self.assertGreater(final_log_count - initial_log_count, 2)
+        self.assertGreaterEqual(final_log_count - initial_log_count, 2)
 
     def test_audit_log_ip_address_capture(self):
         """Test that IP addresses are captured in audit logs"""
-        url = '/api/service_payroll/payroll-runs/fetch-all/'
-        self.client.get(url, HTTP_X_FORWARDED_FOR='192.168.1.100')
+        # A write, since reads are not audited
+        url = '/api/service_payroll/payroll-runs/create/'
+        self.client.post(url, {
+            'company': self.company.id,
+            'pay_period': self.pay_period.id,
+            'location': [self.location.id],
+            'employees': [self.employee1.pk],
+            'run_name': 'Header Capture Test'
+        }, format='json', HTTP_X_FORWARDED_FOR='192.168.1.100')
 
-        log = CRUDLog.objects.last()
+        log = CRUDLog.objects.filter(action='CREATE', model_name='PayrollRun').last()
         self.assertIsNotNone(log.ip_address)
 
     def test_audit_log_user_agent_capture(self):
         """Test that user agents are captured in audit logs"""
-        url = '/api/service_payroll/payroll-runs/fetch-all/'
-        self.client.get(url, HTTP_USER_AGENT='Test User Agent')
+        # A write, since reads are not audited
+        url = '/api/service_payroll/payroll-runs/create/'
+        self.client.post(url, {
+            'company': self.company.id,
+            'pay_period': self.pay_period.id,
+            'location': [self.location.id],
+            'employees': [self.employee1.pk],
+            'run_name': 'Header Capture Test'
+        }, format='json', HTTP_USER_AGENT='Test User Agent')
 
-        log = CRUDLog.objects.last()
+        log = CRUDLog.objects.filter(action='CREATE', model_name='PayrollRun').last()
         self.assertEqual(log.user_agent, 'Test User Agent')
 
 

@@ -1,5 +1,6 @@
 from collections import OrderedDict
 
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -10,9 +11,18 @@ from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
-from ...models import PayrollRecord, PayrollRun
-from ...payroll_sync import TRACKED_RUN_STATUSES, open_issues, pending_issue_ids
+from employee.models import EmployeeBasicInformation
+
+from ...models import PayrollRecord, PayrollRun, PayrollSyncIssue
+from ...payroll_sync import (
+    TRACKED_RUN_STATUSES, dismiss_issue, open_issues, pending_issue_ids, visible_issues,
+)
 from ...serializers import PayrollSyncIssueSerializer
+
+DISMISS_MODES = {
+    'snooze': PayrollSyncIssue.DISMISS_SNOOZED,
+    'dismiss': PayrollSyncIssue.DISMISS_PERMANENT,
+}
 
 
 class PayrollSyncIssueViewSet(viewsets.ViewSet):
@@ -29,8 +39,12 @@ class PayrollSyncIssueViewSet(viewsets.ViewSet):
                                     pk=request.query_params.get('payroll_run_id'))
             PrivateUserData.can_action(request, run.company_id)
 
+            run_issues = open_issues(payroll_run=run)
+            visible = visible_issues(run_issues)
+            # Dismissed or snoozed by a user: still open, just not shown.
+            dismissed_count = run_issues.count() - visible.count()
             issues = list(
-                open_issues(payroll_run=run)
+                visible
                 .select_related('employee', 'payroll_run', 'changed_by')
                 .order_by('employee__employee_id', '-last_detected_at')
             )
@@ -68,8 +82,32 @@ class PayrollSyncIssueViewSet(viewsets.ViewSet):
                 'issue_count': len(issues),
                 'employee_count': len(employees),
                 'pending_count': len(pending),
+                'dismissed_count': dismissed_count,
                 'by_source': list(by_source.values()),
                 'employees': list(employees.values()),
             }, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @require_permission(['payroll-run-management', 'payroll-record-management'], ['update'])
+    @action(detail=True, methods=['POST'])
+    def dismiss(self, request, pk=None):
+        """Hide one open issue: ``mode`` "snooze" (24 hours) or "dismiss" (until the object
+        changes again). Either comes back on the next change to the object."""
+        try:
+            issue = get_object_or_404(open_issues().select_related('payroll_run', 'employee', 'changed_by'),
+                                      pk=pk)
+            PrivateUserData.can_action(request, issue.payroll_run.company_id)
+
+            mode = DISMISS_MODES.get(str(request.data.get('mode', '')).lower())
+            if mode is None:
+                return Response({'error': 'mode must be "snooze" or "dismiss".'},
+                                status=status.HTTP_400_BAD_REQUEST)
+
+            actor = EmployeeBasicInformation.objects.filter(employee_id=request.user.username).first()
+            dismiss_issue(issue, mode, actor)
+            return Response(PayrollSyncIssueSerializer(issue).data, status=status.HTTP_200_OK)
+        except Http404:
+            raise
         except Exception as e:
             return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)

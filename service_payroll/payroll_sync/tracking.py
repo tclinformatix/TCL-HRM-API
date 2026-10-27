@@ -15,6 +15,7 @@ import copy
 import logging
 import threading
 from contextlib import contextmanager
+from datetime import timedelta
 from functools import wraps
 
 from django.db import transaction
@@ -138,7 +139,15 @@ def _record_issue(source, obj, change_type, impacts, actor):
             issue.summary = summary
             issue.last_detected_at = now
             issue.changed_by = actor or issue.changed_by
-            issue.save(update_fields=['change_type', 'summary', 'last_detected_at', 'changed_by'])
+            # A new change brings a dismissed issue back: it was dismissed for the old one.
+            issue.dismissal = ''
+            issue.dismissed_at = None
+            issue.dismissed_until = None
+            issue.dismissed_by = None
+            issue.save(update_fields=[
+                'change_type', 'summary', 'last_detected_at', 'changed_by',
+                'dismissal', 'dismissed_at', 'dismissed_until', 'dismissed_by',
+            ])
         else:
             PayrollSyncIssue.objects.create(
                 payroll_run_id=record.payroll_run_id,
@@ -341,3 +350,34 @@ def open_issues(payroll_run=None, employee=None, pay_period=None):
     if pay_period is not None:
         queryset = queryset.filter(Q(pay_period=pay_period))
     return queryset
+
+
+# --- dismissing --------------------------------------------------------------------------
+
+SNOOZE_HOURS = 24
+
+
+def visible_issues(queryset, now=None):
+    """``queryset`` without dismissed issues and issues still snoozed."""
+    from service_payroll.models import PayrollSyncIssue
+
+    now = now or timezone.now()
+    return queryset.exclude(dismissal=PayrollSyncIssue.DISMISS_PERMANENT).exclude(
+        dismissal=PayrollSyncIssue.DISMISS_SNOOZED, dismissed_until__gt=now,
+    )
+
+
+def dismiss_issue(issue, mode, actor=None):
+    """Hide an open issue: ``mode`` is SNOOZED (for ``SNOOZE_HOURS``) or DISMISSED (until
+    the object changes again). The next change to the object clears either."""
+    from service_payroll.models import PayrollSyncIssue
+
+    if mode not in (PayrollSyncIssue.DISMISS_SNOOZED, PayrollSyncIssue.DISMISS_PERMANENT):
+        raise ValueError(f'Unknown dismissal: {mode}')
+    now = timezone.now()
+    issue.dismissal = mode
+    issue.dismissed_at = now
+    issue.dismissed_until = now + timedelta(hours=SNOOZE_HOURS) if mode == PayrollSyncIssue.DISMISS_SNOOZED else None
+    issue.dismissed_by = actor
+    issue.save(update_fields=['dismissal', 'dismissed_at', 'dismissed_until', 'dismissed_by'])
+    return issue

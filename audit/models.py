@@ -1,9 +1,36 @@
+from django.conf import settings
 from django.db import models
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 import uuid
 
-# Create your models here.
+# READ rows were written on almost every list/retrieve request across ~60 views —
+# the dominant source of audit noise and write load, and nothing reads them back.
+# They are dropped here, at the one place every writer goes through, so the many
+# `log_action('READ', ...)` call sites become harmless no-ops. Existing READ rows
+# are kept. Opt back in per-environment if a compliance regime demands it.
+LOG_READS = getattr(settings, 'AUDIT_LOG_READS', False)
+
+
+def _is_dropped_read(action):
+    return not LOG_READS and (action or '').upper() == 'READ'
+
+
+class CRUDLogManager(models.Manager):
+
+    def create(self, **kwargs):
+        if _is_dropped_read(kwargs.get('action')):
+            # Callers may use the return value, so hand back an unsaved row.
+            return self.model(**kwargs)
+        return super().create(**kwargs)
+
+    def bulk_create(self, objs, *args, **kwargs):
+        objs = [obj for obj in objs if not _is_dropped_read(obj.action)]
+        if not objs:
+            return []
+        return super().bulk_create(objs, *args, **kwargs)
+
+
 class CRUDLog(models.Model):
     
     User = get_user_model()
@@ -42,6 +69,8 @@ class CRUDLog(models.Model):
     user_agent = models.TextField(blank=True, null=True)
     changes = models.JSONField(null=True, blank=True, help_text="JSON representation of the changes made")
 
+    objects = CRUDLogManager()
+
     class Meta:
         verbose_name = "CRUD Log"
         verbose_name_plural = "CRUD Logs"
@@ -56,6 +85,11 @@ class CRUDLog(models.Model):
             models.Index(fields=['model_name', 'record_id', '-timestamp'],
                          name='audit_object_history_idx'),
         ]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and _is_dropped_read(self.action):
+            return
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.get_action_display()} on {self.model_name}:{self.record_id} by {self.actor_label}"
