@@ -39,6 +39,8 @@ from bulk_operations.utils.audit import log_bulk_action
 from rest_framework.response import Response
 from service_payroll.models import PayrollRecord, PayrollRun
 from service_payroll.utils.utils_payroll.calculation import families
+from service_payroll.utils.utils_payroll.salary_edit_permission import (
+    can_edit_monthly_salary, salary_changed)
 from service_payroll.utils.utils_payroll.deductions import ordering
 from service_payroll.utils.utils_payroll.payroll_location import (
     RECORD_SNAPSHOT_SELECT,
@@ -349,6 +351,13 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
         for key, header in DAY_COLUMNS:
             if row.get(key) is not None and row[key] < 0:
                 errors.add(f'{header} cannot be negative.', key)
+
+        if salary_changed(row.get('base_salary'), record.base_salary):
+            if '_can_edit_salary' not in ctx.cache:
+                ctx.cache['_can_edit_salary'] = can_edit_monthly_salary(
+                    getattr(ctx.request_stub, 'user', None))
+            if not ctx.cache['_can_edit_salary']:
+                errors.add('You do not have permission to change Monthly Salary.', 'base_salary')
 
         money_keys = ['base_salary'] + [
             key for key, (field, _name) in self.money_columns.items()

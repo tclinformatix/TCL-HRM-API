@@ -87,16 +87,21 @@ def deduction_category_for(line_item_type, description):
     """
     Bucket a deduction line item as absent/late/advance/loan/tax, or None when it
     belongs in the free-form 'other' bucket keyed by description. User-override
-    attendance items reuse the system descriptions, so they are routed by description.
+    attendance items and legacy bare 'DEDUCTION' items (written by
+    `PayrollWorkflowManager`) reuse the system descriptions, so they are routed by
+    description - otherwise e.g. "Absent Deduction" shows up twice in the summary.
     """
     line_item_type = line_item_type or ''
     description = description or ''
+    routed_by_description = (
+        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') or line_item_type == 'DEDUCTION'
+    )
     if line_item_type.startswith('MONTHLY-ATTENDANCE-ABSENT-DEDUCTION') or (
-        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'absent' in description.lower()
+        routed_by_description and 'absent' in description.lower()
     ):
         return 'absent'
     if line_item_type.startswith('MONTHLY-ATTENDANCE-LATE-DEDUCTION') or (
-        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'late' in description.lower()
+        routed_by_description and 'late' in description.lower()
     ):
         return 'late'
     if line_item_type.startswith('MONTHLY-ADVANCE') or line_item_type == 'ADVANCE':

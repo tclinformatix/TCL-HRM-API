@@ -6916,7 +6916,7 @@ class PayrollRunExportUtils:
             # One column model for every location, so each page has the same columns
             # (sheet_layout.sheet_columns), and three header rows: the group, the family,
             # and Carried/Current under the families that are split.
-            columns = sheet_layout.sheet_columns(data)
+            columns = sheet_layout.sheet_columns(data, compact=True, short_leave=True)
             header_rows, header_spans = sheet_layout.header_layout(columns)
             available_width = page_size[0] - 40
 
@@ -6936,7 +6936,11 @@ class PayrollRunExportUtils:
             def header_cell(text):
                 return Paragraph(html.escape(str(text or '')), header_style) if text else ''
 
-            pdf_header = [[header_cell(text) for text in row] for row in header_rows]
+            # Leave types ("C.L") are plain strings, which ReportLab never wraps.
+            leave_indexes = {i for i, c in enumerate(columns) if c.group == sheet_layout.GROUP_LEAVE}
+            pdf_header = [[str(text or '') if i in leave_indexes and r > 0 else header_cell(text)
+                           for i, text in enumerate(row)]
+                          for r, row in enumerate(header_rows)]
 
             total_min = sum(column.width[0] for column in columns)
             total_pref = sum(column.width[1] for column in columns)
@@ -8167,7 +8171,7 @@ class PayrollRunExportUtils:
         # ================= Per-location employee-detail sheets =================
         # The PDF's column model (sheet_layout.sheet_columns) with its three header rows,
         # so the two exports cannot drift; computed columns are written as formulas.
-        columns = sheet_layout.sheet_columns(excel_data)
+        columns = sheet_layout.sheet_columns(excel_data, compact=True)
         header_rows, header_spans = sheet_layout.header_layout(columns)
         n_cols = len(columns)
         letter_of = {column.key: get_column_letter(i + 1) for i, column in enumerate(columns)}

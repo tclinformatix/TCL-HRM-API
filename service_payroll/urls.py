@@ -742,6 +742,7 @@ emergency_advance_payout_routes = [
 from service_payroll.views.payroll.payroll_sync_issue import PayrollSyncIssueViewSet
 payroll_sync_issue_routes = [
     path('for-run/', PayrollSyncIssueViewSet.as_view({'get': 'for_run'}), name='payroll-sync-issues-for-run'),
+    path('<int:pk>/dismiss/', PayrollSyncIssueViewSet.as_view({'post': 'dismiss'}), name='payroll-sync-issues-dismiss'),
 ]
 
 # My Payroll Payment Collection (employee self-service) routes

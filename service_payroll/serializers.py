@@ -5796,7 +5796,7 @@ class PayrollSyncIssueSerializer(serializers.ModelSerializer):
             'id', 'payroll_run', 'payroll_run_name', 'payroll_run_status', 'employee_id',
             'employee_name', 'pay_period', 'source', 'source_label', 'object_id',
             'change_type', 'change_type_display', 'summary', 'changed_by_name',
-            'first_detected_at', 'last_detected_at',
+            'first_detected_at', 'last_detected_at', 'dismissal', 'dismissed_until',
         ]
 
     def get_employee_name(self, obj):

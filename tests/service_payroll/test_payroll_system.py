@@ -263,11 +263,8 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['run_name'], 'Test Payroll 1')
 
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'PayrollRun')
-        self.assertEqual(log.user, self.user)
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     def test_fetch_single_payroll_run(self):
         """Test fetching a single payroll run"""
@@ -874,6 +871,38 @@ class PayrollRecordViewSetTestCase(BasePayrollTestCase):
         self.payroll_record.refresh_from_db()
         self.assertEqual(self.payroll_record.remarks, 'Salary adjustment')
 
+    def _patch_records(self, row):
+        return self.client.patch(f'{self.base_url}update/', {'payroll_records': [row]}, format='json')
+
+    def test_changing_monthly_salary_needs_its_own_permission(self):
+        """`update` alone saves the row; a changed base_salary also needs `edit-monthly-salary`."""
+        with mock.patch('service_payroll.views.payroll.payroll_record.can_edit_monthly_salary',
+                        return_value=False):
+            response = self._patch_records({'id': self.payroll_record.id, 'base_salary': '6000.00'})
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn('Monthly Salary', str(response.data))
+        self.payroll_record.refresh_from_db()
+        self.assertEqual(self.payroll_record.base_salary, Decimal('5000.00'))
+
+    def test_an_unchanged_monthly_salary_needs_no_extra_permission(self):
+        """The sheet sends the whole row, salary included - only a change is gated."""
+        with mock.patch('service_payroll.views.payroll.payroll_record.can_edit_monthly_salary',
+                        return_value=False):
+            response = self._patch_records({'id': self.payroll_record.id, 'base_salary': 5000,
+                                            'remarks': 'Days fixed'})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.payroll_record.refresh_from_db()
+        self.assertEqual(self.payroll_record.remarks, 'Days fixed')
+
+    def test_a_permitted_user_changes_monthly_salary(self):
+        response = self._patch_records({'id': self.payroll_record.id, 'base_salary': '6000.00'})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.payroll_record.refresh_from_db()
+        self.assertEqual(self.payroll_record.base_salary, Decimal('6000.00'))
+
     def test_update_approved_payroll_record_should_fail(self):
         """Records are frozen once the run is approved - the money has been committed."""
         self.payroll_run.status = 'APPROVED'
@@ -1377,10 +1406,8 @@ class AuditLogTestCase(BasePayrollTestCase):
         url = f'/api/service_payroll/payroll-runs/{payroll_run.id}/fetch-payroll-run/'
         self.client.get(url)
 
-        # Check READ log
-        read_log = CRUDLog.objects.filter(action='READ', model_name='PayrollRun').last()
-        self.assertIsNotNone(read_log)
-        self.assertEqual(read_log.record_id, str(payroll_run.id))
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
         # Update payroll run
         url = f'/api/service_payroll/payroll-runs/{payroll_run.id}/update/'
@@ -1396,22 +1423,36 @@ class AuditLogTestCase(BasePayrollTestCase):
 
         # Verify significantly more logs were created
         final_log_count = CRUDLog.objects.count()
-        self.assertGreater(final_log_count - initial_log_count, 2)
+        self.assertGreaterEqual(final_log_count - initial_log_count, 2)
 
     def test_audit_log_ip_address_capture(self):
         """Test that IP addresses are captured in audit logs"""
-        url = '/api/service_payroll/payroll-runs/fetch-all/'
-        self.client.get(url, HTTP_X_FORWARDED_FOR='192.168.1.100')
+        # A write, since reads are not audited
+        url = '/api/service_payroll/payroll-runs/create/'
+        self.client.post(url, {
+            'company': self.company.id,
+            'pay_period': self.pay_period.id,
+            'location': [self.location.id],
+            'employees': [self.employee1.pk],
+            'run_name': 'Header Capture Test'
+        }, format='json', HTTP_X_FORWARDED_FOR='192.168.1.100')
 
-        log = CRUDLog.objects.last()
+        log = CRUDLog.objects.filter(action='CREATE', model_name='PayrollRun').last()
         self.assertIsNotNone(log.ip_address)
 
     def test_audit_log_user_agent_capture(self):
         """Test that user agents are captured in audit logs"""
-        url = '/api/service_payroll/payroll-runs/fetch-all/'
-        self.client.get(url, HTTP_USER_AGENT='Test User Agent')
+        # A write, since reads are not audited
+        url = '/api/service_payroll/payroll-runs/create/'
+        self.client.post(url, {
+            'company': self.company.id,
+            'pay_period': self.pay_period.id,
+            'location': [self.location.id],
+            'employees': [self.employee1.pk],
+            'run_name': 'Header Capture Test'
+        }, format='json', HTTP_USER_AGENT='Test User Agent')
 
-        log = CRUDLog.objects.last()
+        log = CRUDLog.objects.filter(action='CREATE', model_name='PayrollRun').last()
         self.assertEqual(log.user_agent, 'Test User Agent')
 
 

@@ -100,11 +100,8 @@ class LoanTypeViewSetTestCase(BaseLoanAPITestCase):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['loan_name'], 'Personal Loan')
 
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'LoanType')
-        self.assertEqual(log.user, self.user)
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     def test_fetch_single_loan_type(self):
         """Test fetching a single loan type"""
@@ -114,10 +111,8 @@ class LoanTypeViewSetTestCase(BaseLoanAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['loan_name'], 'Personal Loan')
 
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, str(self.loan_type.id))
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     def test_fetch_loan_types_by_company(self):
         """Test fetching loan types by company"""
@@ -674,13 +669,11 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
 
         loan_type = LoanType.objects.get(loan_code='TAL001')
 
-        # Read
+        # Read is not audited
         url = f'/api/service_payroll/loan-types/{loan_type.id}/fetch-loan-type/'
         self.client.get(url)
 
-        read_log = CRUDLog.objects.filter(action='READ').last()
-        self.assertIsNotNone(read_log)
-        self.assertEqual(read_log.record_id, str(loan_type.id))
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
         # Update
         url = f'/api/service_payroll/loan-types/{loan_type.id}/update/'

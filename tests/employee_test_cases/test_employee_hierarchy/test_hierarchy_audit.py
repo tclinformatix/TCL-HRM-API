@@ -73,14 +73,11 @@ class HierarchyAuditWriteTest(HierarchyAPITestBase):
         logs = self._logs('UPDATE').filter(changes__action='REASSIGN_MANAGER')
         self.assertEqual(logs.count(), 2)
 
-    def test_reads_are_logged(self):
+    def test_reads_are_not_logged(self):
         self.client.get(self.scoped('fetch-all/'))
         self.client.get(self.scoped('graph/'))
 
-        self.assertTrue(self._logs('READ').filter(record_id=f'company_{self.company.id}').exists())
-        self.assertTrue(
-            self._logs('READ').filter(record_id=f'graph_company_{self.company.id}').exists()
-        )
+        self.assertFalse(self._logs('READ').exists())
 
     def test_the_actor_is_recorded(self):
         self.client.post(self.url('create/'), {
