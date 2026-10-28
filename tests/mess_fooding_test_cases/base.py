@@ -27,7 +27,7 @@ NOTIFICATIONS = 'mess_fooding.util.mess_fooding_header_util.notification_service
 
 ALL_ACTIONS = ('view', 'create', 'update', 'delete', 'submit', 'finalize', 'bulk_upload', 'export')
 FEATURES = (
-    'mess-fooding-config', 'mess-fooding-header',
+    'mess-fooding-config', 'mess-fooding-management',
     'mess-fooding-disbursement', 'mess-fooding-collection',
 )
 

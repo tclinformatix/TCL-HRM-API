@@ -3,19 +3,18 @@ from django.db.models import Sum
 import openpyxl
 from openpyxl.styles import Font, Alignment
 from openpyxl.utils import get_column_letter
-from openpyxl.worksheet.datavalidation import DataValidation
 from rest_framework.exceptions import ValidationError
 from ..models import MessFoodingHeader, MessFoodingCredited, MessFoodingDebited
 from system_manager.utils.private_user_data import PrivateUserData
 
-_TEMPLATE_ROWS = 100
+# Bulk upload is handled by the bulk_operations engine
+# (mess_fooding/bulk_upload/specs/mess_fooding_debited.py); this sheet is an export only.
 
 _ROW_CREDITED    = 1
 _ROW_NET_BALANCE = 2
 _ROW_DEBITED     = 3
 _ROW_HEADER      = 5
 _ROW_DATA_START  = 6
-_ROW_DATA_END    = _ROW_DATA_START + _TEMPLATE_ROWS - 1   # 105
 
 _COL_SN     = 1   # A
 _COL_EMP    = 2   # B
@@ -33,7 +32,8 @@ class MessFoodingDebitedExcelUtil:
         self.companies = companies
         self.locations = locations
 
-    def generate_template(self):
+    def generate_export(self):
+        """Returns `(buffer, filename)`."""
         company_id             = self.request.query_params.get('company_id')
         pay_period_id          = self.request.query_params.get('pay_period_id')
         mess_fooding_header_id = self.request.query_params.get('mess_fooding_header_id')
@@ -45,23 +45,19 @@ class MessFoodingDebitedExcelUtil:
         if not mess_fooding_header_id:
             raise ValidationError("Mess Fooding Header ID is required")
 
-        header = MessFoodingHeader.objects.filter(
+        header = MessFoodingHeader.objects.select_related(
+            'mess_fooding__company', 'mess_fooding__location', 'pay_period'
+        ).get(
             mess_fooding__company__in=self.companies,
             mess_fooding__location__in=self.locations,
             mess_fooding__company__id=company_id,
             pay_period__id=pay_period_id,
             pk=mess_fooding_header_id,
-        ).select_related(
-            'mess_fooding__company', 'mess_fooding__location', 'pay_period'
-        ).first()
+        )
 
         total_credited = MessFoodingCredited.objects.filter(
             mess_fooding_header=header
-        ).aggregate(total=Sum('amount'))['total'] or 0 if header else 0
-
-        total_debited = MessFoodingDebited.objects.filter(
-            mess_fooding_header=header
-        ).aggregate(total=Sum('amount'))['total'] or 0 if header else 0
+        ).aggregate(total=Sum('amount'))['total'] or 0
 
         existing_records = list(
             MessFoodingDebited.objects
@@ -69,24 +65,26 @@ class MessFoodingDebitedExcelUtil:
             .select_related('employee')
             .order_by('date', 'employee__employee_id')
             .values('employee__employee_id', 'date', 'amount')
-        ) if header else []
+        )
 
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.title = "Mess Fooding Debited"
+        ws.title = "Mess Fooding Collection"
 
-        self._build_sheet(ws, float(total_credited), float(total_debited), existing_records)
+        self._build_sheet(ws, float(total_credited), existing_records)
 
         buffer = io.BytesIO()
         wb.save(buffer)
         buffer.seek(0)
-        return buffer
+
+        period_name = str(header.pay_period.period_name).replace(' ', '_')
+        return buffer, f"Mess_Fooding_Collection_{period_name}.xlsx"
 
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
 
-    def _build_sheet(self, ws, total_credited, total_debited, existing_records=None):
+    def _build_sheet(self, ws, total_credited, existing_records):
         _col = get_column_letter
 
         # ── Styles ──────────────────────────────────────────────────────
@@ -94,10 +92,10 @@ class MessFoodingDebitedExcelUtil:
         info_value_font = Font(bold=True, size=11, color="1F4E79")
         net_value_font  = Font(bold=True, size=11, color="375623")
         table_hdr_font  = Font(bold=True, size=11)
-        remaining_font  = Font(bold=True, size=11, color="C00000")
         left            = Alignment(horizontal="left", vertical="center")
 
         al  = _AMOUNT_COL_LETTER
+        last_row = max(_ROW_DATA_START, _ROW_DATA_START + len(existing_records) - 1)
 
         # ── Row 1: Total Disbursed ───────────────────────────────────────
         ws.merge_cells(f"A{_ROW_CREDITED}:C{_ROW_CREDITED}")
@@ -109,19 +107,19 @@ class MessFoodingDebitedExcelUtil:
         cv.number_format = '#,##0.00'
         cv.alignment     = left
 
-        # ── Row 3: Total Collected (live: existing + entered amounts) ────
+        # ── Row 3: Total Collected ───────────────────────────────────────
         ws.merge_cells(f"A{_ROW_DEBITED}:C{_ROW_DEBITED}")
         ws.cell(_ROW_DEBITED, 1, "Total Collected Amount:").font      = info_label_font
         ws.cell(_ROW_DEBITED, 1).alignment = left
 
-        sum_range = f"${al}${_ROW_DATA_START}:${al}${_ROW_DATA_END}"
+        sum_range = f"${al}${_ROW_DATA_START}:${al}${last_row}"
         dv_cell = ws.cell(_ROW_DEBITED, _COL_AMOUNT)
         dv_cell.value         = f"=SUM({sum_range})"
         dv_cell.font          = info_value_font
         dv_cell.number_format = '#,##0.00'
         dv_cell.alignment     = left
 
-        # ── Row 2: Net Balance (live: Disbursed − Collected) ─────────────
+        # ── Row 2: Net Balance (Disbursed − Collected) ───────────────────
         ws.merge_cells(f"A{_ROW_NET_BALANCE}:C{_ROW_NET_BALANCE}")
         ws.cell(_ROW_NET_BALANCE, 1, "Net Balance:").font      = info_label_font
         ws.cell(_ROW_NET_BALANCE, 1).alignment = left
@@ -141,12 +139,9 @@ class MessFoodingDebitedExcelUtil:
             cell.font      = table_hdr_font
             cell.alignment = left
 
-        # ── Pre-populate existing records then 2 empty rows ─────────────
-        existing_records = existing_records or []
+        # ── Records ──────────────────────────────────────────────────────
         for i, rec in enumerate(existing_records):
             row_idx = _ROW_DATA_START + i
-            if row_idx > _ROW_DATA_END:
-                break
             ws.cell(row_idx, _COL_SN, i + 1).alignment = left
             emp = ws.cell(row_idx, _COL_EMP, rec['employee__employee_id'])
             emp.alignment = left
@@ -156,28 +151,6 @@ class MessFoodingDebitedExcelUtil:
             amt = ws.cell(row_idx, _COL_AMOUNT, float(rec['amount']))
             amt.alignment     = left
             amt.number_format = '#,##0.00'
-
-        next_row = _ROW_DATA_START + len(existing_records)
-        for i in range(2):
-            row_idx = next_row + i
-            if row_idx <= _ROW_DATA_END:
-                for col_idx in range(1, 5):
-                    ws.cell(row_idx, col_idx, "").alignment = left
-
-        # ── Data validation: prevent exceeding remaining balance ──────────
-        dv = DataValidation(
-            type="custom",
-            formula1=f"=AND({al}{_ROW_DATA_START}>=0,${al}${_ROW_NET_BALANCE}>=0)",
-            allow_blank=True,
-            showErrorMessage=True,
-            errorTitle="Budget Exceeded",
-            error=(
-                "The amount entered exceeds the remaining mess fooding budget. "
-                "Check the Net Balance cell before adding more entries."
-            ),
-        )
-        dv.add(f"{al}{_ROW_DATA_START}:{al}{_ROW_DATA_END}")
-        ws.add_data_validation(dv)
 
         # ── Column widths ────────────────────────────────────────────────
         ws.column_dimensions[_col(_COL_SN)].width     = 6

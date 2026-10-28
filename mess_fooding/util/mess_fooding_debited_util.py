@@ -3,9 +3,6 @@ from ..models import (
     MessFoodingCredited, MessFoodingDebited, MessFoodingHeader,
     MessFoodingPayrollCollection,
 )
-from .mess_fooding_debited_excel_util import _ROW_DATA_START, _COL_EMP, _COL_DATE, _COL_AMOUNT
-import openpyxl
-from datetime import datetime as _dt
 from ..serializer.mess_fooding_debited_serializer import (
     MessFoodingDebitedListSerializer, MessFoodingDebitedDetailSerializer,
     MessFoodingDebitedCreateSerializer, MessFoodingDebitedUpdateSerializer,
@@ -17,7 +14,6 @@ from system_manager.utils.audit_log import AuditLogMixin
 from django.db import transaction
 from business_company.serializers import CompanyListSerializer
 from employee.serializers import EmployeeBasicInformationListSerializer
-from employee.models import EmployeeBasicInformation
 from service_payroll.models import PayPeriod
 from rest_framework.exceptions import ValidationError
 from service_payroll.serializers import PayPeriodListSerializer
@@ -274,163 +270,5 @@ class MessFoodingDebitedUtil(AuditLogMixin):
                 record_id=str(instance.pk)
             )
             instance.delete()
-        except Exception:
-            raise
-
-    @transaction.atomic
-    def bulk_upload_debited(self):
-        try:
-            company_id             = self.request.data.get('company_id')
-            pay_period_id          = self.request.data.get('pay_period_id')
-            mess_fooding_header_id = self.request.data.get('mess_fooding_header_id')
-            file                   = self.request.FILES.get('file')
-
-            param_errors = []
-            if not company_id:
-                param_errors.append("company_id is required")
-            if not pay_period_id:
-                param_errors.append("pay_period_id is required")
-            if not mess_fooding_header_id:
-                param_errors.append("mess_fooding_header_id is required")
-            if not file:
-                param_errors.append("file is required")
-            if param_errors:
-                raise ValueError(", ".join(param_errors))
-
-            PrivateUserData.can_action(self.request, company_id)
-
-            # verify header is accessible to this user
-            try:
-                header = MessFoodingHeader.objects.get(
-                    mess_fooding__company__in=self.companies,
-                    mess_fooding__location__in=self.locations,
-                    mess_fooding__company__id=company_id,
-                    pay_period__id=pay_period_id,
-                    pk=mess_fooding_header_id,
-                )
-            except MessFoodingHeader.DoesNotExist:
-                raise ValueError("Mess Fooding Header not found or access denied")
-
-            wb = openpyxl.load_workbook(file, data_only=True)
-            ws = wb.active
-
-            # ── Pre-validate every row before saving anything ─────────────
-            row_errors = []
-            rows_to_create = []
-
-            for row_idx in range(_ROW_DATA_START, ws.max_row + 1):
-                emp_id_val = ws.cell(row_idx, _COL_EMP).value
-                date_val   = ws.cell(row_idx, _COL_DATE).value
-                amount_val = ws.cell(row_idx, _COL_AMOUNT).value
-
-                if emp_id_val is None and date_val is None and amount_val is None:
-                    continue
-
-                row_label = f"Row {row_idx}"
-                row_data  = {'mess_fooding_header': header.pk}
-                has_error = False
-
-                # employee
-                if not emp_id_val:
-                    row_errors.append({'row': row_label, 'error': 'Employee ID is required'})
-                    has_error = True
-                else:
-                    try:
-                        employee = EmployeeBasicInformation.objects.get(
-                            employee_id=str(emp_id_val).strip(),
-                            employee_company__id=company_id,
-                        )
-                        row_data['employee'] = employee.pk
-                    except EmployeeBasicInformation.DoesNotExist:
-                        row_errors.append({
-                            'row': row_label,
-                            'error': f"Employee '{emp_id_val}' not found in this company",
-                        })
-                        has_error = True
-
-                # date — openpyxl returns datetime for date cells; handle string too
-                if date_val is None:
-                    row_errors.append({'row': row_label, 'error': 'Date is required'})
-                    has_error = True
-                else:
-                    if hasattr(date_val, 'date'):
-                        date_val = date_val.date()
-                    elif isinstance(date_val, str):
-                        try:
-                            date_val = _dt.strptime(date_val.strip(), '%Y-%m-%d').date()
-                        except ValueError:
-                            row_errors.append({
-                                'row': row_label,
-                                'error': f"Invalid date '{date_val}'. Expected YYYY-MM-DD",
-                            })
-                            has_error = True
-                    row_data['date'] = date_val
-
-                # amount
-                if amount_val is None:
-                    row_errors.append({'row': row_label, 'error': 'Amount is required'})
-                    has_error = True
-                else:
-                    try:
-                        amount_val = float(amount_val)
-                        if amount_val < 0:
-                            raise ValueError
-                        row_data['amount'] = amount_val
-                    except (ValueError, TypeError):
-                        row_errors.append({
-                            'row': row_label,
-                            'error': f"Invalid amount '{amount_val}'",
-                        })
-                        has_error = True
-
-                if not has_error:
-                    rows_to_create.append((row_label, row_data))
-
-            if not rows_to_create and not row_errors:
-                raise ValueError("No data rows found in the file")
-
-            if row_errors:
-                raise ValueError({'row_errors': row_errors})
-
-            # ── Upsert within transaction ─────────────────────────────────
-            # Update (amount only) if employee+date+header already exists,
-            # otherwise create a new record.
-            created = updated = 0
-            for row_label, data in rows_to_create:
-                try:
-                    instance = MessFoodingDebited.objects.get(
-                        mess_fooding_header_id=data['mess_fooding_header'],
-                        employee_id=data['employee'],
-                        date=data['date'],
-                    )
-                    serializer = MessFoodingDebitedUpdateSerializer(
-                        instance, data={'amount': data['amount']}, partial=True
-                    )
-                    is_update = True
-                except MessFoodingDebited.DoesNotExist:
-                    serializer = MessFoodingDebitedCreateSerializer(data=data)
-                    is_update = False
-
-                if not serializer.is_valid():
-                    raise ValueError({row_label: serializer.errors})
-                serializer.save()
-                if is_update:
-                    updated += 1
-                else:
-                    created += 1
-
-            self.log_action(
-                request=self.request,
-                action='CREATE',
-                model_name='MessFoodingDebited',
-                record_id='bulk_upload',
-            )
-
-            return {
-                'created': created,
-                'updated': updated,
-                'message': f'{created} records created, {updated} records updated successfully',
-            }
-
         except Exception:
             raise

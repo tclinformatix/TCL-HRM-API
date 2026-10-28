@@ -30,6 +30,40 @@ class MessFoodingHeaderListSerializer(serializers.ModelSerializer):
         return (self.context.get('payroll_collections') or {}).get(obj.pk, [])
 
 
+class MessFoodingHeaderTableSerializer(MessFoodingHeaderListSerializer):
+    """
+    A row of the Mess Fooding Management table: the header plus its money.
+
+    The totals are read off annotations the list query adds (``with_totals``) — one query for
+    the page rather than four per row — so this is only for that query's results; the nested
+    uses of the list serializer stay cheap.
+
+    ``net_balance`` is disbursed less collectable, the figure the header's own summary calls
+    Net Balance.
+    """
+    total_disbursed = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    total_collectable = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    total_collected = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    net_balance = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+    can_finalize = serializers.SerializerMethodField()
+
+    class Meta(MessFoodingHeaderListSerializer.Meta):
+        fields = MessFoodingHeaderListSerializer.Meta.fields + [
+            'total_disbursed', 'total_collectable', 'total_collected', 'net_balance',
+            'can_submit', 'can_finalize',
+        ]
+
+    def get_net_balance(self, obj):
+        return f'{obj.total_disbursed - obj.total_collectable:.2f}'
+
+    def get_can_submit(self, obj):
+        return obj.status == 'DRAFT'
+
+    def get_can_finalize(self, obj):
+        return obj.status == 'SUBMITTED'
+
+
 class MessFoodingHeaderDetailSerializer(serializers.ModelSerializer):
     mess_fooding_information = serializers.SerializerMethodField()
     pay_period_information = serializers.SerializerMethodField()

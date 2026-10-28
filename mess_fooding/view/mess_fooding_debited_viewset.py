@@ -114,43 +114,28 @@ class MessFoodingDebitedViewSet(viewsets.ViewSet):
             logger.error(f"Error deleting mess fooding debited with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    @require_permission(['mess-fooding-collection'],['bulk_upload'])
-    @action(detail=False, methods=["POST"], url_path="bulk-upload", permission_classes=[IsAuthenticated])
-    def bulk_upload(self, request):
-        """
-        Bulk upload mess fooding debited entries from Excel.
+    # Bulk upload lives on MessFoodingDebitedBulkUploadViewSet (bulk_operations engine).
 
-        Form-data body:
-            company_id, pay_period_id, mess_fooding_header_id, file (.xlsx)
-        """
+    @require_permission(['mess-fooding-collection'],['export'])
+    @action(detail=False, methods=["GET"], url_path="export-excel", permission_classes=[IsAuthenticated])
+    def export_excel(self, request):
         try:
-            data = self._util(request).bulk_upload_debited()
-            return Response(data, status=status.HTTP_200_OK)
+            buffer, filename = MessFoodingDebitedExcelUtil(request).generate_export()
+            response = HttpResponse(
+                buffer.getvalue(),
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            response["Content-Disposition"] = f'attachment; filename="{filename}"'
+            response["Access-Control-Expose-Headers"] = "Content-Disposition"
+            return response
         except VALIDATION_ERRORS as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except ObjectDoesNotExist as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            logger.error(f"Error bulk uploading mess fooding debited: {flatten_error(e)}", exc_info=True)
-            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @require_permission(['mess-fooding-collection'],['bulk_upload'])
-    @action(detail=False, methods=["GET"], url_path="bulk-download-template", permission_classes=[IsAuthenticated])
-    def download_template(self, request):
-        try:
-            buffer = MessFoodingDebitedExcelUtil(request).generate_template()
-            response = HttpResponse(
-                buffer.getvalue(),
-                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-            response["Content-Disposition"] = (
-                'attachment; filename="Bulk_Upload_Mess_Fooding_template.xlsx"'
-            )
-            return response
-        except Exception as e:
-            logger.error(f"Error generating mess fooding debited template: {flatten_error(e)}", exc_info=True)
+            logger.error(f"Error exporting mess fooding debited: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        
+
 
     @require_permission(['mess-fooding-collection'],['audit-view'])
     @action(detail=True, methods=["GET"], url_path="history", permission_classes=[IsAuthenticated])
