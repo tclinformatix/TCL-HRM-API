@@ -335,6 +335,7 @@ loan_analytics_routes = [
 # Loan Calculator routes
 from service_payroll.views.loan.loan_calculator import LoanCalculatorViewSet
 loan_calculator_routes = [
+    path('utils/', LoanCalculatorViewSet.as_view({'get': 'utils'}), name='loan-calc-utils'),
     path('calculate-installment/', LoanCalculatorViewSet.as_view({'post': 'calculate_installment'}), name='loan-calc-installment'),
     path('generate-schedule/', LoanCalculatorViewSet.as_view({'post': 'generate_amortization_schedule'}), name='loan-calc-schedule'),
     path('<int:pk>/early-settlement/', LoanCalculatorViewSet.as_view({'post': 'calculate_early_settlement'}), name='loan-calc-settlement'),

@@ -2838,6 +2838,53 @@ class LoanTypeUpdateSerializer(LoanTypeCreateSerializer):
         read_only_fields = ['id', 'company', 'loan_code']
 
 
+# ---------------------------------------------------------------------------
+# Loan calculator: request bodies
+# ---------------------------------------------------------------------------
+
+LOAN_CALCULATION_METHOD_CHOICES = [
+    ('simple', 'Flat Rate (Simple Interest)'),
+    ('compound', 'Reducing Balance (EMI)'),
+]
+
+
+def validate_installment_ceiling(value):
+    # Imported here: utils_loan pulls in reportlab/openpyxl, which serializers should not load.
+    from .utils.utils_loan import MAX_INSTALLMENTS
+    if value > MAX_INSTALLMENTS:
+        raise serializers.ValidationError(f"Total installments cannot exceed {MAX_INSTALLMENTS}.")
+    return value
+
+
+class LoanCalculationInputSerializer(serializers.Serializer):
+    loan_amount = serializers.DecimalField(max_digits=15, decimal_places=2, min_value=Decimal('0.01'))
+    interest_rate = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal('0'), max_value=Decimal('100'))
+    total_installments = serializers.IntegerField(min_value=1)
+    calculation_method = serializers.ChoiceField(choices=LOAN_CALCULATION_METHOD_CHOICES, default='simple')
+
+    def validate_total_installments(self, value):
+        return validate_installment_ceiling(value)
+
+
+class LoanScheduleInputSerializer(LoanCalculationInputSerializer):
+    start_date = serializers.DateField(default=date.today)
+
+
+class LoanEligibilityInputSerializer(serializers.Serializer):
+    employee_id = serializers.CharField()
+    loan_type_id = serializers.IntegerField(min_value=1)
+    requested_amount = serializers.DecimalField(max_digits=15, decimal_places=2, min_value=Decimal('0.01'))
+    total_installments = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+
+    def validate_total_installments(self, value):
+        return validate_installment_ceiling(value) if value is not None else value
+
+
+class LoanSettlementInputSerializer(serializers.Serializer):
+    settlement_date = serializers.DateField(default=date.today)
+    penalty_rate = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal('0'), default=Decimal('0'))
+
+
 class SignatoryBridgeMixin:
     """Resolves a record's ERP signatory strip in a single round-trip window.
 
