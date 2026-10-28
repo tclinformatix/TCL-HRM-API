@@ -2728,6 +2728,116 @@ class LoanTypeSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Repayment period must be at least 1 month.")
         return value
 
+# ---------------------------------------------------------------------------
+# Loan type: list, detail, create, update
+# ---------------------------------------------------------------------------
+
+LOAN_TYPE_FIELDS = [
+    'id',
+    'loan_name',
+    'loan_code',
+    'max_loan_calculation_type',
+    'max_loan_calculation_type_display',
+    'max_loan_amount',
+    'max_loan_percentage',
+    'interest_rate',
+    'interest_method',
+    'interest_method_display',
+    'max_repayment_period_months',
+    'repayment_type',
+    'repayment_type_display',
+    'allow_multiple',
+    'is_active',
+]
+
+
+class LoanTypeListSerializer(serializers.ModelSerializer):
+    max_loan_calculation_type_display = serializers.CharField(source='get_max_loan_calculation_type_display', read_only=True)
+    interest_method_display = serializers.CharField(source='get_interest_method_display', read_only=True)
+    repayment_type_display = serializers.CharField(source='get_repayment_type_display', read_only=True)
+
+    class Meta:
+        model = LoanType
+        fields = LOAN_TYPE_FIELDS
+
+
+class LoanTypeDetailSerializer(LoanTypeListSerializer):
+    company_details = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LoanType
+        fields = LOAN_TYPE_FIELDS + ['company_details', 'description', 'created_at', 'updated_at']
+
+    def get_company_details(self, obj):
+        return company_details(obj)
+
+
+class LoanTypeCreateSerializer(serializers.ModelSerializer):
+    """Create a loan type with an automatically generated code."""
+
+    class Meta:
+        model = LoanType
+        fields = [
+            'id', 'company', 'loan_name', 'loan_code', 'max_loan_calculation_type', 'max_loan_amount',
+            'max_loan_percentage', 'interest_rate', 'interest_method', 'max_repayment_period_months',
+            'repayment_type', 'allow_multiple', 'is_active', 'description'
+        ]
+        read_only_fields = ['id', 'loan_code']
+        validators = []  # Validate the generated code during creation.
+
+    def validate_loan_name(self, value):
+        return validate_non_blank_name(value, 'Loan name')
+
+    def validate_max_loan_amount(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError("Maximum loan amount must be greater than 0.")
+        return value
+
+    def validate_max_loan_percentage(self, value):
+        if value is not None:
+            if value <= 0:
+                raise serializers.ValidationError("Maximum loan percentage must be greater than 0.")
+            if value > 1000:
+                raise serializers.ValidationError("Maximum loan percentage cannot exceed 1000%.")
+        return value
+
+    def validate_interest_rate(self, value):
+        if value < 0 or value > 100:
+            raise serializers.ValidationError("Interest rate must be between 0 and 100.")
+        return value
+
+    def validate_max_repayment_period_months(self, value):
+        if value < 1:
+            raise serializers.ValidationError("Repayment period must be at least 1 month.")
+        return value
+
+    def validate(self, attrs):
+        reject_supplied_code(self, 'loan_code', 'Loan')
+        instance = self.instance
+        calculation_type = attrs.get('max_loan_calculation_type', getattr(instance, 'max_loan_calculation_type', 'FIXED'))
+        max_loan_amount = attrs.get('max_loan_amount', getattr(instance, 'max_loan_amount', None))
+        max_loan_percentage = attrs.get('max_loan_percentage', getattr(instance, 'max_loan_percentage', None))
+        if calculation_type == 'FIXED' and not max_loan_amount:
+            raise serializers.ValidationError({
+                'max_loan_amount': 'Max loan amount is required when using fixed calculation type.'
+            })
+        if calculation_type == 'PERCENTAGE' and not max_loan_percentage:
+            raise serializers.ValidationError({
+                'max_loan_percentage': 'Max loan percentage is required when using percentage calculation type.'
+            })
+        return attrs
+
+    def create(self, validated_data):
+        return create_with_generated_code(self, validated_data, 'loan_code', 'loan_name', 'LOAN')
+
+
+class LoanTypeUpdateSerializer(LoanTypeCreateSerializer):
+    """Update a loan type; its company and code are fixed once created."""
+
+    class Meta(LoanTypeCreateSerializer.Meta):
+        read_only_fields = ['id', 'company', 'loan_code']
+
+
 class SignatoryBridgeMixin:
     """Resolves a record's ERP signatory strip in a single round-trip window.
 

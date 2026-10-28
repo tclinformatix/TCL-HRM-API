@@ -299,12 +299,14 @@ bonus_record_routes = [
 # Loan Type routes
 from service_payroll.views.loan.loan_type import LoanTypeViewSet
 loan_type_routes = [
+    path('utils/', LoanTypeViewSet.as_view({'get': 'utils'}), name='loan-type-utils'),
     path('fetch-all/', LoanTypeViewSet.as_view({'get': 'fetch_all'}), name='loan-type-fetch-all'),
-    path('<int:pk>/fetch-loan-type/', LoanTypeViewSet.as_view({'get': 'fetch_loan_type'}), name='loan-type-fetch'),
-    path('fetch-by-company/', LoanTypeViewSet.as_view({'get': 'fetch_by_company'}), name='loan-type-fetch-by-company'),
+    path('<int:pk>/details/', LoanTypeViewSet.as_view({'get': 'fetch_details'}), name='loan-type-details'),
     path('create/', LoanTypeViewSet.as_view({'post': 'create_loan_type'}), name='loan-type-create'),
-    path('<int:pk>/update/', LoanTypeViewSet.as_view({'put': 'update_loan_type'}), name='loan-type-update'),
+    path('<int:pk>/update/', LoanTypeViewSet.as_view({'patch': 'update_loan_type'}), name='loan-type-update'),
     path('<int:pk>/delete/', LoanTypeViewSet.as_view({'delete': 'delete_loan_type'}), name='loan-type-delete'),
+    path('<int:pk>/history/', LoanTypeViewSet.as_view({'get': 'get_history'}), name='loan-type-history'),
+    path('model-history/', LoanTypeViewSet.as_view({'get': 'get_model_history'}), name='loan-type-model-history'),
 ]
 
 # Loan Repayment routes
