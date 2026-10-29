@@ -27,7 +27,7 @@ BLOCK_SCHEMA = {
         'ref_format': (str, '{{module_short}}/{{record_id}}/{{year}}'),
         'show_date': (bool, True),
     },
-    'recipient': {'text': (str, 'The Management Director')},
+    'recipient': {'text': (str, 'The Managing Director')},
     'subject': {'text': (str, 'Application for {{module_name}}')},
     'salutation': {'text': (str, 'Dear Sir/Madam,')},
     # Free prose with placeholders. The bulk of the letter.
@@ -174,7 +174,7 @@ def _payroll_collection_default_blocks(module_name):
         {'type': 'letterhead', 'show_logo': True, 'show_address': True, 'align': 'center'},
         {'type': 'ref_date', 'ref_format': '{{module_short}}/{{record_id}}/{{year}}',
          'show_date': True},
-        {'type': 'recipient', 'text': 'The Management Director\n{{company_name}}'},
+        {'type': 'recipient', 'text': 'The Managing Director\n{{company_name}}'},
         {'type': 'subject', 'text': f'Application for {module_name}'},
         {'type': 'salutation', 'text': 'Dear Sir/Madam,'},
         {'type': 'body', 'text': body_text},
@@ -216,7 +216,7 @@ def default_blocks(module):
         {'type': 'letterhead', 'show_logo': True, 'show_address': True, 'align': 'center'},
         {'type': 'ref_date', 'ref_format': '{{module_short}}/{{record_id}}/{{year}}',
          'show_date': True},
-        {'type': 'recipient', 'text': 'The Management Director\n{{company_name}}'},
+        {'type': 'recipient', 'text': 'The Managing Director\n{{company_name}}'},
         {'type': 'subject', 'text': (
             'Application for Salary Advance for {{advance_month}} - {{advance_year}}'
             if module == 'SALARY_ADVANCE' else f'Application for {module_name}')},

@@ -89,8 +89,8 @@ class ApplicationRenderer:
     def _resolve_recipient(self, block):
         rendered = self._text(block['text'])
         lines = rendered.splitlines()
-        if lines and lines[0].strip() == 'The Management':
-            lines[0] = lines[0].replace('The Management', 'The Management Director')
+        if lines and lines[0].strip() in ('The Management', 'The Management Director'):
+            lines[0] = 'The Managing Director'
             rendered = '\n'.join(lines)
         return {**block, 'rendered': rendered}
 
