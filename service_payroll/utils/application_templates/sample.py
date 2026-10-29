@@ -233,8 +233,10 @@ def sample_context(module, company):
             'total_installments': ('Number of Installments', str(installments)),
             'installment_amount': ('Monthly Installment', fmt_number(installment)),
             'loan_date': ('Loan Date', '10 Aug 2026'),
-            'repayment_start_date': ('Repayment Starts', '01 Sep 2026'),
+            'repayment_start_date': ('Recovery From', '01 Sep 2026'),
             'status': ('Status', 'Pending Approval'),
+            'monthly_gross': ('Monthly Salary', fmt_number(gross)),
+            'bank_account': ('Bank A/C', '0123456789'),
         }
     else:
         request_values = {
@@ -243,8 +245,10 @@ def sample_context(module, company):
             'recovery_installments': ('Number of Installments', str(installments)),
             'installment_amount': ('Monthly Recovery', fmt_number(installment)),
             'advance_date': ('Advance Date', '10 Aug 2026'),
-            'recovery_start_period': ('Recovery Starts', 'September 2026'),
+            'recovery_start_period': ('Recovery Period', 'September 2026'),
             'status': ('Status', 'Pending Approval'),
+            'monthly_gross': ('Monthly Salary', fmt_number(gross)),
+            'bank_account': ('Bank A/C', '0123456789'),
         }
 
     salary = {

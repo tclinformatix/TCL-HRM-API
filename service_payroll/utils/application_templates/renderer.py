@@ -96,9 +96,11 @@ class ApplicationRenderer:
     def _resolve_request_details(self, block):
         available = self.context['request_details']
         chosen = block['fields'] or list(available.keys())
+        emphasised = block_schema.EMPHASISED_REQUEST_DETAIL_FIELDS.get(self.module, set())
         return {**block,
                 'rows': [{'key': key, 'label': available[key][0],
-                          'value': available[key][1]}
+                          'value': available[key][1],
+                          'is_total': key in emphasised}
                          for key in chosen if key in available]}
 
     def _resolve_salary_context(self, block):
@@ -285,18 +287,18 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         elements = []
         logo = self._get_company_logo() if block['show_logo'] else ''
         name = Paragraph(self._escape(block['company_name']), self.company_name_style)
-        if logo:
-            width = self._get_available_width()
-            header = Table([[logo, name, '']],
-                           colWidths=[width * 0.18, width * 0.64, width * 0.18])
-            header.setStyle(TableStyle([
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
-                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
-            ]))
-            elements.append(header)
-        else:
-            elements.append(name)
+        # The product mark sits top right on every application, as it does on
+        # the reports, whether or not the company logo is shown.
+        width = self._get_available_width()
+        header = Table([[logo, name, self._get_nexora_logo()]],
+                       colWidths=[width * 0.18, width * 0.64, width * 0.18])
+        header.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+        ]))
+        elements.append(header)
         if block['show_address'] and block['company_address']:
             elements.append(Paragraph(self._escape(block['company_address']),
                                       self.company_address_style))
