@@ -357,13 +357,17 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_loan_type(self,key="loan_types"):
+    def add_loan_type(self,key="loan_types",active_only=False):
         from service_payroll.models import LoanType
         self.require_company()
+        queryset = LoanType.objects.filter(company__id=self.company_id)
+        if active_only:
+            queryset = queryset.filter(is_active=True)
         self.add_queryset(
             key=key,
-            queryset=LoanType.objects.filter(company__id=self.company_id),
-            values=["id","loan_code","loan_name","max_loan_amount","interest_rate","max_repayment_period_months","repayment_type"],
+            queryset=queryset,
+            values=["id","loan_code","loan_name","max_loan_calculation_type","max_loan_amount","max_loan_percentage",
+                    "interest_rate","interest_method","max_repayment_period_months","repayment_type"],
             search=self.request.query_params.get("loan_type_search"),
             search_fields=["loan_code","loan_name"],
             # Higher than the usual 20: the loan forms read max_loan_amount and

@@ -1,178 +1,112 @@
-from django.db import transaction
-from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-
-from system_manager.utils.audit_log import AuditLogMixin
-from service_payroll.serializers import *
-from system_manager.utils.private_user_data import PrivateUserData
+from rest_framework.permissions import IsAuthenticated
+from ...utils._utils_loan.utils_loan_type import LoanTypeUtils
 from manage_permissions.manage_permission_decorators import require_permission
+from system_manager.utils.error_handler import flatten_error
+from system_manager.utils.audit_history_utils import (
+    get_instance_history,
+    get_model_history,
+)
 
 
-class LoanTypeViewSet(AuditLogMixin, viewsets.ViewSet):
-    """
-    ViewSet for managing loan types.
-    """
+class LoanTypeViewSet(viewsets.ViewSet):
+
     permission_classes = [IsAuthenticated]
+    permission_name = "loan-types"
 
-    def get_queryset(self,request):
-        companies,locations = PrivateUserData._get_user_company_and_location(request)
-        return LoanType.objects.filter(company__in=companies)
+    @property
+    def loan_type_utils(self):
+        return LoanTypeUtils(self.request)
 
-    @require_permission(['loan-calculator','loan-reports','loan-types'],['view'])
-    @action(detail=False, methods=['get'])
-    def fetch_all(self, request):
-        """Fetch all loan types"""
-        queryset = self.get_queryset(request)
-        serializer = LoanTypeSerializer(queryset, many=True)
-
-        # Log the read action
-        self.log_action(
-            request=request,
-            action='READ',
-            model_name='LoanType',
-            record_id='all'
-        )
-
-        return Response(serializer.data)
-
-    @require_permission(['restricted'],['view'])
-    @action(detail=True, methods=['get'])
-    def fetch_loan_type(self, request, pk=None):
-        """Fetch a single loan type"""
+    @require_permission([permission_name],['view'])
+    @action(detail=False, methods=["GET"], url_path="utils")
+    def utils(self, request):
         try:
-            loan_type = get_object_or_404(LoanType, pk=pk)
-            serializer = LoanTypeSerializer(loan_type)
-
-            # Log the read action
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='LoanType',
-                record_id=pk
-            )
-
-            return Response(serializer.data)
+            return Response(self.loan_type_utils.utils(),status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
-    @require_permission(['restricted'],['view'])
-    @action(detail=False, methods=['get'])
-    def fetch_by_company(self, request):
-        """Fetch loan types by company"""
-        company_id = request.query_params.get('company_id')
-        if not company_id:
             return Response(
-                {"error": "company_id parameter is required"},
-                status=status.HTTP_400_BAD_REQUEST
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission([permission_name,'loan-calculator','loan-reports'],['view'])
+    @action(detail=False, methods=["GET"], url_path="fetch-all")
+    def fetch_all(self, request):
         try:
-            queryset = LoanType.objects.filter(company_id=company_id, is_active=True)
-            serializer = LoanTypeSerializer(queryset, many=True)
-
-            # Log the read action
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='LoanType',
-                record_id=f'company_{company_id}'
+            return Response(self.loan_type_utils.fetch_all(),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-            return Response(serializer.data)
+    @require_permission([permission_name],['view'])
+    @action(detail=True, methods=["GET"], url_path="details")
+    def fetch_details(self, request, pk=None):
+        try:
+            return Response(self.loan_type_utils.details(pk),status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
 
-    @require_permission(['loan-types'],['create'])
-    @action(detail=False, methods=['post'])
+    @require_permission([permission_name],['create'])
+    @action(detail=False, methods=["POST"], url_path="create")
     def create_loan_type(self, request):
-        """Create a new loan type"""
-        serializer = LoanTypeSerializer(data=request.data)
-
-        if serializer.is_valid():
-            with transaction.atomic():
-                loan_type = serializer.save()
-
-                # Log the create action
-                self.log_action(
-                    request=request,
-                    action='CREATE',
-                    model_name='LoanType',
-                    record_id=str(loan_type.id),
-                    changes=serializer.data
-                )
-
-                return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    @require_permission(['loan-types'],['update'])
-    @action(detail=True, methods=['put'])
-    def update_loan_type(self, request, pk=None):
-        """Update a loan type"""
         try:
-            loan_type = get_object_or_404(LoanType, pk=pk)
-
-            # Get old data for change tracking
-            old_data = LoanTypeSerializer(loan_type).data
-
-            serializer = LoanTypeSerializer(loan_type, data=request.data)
-            if serializer.is_valid():
-                with transaction.atomic():
-                    serializer.save()
-
-                    # Get new data and compare for changes
-                    new_data = serializer.data
-                    changes = self._get_changes(old_data, new_data)
-
-                    # Log the update action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='LoanType',
-                        record_id=pk,
-                        changes=changes
-                    )
-
-                    return Response(serializer.data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            return Response(self.loan_type_utils.create(),status=status.HTTP_201_CREATED)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
-    @require_permission(['loan-types'],['delete'])
-    @action(detail=True, methods=['delete'])
-    def delete_loan_type(self, request, pk=None):
-        """Delete a loan type"""
-        try:
-            loan_type = get_object_or_404(LoanType, pk=pk)
-
-            # Check if loan type is being used in any active loans
-            active_loans = EmployeeLoan.objects.filter(
-                loan_type=loan_type,
-                status__in=['PENDING', 'APPROVED', 'ACTIVE']
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
-            if active_loans.exists():
-                return Response(
-                    {"error": "Cannot delete loan type that has active loans"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
 
-            # Get data for logging before deleting
-            loan_type_data = LoanTypeSerializer(loan_type).data
-
-            with transaction.atomic():
-                loan_type.delete()
-
-                # Log the delete action
-                self.log_action(
-                    request=request,
-                    action='DELETE',
-                    model_name='LoanType',
-                    record_id=pk,
-                    changes=loan_type_data
-                )
-
-                return Response(status=status.HTTP_204_NO_CONTENT)
+    @require_permission([permission_name],['update'])
+    @action(detail=True, methods=["PATCH"], url_path="update")
+    def update_loan_type(self, request, pk=None):
+        try:
+            return Response(self.loan_type_utils.update(pk),status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["DELETE"], url_path="delete")
+    def delete_loan_type(self, request, pk=None):
+        try:
+            return Response(self.loan_type_utils.delete(pk),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+    @require_permission([permission_name],['audit-view'])
+    @action(detail=True, methods=["get"], url_path="history")
+    def get_history(self, request, pk=None):
+        try:
+            history = get_instance_history(
+                model_name="LoanType",
+                record_id=pk,
+                label="Loan Type",
+            )
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"{flatten_error(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @require_permission([permission_name],['audit-view-model'])
+    @action(detail=False, methods=["get"], url_path="model-history")
+    def get_model_history(self, request):
+        try:
+            from ...models import LoanType
+            history = get_model_history(LoanType, request)
+            return Response(history, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {
+                    "error": f"Error fetching Loan Type model history: {flatten_error(e)}"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )

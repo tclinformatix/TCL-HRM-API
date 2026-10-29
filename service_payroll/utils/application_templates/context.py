@@ -78,7 +78,7 @@ class ApplicationContextBuilder:
             'placeholders': placeholder_lib.build_context(
                 self.record, self.module, employee=self.employee,
                 company=self.company, salary=salary),
-            'request_details': self.request_details(),
+            'request_details': self.request_details(salary),
             'salary': salary,
             'salary_rows': self.salary_rows(salary),
             'history': self.history(),
@@ -110,7 +110,7 @@ class ApplicationContextBuilder:
         }
 
     # ── request details ─────────────────────────────────────────────────────
-    def request_details(self):
+    def request_details(self, salary=None):
         """``{field_key: (label, display_value)}`` for the whole allowed set.
 
         The whole set is resolved regardless of which fields the template
@@ -145,6 +145,10 @@ class ApplicationContextBuilder:
                 'repayment_start_date': fmt_date(
                     record.repayment_start_date or record.loan_date),
                 'status': record.get_status_display(),
+                'monthly_gross': (fmt_number(salary['monthly_gross'])
+                                  if salary and salary['monthly_gross'] is not None
+                                  else 'Not assigned'),
+                'bank_account': self.bank_account() or 'N/A',
             }
         else:
             period = getattr(record, 'recovery_start_period', None)
@@ -156,6 +160,10 @@ class ApplicationContextBuilder:
                 'advance_date': fmt_date(record.advance_date),
                 'recovery_start_period': period.period_name if period else '—',
                 'status': record.get_status_display(),
+                'monthly_gross': (fmt_number(salary['monthly_gross'])
+                                  if salary and salary['monthly_gross'] is not None
+                                  else 'Not assigned'),
+                'bank_account': self.bank_account_with_bank() or 'N/A',
             }
         labels = dict(block_schema.REQUEST_DETAIL_FIELDS[self.module])
         return {key: (labels.get(key, key.replace('_', ' ').title()), value)
@@ -259,6 +267,19 @@ class ApplicationContextBuilder:
             return self.employee.employeebankinformation.account_number or None
         except Exception:
             return None
+
+    def bank_account_with_bank(self):
+        """``'0016-0316015051 - TBL'``: the account and the bank it is held at."""
+        from ..bank_advice_templates.generation import bank_short_code
+
+        account = self.bank_account()
+        if not account:
+            return None
+        try:
+            bank = bank_short_code(self.employee.employeebankinformation.bank_name)
+        except Exception:
+            bank = ''
+        return f'{account} - {bank}' if bank else account
 
     # ── salary context ──────────────────────────────────────────────────────
     def salary_context(self):
