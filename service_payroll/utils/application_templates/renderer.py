@@ -158,11 +158,18 @@ class ApplicationRenderer:
             return {**block, 'rows': rows}
 
         chosen = block['fields'] or list(available.keys())
-        return {**block,
-                'rows': [{'key': key, 'label': available[key][0],
-                          'value': available[key][1],
-                          'is_total': key in emphasised}
-                         for key in chosen if key in available]}
+        resolved = {**block,
+                    'rows': [{'key': key, 'label': available[key][0],
+                              'value': available[key][1],
+                              'is_total': key in emphasised}
+                             for key in chosen if key in available]}
+        if self.module == 'SALARY_ADVANCE':
+            period = available.get('recovery_start_period', (None, ''))[1]
+            resolved['deduction_title'] = (
+                f'Deductions from {period} Salary' if period and period != '—'
+                else 'Deductions from Salary')
+            resolved['deduction_rows'] = self.context.get('advance_deductions') or []
+        return resolved
 
     def _resolve_salary_context(self, block):
         available = self.context['salary_rows']
@@ -420,10 +427,10 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         return [Spacer(1, max(int(block['height']), 0))]
 
     def _draw_request_details(self, block):
-        if not block['rows']:
-            return []
-        return self._compact_pairs_element(
-            'Request Details', [(None, block['rows'])], value_align='left')
+        groups = [(None, block['rows'])]
+        if block.get('deduction_rows'):
+            groups.append((block['deduction_title'], block['deduction_rows']))
+        return self._compact_pairs_element('Request Details', groups, value_align='left')
 
     def _draw_salary_context(self, block):
         if not block['rows']:

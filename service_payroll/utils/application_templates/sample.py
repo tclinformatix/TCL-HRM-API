@@ -271,6 +271,20 @@ def sample_context(module, company):
                             fmt_percent(salary['installment_pct'])),
     }
 
+    advance_deductions = None
+    if not is_loan:
+        deduction_rows = [('Monthly Tax', Decimal('1250.00')),
+                          ('Mess Fooding', Decimal('2400.00')),
+                          ('Personal Loan', Decimal('6666.67'))]
+        advance_deductions = [
+            {'label': label, 'value': fmt_number(value), 'amount': value}
+            for label, value in deduction_rows
+        ]
+        deduction_total = sum((value for _, value in deduction_rows), Decimal('0.00'))
+        advance_deductions.append({'label': 'Total Deduction',
+                                   'value': fmt_number(deduction_total),
+                                   'amount': deduction_total, 'is_total': True})
+
     history = SAMPLE_HISTORY if is_loan else [
         {**row, 'type': 'Salary Advance'} for row in SAMPLE_HISTORY[:2]]
 
@@ -281,6 +295,7 @@ def sample_context(module, company):
         'company': company,
         'placeholders': placeholders,
         'request_details': request_values,
+        'advance_deductions': advance_deductions,
         'salary': salary,
         'salary_rows': salary_rows,
         'history': history,
