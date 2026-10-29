@@ -163,7 +163,7 @@ class ApplicationContextBuilder:
                 'monthly_gross': (fmt_number(salary['monthly_gross'])
                                   if salary and salary['monthly_gross'] is not None
                                   else 'Not assigned'),
-                'bank_account': self.bank_account() or 'N/A',
+                'bank_account': self.bank_account_with_bank() or 'N/A',
             }
         labels = dict(block_schema.REQUEST_DETAIL_FIELDS[self.module])
         return {key: (labels.get(key, key.replace('_', ' ').title()), value)
@@ -267,6 +267,19 @@ class ApplicationContextBuilder:
             return self.employee.employeebankinformation.account_number or None
         except Exception:
             return None
+
+    def bank_account_with_bank(self):
+        """``'0016-0316015051 - TBL'``: the account and the bank it is held at."""
+        from ..bank_advice_templates.generation import bank_short_code
+
+        account = self.bank_account()
+        if not account:
+            return None
+        try:
+            bank = bank_short_code(self.employee.employeebankinformation.bank_name)
+        except Exception:
+            bank = ''
+        return f'{account} - {bank}' if bank else account
 
     # ── salary context ──────────────────────────────────────────────────────
     def salary_context(self):

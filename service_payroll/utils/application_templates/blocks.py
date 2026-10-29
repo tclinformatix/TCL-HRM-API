@@ -95,24 +95,24 @@ REQUEST_DETAIL_FIELDS = {
         ('repayment_start_date', 'Recovery From'),
         ('status', 'Status'),
         ('monthly_gross', 'Monthly Salary'),
-        ('bank_account', 'Bank A/C'),
+        ('bank_account', 'Bank A/C & Bank'),
     ],
     'SALARY_ADVANCE': [
         ('purpose', 'Purpose'),
-        ('advance_amount', 'Advance Amount'),
+        ('advance_amount', 'Advance Requested Amount'),
         ('recovery_installments', 'Number of Installments'),
         ('installment_amount', 'Monthly Recovery'),
-        ('advance_date', 'Advance Date'),
+        ('advance_date', 'Request Date'),
         ('recovery_start_period', 'Recovery Period'),
         ('status', 'Status'),
         ('monthly_gross', 'Monthly Salary'),
-        ('bank_account', 'Bank A/C'),
+        ('bank_account', 'Bank A/C & Bank'),
     ],
     'PAYROLL_PAYMENT_COLLECTION': [
         ('payroll_run', 'Payroll Run'),
         ('pay_period', 'Pay Period'),
         ('amount', 'Net Wage to Collect'),
-        ('bank_account', 'Bank A/C'),
+        ('bank_account', 'Bank A/C & Bank'),
         ('reason', 'Reason'),
         ('remarks', 'Remarks'),
         ('status', 'Status'),
@@ -129,22 +129,21 @@ DEFAULT_REQUEST_DETAIL_FIELDS = {
              'interest_rate', 'total_installments',
              'repayment_start_date', 'status',
              'monthly_gross', 'bank_account'],
-    'SALARY_ADVANCE': ['advance_date', 'advance_amount',
-                       'recovery_start_period', 'installment_amount',
-                       'monthly_gross', 'bank_account',
-                       'status'],
+    'SALARY_ADVANCE': ['advance_date', 'recovery_start_period',
+                       'monthly_gross', 'advance_amount',
+                       'bank_account'],
 }
 
 #: request_details fields printed in bold, label and figure both.
 EMPHASISED_REQUEST_DETAIL_FIELDS = {
     'LOAN': {'loan_amount', 'installment_amount', 'total_installments'},
-    'SALARY_ADVANCE': {'advance_amount'},
+    'SALARY_ADVANCE': {'recovery_start_period', 'advance_amount'},
 }
 
 #: Fields a `salary_context` block may show. Shared by both modules.
 SALARY_CONTEXT_FIELDS = [
     ('monthly_gross', 'Monthly Salary'),
-    ('bank_account', 'Bank A/C'),
+    ('bank_account', 'Bank A/C & Bank'),
     ('existing_deduction', 'Existing Loan/Advance Deduction'),
     ('this_installment', 'This Request\'s Installment'),
     ('total_deduction', 'Total Monthly Deduction'),
@@ -201,9 +200,9 @@ def default_blocks(module):
         '{{installments}} installments, deducted from my salary.'
         if module == 'LOAN' else
         'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
-        '{{department}} department, respectfully request a salary advance of taka '
-        '**{{amount}}** for the month of **{{advance_month}} {{advance_year}}**.\n\n'
-        '**Reason:** {{reason}}\n\n'
+        '{{department}} department, respectfully request a ==salary advance of taka '
+        '**{{amount}}** for the month of **{{advance_month}} {{advance_year}}**==.\n\n'
+        '**Reason:** =={{reason}}==\n\n'
         'I agree to the recovery of {{installment_amount}} per pay period over '
         '{{recovery_start}}, deducted from my salary.'
     )
