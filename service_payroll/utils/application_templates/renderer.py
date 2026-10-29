@@ -148,9 +148,21 @@ class ApplicationRenderer:
         return {**block, 'boxes': boxes}
 
     def _resolve_applicant_signature(self, block):
-        return {**block,
-                'name': self.context['placeholders']['employee_name'],
-                'employee_id': self.context['placeholders']['employee_id']}
+        employee = self.context.get('employee')
+        resolved = {**block,
+                    'name': self.context['placeholders']['employee_name'],
+                    'employee_id': self.context['placeholders']['employee_id']}
+        if self.module == 'SALARY_ADVANCE':
+            resolved.update({
+                'designation': (getattr(getattr(employee, 'employee_designation', None),
+                                        'title', '') or '—'),
+                'department': (getattr(getattr(employee, 'employee_department', None),
+                                       'name', '') or '—'),
+                'working_location': (
+                    getattr(getattr(employee, 'employee_working_location', None),
+                            'name', '') or '—'),
+            })
+        return resolved
 
     # ── JSON preview ────────────────────────────────────────────────────────
     def preview(self):
@@ -189,6 +201,10 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         self.renderer = renderer
         context = renderer.context
         company = context['company']
+        # Advance application documents get a modest size increase across their
+        # dense tables and signature details. Other document types keep the
+        # shared renderer's established sizing.
+        self.DENSE_FONT_SIZE = 8 if renderer.module == 'SALARY_ADVANCE' else 7
         module_name = block_schema.MODULE_LABELS.get(renderer.module, 'Application')
         self.DOCUMENT_LABEL = f'{module_name} Application'
         super().__init__(
@@ -199,7 +215,8 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         self._setup_application_styles(renderer.style())
 
     def _setup_application_styles(self, style):
-        size = style['body_font_size']
+        size = style['body_font_size'] + (
+            1 if self.renderer.module == 'SALARY_ADVANCE' else 0)
         accent = self._accent(style['accent_color'])
         self.letter_body = ParagraphStyle(
             'LetterBody', parent=self.styles['Normal'], fontName=UNICODE_FONT,
@@ -448,8 +465,19 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         label = Paragraph(self._escape(block['label']), self.signatory_meta_style)
         name = Paragraph(self._escape(f"{block['name']} ({block['employee_id']})"),
                          self.signatory_name_style)
-        box = Table([[''], [name], [label]], colWidths=[width * 0.34],
-                    rowHeights=[0.32 * inch, None, None])
+        applicant_details = []
+        if 'designation' in block:
+            applicant_details = [
+                Paragraph(self._escape(f"{block['designation']}"),
+                          self.signatory_meta_style),
+                Paragraph(self._escape(f"{block['department']}"),
+                          self.signatory_meta_style),
+                Paragraph(self._escape(f"{block['working_location']}"),
+                          self.signatory_meta_style),
+            ]
+        box = Table([[''], [name], *[[detail] for detail in applicant_details], [label]],
+                    colWidths=[width * 0.34],
+                    rowHeights=[0.32 * inch] + [None] * (len(applicant_details) + 2))
         box.setStyle(TableStyle([
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
             ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
