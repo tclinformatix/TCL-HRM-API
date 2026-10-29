@@ -87,14 +87,14 @@ REQUEST_DETAIL_FIELDS = {
     'LOAN': [
         ('loan_type', 'Loan Type'),
         ('purpose', 'Purpose'),
-        ('loan_amount', 'Loan Amount'),
+        ('loan_amount', 'Loan Requested Amount'),
         ('interest_rate', 'Interest Rate'),
         ('total_installments', 'Number of Installments'),
         ('installment_amount', 'Monthly Installment'),
-        ('loan_date', 'Loan Date'),
+        ('loan_date', 'Request Date'),
+        ('monthly_gross', 'Monthly Salary'),
         ('repayment_start_date', 'Recovery From'),
         ('status', 'Status'),
-        ('monthly_gross', 'Monthly Salary'),
         ('bank_account', 'Bank A/C & Bank'),
     ],
     'SALARY_ADVANCE': [
@@ -119,16 +119,20 @@ REQUEST_DETAIL_FIELDS = {
     ],
 }
 
+#: The PDF arranges loan fields into five left-side rows and three right-side
+#: rows. The right-side entries are the emphasized figures.
+LOAN_REQUEST_DETAIL_LAYOUT = [
+    'loan_date', 'repayment_start_date',
+    'monthly_gross', 'loan_amount',
+    'total_installments', 'installment_amount',
+    'bank_account', None,
+    'interest_rate', None,
+]
+
 #: The request_details fields a new template starts with, where that is not
-#: simply every allowed field. The grid fills two pairs to a row, so the order
-#: here is the layout: odd positions land in the right-hand column, which is
-#: where the headline figures go.
+#: simply every allowed field.
 DEFAULT_REQUEST_DETAIL_FIELDS = {
-    'LOAN': ['loan_date', 'loan_amount',
-             'loan_type', 'installment_amount',
-             'interest_rate', 'total_installments',
-             'repayment_start_date', 'status',
-             'monthly_gross', 'bank_account'],
+    'LOAN': [key for key in LOAN_REQUEST_DETAIL_LAYOUT if key],
     'SALARY_ADVANCE': ['advance_date', 'recovery_start_period',
                        'monthly_gross', 'advance_amount',
                        'bank_account'],
@@ -136,7 +140,7 @@ DEFAULT_REQUEST_DETAIL_FIELDS = {
 
 #: request_details fields printed in bold, label and figure both.
 EMPHASISED_REQUEST_DETAIL_FIELDS = {
-    'LOAN': {'loan_amount', 'installment_amount', 'total_installments'},
+    'LOAN': {'repayment_start_date', 'loan_amount', 'installment_amount'},
     'SALARY_ADVANCE': {'recovery_start_period', 'advance_amount'},
 }
 
@@ -193,8 +197,8 @@ def default_blocks(module):
         return _payroll_collection_default_blocks(module_name)
     body_text = (
         'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
-        '{{department}} department, respectfully request a {{module_name_lower}} of '
-        '**{{amount}}** for the month of **{{recovery_month}} {{recovery_year}}**.\n\n'
+        '{{department}} department, respectfully request a loan of {{amount}} for '
+        'the month of {{recovery_month}} {{recovery_year}}.\n\n'
         '**Reason:** {{reason}}\n\n'
         'I agree to the recovery of {{installment_amount}} per pay period over '
         '{{installments}} installments, deducted from my salary.'

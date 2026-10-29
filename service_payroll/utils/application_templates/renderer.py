@@ -8,6 +8,8 @@ only difference downstream is whether the resolved blocks are handed to
 ReportLab or serialised.
 """
 
+import re
+
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import ParagraphStyle
@@ -89,14 +91,59 @@ class ApplicationRenderer:
 
     _resolve_subject = _resolve_recipient
     _resolve_salutation = _resolve_recipient
-    _resolve_body = _resolve_recipient
     _resolve_declaration = _resolve_recipient
     _resolve_note = _resolve_recipient
 
+    def _resolve_body(self, block):
+        rendered = self._text(block['text'])
+        if self.module != 'LOAN':
+            return {**block, 'rendered': rendered}
+
+        placeholders = self.context['placeholders']
+        amount = str(placeholders.get('amount') or '')
+        month = str(placeholders.get('recovery_month') or '')
+        year = str(placeholders.get('recovery_year') or '')
+        if amount and month and year:
+            phrase = re.compile(
+                rf'loan of (?:\*\*)?{re.escape(amount)}(?:\*\*)? for the month of '
+                rf'(?:\*\*)?{re.escape(month)} {re.escape(year)}(?:\*\*)?',
+                flags=re.IGNORECASE)
+
+            def highlight_loan_phrase(match):
+                if (rendered[match.start() - 2:match.start()] == '=='
+                        and rendered[match.end():match.end() + 2] == '=='):
+                    return match.group(0)
+                return f'=={match.group(0)}=='
+
+            rendered = phrase.sub(highlight_loan_phrase, rendered, count=1)
+
+        reason = str(placeholders.get('reason') or '')
+        reason_label = re.search(r'\*{0,2}Reason:\*{0,2}', rendered, flags=re.IGNORECASE)
+        if reason and reason_label:
+            start = rendered.find(reason, reason_label.end())
+            if start >= 0:
+                end = start + len(reason)
+                if rendered[start - 2:start] != '==' and rendered[end:end + 2] != '==':
+                    rendered = f'{rendered[:start]}=={reason}=={rendered[end:]}'
+        return {**block, 'rendered': rendered}
+
     def _resolve_request_details(self, block):
         available = self.context['request_details']
-        chosen = block['fields'] or list(available.keys())
         emphasised = block_schema.EMPHASISED_REQUEST_DETAIL_FIELDS.get(self.module, set())
+        if self.module == 'LOAN':
+            chosen = block_schema.LOAN_REQUEST_DETAIL_LAYOUT
+            rows = []
+            for key in chosen:
+                if key is None:
+                    rows.append({'key': None, 'label': '', 'value': '',
+                                 'is_total': False})
+                elif key in available:
+                    rows.append({'key': key, 'label': available[key][0],
+                                 'value': available[key][1],
+                                 'is_total': key in emphasised})
+            return {**block, 'rows': rows}
+
+        chosen = block['fields'] or list(available.keys())
         return {**block,
                 'rows': [{'key': key, 'label': available[key][0],
                           'value': available[key][1],
@@ -152,7 +199,7 @@ class ApplicationRenderer:
         resolved = {**block,
                     'name': self.context['placeholders']['employee_name'],
                     'employee_id': self.context['placeholders']['employee_id']}
-        if self.module == 'SALARY_ADVANCE':
+        if self.module in ('LOAN', 'SALARY_ADVANCE'):
             resolved.update({
                 'designation': (getattr(getattr(employee, 'employee_designation', None),
                                         'title', '') or '—'),
@@ -201,10 +248,10 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         self.renderer = renderer
         context = renderer.context
         company = context['company']
-        # Advance application documents get a modest size increase across their
-        # dense tables and signature details. Other document types keep the
-        # shared renderer's established sizing.
-        self.DENSE_FONT_SIZE = 8 if renderer.module == 'SALARY_ADVANCE' else 7
+        # Loan and advance application documents get a modest size increase
+        # across their dense tables and signature details. Other documents keep
+        # the shared renderer's established sizing.
+        self.DENSE_FONT_SIZE = 8 if renderer.module in ('LOAN', 'SALARY_ADVANCE') else 7
         module_name = block_schema.MODULE_LABELS.get(renderer.module, 'Application')
         self.DOCUMENT_LABEL = f'{module_name} Application'
         super().__init__(
@@ -216,7 +263,7 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
 
     def _setup_application_styles(self, style):
         size = style['body_font_size'] + (
-            1 if self.renderer.module == 'SALARY_ADVANCE' else 0)
+            1 if self.renderer.module in ('LOAN', 'SALARY_ADVANCE') else 0)
         accent = self._accent(style['accent_color'])
         self.letter_body = ParagraphStyle(
             'LetterBody', parent=self.styles['Normal'], fontName=UNICODE_FONT,
@@ -419,7 +466,8 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
                     else:
                         value_style = (self.dense_total_right if is_total
                                        else self.dense_cell_right)
-                    cells += [Paragraph(self._escape(row['label']) + ':', key_style),
+                    label = self._escape(row['label'])
+                    cells += [Paragraph(label + (':' if label else ''), key_style),
                               Paragraph(self._escape(row['value']), value_style)]
                 table_data.append(cells + [''] * (4 - len(cells)))
 
