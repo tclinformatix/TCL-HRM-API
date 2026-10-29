@@ -142,13 +142,13 @@ class ApplicationContextBuilder:
                 'total_installments': str(record.total_installments),
                 'installment_amount': fmt_number(record.installment_amount),
                 'loan_date': fmt_date(record.loan_date),
-                'repayment_start_date': fmt_date(
-                    record.repayment_start_date or record.loan_date),
+                'repayment_start_date': (
+                    (record.repayment_start_date or record.loan_date).strftime('%B %Y')),
                 'status': record.get_status_display(),
                 'monthly_gross': (fmt_number(salary['monthly_gross'])
                                   if salary and salary['monthly_gross'] is not None
                                   else 'Not assigned'),
-                'bank_account': self.bank_account() or 'N/A',
+                'bank_account': self.bank_account_with_bank() or 'N/A',
             }
         else:
             period = getattr(record, 'recovery_start_period', None)
