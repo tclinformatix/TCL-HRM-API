@@ -87,12 +87,26 @@ class ApplicationRenderer:
                 'date': self.context['placeholders']['today']}
 
     def _resolve_recipient(self, block):
-        return {**block, 'rendered': self._text(block['text'])}
+        rendered = self._text(block['text'])
+        lines = rendered.splitlines()
+        if lines and lines[0].strip() == 'The Management':
+            lines[0] = lines[0].replace('The Management', 'The Management Director')
+            rendered = '\n'.join(lines)
+        return {**block, 'rendered': rendered}
 
-    _resolve_subject = _resolve_recipient
     _resolve_salutation = _resolve_recipient
     _resolve_declaration = _resolve_recipient
     _resolve_note = _resolve_recipient
+
+    def _resolve_subject(self, block):
+        rendered = self._text(block['text'])
+        if (self.module == 'SALARY_ADVANCE'
+                and rendered.strip() == 'Application for Salary Advance'):
+            placeholders = self.context['placeholders']
+            month = placeholders.get('advance_month') or ''
+            year = placeholders.get('advance_year') or ''
+            rendered = f'Application for Salary Advance for {month} - {year}'
+        return {**block, 'rendered': rendered}
 
     def _resolve_body(self, block):
         rendered = self._text(block['text'])
@@ -269,6 +283,9 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
             'LetterBody', parent=self.styles['Normal'], fontName=UNICODE_FONT,
             fontSize=size, leading=size * 1.45, alignment=TA_LEFT,
             wordWrap='CJK', spaceAfter=size * 0.35)
+        self.applicant_signature_style = ParagraphStyle(
+            'ApplicantSignature', parent=self.letter_body,
+            alignment=TA_CENTER, spaceAfter=0)
         self.letter_subject = ParagraphStyle(
             'LetterSubject', parent=self.letter_body, fontName='Helvetica-Bold',
             fontSize=size + 1, alignment=TA_CENTER, spaceAfter=size * 0.6)
@@ -510,18 +527,18 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
 
     def _draw_applicant_signature(self, block):
         width = self._get_available_width()
-        label = Paragraph(self._escape(block['label']), self.signatory_meta_style)
+        label = Paragraph(self._escape(block['label']), self.applicant_signature_style)
         name = Paragraph(self._escape(f"{block['name']} ({block['employee_id']})"),
-                         self.signatory_name_style)
+                         self.applicant_signature_style)
         applicant_details = []
         if 'designation' in block:
             applicant_details = [
                 Paragraph(self._escape(f"{block['designation']}"),
-                          self.signatory_meta_style),
+                          self.applicant_signature_style),
                 Paragraph(self._escape(f"{block['department']}"),
-                          self.signatory_meta_style),
+                          self.applicant_signature_style),
                 Paragraph(self._escape(f"{block['working_location']}"),
-                          self.signatory_meta_style),
+                          self.applicant_signature_style),
             ]
         box = Table([[''], [name], *[[detail] for detail in applicant_details], [label]],
                     colWidths=[width * 0.34],
