@@ -46,6 +46,10 @@ from .text_safety import UNICODE_FONT, pdf_safe
 
 #: ``**word**`` -> bold, for template prose. See `_build_paragraphs`.
 BOLD_MARKER_RE = re.compile(r'\*\*(.+?)\*\*')
+#: ``==text==`` — a highlighter pen. Matches an empty pair too, so a marked
+#: placeholder that resolved to nothing leaves no stray ``====`` behind.
+HIGHLIGHT_MARKER_RE = re.compile(r'==(.*?)==')
+HIGHLIGHT_COLOR = '#FFFF00'
 
 GRID_COLOR = colors.HexColor('#bfbfbf')
 BOX_COLOR = colors.HexColor('#8c8c8c')
@@ -489,6 +493,9 @@ class DocumentPDFExportUtil(BasePDFExportUtil):
         for what gets marked bold in practice (amounts, dates, month names) but
         means a Bangla span wrapped in ``**`` would not render; keep bold
         markers to Latin/numeric text.
+
+        ``==words==`` is highlighted yellow, by the same escape-first rule, and
+        may enclose bold spans.
         """
         if text in (None, ''):
             return []
@@ -503,6 +510,9 @@ class DocumentPDFExportUtil(BasePDFExportUtil):
             escaped = self._escape(chunk).replace('\n', '<br/>')
             escaped = BOLD_MARKER_RE.sub(
                 r'<font face="Helvetica-Bold">\1</font>', escaped)
+            escaped = HIGHLIGHT_MARKER_RE.sub(
+                lambda m: (f'<span backColor="{HIGHLIGHT_COLOR}">{m.group(1)}</span>'
+                           if m.group(1) else ''), escaped)
             elements.append(Paragraph(escaped, style))
         elements.append(Spacer(1, 0.08 * inch))
         return elements

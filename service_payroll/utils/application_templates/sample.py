@@ -123,7 +123,7 @@ def _payment_collection_sample_context(company):
         'payroll_run': ('Payroll Run', 'August 2026 Payroll'),
         'pay_period': ('Pay Period', 'August 2026'),
         'amount': ('Net Wage to Collect', fmt_number(net)),
-        'bank_account': ('Bank A/C', '1234567890123'),
+        'bank_account': ('Bank A/C & Bank', '1234567890123'),
         'reason': ('Reason', 'Salary not received in bank account'),
         'remarks': ('Remarks', '—'),
         'status': ('Status', 'Approved'),
@@ -236,19 +236,19 @@ def sample_context(module, company):
             'repayment_start_date': ('Recovery From', '01 Sep 2026'),
             'status': ('Status', 'Pending Approval'),
             'monthly_gross': ('Monthly Salary', fmt_number(gross)),
-            'bank_account': ('Bank A/C', '0123456789'),
+            'bank_account': ('Bank A/C & Bank', '0123456789'),
         }
     else:
         request_values = {
             'purpose': ('Purpose', 'Medical'),
-            'advance_amount': ('Advance Amount', fmt_number(amount)),
+            'advance_amount': ('Advance Requested Amount', fmt_number(amount)),
             'recovery_installments': ('Number of Installments', str(installments)),
             'installment_amount': ('Monthly Recovery', fmt_number(installment)),
-            'advance_date': ('Advance Date', '10 Aug 2026'),
+            'advance_date': ('Request Date', '10 Aug 2026'),
             'recovery_start_period': ('Recovery Period', 'September 2026'),
             'status': ('Status', 'Pending Approval'),
             'monthly_gross': ('Monthly Salary', fmt_number(gross)),
-            'bank_account': ('Bank A/C', '0123456789'),
+            'bank_account': ('Bank A/C & Bank', '0123456789 - TBL'),
         }
 
     salary = {
