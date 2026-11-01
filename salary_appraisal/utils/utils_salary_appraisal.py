@@ -4,6 +4,8 @@ Salary appraisals: HR's direct ones, and the ones the yearly policy creates.
 Neither goes through a signatory chain. An HR appraisal is applied on its effective date
 as soon as it is saved; an auto-created one waits for HR to approve or reject it.
 """
+from decimal import Decimal, ROUND_HALF_UP
+
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
@@ -170,8 +172,12 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
         )
 
     @staticmethod
-    def _snapshot_current(salary_appraisal):
-        """Copy the employee's present state into the ``current_*`` columns and default the finals to it."""
+    def _snapshot_current(salary_appraisal, target_final_salary=None):
+        """
+        Copy the employee's present state into the ``current_*`` columns and default the finals to it.
+        With ``target_final_salary`` the final salary is kept exactly and ``change_by`` /
+        ``appraisal_type`` are derived from it; otherwise the final salary is computed from ``change_by``.
+        """
         employee = salary_appraisal.employee
         assignment = current_salary_assignment(employee)
         if assignment is None:
@@ -185,7 +191,21 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
         salary_appraisal.final_salary_structure = salary_appraisal.final_salary_structure or salary_appraisal.current_salary_structure
         salary_appraisal.final_department = salary_appraisal.final_department or salary_appraisal.current_department
         salary_appraisal.final_working_location = salary_appraisal.final_working_location or salary_appraisal.current_working_location
-        salary_appraisal.final_salary = salary_appraisal.get_final_salary()
+        if target_final_salary is None:
+            salary_appraisal.final_salary = salary_appraisal.get_final_salary()
+            return
+
+        current_salary = salary_appraisal.current_salary or Decimal('0')
+        if current_salary <= 0:
+            raise ValidationError({'final_salary': "Employee's current salary is zero; set the change by percentage instead."})
+        if target_final_salary == current_salary:
+            raise ValidationError({'final_salary': 'Final salary must differ from the current salary.'})
+        change_by = (abs(target_final_salary - current_salary) / current_salary * 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        if change_by <= 0:
+            raise ValidationError({'final_salary': 'Change from the current salary is too small (under 0.01%).'})
+        salary_appraisal.appraisal_type = 'increment' if target_final_salary > current_salary else 'decrement'
+        salary_appraisal.change_by = change_by
+        salary_appraisal.final_salary = target_final_salary
 
     @staticmethod
     def _apply_exclusion(salary_appraisal, exclude):
@@ -221,11 +241,12 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             serializer.is_valid(raise_exception=True)
             validated_data = dict(serializer.validated_data)
             exclude = validated_data.pop('exclude', None)
+            target_final_salary = validated_data.pop('final_salary', None)
             employee = validated_data['employee']
             self._check_employee_access(employee)
 
             salary_appraisal = SalaryAppraisal(company_id=employee.employee_company_id, **validated_data)
-            self._snapshot_current(salary_appraisal)
+            self._snapshot_current(salary_appraisal, target_final_salary)
             salary_appraisal.save()
             self._apply_exclusion(salary_appraisal, exclude)
             outcome = self._schedule(salary_appraisal)
@@ -248,9 +269,13 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             if not validated_data and exclude is None:
                 raise ValidationError("No valid fields provided for update.")
 
+            target_final_salary = validated_data.pop('final_salary', None)
+            if target_final_salary is None and 'change_by' not in validated_data and 'appraisal_type' not in validated_data:
+                # Untouched salary change: keep the stored final salary rather than re-rounding it from change_by
+                target_final_salary = salary_appraisal.final_salary
             for field, value in validated_data.items():
                 setattr(salary_appraisal, field, value)
-            self._snapshot_current(salary_appraisal)
+            self._snapshot_current(salary_appraisal, target_final_salary)
             salary_appraisal.save()
             self._apply_exclusion(salary_appraisal, exclude)
             outcome = self._schedule(salary_appraisal)
