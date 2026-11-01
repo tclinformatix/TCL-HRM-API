@@ -2565,6 +2565,33 @@ class PayrollUtils(AuditLogMixin):
                         key: value for key, value in user_absent_late_deductions.items()
                         if key in overridable
                     }
+                    # The Absent Deduction is the one unpaid amount an operator may set by
+                    # hand: it replaces the computed figure and the earned base follows it
+                    # (monthly salary - unpaid days).
+                    absent_edit = PayrollUtils._operator_edits_only(
+                        {'Absent Deduction': (record_data.get('unpaid_attendance') or {}).get('Absent Deduction')}
+                        if (record_data.get('unpaid_attendance') or {}).get('Absent Deduction') not in (None, '')
+                        else {},
+                        payroll_record.unpaid_attendance or {},
+                    )
+                    if 'Absent Deduction' in absent_edit:
+                        absent_amount = max(Decimal('0'), Decimal(str(absent_edit['Absent Deduction'])))
+                        unpaid_items = [i for i in earned['unpaid_items'] if i['description'] != 'Absent Deduction']
+                        if absent_amount > 0:
+                            unpaid_items.append({
+                                'line_item_type': attendance_rules.line_item_type(
+                                    attendance_rules.AttendanceStatus.ABSENT, payroll_run.pay_period),
+                                'description': 'Absent Deduction',
+                                'amount': absent_amount,
+                                'explanation': 'Set manually. Not paid - shown for information, not deducted.',
+                                'formula': f'{absent_amount:.2f} (manual)',
+                            })
+                        earned = dict(earned)
+                        earned['unpaid_items'] = unpaid_items
+                        earned['earned_base'] = max(Decimal('0'), (
+                            Decimal(str(base_salary))
+                            - sum((Decimal(str(i['amount'])) for i in unpaid_items), Decimal('0'))
+                        ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 

@@ -85,6 +85,8 @@ ATTENDANCE_FAMILY = (ordering.ATTENDANCE_FAMILY, 'Attendance', True)
 #: as the sheet shows them, read-only - they are derived from the day counts and never
 #: deducted, so there is nothing to type.
 UNPAID_FAMILY = ('unpaid_attendance', 'Unpaid', False)
+#: The one unpaid amount an operator may type over; the rest are derived from the day counts.
+ABSENT_UNPAID = ('unpaid_attendance', 'Absent Deduction')
 
 #: Editable day counts: `(key, header, PayrollRecord field)`.
 DAY_COLUMNS = (
@@ -119,10 +121,11 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
         'One row per employee of this payroll run. Do not add or remove employees here - '
         'use Add Employees on the run.',
         'Grey columns are for reference and are ignored on upload: identity, Work Days, '
-        'Leave, Unrecorded, the unpaid days (Absent Deduction and the like), regular and '
-        'tax deductions (recalculated by the system) and the totals.',
+        'Leave, Unrecorded, the other unpaid days (Half Day, Unrecorded and the like), regular '
+        'and tax deductions (recalculated by the system) and the totals. The Absent Deduction '
+        'can be typed over; leave it unchanged to have it priced from the Absent count.',
         'Monthly Salary is the contract base salary. Gross Salary is Monthly Salary plus Total '
-        'Benefits less the Absent/Late Deduction columns; Net Payable is Gross Salary less '
+        'Benefits less the unpaid days (Absent, Unrecorded, ...); Net Payable is Gross Salary less '
         'the Other Deductions. Change the day counts to change the pay.',
         'Other Deductions run in the order the salary is spent: TDS, Mess Fooding and other '
         'deductions, Loan, Advance. Each "Carried" column is what this month collected for '
@@ -251,10 +254,12 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
                         suffix += 1
                     used_keys.add(key)
                     money_columns[key] = (field, name)
+                    # The Absent Deduction is the one unpaid amount that can be typed over.
+                    column_editable = editable or (field, name) == ABSENT_UNPAID
                     built.append(ColumnSpec(
-                        key, header, KIND_DECIMAL, locked=not editable, width=14,
+                        key, header, KIND_DECIMAL, locked=not column_editable, width=14,
                         number_format=MONEY_FORMAT,
-                        help_text=('' if editable else
+                        help_text=('' if column_editable else
                                    'Recalculated by the system on every save; shown for reference.'),
                     ))
             return built
@@ -397,7 +402,8 @@ class PayrollRecordBulkUploadSpec(BulkUploadSpec):
         }
         for key, _header in DAY_COLUMNS:
             data[key] = getattr(record, key) or 0
-        for field, _label, _editable in EARNING_FAMILIES + (ATTENDANCE_FAMILY,) + DEDUCTION_FAMILIES:
+        for field, _label, _editable in (EARNING_FAMILIES + (UNPAID_FAMILY, ATTENDANCE_FAMILY)
+                                         + DEDUCTION_FAMILIES):
             data[field] = dict(getattr(record, field, None) or {})
 
         changes = {}
