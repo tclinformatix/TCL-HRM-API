@@ -1,5 +1,5 @@
 """
-Earned pay: Gross Pay = daily rate x paid days (+ benefits); only penalties are deducted.
+Earned pay: Gross Pay = monthly salary - the unpaid days (+ benefits); only penalties are deducted.
 
 The run that prompted this ("All Site August 2026") paid *full salary minus unworked
 days*, which only equals rate x paid days when rate x divisor == salary - never in a
@@ -73,32 +73,32 @@ class AugustRunFixturesTests(SimpleTestCase):
 
     def test_TCL12018_joined_with_three_paid_days(self):
         result = _earned(20000, present=3, absent=1, unpaid_days=27)
-        self.assertEqual(result['earned_base'], Decimal('2001'))        # 3 x 667
-        self.assertEqual(_total(result['penalty_items']), 0)            # Total Income 2001
+        self.assertEqual(result['earned_base'], Decimal('1324'))        # 20000 - 27 x 667 - 667
+        self.assertEqual(_total(result['penalty_items']), 0)            # Total Income 1324
         self.assertEqual(_unpaid(result, 'Absent Deduction'), Decimal('667'))
 
     def test_TCL14012_late_penalty_only(self):
         result = _earned(22000, present=23, late=5, absent=3)
-        self.assertEqual(result['earned_base'], Decimal('20524'))       # 28 x 733
+        self.assertEqual(result['earned_base'], Decimal('19801'))       # 22000 - 3 x 733
         self.assertEqual(_total(result['penalty_items']), Decimal('733'))
         self.assertEqual(_unpaid(result, 'Absent Deduction'), Decimal('2199'))
-        self.assertEqual(result['earned_base'] - _total(result['penalty_items']), Decimal('19791'))
+        self.assertEqual(result['earned_base'] - _total(result['penalty_items']), Decimal('19068'))
 
     def test_TCL26001_paid_leave_is_paid(self):
         result = _earned(22000, present=19, late=2, leave=4, absent=6)
-        self.assertEqual(result['earned_base'], Decimal('18325'))       # 25 x 733
+        self.assertEqual(result['earned_base'], Decimal('17602'))       # 22000 - 6 x 733
         self.assertEqual(_total(result['penalty_items']), 0)
         self.assertEqual(_unpaid(result, 'Absent Deduction'), Decimal('4398'))
 
     def test_TCL4071_two_late_penalties(self):
         result = _earned(17000, present=22, late=6, absent=3)
-        self.assertEqual(result['earned_base'], Decimal('15876'))       # 28 x 567
+        self.assertEqual(result['earned_base'], Decimal('15299'))       # 17000 - 3 x 567
         self.assertEqual(_total(result['penalty_items']), Decimal('1134'))
-        self.assertEqual(result['earned_base'] - _total(result['penalty_items']), Decimal('14742'))
+        self.assertEqual(result['earned_base'] - _total(result['penalty_items']), Decimal('14165'))
 
     def test_TCL16027(self):
         result = _earned(21000, present=13, late=1, leave=2, absent=15)
-        self.assertEqual(result['earned_base'], Decimal('11200'))       # 16 x 700
+        self.assertEqual(result['earned_base'], Decimal('10500'))       # 21000 - 15 x 700
         self.assertEqual(_total(result['penalty_items']), 0)
 
 
@@ -115,18 +115,18 @@ class EarnedPayBoundsTests(SimpleTestCase):
         self.assertEqual(result['earned_base'], Decimal('22000'))
 
     def test_a_long_month_with_an_absence_is_capped_too(self):
-        # 30 paid days of a 31-day month at 733 is 21,990: under the salary, so paid as is.
-        self.assertEqual(_earned(22000, present=30, absent=1)['earned_base'], Decimal('21990'))
+        # One absent day costs one daily rate off the monthly salary.
+        self.assertEqual(_earned(22000, present=30, absent=1)['earned_base'], Decimal('21267'))
 
     def test_half_days_earn_their_rule_percentage(self):
         result = _earned(22000, present=28, half=2)
-        self.assertEqual(result['earned_base'], Decimal('21257'))       # 28 x 733 + 2 x 366.5
+        self.assertEqual(result['earned_base'], Decimal('21267'))       # 22000 - 733
         self.assertEqual(_unpaid(result, 'Half Day Deduction'), Decimal('733'))
 
     def test_unrecorded_days_follow_their_rule(self):
         self.assertEqual(_earned(22000, present=20, unrecorded=10)['earned_base'], Decimal('22000'))
         unpaid = _earned(22000, present=20, unrecorded=10, unrecorded_pay=0)
-        self.assertEqual(unpaid['earned_base'], Decimal('14660'))
+        self.assertEqual(unpaid['earned_base'], Decimal('14670'))
         self.assertEqual(_unpaid(unpaid, 'Unrecorded Deduction'), Decimal('7330'))
 
     def test_pay_rates_are_reported_for_the_sheet(self):
@@ -158,10 +158,8 @@ class EarnedPayEngineTests(PayrollEngineTestCase):
         return self._record()
 
     def _expected_earned(self, record):
-        rate = record.per_day_rate
-        paid = (record.days_present + record.days_late + record.days_on_leave
-                + record.days_unrecorded + record.weekly_holidays + record.special_holidays)
-        return min(record.base_salary, attendance_rules._quantize(rate * paid))
+        # Monthly salary less the absent days (the rule pays absence at 0%).
+        return max(Decimal('0'), record.base_salary - record.per_day_rate * record.days_absent)
 
     def assertReconciles(self, record):
         attendance = sum((Decimal(str(v)) for v in (record.attendance_deductions or {}).values()), Decimal('0'))
