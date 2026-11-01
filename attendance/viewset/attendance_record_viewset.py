@@ -3576,68 +3576,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
 
     @staticmethod
     def format_attendance_notes(obj):
-
-        if not obj:
-            return ""
-
-        notes_parts = []
-
-        # --- Manually created attendance ---
-        if obj.manually_attendance_notes:
-            try:
-                created_by_user = obj.created_by.username if obj.created_by else None
-                created_by_emp = None
-                if created_by_user:
-                    created_by_emp = EmployeeBasicInformation.objects.filter(employee_id=created_by_user).first()
-
-                if created_by_emp:
-                    name = created_by_emp.employee_full_name()
-                    created_by_id = created_by_emp.employee_id
-                else:
-                    name = 'Admin'
-                    created_by_id = 'Super User'
-            except Exception:
-                name = 'Admin'
-                created_by_id = 'Super User'
-
-            reason = obj.manually_attendance_notes
-            notes_parts.append(f"Manually created by {name} ({created_by_id}): {reason}")
-
-        # --- Regularization Notes ---
-        if obj.is_regularized:
-            try:
-                regularization = AttendanceRegularizationRequest.objects.filter(
-                    attendance_record=obj,
-                    status='approved'
-                ).first()
-
-                if regularization:
-                    reviewer_name = "Admin"
-                    try:
-                        if hasattr(regularization.reviewed_by, 'employee_profile'):
-                            emp = regularization.reviewed_by.employee_profile
-                            reviewer_name = f"{emp.employee_full_name()} ({emp.employee_id})"
-                        elif regularization.reviewed_by:
-                            emp = EmployeeBasicInformation.objects.filter(
-                                employee_id=regularization.reviewed_by.username
-                            ).first()
-                            if emp:
-                                reviewer_name = f"{emp.employee_full_name()} ({emp.employee_id})"
-                    except Exception:
-                        pass
-
-                    remarks = regularization.reviewer_comments or "Approved"
-                    notes_parts.append(f"Regularized by {reviewer_name}: {remarks}")
-            except Exception:
-                pass
-
-        # --- Punch Info ---
-        notes_parts.append("Punches:")
-        if obj.notes:
-            cleaned_notes = obj.notes.replace(" +06", "")
-            notes_parts.append(cleaned_notes)
-
-        return "\n\n".join(notes_parts)
+        return AttendanceRecordUtil.get_display_notes(obj)
     
     @require_permission(['record-attendance','hr-dashboard','employee-list'],['view','export'])
     @action(detail=False,methods=['GET'],url_path='employee-bulk-attendance-report-pdf')
